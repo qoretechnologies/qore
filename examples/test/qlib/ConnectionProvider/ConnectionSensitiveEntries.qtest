@@ -109,6 +109,7 @@ class ConnectionSensitiveEntriesTest inherits QUnit::Test {
         addTestCase("a sensitive option that was changed", \changedOptionTest());
         addTestCase("a connection without its scheme", \noSchemeTest());
         addTestCase("entries without the connection", \getSensitiveEntriesTest());
+        addTestCase("the same as the information of the connection", \sameAsInfoTest());
         addTestCase("options without a declaration", \fallbackTest());
         addTestCase("the declaration in the information on options", \optionInfoTest());
 
@@ -160,7 +161,7 @@ class ConnectionSensitiveEntriesTest inherits QUnit::Test {
             "custom_headers": {"X-Tenant-Id": "abc", "X-Mine": "abc", "X-Plus": "a+b", "X-Fine": "abc"},
             "secret_names": ("X-Mine",),
             "secret": "s3cret-pass",
-            "client_options": {"token": "abc"},
+            "client_options": {"token": "tok-value-1"},
         });
         assertEq(("authorization", "x-mine", "x-plus", "x-tenant-id"), conn.redactedNames());
         assertEq(("authorization", "x-mine", "x-tenant-id"), conn.credentialNames());
@@ -241,6 +242,58 @@ class ConnectionSensitiveEntriesTest inherits QUnit::Test {
         assertEq(NOTHING, ConnectionSchemeCache::getSensitiveEntries(EntriesConnection::Scheme.options, NOTHING));
         assertEq({"secret": <SensitiveValueInfo>{"whole": True}},
             ConnectionSchemeCache::getSensitiveEntries(NOTHING, {"secret": "abc"}), "no declarations");
+    }
+
+    #! the values of a form are judged as the connection with the same values judges its options
+    sameAsInfoTest() {
+        string url = "entries://user:url-password@localhost";
+        hash<auto> old = {"secret": "old-secret-1", "client_options": {"token": "old-token-1"}};
+        hash<auto> h = {
+            "Authorization": "abc",
+            "X-Url": "url-password",
+            "X-Secret": "s3cret-pass",
+            "X-Tok": "tok-value-1",
+            "X-Old": "old-secret-1",
+            "X-Old-Tok": "old-token-1",
+            "X-Name": "abc",
+            "X-Name-2": "abc",
+            "X-Ok": "abc",
+        };
+        foreach auto names in (("x-name", ("x-name", "X-Name-2"), "X-Name, X-Name-2", "(\"X-Name\", \"x-name-2\")",
+            "(\"X-Name\"")) {
+            hash<auto> opts = {
+                "headers": h - ("X-Name", "X-Name-2"),
+                "custom_headers": h,
+                "secret_names": names,
+                "client_options": {"token": "tok-value-1", "url": "url-password", "copy": "s3cret-pass",
+                    "old": "old-token-1", "ok": "abc", "headers": h - ("X-Name", "X-Name-2")},
+                "secret": "s3cret-pass",
+            };
+            EntriesConnection conn = getConnection(opts + old + {"secret_names": ("a",)}, url);
+            map conn.setCurrentOption($1.key, $1.value), opts.pairIterator();
+            hash<auto> shown = opts;
+            *hash<string, hash<SensitiveValueInfo>> found = ConnectionSchemeCache::getSensitiveEntries(
+                EntriesConnection::Scheme.options, opts, True, parse_url(url), (old,));
+            map shown{$1.key} = SensitiveOptionEntries::maskValue(shown{$1.key}, $1.value), found.pairIterator();
+            hash<auto> info = conn.currentOptions();
+            if (names == "(\"X-Name\"") {
+                # names that cannot be read: a connection uses the names of one option for all its header options
+                assertEq(M, info.custom_headers);
+                assertEq(M, remove info.headers);
+                remove shown.headers;
+            }
+            assertEq(info, shown - "secret", sprintf("%y", names));
+            if (names =~ /name-2/i) {
+                assertEq({"Authorization": M, "X-Url": M, "X-Secret": M, "X-Tok": M, "X-Old": M, "X-Old-Tok": M,
+                    "X-Name": M, "X-Name-2": M, "X-Ok": "abc"}, shown.custom_headers);
+            }
+        }
+        # the options of a data provider
+        assertEq({"h": <SensitiveValueInfo>{"names": ("a", "b")}}, AbstractDataProvider::getSensitiveEntries({
+            "h": <DataProviderOptionInfo>{"desc": "h", "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries},
+            "s": <DataProviderOptionInfo>{"desc": "s", "sensitive": True},
+        }, {"h": {"a": "url-password", "b": "old-secret-1", "c": "abc"}}, True, parse_url(url),
+            ({"s": "old-secret-1"},)));
     }
 
     fallbackTest() {

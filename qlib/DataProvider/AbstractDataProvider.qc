@@ -8712,6 +8712,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param values the values of the options
         @param for_display if @ref True, only the entries that the rules take for credentials are named, for a caller
         that shows the others; if not, every entry is named that is not known to be harmless
+        @param url the parsed URL of a connection used with the options, if any (see @ref Qore::parse_url()): its user
+        name and password are searched for in the entries like the values of the sensitive options
+        @param other_values other hashes with values of the same options, if any, such as the ones that the options
+        had before: those of the sensitive options are searched for in the entries too
 
         @return a hash with an entry for each option with a sensitive value; @ref nothing if there are none
 
@@ -8720,8 +8724,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since %DataProvider 3.64
     */
     static *hash<string, hash<SensitiveValueInfo>> getSensitiveEntries(
-            *hash<string, hash<DataProviderOptionInfo>> options, *hash<auto> values, *bool for_display) {
-        return SensitiveOptionEntries::get(options, values, for_display);
+            *hash<string, hash<DataProviderOptionInfo>> options, *hash<auto> values, *bool for_display,
+            *hash<auto> url, *list<*hash<auto>> other_values) {
+        return SensitiveOptionEntries::get(options, values, for_display, url, other_values);
     }
 
     #! Returns a list of names as written in an error message

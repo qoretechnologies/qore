@@ -179,6 +179,63 @@ public class SensitiveValueForms {
     #! @endcond
 %endif
 
+    #! Returns the names in a value that names headers, such as the one of a \c sensitive_headers option
+    /** @param names one text or a list; a text, also one in the list, is one name or several names with commas,
+        semicolons or white space between them, and a text that starts with a bracket or a brace is read as the literal
+        of a list; values of other types are left out
+
+        @return the names in lower case
+
+        @throw SENSITIVE-ENTRIES-ERROR a text is not a name and has no names that can be read
+    */
+    static list<string> getHeaderNames(auto names) {
+        list<string> rv = ();
+        foreach auto elem in (names) {
+            if (elem.typeCode() != NT_STRING) {
+                continue;
+            }
+            string text = trim(elem.encoding() == "UTF-8" ? elem : convert_encoding(elem, "UTF-8"));
+            if (text !~ /^[\(\[\{]/) {
+                list<string> found = SensitiveValueForms::splitHeaderNames(text);
+                # with white space in it, the text can still be the name of an entry
+                rv += found.size() > 1 ? found + text.lwr() : found;
+                continue;
+            }
+            *list<auto> literal;
+            try {
+                auto v = parse_to_qore_literal_value(text);
+                if (v.typeCode() == NT_LIST) {
+                    literal = v;
+                }
+            } catch () {
+                # the error can hold a part of the text; the one below is raised
+            }
+            if (!exists literal) {
+                throw "SENSITIVE-ENTRIES-ERROR", "a text with names of headers cannot be read";
+            }
+            foreach auto name in (literal) {
+                if (name.typeCode() != NT_STRING) {
+                    throw "SENSITIVE-ENTRIES-ERROR", "a list with names of headers has a value that is no name";
+                }
+                rv += SensitiveValueForms::splitHeaderNames(name);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the names in a text that has one or several names of headers, in lower case
+    private:internal static list<string> splitHeaderNames(string text) {
+        list<string> rv = ();
+        foreach string name in ((text =~ x/([^\s,;]+)/g) ?? ()) {
+            # the characters of a name of a header (RFC 9110 section 5.6.2)
+            if (name !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/) {
+                throw "SENSITIVE-ENTRIES-ERROR", "a text with names of headers cannot be read";
+            }
+            push rv, name.lwr();
+        }
+        return rv;
+    }
+
     #! Returns @ref True if a header name is considered sensitive for redaction
     /** @param name the header name, matched without regard to case
         @param extra optional set of additional lower-case sensitive header names
@@ -525,7 +582,7 @@ public class SensitiveValueForms {
                 push extra, src.token_api_key_header;
             }
             if (exists src.sensitive_headers) {
-                extra += src.sensitive_headers;
+                extra += SensitiveValueForms::getHeaderNames(src.sensitive_headers);
             }
         }
         return {

@@ -907,8 +907,9 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     |\c client-options|entries whose names say that they hold a credential (see @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit"), the credential headers in \c headers and \c ping_headers, or these as a whole if they are not a hash, and every other hash, list, object and binary value
 
     \c names adds more names, and \c names_option names an option of the same declarations whose value is a list of more
-    names.  With each rule, an entry is also sensitive, whatever its name is, if its value holds a credential by its
-    text (see
+    names; names given as text are read too, one name, names with commas, semicolons or white space between them, or the
+    literal of a list, and if a text cannot be read, all the entries are sensitive.  With each rule, an entry is also
+    sensitive, whatever its name is, if its value holds a credential by its text (see
     @ref DataProvider::SensitiveOptionEntries::holdsCredential() "SensitiveOptionEntries::holdsCredential()"),
     or holds the value of another sensitive option, also base64, hexadecimal or percent-encoded.
 
@@ -923,12 +924,19 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     - with \c for_display, for a program that shows the values, only the entries that the rules above find are named; a
       text value is parsed as a literal, without reading files or evaluating expressions
     - options that are declared \c sensitive are in the result too, and options with values that hold a credential by
-      their text; an option that the declarations do not have is sensitive if its value is a hash, a list or an object
-      or if its name says that it holds a credential
+      their text
+    - an option that the declarations do not have is sensitive if its value is a hash, a list, an object or binary data
+      or if its name says that it holds a credential, and by default also with every text: only a declaration makes
+      the text of an option visible to a program that stores or logs it
     - what cannot be judged is sensitive as a whole, such as an option with a rule of a newer version of this module
 
-    @note A credential in the path of a URL, or one with a name that says nothing about it, cannot be recognized for
-    display; it is named by default
+    @note
+    - a credential in the path of a URL, one that is the user name of a URL without a password, or one with a name that
+      says nothing about it cannot be recognized for display.  By default it is named in headers, in the options of a
+      client and in an option that the declarations do not have, but not in an option that is declared without
+      \c sensitive and \c sensitive_entries, so declare every option that can hold one
+    - the credentials in the options of a client are searched for in the other options too; those in headers, also in
+      the headers of these options, are not
 
     @section dataprovider_pipeline_threads Data Provider Pipeline Threads
 

@@ -1328,6 +1328,9 @@ conn.checkSandboxAccess(True);
         hash<auto> sources = SensitiveValueForms::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
             urlh);
         sources.extra += extra ?? ();
+        # the credentials in the options of a client, which can be in the headers too
+        sources = SensitiveOptionEntries::addEntrySources(sources, getConnectionSchemeInfo().options,
+            (opts, self.opts, orig_opts));
         {
             AutoLock al(redaction_cache_lock);
             # the same values (with the same types) have the same forms
@@ -1463,7 +1466,7 @@ conn.checkSandboxAccess(True);
             }
             rv += (map $1.lwr(), info.names) ?? ();
             if (info.names_option && info.names_option != "sensitive_headers") {
-                rv += (map $1.lwr(), opts{info.names_option}, $1.typeCode() == NT_STRING) ?? ();
+                rv += SensitiveValueForms::getHeaderNames(opts{info.names_option});
             }
         }
         return rv ?: NOTHING;
@@ -1612,6 +1615,9 @@ conn.checkSandboxAccess(True);
         hash<auto> sources = SensitiveValueForms::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
             urlh);
         sources.extra += extra ?? ();
+        # the credentials in the options of a client, which can be in the headers too
+        sources = SensitiveOptionEntries::addEntrySources(sources, getConnectionSchemeInfo().options,
+            (opts, self.opts, orig_opts));
         {
             AutoLock al(redaction_cache_lock);
             if (credential_redaction_cache && credential_redaction_cache.sources === sources) {

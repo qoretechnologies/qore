@@ -1716,12 +1716,20 @@ public class ConnectionSchemeCache {
         \c headers or \c ping_headers of a scheme that does not declare its entries (see
         @ref dataprovider_sensitive_entries) is judged with the rule for HTTP headers.
 
+        With \a for_display, \a url and the earlier values in \a other_values, every entry is named that the
+        information of a connection with these options redacts as sensitive; a connection takes the names of headers
+        that one option declares for all its header options, and so can redact more.
+
         It creates no connection and loads no module; it never returns a value or raises an exception with one.
 
         @param options the options of the connection scheme (\c options of @ref ConnectionSchemeInfo)
         @param values the values of the options
         @param for_display if @ref True, only the entries that the rules take for credentials are named, for a caller
         that shows the others; if not, every entry is named that is not known to be harmless
+        @param url the parsed URL of the connection, if any (see @ref Qore::parse_url()): its user name and password
+        are searched for in the entries like the values of the sensitive options
+        @param other_values other hashes with values of the same options, if any, such as the ones that the options
+        had before: those of the sensitive options are searched for in the entries too
 
         @return a hash with an entry for each option with a sensitive value; @ref nothing if there are none
 
@@ -1729,14 +1737,15 @@ public class ConnectionSchemeCache {
         @code{.py}
 hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getSchemeEx("rest");
 *hash<string, hash<SensitiveValueInfo>> found =
-    ConnectionSchemeCache::getSensitiveEntries(scheme.options, values, True);
+    ConnectionSchemeCache::getSensitiveEntries(scheme.options, values, True, parse_url(url));
 map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value), found.pairIterator();
         @endcode
 
         @since %ConnectionProvider 3.33
     */
     static *hash<string, hash<DataProvider::SensitiveValueInfo>> getSensitiveEntries(
-            *hash<string, hash<ConnectionOptionInfo>> options, *hash<auto> values, *bool for_display) {
+            *hash<string, hash<ConnectionOptionInfo>> options, *hash<auto> values, *bool for_display,
+            *hash<auto> url, *list<*hash<auto>> other_values) {
         foreach string name in (("headers", "ping_headers")) {
             if (options{name} && !options{name}.sensitive_entries) {
                 options{name}.sensitive_entries = options.sensitive_headers
@@ -1744,7 +1753,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
                     : DataProvider::SensitiveOptionEntries::HttpHeaderEntries;
             }
         }
-        return DataProvider::SensitiveOptionEntries::get(options, values, for_display);
+        return DataProvider::SensitiveOptionEntries::get(options, values, for_display, url, other_values);
     }
 
     #! Returns default option values for the given connection scheme

@@ -111,6 +111,7 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         addTestCase("options without a declaration", \unknownOptionsTest());
         addTestCase("the options of a client", \clientOptionsTest());
         addTestCase("the headers in the options of a client", \clientHeadersTest());
+        addTestCase("the credentials in the options of a client", \clientCredentialsTest());
         addTestCase("values that cannot be judged", \failClosedTest());
         addTestCase("the strict form names what the form for display names", \strictCoversDisplayTest());
         addTestCase("the budget of the checks", \budgetTest());
@@ -129,9 +130,9 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
 
     #! returns what is found in one option: True for the whole value, or the names sorted, or nothing
     private static auto find(string option, auto value, *bool display, *hash<auto> others, *hash<auto> options,
-            *hash<auto> url) {
+            *hash<auto> url, *list<*hash<auto>> other_values) {
         *hash<string, hash<SensitiveValueInfo>> rv = SensitiveOptionEntries::get(options ?? Options,
-            others + {option: value}, display, url);
+            others + {option: value}, display, url, other_values);
         *hash<SensitiveValueInfo> info = rv{option};
         if (!info) {
             return;
@@ -251,6 +252,41 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": (1, "X-Mine")}), "the names still count");
         assertEq(("Authorization",), find("headers", h + {"Authorization": Ok}, True, {"sensitive_headers": 1}),
             "the rule still counts");
+        # names given as text
+        foreach auto v in (("x-MINE", " X-Mine ", ("X-Mine",))) {
+            assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": v}), sprintf("one name: %y", v));
+        }
+        foreach auto v in ((
+            "(\"X-Mine\", \"X-Ok\")",
+            "(\"X-Mine,X-Ok\",)",
+            "[\"X-Mine\", \"X-Ok\"]",
+            "X-Mine,X-Ok",
+            "X-Mine, X-Ok",
+            "X-Mine;X-Ok;",
+            "X-Mine\nX-Ok",
+            ("X-Mine,X-Ok",),
+            ("(\"X-Mine\", \"X-Ok\")", 1),
+            convert_encoding("X-Mine,X-Ok", "UTF-16"),
+        )) {
+            assertEq(("X-Mine", "X-Ok"), find("headers", h, True, {"sensitive_headers": v}), sprintf("%y", v));
+        }
+        assertEq(NOTHING, find("headers", h, True, {"sensitive_headers": ""}), "no name");
+        # a text that cannot be read: nobody knows which headers it names
+        foreach auto v in ((
+            "(\"X-Mine\"",
+            "(\"X-Mine\", 1)",
+            "{\"X-Mine\": 1}",
+            "\"X-Mine\"",
+            "X-Mine: 1",
+            "X-Mine|X-Ok/",
+            ("X-Ok", "(\"X-Mine\""),
+            force_encoding(binary_to_string(<c328>), "UTF-8"),
+        )) {
+            foreach bool display in ((True, False)) {
+                assertEq(True, find("headers", h, display, {"sensitive_headers": v}),
+                    sprintf("cannot be read (%s): %y", display ? "display" : "strict", v));
+            }
+        }
         # an option that is not declared
         assertEq(True, find("lost_names", h, False), "strict");
         assertEq(("Authorization",), find("lost_names", h + {"Authorization": Ok}, True), "display");
@@ -375,6 +411,7 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
             assertEq(NOTHING, find("plain", "text", display));
             assertEq(NOTHING, find("plain", {"password": "text"}, display), "it is declared, so its names count for "
                 "nothing");
+            assertEq(NOTHING, find("plain", "https://abc@localhost/x", display), "a declaration makes it visible");
             assertEq(True, find("plain", "http://user:pwd@localhost", display), "a URL with a password");
             assertEq(True, find("plain", {"a": ("http://user:pwd@localhost",)}, display), "inside of a hash");
         }
@@ -391,10 +428,20 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
                 assertEq(True, find("unknown", self, display, NOTHING, options), "an object");
                 assertEq(True, find("my_token", "abc", display, NOTHING, options), "the name of a credential");
                 assertEq(True, find("unknown", "u:p@localhost", display, NOTHING, options), "a credential");
-                assertEq(NOTHING, find("unknown", "text", display, NOTHING, options), "text");
+                # only a declaration makes a text visible to a caller that stores it
+                foreach string text in (("text", "{X-Key=abc}", "https://abc@localhost/x", "https://localhost/abc",
+                    "http://localhost")) {
+                    assertEq(display ? NOTHING : True, find("unknown", text, display, NOTHING, options), text);
+                    assertEq(display ? NOTHING : True, find("no_headers", text, display, NOTHING, options), text);
+                }
+                assertEq(NOTHING, find("unknown", "", display, NOTHING, options), "an empty text");
+                assertEq(True, find("unknown", <00>, display, NOTHING, options), "binary data");
                 assertEq(NOTHING, find("unknown", 1, display, NOTHING, options), "a number");
             }
         }
+        # headers as text without a declaration, as when a module cannot be loaded
+        assertEq({"headers": <SensitiveValueInfo>{"whole": True}},
+            SensitiveOptionEntries::get(NOTHING, {"headers": "{X-Key=abc}"}));
         # no declarations at all
         assertEq({"token": <SensitiveValueInfo>{"whole": True}},
             SensitiveOptionEntries::get(NOTHING, {"token": "a", "timeout": 1}));
@@ -435,6 +482,31 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         assertEq(True, find("client_options", {"x s3cret-pass": 1}, False, {"password": "s3cret-pass"}), "a name");
     }
 
+    #! the credentials in the options of a client are found in the other options too
+    clientCredentialsTest() {
+        hash<auto> h = {"X-Tok": "tok-value-1", "X-Old": "tok-value-0", "X-Head": "head-value-1", "X-Ok": Ok};
+        foreach auto v in ((
+            {"token": "tok-value-1"},
+            "{token=tok-value-1}",
+            {"token": {"a": ("tok-value-1",)}},
+            {"ping_body": "tok-value-1"},
+            {"token": "tok-value-1", "sensitive_headers": "(\"X"},
+        )) {
+            assertEq(("X-Tok",), find("headers", h, True, {"client_options": v}), sprintf("%y", v));
+        }
+        assertEq(("X-Old", "X-Tok"), find("headers", h, True, {"client_options": {"token": "tok-value-1"}}, NOTHING,
+            NOTHING, ({"client_options": {"token": "tok-value-0"}},)), "an earlier value");
+        # the limit: a credential in headers is searched for nowhere else
+        assertEq(NOTHING, find("headers", h, True, {
+            "client_options": {"headers": {"Authorization": "head-value-1"}},
+            "azure": {"Authorization": "head-value-1"},
+        }));
+        # options without entries that can be read add nothing
+        foreach auto v in (("{a=", "text", 1, (1,), {"a": "tok-value-1"})) {
+            assertEq(NOTHING, find("headers", h, True, {"client_options": v}), sprintf("%y", v));
+        }
+    }
+
     clientHeadersTest() {
         code nested = *hash<SensitiveValueInfo> sub (hash<auto> v, bool display) {
             return SensitiveOptionEntries::get(Options, {"client_options": v}, display).client_options;
@@ -469,6 +541,15 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         info = nested({"headers": {"Accept": Ok}, "sensitive_headers": 1}, False);
         assertEq(("headers",), info.names);
         assertEq(NOTHING, info.nested);
+        # the names of the headers as text
+        foreach string text in (("(\"X-Mine\", \"X-Other\")", "X-Mine,X-Other", "X-Mine")) {
+            info = nested({"headers": {"X-Mine": Ok, "X-Ok": Ok}, "sensitive_headers": text}, True);
+            assertEq({"names": ("headers",), "nested": {"headers": ("X-Mine",)}}, info{"names", "nested"}, text);
+        }
+        foreach bool display in ((True, False)) {
+            info = nested({"headers": {"X-Ok": Ok}, "sensitive_headers": "(\"X-Mine\""}, display);
+            assertTrue(info.whole || (inlist("headers", info.names) && !info.nested), "names that cannot be read");
+        }
         # no other hash is looked into
         info = nested({"other": {"headers": {"Accept": Ok}}}, True);
         assertEq(("other",), info.names);

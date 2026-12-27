@@ -242,7 +242,8 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         - a text with parameters of more than 1000 different names, which are not all looked at
         - a string that cannot be searched, as it is not valid in its encoding
 
-        A credential in the path of a URL cannot be recognized.  Objects and values of other types give @ref False.
+        A credential in the path of a URL, or one that is the user name of a URL without a password, cannot be
+        recognized.  Objects and values of other types give @ref False.
     */
     static bool holdsCredential(auto value) {
         return SensitiveOptionEntries::valueHoldsCredential(value, 0);
@@ -335,6 +336,8 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         if (!info) {
             # an option that the declarations do not have
             return (value.typeCode() == NT_HASH || value.typeCode() == NT_LIST || value.typeCode() == NT_OBJECT
+                    # nobody knows what a text is, so only a caller that shows the values gets it
+                    || (!state.display && value.typeCode() == NT_STRING && value.val())
                     || SensitiveOptionAudit::isCredentialName(name) || SensitiveOptionEntries::holdsCredential(value))
                 ? <SensitiveValueInfo>{"whole": True}
                 : NOTHING;
@@ -380,6 +383,8 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
     }
 
     #! Adds the names in the value of an option to a set of names; returns @ref False if it is not a list of strings
+    /** @throw SENSITIVE-ENTRIES-ERROR the value has a text whose names cannot be read
+    */
     private:internal static bool addNames(reference<hash<string, bool>> names, auto value) {
         if (!exists value || value.typeCode() == NT_NULL) {
             return True;
@@ -387,7 +392,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         bool ok = value.typeCode() == NT_LIST;
         foreach auto name in (value) {
             if (name.typeCode() == NT_STRING) {
-                names{name.lwr()} = True;
+                map names{$1} = True, SensitiveValueForms::getHeaderNames(name);
             } else {
                 ok = False;
             }
@@ -403,9 +408,58 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
                 state.options{$1}.sensitive) ?? ()) + ((select keys state.values, !state.options{$1}
                 && SensitiveOptionAudit::isCredentialName($1)) ?? ()), state.values, state.url,
                 state.other_values);
+            state.sources = SensitiveOptionEntries::addEntrySources(state.sources, state.options,
+                (state.values,) + (state.other_values ?? ()));
             state.forms = SensitiveValueForms::collectHeaderRedactionContext(state.sources);
         }
         return state.forms;
+    }
+
+    #! Adds the credentials in the options that are declared with the rule for the options of a client
+    /** So that they are found in the other options too.  Only the entries whose names say that they hold a credential,
+        and those that the declaration names, are added; a credential in the headers of the options of a client is not
+
+        @param sources the sensitive values (see SensitiveValueForms::collectHeaderRedactionSources())
+        @param options the declarations of the options
+        @param values hashes with values of the options
+
+        @return the values with the ones found
+
+        @throw SENSITIVE-ENTRIES-ERROR a credential has too many levels
+    */
+    static hash<auto> addEntrySources(hash<auto> sources, *hash<auto> options, *list<auto> values) {
+        foreach string option in (keys options) {
+            *hash<auto> entries = options{option}.sensitive_entries;
+            if (entries.rule != RuleClientOptions || options{option}.sensitive) {
+                continue;
+            }
+            hash<string, bool> names = (map {$1.lwr(): True}, entries.names) ?? {};
+            foreach *hash<auto> src in (values) {
+                auto value = src{option};
+                if (value.typeCode() == NT_STRING) {
+                    try {
+                        value = parse_to_qore_literal_value(value);
+                    } catch () {
+                        # the option is sensitive as a whole, and has no entries
+                        continue;
+                    }
+                }
+                if (value.typeCode() != NT_HASH) {
+                    continue;
+                }
+                list<string> own = (select keys value, names{$1.lwr()}
+                    || SensitiveOptionAudit::isCredentialName($1)) ?? ();
+                if (!own) {
+                    continue;
+                }
+                # the names of the headers in it count for its own headers only
+                hash<auto> more = SensitiveOptionEntries::getSources(own, value - "sensitive_headers");
+                foreach string key in (("secrets", "passwords", "usernames", "client_ids", "client_secrets")) {
+                    sources{key} += more{key};
+                }
+            }
+        }
+        return sources;
     }
 
     #! Returns the sensitive values to build forms from, with those inside of lists and hashes
@@ -507,22 +561,15 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
     #! Judges a hash of the options of a client
     private:internal static *hash<SensitiveValueInfo> judgeClientOptions(hash<auto> opts, hash<string, bool> names,
             hash<auto> forms, reference<hash<auto>> state) {
-        # the credentials of the client's own options can be in its headers and other options too
-        list<string> own = select keys opts, names{$1.lwr()} || SensitiveOptionAudit::isCredentialName($1);
-        if (own) {
-            # hash<auto!>: without a URL the hash has only lists, and would keep that type
-            hash<auto!> sources = SensitiveOptionEntries::getSources(own, opts);
-            foreach string key in (keys sources) {
-                if (state.sources{key}.typeCode() == NT_LIST) {
-                    sources{key} += state.sources{key};
-                }
-            }
-            sources.url_username = state.sources.url_username;
-            sources.url_password = state.sources.url_password;
-            forms = SensitiveValueForms::collectHeaderRedactionContext(sources);
-        }
         hash<string, bool> header_names = {};
-        bool header_names_ok = SensitiveOptionEntries::addNames(\header_names, opts.sensitive_headers);
+        bool header_names_ok;
+        # if the names cannot be read, nobody knows which headers they are: no header is shown
+        bool header_names_lost;
+        try {
+            header_names_ok = SensitiveOptionEntries::addNames(\header_names, opts.sensitive_headers);
+        } catch () {
+            header_names_lost = True;
+        }
 
         list<string> rv = ();
         hash<string, list<string>> nested = {};
@@ -547,7 +594,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             if (ClientHeaderOptions{i.key} && i.value.typeCode() == NT_HASH) {
                 *hash<SensitiveValueInfo> info = SensitiveOptionEntries::judgeHeaders(i.value, header_names, forms,
                     \state);
-                if (!state.display && !header_names_ok) {
+                if (header_names_lost || (!state.display && !header_names_ok)) {
                     info = <SensitiveValueInfo>{"whole": True};
                 }
                 if (info) {
