@@ -40,7 +40,7 @@ public class HuggingFaceChatCompletionsDataProvider inherits HuggingFaceDataProv
     }
 
     private {
-        #! Hub REST client for reference data lookups (models list)
+        #! Hub REST client for reference data lookups (datasets and spaces)
         *RestClientIo::RestClientIo hub_rest;
     }
 
