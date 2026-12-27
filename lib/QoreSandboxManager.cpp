@@ -116,6 +116,17 @@ struct PathRule {
 */
 static constexpr unsigned qore_sandbox_max_symlinks = 40;
 
+#ifndef _Q_WINDOWS
+// opens a directory only to look names up in it, and never through a link
+#if defined(O_PATH)
+static constexpr int qore_dir_lookup_flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#elif defined(O_SEARCH)
+static constexpr int qore_dir_lookup_flags = O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#else
+static constexpr int qore_dir_lookup_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+#endif
+
 struct QoreSandboxMembers {
     const std::vector<QoreSandboxManager*> managers;
 
@@ -581,26 +592,13 @@ struct DLLLOCAL qore_fs_security_private {
         return rules.change(std::forward<F>(f));
     }
 
-    //! Splits an absolute path into its parent directory and its final component
-    /** The parent of a path directly below the root is the root itself; a trailing separator
-        yields an empty final component.
-    */
-    static void splitPath(const std::string& path, std::string& parent, std::string& leaf) {
-        size_t pos = path.rfind('/');
-        assert(pos != std::string::npos);
-        leaf = path.substr(pos + 1);
-        parent = pos ? path.substr(0, pos) : "/";
-    }
-
-    //! Checks if the directory holding the given path is on a procfs file system, wherever it is mounted
+    //! Checks if an open directory is on a procfs file system, wherever it is mounted
     /** @return 1 if it is, 0 if not, a negative error number if it cannot be determined
     */
-    static int is_in_proc(const std::string& path) {
+    static int is_in_proc(int dirfd) {
 #ifdef __linux__
-        std::string parent, leaf;
-        splitPath(path, parent, leaf);
         struct statfs sfs;
-        if (statfs(parent.c_str(), &sfs)) {
+        if (fstatfs(dirfd, &sfs)) {
             return -errno;
         }
         return static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC ? 1 : 0;
@@ -618,6 +616,50 @@ struct DLLLOCAL qore_fs_security_private {
         }
         return result.empty() ? "/" : result;
     }
+
+#ifndef _Q_WINDOWS
+    //! The directory in which a name is looked up while a path is resolved; none after a file
+    class WalkDir {
+    public:
+        WalkDir() = default;
+        WalkDir(const WalkDir&) = delete;
+        WalkDir& operator=(const WalkDir&) = delete;
+
+        ~WalkDir() {
+            set(-1);
+        }
+
+        int get() const {
+            return fd;
+        }
+
+        void set(int nfd) {
+            if (fd >= 0) {
+                close(fd);
+            }
+            fd = nfd;
+        }
+
+        //! Goes to a directory by its name in this one, which is no link, or by its path, if there is none yet
+        /** @return 0 for OK, or the error number; the directory is not changed then
+        */
+        int enter(const char* name, bool follow = false) {
+            int nfd;
+            do {
+                nfd = qore_move_internal_descriptor(openat(fd < 0 ? AT_FDCWD : fd, name,
+                    follow ? (qore_dir_lookup_flags & ~O_NOFOLLOW) : qore_dir_lookup_flags));
+            } while (nfd < 0 && errno == EINTR);
+            if (nfd < 0) {
+                return errno;
+            }
+            set(nfd);
+            return 0;
+        }
+
+    private:
+        int fd = -1;
+    };
+#endif
 
     //! Adds the components of a path to those that are still to be resolved, which are kept in reverse order
     /** Empty components (from "//" or a trailing separator) and "." are dropped
@@ -652,18 +694,19 @@ struct DLLLOCAL qore_fs_security_private {
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
     /** realpath() requires every component of the path to exist, but a path naming a file that
         has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc.
-        Such a path is resolved one component after the other, as the OS does it, from the
-        deepest directory known: each one that exists is resolved by the OS, with realpath().
+        Such a path is resolved one component after the other from the root, as the OS does it:
+        each name is looked up in the open directory before it, so that a further level costs
+        the same at any depth.
 
         A component that is missing cannot be a symbolic link, and neither can those after it: they
         are appended, and ".." removes the one before it.  What follows a ".." that removed the last
         missing component is looked up again, as it can exist, and be a link: the OS follows it as
         soon as the missing component is made ("missing/../link/../name").
 
-        A dangling symbolic link - one that exists but whose target does not - makes realpath()
-        fail with ENOENT, so it is resolved here with readlink(); otherwise the link path rather
-        than the link target would be subjected to the containment checks, and a link inside the
-        sandbox root pointing outside it could be used to create files outside the root.
+        The target of a symbolic link takes the place of the link, also if it does not exist;
+        otherwise the link path rather than the link target would be subjected to the containment
+        checks, and a link inside the sandbox root pointing outside it could be used to create
+        files outside the root.
 
         Only ENOENT and ENOTDIR mean that a component is missing; any other error means that the
         path cannot be resolved safely, and guessing at a canonical form that the containment
@@ -717,20 +760,19 @@ struct DLLLOCAL qore_fs_security_private {
         std::vector<std::string> missing;
         // the components that are still to be resolved, in reverse order
         std::vector<std::string> rest;
-        // most often only the last component is missing
-        std::string parent, leaf;
-        splitPath(probe, parent, leaf);
-        if (!leaf.empty() && leaf != "." && leaf != ".." && (real.reset(realpath(parent.c_str(), nullptr)), real)) {
-            base = real.get();
-            rest.push_back(leaf);
-        } else {
-            pushComponents(rest, probe);
-        }
+        pushComponents(rest, probe);
 
-        // the number of symbolic links resolved manually, to break symbolic link loops
-        unsigned links = 0;
         // each round takes one component, and only the target of a link, which is counted, adds any
         size_t rounds = 0;
+#ifndef _Q_WINDOWS
+        // the number of symbolic links followed, to break symbolic link loops; the OS has such a limit as well
+        unsigned links = 0;
+        // the directory "base"
+        WalkDir dir;
+        if ((err = dir.enter("/", true))) {
+            return canonError(path, err, xsink, failure);
+        }
+#endif
         while (!rest.empty()) {
             if (!(++rounds % 1000) && qore_check_cancel(xsink, "path resolution")) {
                 return "";
@@ -751,6 +793,99 @@ struct DLLLOCAL qore_fs_security_private {
                 continue;
             }
 
+#ifndef _Q_WINDOWS
+            if (comp == "..") {
+                // a file has no parent directory for the OS
+                if ((err = dir.get() < 0 ? ENOTDIR : dir.enter(".."))) {
+                    return canonError(path, err, xsink, failure);
+                }
+#ifdef F_GETPATH
+                // macOS: the parent of a firmlink's directory is another one than its path says, ex: that of
+                // /System/Volumes/Data/Users is /
+                char parent[PATH_MAX];
+                if (fcntl(dir.get(), F_GETPATH, parent)) {
+                    return canonError(path, errno, xsink, failure);
+                }
+                base = parent;
+#else
+                size_t sep = base.rfind('/');
+                base.resize(sep ? sep : 1);
+#endif
+                continue;
+            }
+
+            struct stat sb;
+            err = dir.get() < 0 ? ENOTDIR : (fstatat(dir.get(), comp.c_str(), &sb, AT_SYMLINK_NOFOLLOW) ? errno : 0);
+            if (!err && S_ISLNK(sb.st_mode)) {
+                if (++links > qore_sandbox_max_symlinks) {
+                    return canonError(path, ELOOP, xsink, failure);
+                }
+                // the whole target: the checks must judge the path that the operating system follows
+                std::string target;
+                if (q_readlink(dir.get(), comp.c_str(), target)) {
+                    return canonError(path, errno, xsink, failure);
+                }
+                // no system call takes such a target as it is (only an unusual file system can have one)
+                if (target.empty() || target.find('\0') != std::string::npos) {
+                    return canonError(path, EINVAL, xsink, failure);
+                }
+                int in_proc = is_in_proc(dir.get());
+                if (in_proc < 0) {
+                    return canonError(path, -in_proc, xsink, failure);
+                }
+                if (in_proc) {
+                    // a link in procfs that does not resolve is a link to an object without a path (ex:
+                    // /proc/self/fd/N, also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed
+                    // file ("/path (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and
+                    // it is not resolved as a link, which would name another file (qore#7498)
+                    real.reset(realpath((base == "/" ? base + comp : base + "/" + comp).c_str(), nullptr));
+                    if (!real) {
+                        err = errno;
+                        if (err != ENOENT && err != ENOTDIR) {
+                            return canonError(path, err, xsink, failure);
+                        }
+                        if (failure) {
+                            failure->descriptor = true;
+                        }
+                        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
+                            "descriptor whose file cannot be identified by a path, so the security policy cannot be "
+                            "applied to it", qore_msg_path(path).c_str());
+                        return "";
+                    }
+                    target = real.get();
+                }
+                // a relative link target is resolved against the directory holding the link
+                if (target[0] == '/') {
+                    base = "/";
+                    if ((err = dir.enter("/", true))) {
+                        return canonError(path, err, xsink, failure);
+                    }
+                }
+                pushComponents(rest, target);
+                continue;
+            }
+            if (!err) {
+                if (!S_ISDIR(sb.st_mode)) {
+                    dir.set(-1);
+                } else {
+                    // it is missing if it was removed meanwhile; what is a link now is refused
+                    err = dir.enter(comp.c_str());
+                    if (err && err != ENOENT) {
+                        return canonError(path, err, xsink, failure);
+                    }
+                }
+            }
+            if (!err) {
+                if (base != "/") {
+                    base += '/';
+                }
+                base += comp;
+                continue;
+            }
+            if (err != ENOENT && err != ENOTDIR) {
+                return canonError(path, err, xsink, failure);
+            }
+#else
             std::string next = base == "/" ? base + comp : base + "/" + comp;
             real.reset(realpath(next.c_str(), nullptr));
             if (real) {
@@ -759,71 +894,44 @@ struct DLLLOCAL qore_fs_security_private {
             }
             err = errno;
             // the parent of what exists is never missing
-            if (comp == ".." || (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG)) {
-                return canonError(path, err, xsink, failure);
-            }
-
-#if defined(HAVE_LSTAT) && defined(HAVE_READLINK)
-            struct stat sb;
-            if (!lstat(next.c_str(), &sb)) {
-                if (!S_ISLNK(sb.st_mode)) {
-                    // it was made meanwhile, or realpath() cannot give it for its length
-                    if (err == ENAMETOOLONG) {
-                        return canonError(path, err, xsink, failure);
-                    }
-                    base = std::move(next);
-                    continue;
-                }
-                // a dangling symbolic link exists but cannot be resolved by realpath(); resolve it here so that its
-                // target is subject to the containment checks
-                if (++links > qore_sandbox_max_symlinks) {
-                    return canonError(path, ELOOP, xsink, failure);
-                }
-                // the whole target: the checks must judge the path that the operating system follows
-                std::string target;
-                if (q_readlink(AT_FDCWD, next.c_str(), target)) {
-                    return canonError(path, errno, xsink, failure);
-                }
-                // no system call takes such a target as it is (only an unusual file system can have one)
-                if (target.empty() || target.find('\0') != std::string::npos) {
-                    return canonError(path, EINVAL, xsink, failure);
-                }
-                // a link in procfs that does not resolve is a link to an object without a path (ex: /proc/self/fd/N,
-                // also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed file ("/path
-                // (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and it is not
-                // resolved as a link, which would name another file (qore#7498)
-                int in_proc = is_in_proc(next);
-                if (in_proc < 0) {
-                    return canonError(path, -in_proc, xsink, failure);
-                }
-                if (in_proc) {
-                    if (failure) {
-                        failure->descriptor = true;
-                    }
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
-                        "descriptor whose file cannot be identified by a path, so the security policy cannot be "
-                        "applied to it", qore_msg_path(path).c_str());
-                    return "";
-                }
-                // a relative link target is resolved against the directory holding the link
-                if (target[0] == '/') {
-                    base = "/";
-                }
-                pushComponents(rest, target);
-                continue;
-            }
-            err = errno;
-            if (err != ENOENT && err != ENOTDIR) {
-                // it is not known if this is a link
-                return canonError(path, err, xsink, failure);
-            }
-#else
-            if (err == ENAMETOOLONG) {
+            if (comp == ".." || (err != ENOENT && err != ENOTDIR)) {
                 return canonError(path, err, xsink, failure);
             }
 #endif
             missing.push_back(std::move(comp));
         }
+
+#if !defined(__linux__) && !defined(_Q_WINDOWS)
+        // a file system can ignore the case of names (ex: macOS): what exists gets the names that the OS gives it, as
+        // the rules have them
+        unsigned retries = 0;
+        while (true) {
+            real.reset(realpath(base.c_str(), nullptr));
+            if (real) {
+                break;
+            }
+            err = errno;
+            if (err != ENOENT || base == "/") {
+                return canonError(path, err, xsink, failure);
+            }
+            struct stat sb;
+            if (!lstat(base.c_str(), &sb)) {
+                // it is there again; what is a link now is refused
+                if (S_ISLNK(sb.st_mode) || ++retries > qore_sandbox_max_symlinks) {
+                    return canonError(path, err, xsink, failure);
+                }
+                continue;
+            }
+            if (errno != ENOENT) {
+                return canonError(path, errno, xsink, failure);
+            }
+            // the directory was removed after it was entered: it is missing
+            size_t sep = base.rfind('/');
+            missing.insert(missing.begin(), base.substr(sep + 1));
+            base.resize(sep ? sep : 1);
+        }
+        base = real.get();
+#endif
 
         return joinPath(base, missing);
     }
@@ -12219,13 +12327,7 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
     @return the descriptor, or -1 with errno set
 */
 static int open_dir_nofollow(const std::string& dir) {
-#if defined(O_PATH)
-    const int dflags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#elif defined(O_SEARCH)
-    const int dflags = O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#else
-    const int dflags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#endif
+    const int dflags = qore_dir_lookup_flags;
     assert(!dir.empty() && dir[0] == '/');
     int fd;
     do {
