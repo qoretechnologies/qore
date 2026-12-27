@@ -637,7 +637,7 @@ public class ConnectHelper {
     static hash<ConnectEndStreamInfo> parseEndStream(binary data) {
         string json = data.toString("utf-8");
         hash<auto> obj;
-        obj = parse_json(json);
+        obj = parse_json(json, json_peer_parse_options());
         hash<ConnectEndStreamInfo> result();
         if (obj.metadata) {
             result.metadata = obj.metadata;

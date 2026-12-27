@@ -164,7 +164,8 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         auto document;
         *data body = resp.body;
         try {
-            document = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
+            document = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "",
+                json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
                 sprintf("failed to parse JSON from %y: %s: %s", mask_diagnostic_url(retrieved_url), ex.err, ex.desc));

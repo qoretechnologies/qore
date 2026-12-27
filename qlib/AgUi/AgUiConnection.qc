@@ -249,7 +249,7 @@ public class AgUiHttpAgent {
             }
             # SseStreamReader has already unframed the event; hand the payload straight to the
             # client rather than re-serialising it into an SSE frame just to parse it again
-            auto v = parse_json(evt.data);
+            auto v = parse_json(evt.data, json_peer_parse_options());
             if (v.typeCode() != NT_HASH) {
                 throw "AGUI-PARSE-ERROR", sprintf("AG-UI event decoded to type %y; expecting a "
                     "JSON object", v.fullType());

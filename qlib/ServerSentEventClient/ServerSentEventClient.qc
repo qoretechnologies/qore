@@ -1704,7 +1704,7 @@ sse.setEventQueue();
     private auto deserializeData(string buf) {
         switch (serialization) {
             case "json":
-                return parse_json(buf);
+                return parse_json(buf, json_peer_parse_options());
             case "none":
                 return buf;
         }

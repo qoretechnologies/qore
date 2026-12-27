@@ -269,7 +269,7 @@ public class AgUiClient {
         }
         auto v;
         try {
-            v = parse_json(json);
+            v = parse_json(json, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             throw "AGUI-PARSE-ERROR", sprintf("AG-UI event frame is not valid JSON: %s: %s",
                 ex.err, ex.desc);

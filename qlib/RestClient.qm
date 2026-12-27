@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.41";
+    version = "2.42";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_42 RestClient v2.42
+    - OAuth2 token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
+      module returns; a deeper one is an error of the token server
 
     @section restclientv2_41 RestClient v2.41
     - fixed logging in at the server given with \c oauth2_alt_token_url with \c oauth2_token_use_basic_auth or
@@ -1864,7 +1868,9 @@ throw body.err, body.desc, body.arg;
         type =~ s/;.*//;
         switch (type) {
             case MimeTypeJson:
-                return exists unsigned_text ? parse_json(body) : parseTokenResponseJson(body);
+                return exists unsigned_text
+                    ? parse_json(body, json_peer_parse_options())
+                    : parseTokenResponseJson(body);
             case MimeTypeFormUrlEncoded:
                 return exists unsigned_text ? mime_parse_form_urlencoded_string(body) : parseTokenResponseForm(body);
         }
@@ -1886,7 +1892,7 @@ throw body.err, body.desc, body.arg;
     */
     static auto parseTokenResponseJson(string body) {
         try {
-            return parse_json(body);
+            return parse_json(body, json_peer_parse_options());
         } catch () {
             # raised below, without the error of the parser
         }
@@ -5942,7 +5948,7 @@ public final class SealedOAuth2Credentials {
         try {
             auto body = info."response-body";
             if (body.typeCode() == NT_STRING && body =~ /^\s*\{/) {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             }
             # an error code that holds the secret is not given
             if (body.typeCode() == NT_HASH && body.error.typeCode() == NT_STRING
@@ -6017,7 +6023,7 @@ public final class SealedOAuth2PollOperation inherits Qore::AbstractPollOperatio
             *string ct = h.info."response-headers"."content-type";
             auto parsed = ct =~ /form-urlencoded/i
                 ? mime_parse_form_urlencoded_string(text)
-                : parse_json(text);
+                : parse_json(text, json_peer_parse_options());
             if (parsed.typeCode() == NT_HASH) {
                 if ((h."code" / 100) == 2) {
                     body = SealedOAuth2Credentials::getTokenFields(parsed);
@@ -15812,7 +15818,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
                         if (!body) {
                             throw "REST-PING-ERROR", "No body returned from custom token refresh operation";
                         }
-                        auto b = parse_json(body);
+                        auto b = parse_json(body, json_peer_parse_options());
                         if (b.typeCode() != NT_STRING) {
                             throw "REST-PING-ERROR", "Expecting \"string\" as the body type of the custom token "
                                 "refresh operation; got type %y instead", b.fullType();

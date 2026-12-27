@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.16";
+    version = "1.17";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -158,6 +158,10 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_17 DataStreamClientIo v1.17
+    - JSON error bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is not interpreted
 
     @subsection datastreamclientiov1_16 DataStreamClientIo v1.16
     - streaming calls raise \c HTTPCLIENT-TIMEOUT (naming the elapsed time) when the server sends no data for the
@@ -2046,7 +2050,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             parsed = parse_yaml(body_str, yaml_peer_parse_options(body_str.size()));
         } catch () {
             try {
-                parsed = parse_json(body_str);
+                parsed = parse_json(body_str, json_peer_parse_options());
             } catch () {
             }
         }
@@ -2238,7 +2242,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             parsed = parse_yaml(body_str, yaml_peer_parse_options(body_str.size()));
         } catch () {
             try {
-                parsed = parse_json(body_str);
+                parsed = parse_json(body_str, json_peer_parse_options());
             } catch () {
             }
         }
