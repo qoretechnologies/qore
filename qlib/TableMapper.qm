@@ -978,6 +978,7 @@ table_mapper.setRowCode(rowcode);
                     # but this is necessary to accomodate Mapper::mapData()
                     # --PQ 21-Mar-2017
                 }
+                dh = orderFields(dh);
                 # issue #1849 even with constant mappers the number of rows
                 # added to the buffer depends on the input size
                 addBatchToBatch(\hbuf, dh);

@@ -24,6 +24,7 @@ class MapperSameNameFieldsTest inherits QUnit::Test {
         addTestCase("default values of many records", \bulkDefaultTest());
         addTestCase("missing input", \missingInputTest());
         addTestCase("the number of values", \listSizeTest());
+        addTestCase("the order of the fields", \orderTest());
         addTestCase("fields with only a name", \plainTest());
         addTestCase("keys of the mapping", \keysTest());
         set_return_value(main());
@@ -260,6 +261,41 @@ class MapperSameNameFieldsTest inherits QUnit::Test {
             assertThrows("MAPPER-FIELD-LIST-ERROR", "ignore_missing_input",
                 sub () { ignore.mapBulk({input: values}); });
         }
+    }
+
+    #! The output of many records has the fields in the order of the output of one record
+    orderTest() {
+        hash<auto> mapv = {
+            "s": {"name": "s", "type": "string"},
+            "c": {"constant": 1},
+            "o": "other",
+            "i": {"name": "i", "type": "int"},
+            "p": True,
+            "d": {"name": "d", "type": "string", "default": "x"},
+            "r": {"runtime": "r"},
+            "z": {"name": "z", "type": "string"},
+        };
+        list<string> names = keys mapv;
+        list<string> reverse_names = reverse(names);
+        hash<auto> output = map {$1: {}}, reverse_names;
+        hash<auto> plain = {"other": (1, 2), "p": (3, 4), "d": (NOTHING, "e")};
+        foreach hash<auto> rec in (({"s": ("a", "b"), "i": (1, 2), "z": ("c", "d")},
+            {"s": (1, "b"), "i": (1, 2), "z": ("c", "d")}, {"s": ("a", "b"), "i": ("1", 2), "z": ("c", "d")},
+            {"s": (1, "b"), "i": ("1", 2), "z": ("c", 4)}, {"z": ("c", "d"), "s": ("a", 2), "i": (1, 2)})) {
+            string desc = sprintf("%y", rec);
+            rec += plain;
+            hash<auto> row = map {$1.key: $1.value[0]}, rec.pairIterator();
+            Mapper m(mapv, {"runtime": {"r": 5}});
+            assertEq(names, keys m.mapBulk(rec), desc);
+            assertEq(names, keys m.mapData(row), desc);
+            Mapper mo(mapv, {"runtime": {"r": 5}, "output": output});
+            assertEq(reverse_names, keys mo.mapBulk(rec), desc);
+            assertEq(reverse_names, keys mo.mapData(row), desc);
+        }
+        # a field that is not in the input is left out
+        Mapper m({"a": {"name": "a", "type": "*string"}, "b": "b", "c": {"name": "c", "type": "string"}});
+        assertEq(m.mapBulk({"c": ("x", "y"), "b": (1, 2)}).c, ("x", "y"));
+        assertEq("c", (keys m.mapBulk({"c": ("x", "y"), "b": (1, 2)})).last());
     }
 
     plainTest() {

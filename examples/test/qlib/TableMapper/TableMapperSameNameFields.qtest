@@ -23,6 +23,7 @@ class TableMapperSameNameFieldsTest inherits QUnit::Test {
     constructor() : QUnit::Test("TableMapperSameNameFieldsTest", "1.0", \ARGV) {
         addTestCase("one record and many records", \insertTest());
         addTestCase("the number of values in a block", \blockSizeTest());
+        addTestCase("the order of the columns of a block", \blockOrderTest());
         set_return_value(main());
     }
 
@@ -55,6 +56,36 @@ class TableMapperSameNameFieldsTest inherits QUnit::Test {
             assertEq({"id": (1, 2, 3, 5, 6), "n": (5, 7, NULL, 8, 9)},
                 ds.select("select id, n from same_name order by id"), sprintf("%y", field.type()));
             ds.rollback();
+        }
+%endif
+    }
+
+    #! The columns of a block are in the order of the table, whatever the mapping and the values are
+    blockOrderTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-same-name");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table same_name (id integer primary key, a text, c integer, n integer, r text, z text)");
+        ds.commit();
+        Table table(ds, "same_name");
+        foreach hash<auto> rec in (({"n": (1, 2), "z": ("a", "b")}, {"n": ("1", 2), "z": ("a", "b")},
+            {"n": (1, 2), "z": (1, "b")}, {"n": ("1", "2"), "z": (1, 2)})) {
+            BlockTableMapper mapper(table, {"z": {"name": "z"}, "r": {"runtime": "r"}, "n": "n", "c": {"constant": 1},
+                "a": "other", "id": True}, {"runtime": {"r": "x"}});
+            on_exit {
+                mapper.discard();
+            }
+            mapper.queueData({"other": ("o", "p"), "id": (1, 2)} + rec);
+            assertEq(("id", "a", "c", "n", "r", "z"), keys mapper.getWaiting(), sprintf("%y", rec));
+            mapper.queueData({"id": (3, 4), "other": ("q", "s")} + rec);
+            assertEq(("id", "a", "c", "n", "r", "z"), keys mapper.getWaiting(), sprintf("%y", rec));
+            assertEq((1, 2, 3, 4), mapper.getWaiting().id);
         }
 %endif
     }
@@ -94,7 +125,7 @@ class TableMapperSameNameFieldsTest inherits QUnit::Test {
 
 #! Collects blocks of records as with a driver that inserts them with one call
 class BlockTableMapper inherits InboundTableMapper {
-    constructor(Table table, hash<auto> mapv) : InboundTableMapper(table, mapv) {
+    constructor(Table table, hash<auto> mapv, *hash<auto> opts) : InboundTableMapper(table, mapv, opts) {
         insert_block = 100;
     }
 

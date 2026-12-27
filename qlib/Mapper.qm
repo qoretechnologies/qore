@@ -361,6 +361,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     - a default value in @ref Mapper::Mapper::mapBulk() "Mapper::mapBulk()" for a field without a type is used if it has
       another type than the values of the input, or if there is no value at all; \c RUNTIME-TYPE-ERROR was raised
       (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
+    - @ref Mapper::Mapper::mapBulk() "Mapper::mapBulk()" gives the output fields in the order of the mapping or of the
+      output description, as @ref Mapper::Mapper::mapData() "Mapper::mapData()" does, whatever the mapping of each field
+      and the values are; copied fields came first and constant values last
+      (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
     - many records in one call with a different number of values in a field that takes the input field with its own name
       raise \c MAPPER-FIELD-LIST-ERROR, as for every other field, and so does the \c "ignore_missing_input" option for
       such a field; the values were copied, so the result had fields with different numbers of values
@@ -2230,6 +2234,7 @@ Mapper mapv(DataMap);
                 # checks all values in one call and converts them as the processing of the field does
                 v = check.list_type.acceptsValue(v);
             } catch (hash<ExceptionInfo> ex) {
+                # the processing of the field raises the error of a value that is refused
                 return;
             }
         }
@@ -2285,6 +2290,19 @@ Mapper mapv(DataMap);
         return rec{identl};
     }
 
+    #! Returns the output of a batch of records with its fields in the order of the output of one record
+    /** The fields are processed in groups, so they are not made in this order.
+
+        @param h the output records
+
+        @return the output records with the fields in the order of the output description or of the mapping
+
+        @since %Mapper 1.13
+    */
+    private hash<auto> orderFields(hash<auto> h) {
+        return h{keys mapo} + h;
+    }
+
     #! Maps all fields that are not copied or constant
     /** @param h the output record or records
         @param rec the input record or records
@@ -2316,7 +2334,8 @@ Mapper mapv(DataMap);
                         h += group.hash_type.acceptsValue(v);
                         continue;
                     } catch (hash<ExceptionInfo> ex) {
-                        # at least one of the fields needs its processing
+                        # at least one of the fields needs its processing below, which raises the error of a value that
+                        # is refused
                     }
                 }
                 h += v;
@@ -3061,6 +3080,7 @@ Mapper mapv(DataMap);
 
             # add constant values to hash
             dh += consth;
+            dh = orderFields(dh);
 
             # write to output provider, if any
             if (!output_suppress_data_provider) {
