@@ -17,10 +17,10 @@
         qore openapi-server.qr 8080
 
         json='Content-Type: application/json'
-        curl localhost:8080/openapi.yaml
-        curl localhost:8080/orders -H "$json" -d '{"region": "EU", "amount": 120}'
-        curl localhost:8080/orders/1
-        curl localhost:8080/orders -H "$json" -d '{"region": "Mars", "amount": 120}'
+        curl 127.0.0.1:8080/openapi.yaml
+        curl 127.0.0.1:8080/orders -H "$json" -d '{"region": "EU", "amount": 120}'
+        curl 127.0.0.1:8080/orders/1
+        curl 127.0.0.1:8080/orders -H "$json" -d '{"region": "Mars", "amount": 120}'
 
     Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -128,15 +128,11 @@ class OrderClass inherits AbstractRestClass {
     }
 }
 
-#! Makes a call and shows the answer, or why the client did not send it
+#! Makes a call and shows the answer
 sub call(string title, RestClientIo client, string method, string path, *hash<auto> body) {
     printf("\n%s\n    %s %s%s\n", title, method, path, body ? " " + make_json(body) : "");
-    try {
-        hash<RestResponseInfo> response = client.restDoRequest(method, path, body);
-        printf("    %d %s\n", response.status_code, response.response_body_raw.toString());
-    } catch (hash<ExceptionInfo> ex) {
-        printf("    not sent: %s: %s\n", ex.err, ex.desc);
-    }
+    hash<RestResponseInfo> response = client.restDoRequest(method, path, body);
+    printf("    %d %s\n", response.status_code, response.response_body_raw.toString());
 }
 
 # the description is all that the handler needs to check requests and responses
@@ -164,8 +160,16 @@ on_exit server.stop();
 RestClientIo client({"url": url, "openapi3": url + "/openapi.yaml"});
 call("an order that fits the description", client, "POST", "/orders", {"region": "EU", "amount": 120});
 call("the shop has it", client, "GET", "/orders/1");
-call("a region that the description does not have: the client refuses it", client, "POST", "/orders",
-    {"region": "Mars", "amount": 120});
+try {
+    call("a region that the description does not have: the client refuses it", client, "POST", "/orders",
+        {"region": "Mars", "amount": 120});
+} catch (hash<ExceptionInfo> ex) {
+    # the client checks responses too: an error in one would mean that the order was sent
+    if (ex.err != "SCHEMA-VALIDATION-ERROR" || ex.desc =~ /response body/) {
+        rethrow;
+    }
+    printf("    not sent: %s: %s\n", ex.err, ex.desc);
+}
 
 # a client that does not know the description, like curl; it returns error responses like the others
 RestClientIo plain({"url": url, "data": "json", "error_passthru": True});
