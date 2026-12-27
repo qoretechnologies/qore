@@ -89,6 +89,7 @@ public class OneDriveCreateSharingLinkRequestDataType inherits HashDataType {
                 "short_desc": "Password for the sharing link",
                 "desc": "The password for the sharing link (optional)",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "expirationDateTime": {
                 "display_name": "Expiration date",

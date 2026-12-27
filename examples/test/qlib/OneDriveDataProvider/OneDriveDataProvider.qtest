@@ -359,6 +359,26 @@ public class OneDriveDataProviderTest inherits QUnit::Test {
         assertEq(True, action.options.id.required);
         assertEq(True, action.options.type.required);
 
+        # every option for a password, a secret or a token is declared as sensitive (qore#10317)
+        list<string> secrets = ();
+        foreach hash<auto> act in (DataProviderActionCatalog::getActionsNoInit(
+                OneDriveDataProvider::OneDriveDataProvider::AppName)) {
+            foreach hash<auto> opt in ((act.options ?? {}).pairIterator()) {
+                if (opt.key =~ /password|passcode|secret|token|credential|api_?key/i) {
+                    push secrets, act.action + "." + opt.key;
+                    assertEq(True, opt.value.sensitive, act.action + "." + opt.key);
+                }
+            }
+        }
+        assertEq(("create-sharing-link.password",), secrets);
+        # the request type of the provider has the same declaration
+        FakeOneDriveRestClientIo lrest();
+        OneDriveDataProvider::OneDriveDataProvider lprov(lrest);
+        hash<string, AbstractDataField> fields = lprov.getChildProvider("create-sharing-link").getRequestType()
+            .getFields();
+        assertEq(True, fields.password.getInfo().attr.sensitive);
+        assertNothing(fields.scope.getInfo().attr.sensitive);
+
         # test file-change event
         action = DataProviderActionCatalog::getAppAction(
             OneDriveDataProvider::OneDriveDataProvider::AppName, OneDriveDataProvider::EVENT_FILE_CHANGE

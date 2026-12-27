@@ -37,7 +37,7 @@
 module OneDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Microsoft OneDrive via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -402,6 +402,10 @@ module OneDriveDataProvider {
     - @ref OneDriveDataProvider::OneDriveDataProvider "OneDriveDataProvider": the main data provider class
 
     @section onedrivedataproviderrelnotes Release Notes
+
+    @subsection onedrivedataproviderv1_3 OneDriveDataProvider v1.3
+    - the \c password of the \c create-sharing-link action is declared as sensitive
+      (<a href="https://github.com/qoretechnologies/qore/issues/10317">issue 10317</a>)
 
     @subsection onedrivedataproviderv1_2 OneDriveDataProvider v1.2
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
