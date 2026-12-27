@@ -403,7 +403,9 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
     }
 
     private HTTPClient client(int port, date limit = HangGuard) {
+        # the paths are sent as they are written: with the encoded names of the path forms
         return new HTTPClient({
+            "pre_encoded_urls": True,
             "url": "http://127.0.0.1:" + port,
             "timeout": limit,
             "headers": {"Accept": "application/x-yaml"},
