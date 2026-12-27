@@ -224,7 +224,7 @@ public class JinaContentDataProvider inherits JinaDataProviderCommon {
             }
             auto record;
             try {
-                record = parse_json(line);
+                record = parse_json(line, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 throw "JINA-RESPONSE-ERROR", sprintf("Invalid JSON in batch download at line %d", line_number);
             }

@@ -233,9 +233,9 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         # Parse JSON bodies (binary or string)
         if (ct =~ /json/i || (body.typeCode() == NT_STRING && body =~ /^\s*[\[{]/)) {
             if (body.typeCode() == NT_BINARY) {
-                body = parse_json(binary_to_string(body));
+                body = parse_json(binary_to_string(body), json_peer_parse_options());
             } else if (body.typeCode() == NT_STRING) {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             }
         }
 

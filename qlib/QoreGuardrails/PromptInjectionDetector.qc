@@ -270,7 +270,7 @@ public class PromptInjectionDetector inherits AbstractGuardrailRule {
         try {
             hash<QoreLlmUtils::LlmCompletionResult> llm_result =
                 llm.complete(system_prompt, text, output_schema);
-            hash<auto> parsed = parse_json(llm_result.content);
+            hash<auto> parsed = parse_json(llm_result.content, json_peer_parse_options());
 
             if (parsed.is_injection && parsed.confidence > 0.7) {
                 hash<GuardrailResult> result = makeFailResult(

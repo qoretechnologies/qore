@@ -120,7 +120,7 @@ public class PlanningAgentStrategy inherits AbstractAgentStrategy {
             plan_prompt, plan_schema);
         ++llm_calls;
 
-        hash<auto> plan = parse_json(plan_result.content);
+        hash<auto> plan = parse_json(plan_result.content, json_peer_parse_options());
         list<hash<auto>> subtasks = plan.subtasks ?? ();
 
         # Limit to max_subtasks

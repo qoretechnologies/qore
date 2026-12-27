@@ -58,21 +58,17 @@ const Limit = 224;
 const Marker = "marker-of-the-document";
 
 #! The readers of qlib that keep the general limit: the reason, the file, and the lines
-/** \c "follows": documents of a server; these clients get the limit with the next change
+/** A line that is in the file more than once is listed as often.
 */
 const OtherReaders = {
     "a document or schema that the program names or gives": {
         "AsyncApi.qm": (
-            "return parse_json(s);",
             "rv = parse_json(str);",
             "return parse_json(ex);",
         ),
         "DataProvider/DataProviderExpressions.qc": (
             "\"symbol\": \"parse_json()\",",
             "return parse_json(dp_eval_arg(rec, exp, 0, tc));",
-        ),
-        "DataStreamUtil.qm": (
-            "return parse_json(s);",
         ),
         "GeminiBodyShape.qm": (
             "auto parsed = parse_json(content);",
@@ -87,30 +83,56 @@ const OtherReaders = {
             "auto value = parse_json(trim(body.substr(comma + 1)));",
         ),
         "OpenApi3.qm": (
-            "return parse_json(s);",
             "rv = parse_json(str);",
             "content_schema = parse_json(parts[2]);",
         ),
+        "PdfCoDataProvider/PdfCoDataProviderBase.qc": (
+            "return parse_json(val);",
+        ),
         "PdfCoDataProvider/PdfCoMergePdfDataProvider.qc": (
             "hash<auto> existing = req.profiles.val() ? parse_json(req.profiles) : {};",
+        ),
+        "QoreApiMetadata/MetadataStore.qc": (
+            "hash<auto> envelope = parse_json(json_str);",
         ),
         "RestSchemaActions/RestSchemaImporter.qc": (
             "parsed = json ? parse_json(text) : RestSchemaImporter::parseYamlDocument(text);",
         ),
         "RestSchemaValidator.qm": (
-            "return parse_json(s);",
             "rv = parse_json(str);",
         ),
         "Schema/DataSchemaLoader.qc": (
             "auto parsed = parse_json(content);",
         ),
         "Swagger.qm": (
-            "return parse_json(s);",
             "rv = parse_json(str);",
         ),
         "UnstructuredRestClient.qm": (
             "\"schema\": parse_json(schema_json),",
             "value = parse_json(schema);",
+        ),
+    },
+    "a value that is not a string, to raise the exception for it": {
+        "AsyncApi.qm": (
+            "return parse_json(s);",
+        ),
+        "DataStreamUtil.qm": (
+            "return parse_json(s);",
+        ),
+        "OpenApi3.qm": (
+            "return parse_json(s);",
+        ),
+        "RestSchemaValidator.qm": (
+            "return parse_json(s);",
+        ),
+        "Swagger.qm": (
+            "return parse_json(s);",
+        ),
+    },
+    "a file, a string or a stream that the program gives": {
+        "NdjsonDataProvider/NdjsonIterator.qc": (
+            "current_value = parse_json(line);",
+            "current_value = parse_json(line);",
         ),
     },
     "a local file, or a file that the program names": {
@@ -140,9 +162,6 @@ const OtherReaders = {
         ),
         "JsonLd/JsonLdDocumentLoader.qc": (
             "document = parse_json(body);",
-        ),
-        "NdjsonDataProvider/NdjsonIterator.qc": (
-            "current_value = parse_json(line);",
         ),
         "QoreModelRegistry/FilesystemBackend.qc": (
             "hash<auto> manifest = parse_json(ReadOnlyFile::readTextFile(manifest_file));",
@@ -183,10 +202,8 @@ const OtherReaders = {
             "const GoogleDocumentAiManifest = parse_json(File::readTextFile(get_script_dir()",
             "hash<auto> provenance = parse_json(item.text).\"x-qore-google-discovery\";",
         ),
-        "QoreApiMetadata/MetadataStore.qc": (
-            "hash<auto> envelope = parse_json(json_str);",
-        ),
         "QoreApiMetadata/QppDocIndex.qc": (
+            "hash<auto> meta = parse_json(content);",
             "hash<auto> meta = parse_json(content);",
         ),
         "StabilityAiRestClient/StabilityAiApi.qc": (
@@ -194,7 +211,19 @@ const OtherReaders = {
             "hash<auto> presentation = parse_json(Priv::StabilityPresentationText);",
         ),
     },
+    "only the name of the function": {
+        "DataProvider/AbstractDataProviderRecordIterator.qc": (
+            "public const string DP_FUNC_PARSE_JSON = \"parse_json\";",
+        ),
+        "DataProvider/DataProviderExpressions.qc": (
+            "\"display_name\": \"parse_json\",",
+        ),
+    },
     "a value of a database of the program": {
+        "QoreRagUtils/PgVectorRagProvider.qc": (
+            "typed_payload = call_function_args(\"parse_json\", (payload,));",
+            "value = call_function_args(\"parse_json\", (rows.val[i],));",
+        ),
         "A2aServerHandler/A2aServerHandler.qc": (
             "status.message = parse_json(task.statusMessage);",
         ),
@@ -203,6 +232,7 @@ const OtherReaders = {
         ),
         "QoreModelRegistry/DatabaseBackend.qc": (
             "parse_json(row.artifact_metadata));",
+            "list<string> tags = ver_info.tags ? parse_json(ver_info.tags) : ();",
             "list<string> tags = ver_info.tags ? parse_json(ver_info.tags) : ();",
             "meta = parse_json(row.metadata);",
             "meta.metrics = row.metrics ? parse_json(row.metrics) : NOTHING;",
@@ -227,145 +257,6 @@ const OtherReaders = {
         "VscDebugAdapter.qm": (
             "auto req = parse_json(msg);",
             "id = parse_json(data_id);",
-        ),
-    },
-    "follows": {
-        "AnthropicDataProvider/AnthropicDataProviderCommon.qc": (
-            "return {\"body\": parse_json(raw.body)};",
-        ),
-        "AnthropicDataProvider/AnthropicFilesDataProvider.qc": (
-            "return parse_json(raw.body);",
-        ),
-        "AnthropicDataProvider/AnthropicMessageStreamDataProvider.qc": (
-            "hash<auto> payload = parse_json(evt.\"data\");",
-        ),
-        "AnthropicRestClient.qm": (
-            "parsed = parse_json(evt.data);",
-            "body = parse_json(body);",
-        ),
-        "AssemblyAiRestClient.qm": (
-            "return parse_json(body.toString());",
-        ),
-        "AzureDocumentIntelligenceRestClient.qm": (
-            "try { body = parse_json(body.toString()); }",
-        ),
-        "BedrockRestClient.qm": (
-            "try { detail = parse_json(frame.payload.toString(\"UTF-8\")); } catch () {}",
-            "payload = frame.payload.size() ? parse_json(frame.payload.toString(\"UTF-8\")) : {};",
-        ),
-        "BflRestClient/BflRestClient.qm": (
-            "try { body = parse_json(body.toString(\"UTF-8\")); }",
-        ),
-        "CohereRestClient.qm": (
-            "body = parse_json(body);",
-        ),
-        "DropboxDataProvider/DropboxDataProviderBase.qc": (
-            "auto h = parse_json(resp);",
-        ),
-        "DropboxRestClient.qm": (
-            "return parse_json(str);",
-        ),
-        "ElasticSearchLoggerAppender.qm": (
-            "return parse_json(response);",
-        ),
-        "ElevenLabsDataProvider/ElevenLabsDataProviderBase.qc": (
-            "body = parse_json(binary_to_string(body));",
-            "body = parse_json(body);",
-        ),
-        "EmpathicBuildingDataProvider/EmpathicBuildingRestConnection.qc": (
-            "body = parse_json(body);",
-        ),
-        "FhirRestClient/FhirRestClient.qc": (
-            "auto body = parse_json(text);",
-        ),
-        "FirecrawlDataProvider/FirecrawlParseDataProvider.qc": (
-            "parsed = parse_json(raw.body);",
-        ),
-        "GeminiBodyShape.qm": (
-            "return parse_json(value);",
-            "body = parse_json(body);",
-            "parsed = parse_json(evt.data);",
-        ),
-        "GeminiDataProvider/GeminiDataProviderBase.qc": (
-            "hash<auto> result = parse_json(phase2_resp.body);",
-        ),
-        "GeminiDataProvider/GeminiStreamContentDataProvider.qc": (
-            "hash<auto> payload = parse_json(evt.\"data\");",
-        ),
-        "GoogleCloudStorageDataProvider/GoogleCloudStorageDataProviderBase.qc": (
-            "body = parse_json(body.toString(\"UTF-8\"));",
-        ),
-        "GoogleDocumentAiRestClient.qm": (
-            "try { body = parse_json(body.toString(\"UTF-8\")); }",
-        ),
-        "GrokDataProvider/GrokResponseStreamDataProvider.qc": (
-            "hash<auto> payload = parse_json(evt.\"data\");",
-        ),
-        "JinaDataProvider/JinaContentDataProvider.qc": (
-            "record = parse_json(line);",
-        ),
-        "JinaRestClient.qm": (
-            "body = parse_json(body);",
-        ),
-        "LinkedInDataProvider/LinkedInDataProviderBase.qc": (
-            "body = parse_json(body.toString(\"UTF-8\"));",
-        ),
-        "OpenAiDataProvider/OpenAiResponseActionSession.qc": (
-            "\"data\": parse_json(text),",
-        ),
-        "OpenAiDataProvider/OpenAiResponseStreamDataProvider.qc": (
-            "hash<auto> payload = parse_json(evt.\"data\");",
-        ),
-        "OpenAiRestClient.qm": (
-            "auto value = parse_json(content);",
-            "parsed = parse_json(evt.data);",
-            "body = parse_json(body);",
-        ),
-        "OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm": (
-            "return parse_json(response);",
-        ),
-        "PdfCoDataProvider/PdfCoDataProviderBase.qc": (
-            "return parse_json(val);",
-        ),
-        "PerplexityDataProvider/PerplexityChatStreamDataProvider.qc": (
-            "hash<auto> payload = parse_json(evt.\"data\");",
-        ),
-        "QoreAgentStrategies/PlanningAgentStrategy.qc": (
-            "hash<auto> plan = parse_json(plan_result.content);",
-        ),
-        "QoreAgentStrategies/ReflexionAgentStrategy.qc": (
-            "hash<auto> reflection = parse_json(reflection_result.content);",
-        ),
-        "QoreGuardrails/HallucinationDetector.qc": (
-            "hash<auto> parsed = parse_json(llm_result.content);",
-        ),
-        "QoreGuardrails/PromptInjectionDetector.qc": (
-            "hash<auto> parsed = parse_json(llm_result.content);",
-        ),
-        "QoreGuardrails/TopicRestrictionRule.qc": (
-            "hash<auto> parsed = parse_json(llm_result.content);",
-        ),
-        "QoreGuardrails/ToxicityDetector.qc": (
-            "hash<auto> parsed = parse_json(llm_result.content);",
-        ),
-        "QoreLlmTypes.qm": (
-            "auto value = parse_json(text);",
-        ),
-        "QoreLlmUtils/LlmBackend.qc": (
-            "auto parsed = parse_json(cleaned);",
-            "auto parsed = parse_json(json_literal_repair);",
-            "auto parsed = parse_json(prefix);",
-            "auto parsed = parse_json(completed);",
-            "auto parsed = parse_json(span);",
-        ),
-        "QoreStructuredExtraction/ExtractionPipeline.qc": (
-            "auto parsed = parse_json(cleaned);",
-        ),
-        "RestSchemaActions/RestSchemaActionOperation.qc": (
-            "records += (parse_json(line),);",
-        ),
-        "StabilityAiRestClient/StabilityAiRestClient.qm": (
-            "try { body = parse_json(body.toString(\"UTF-8\")); }",
         ),
     },
 };
@@ -638,13 +529,15 @@ class PeerDocumentDepthClientsTest inherits QUnit::Test {
     }
 
     #! Each call of parse_json() in qlib has the limit for a document of a server, or is listed with a reason
+    /** The name of the function as a string counts, too, as it can be called with it.
+    */
     staticReaders() {
         string root = normalize_dir(get_script_dir() + "/../../../../qlib");
-        # the reason for each file and line
-        hash<string, hash<string, string>> reasons;
+        # how often each line of a file is listed
+        hash<string, hash<string, int>> listed;
         foreach hash<auto> i in (OtherReaders.pairIterator()) {
             foreach hash<auto> file in (i.value.pairIterator()) {
-                map reasons{file.key}{$1} = i.key, file.value;
+                map ++listed{file.key}{$1}, file.value;
             }
         }
         list<string> unexpected = ();
@@ -661,21 +554,21 @@ class PeerDocumentDepthClientsTest inherits QUnit::Test {
                     comment = !lines[i].contains("*/");
                     continue;
                 }
-                if (lines[i] =~ /^\s*#/ || lines[i] !~ /\bparse_json\(/) {
+                if (lines[i] =~ /^\s*#/ || lines[i] !~ /\bparse_json\(|["']parse_json["']/) {
                     continue;
                 }
                 # the options can be on one of the next lines of the call
                 string call = foldl $1 + " " + $2, lines[i..i + 3];
-                call = call.substr(call.find("parse_json("));
+                call = call.substr(call.find("parse_json"));
                 *string own = (call =~ x/^(.*?;)/)[0];
                 if ((own ?? call) =~ /json_peer_parse_options\(\)/) {
                     ++limited;
                     continue;
                 }
                 string line = trim(lines[i]);
-                if (reasons{file}{line}) {
-                    reasons{file}{line} = "";
-                } else if (!exists reasons{file}{line}) {
+                if (listed{file}{line}) {
+                    --listed{file}{line};
+                } else {
                     push unexpected, sprintf("%s:%d: %s", file, i + 1, line);
                 }
             }
@@ -683,10 +576,10 @@ class PeerDocumentDepthClientsTest inherits QUnit::Test {
         assertEq((), unexpected, "readers without the limit and without a reason");
         assertGt(0, limited, "readers with the limit");
         list<string> old = ();
-        foreach string file in (keys reasons) {
-            old += map file + ": " + $1.key, reasons{file}.pairIterator(), $1.value.val();
+        foreach string file in (keys listed) {
+            old += map file + ": " + $1.key, listed{file}.pairIterator(), $1.value;
         }
-        assertEq((), old, "each line of the list is in its file");
+        assertEq((), old, "each line of the list is in its file as often as it is listed");
     }
 
     #! Returns the names of the Qore files below the given directory

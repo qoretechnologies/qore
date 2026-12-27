@@ -672,7 +672,7 @@ public class ExtractionPipeline {
         }
         cleaned = trim(cleaned);
 
-        auto parsed = parse_json(cleaned);
+        auto parsed = parse_json(cleaned, json_peer_parse_options());
         if (parsed.typeCode() != NT_HASH) {
             throw "EXTRACTION-PARSE-ERROR",
                 sprintf("expected JSON object but got %s", parsed.type());

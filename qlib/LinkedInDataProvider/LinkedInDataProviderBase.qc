@@ -512,7 +512,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         # clients are constructed with allow_any_response so that an empty body survives
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
             try {
-                body = parse_json(body.toString("UTF-8"));
+                body = parse_json(body.toString("UTF-8"), json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex2) {
                 # not JSON; fall through and report the bare status
             }

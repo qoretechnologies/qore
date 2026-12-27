@@ -1119,7 +1119,7 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
                     continue;
                 }
                 try {
-                    auto body = parse_json(text);
+                    auto body = parse_json(text, json_peer_parse_options());
                     if (body.typeCode() == NT_HASH && body.resourceType == "OperationOutcome") {
                         return body;
                     }

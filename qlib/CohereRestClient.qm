@@ -33,7 +33,7 @@
 %requires QoreRagTypes >= 1.4
 
 module CohereRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,10 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_6 CohereRestClient v1.6
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection CohereRestClientv1_5 CohereRestClient v1.5
     - sandboxed code gets the errors of the requests of a provider, an embedder or a reranker that it did not create
@@ -373,7 +377,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
                 body = body.toString();
             }
             if (body.typeCode() == NT_STRING) {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             }
         } catch (hash<ExceptionInfo> ex) {
             throw "REST-PING-ERROR", "Cohere key check returned malformed JSON";
@@ -662,8 +666,7 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 *hash<auto> args;
                 if (tc."function".arguments && tc."function".arguments.typeCode() == NT_STRING) {
                     try {
-                        args = call_function_args("parse_json",
-                            (tc."function".arguments,));
+                        args = parse_json(tc."function".arguments, json_peer_parse_options());
                     } catch (hash<ExceptionInfo> ex) {
                         # leave args undefined on parse failure
                     }

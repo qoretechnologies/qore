@@ -260,7 +260,7 @@ public class OpenAiResponseActionSession inherits DataProvider::Observer {
                 return {
                     "type": "json",
                     "text": text,
-                    "data": parse_json(text),
+                    "data": parse_json(text, json_peer_parse_options()),
                     "annotations": annotations,
                 };
             } catch (hash<ExceptionInfo> ex) {

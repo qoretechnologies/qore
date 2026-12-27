@@ -461,7 +461,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 if (status >= 400) {
                     throw "ANTHROPIC-SKILL-ERROR", sprintf("HTTP %d: %s", status, raw.body);
                 }
-                return {"body": parse_json(raw.body)};
+                return {"body": parse_json(raw.body, json_peer_parse_options())};
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
                     continue;

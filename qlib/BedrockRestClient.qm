@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.8.0";
+    version = "1.9.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,10 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_9_0 BedrockRestClient v1.9.0
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection bedrockrestclient_v1_8_0 BedrockRestClient v1.8.0
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()"
@@ -520,7 +524,7 @@ public class BedrockEventStream {
             *string message = frame.headers.":error-message";
             hash<auto> detail = {};
             if (frame.payload.size()) {
-                try { detail = parse_json(frame.payload.toString("UTF-8")); } catch () {}
+                try { detail = parse_json(frame.payload.toString("UTF-8"), json_peer_parse_options()); } catch () {}
             }
             throw "BEDROCK-STREAM-EXCEPTION", exception_type + ": "
                 + (message ?? detail.message ?? detail.Message ?? "Bedrock stream failed"), detail;
@@ -530,7 +534,9 @@ public class BedrockEventStream {
         }
         auto payload;
         try {
-            payload = frame.payload.size() ? parse_json(frame.payload.toString("UTF-8")) : {};
+            payload = frame.payload.size()
+                ? parse_json(frame.payload.toString("UTF-8"), json_peer_parse_options())
+                : {};
         } catch (hash<ExceptionInfo> ex) {
             throw "BEDROCK-STREAM-FORMAT-ERROR", "event payload is not valid JSON", ex;
         }

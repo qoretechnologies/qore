@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.5.0";
+    version = "1.6.0";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,10 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_6 QoreLlmTypes 1.6.0
+    - JSON texts of a language model are read with at most 224 nesting levels, as
+      \c json_peer_parse_options() of the json module returns; a deeper text is handled like other invalid JSON
 
     @subsection qorellmtypes_1_5 QoreLlmTypes 1.5.0
     - @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "AbstractLlmProvider::getConfig()" returns to sandboxed code
@@ -1764,7 +1768,7 @@ public class AbstractLlmProvider {
             return;
         }
         try {
-            auto value = parse_json(text);
+            auto value = parse_json(text, json_peer_parse_options());
             if (value.typeCode() == NT_HASH) {
                 return value;
             }
