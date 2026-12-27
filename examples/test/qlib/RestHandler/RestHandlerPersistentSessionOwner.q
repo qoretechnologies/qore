@@ -171,6 +171,24 @@ class OwnerRestHandler inherits RestHandler {
     }
 }
 
+#! A REST handler of the owner that also overrides the method that serves a path that starts with an empty name
+class OverridingRestHandler inherits OwnerRestHandler {
+    private {
+        Queue handed;
+    }
+
+    constructor(Queue closed, Queue handed, AbstractRestClass other) : OwnerRestHandler(closed) {
+        self.handed = handed;
+        addClass(other);
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        handed.push(gettid());
+        return OwnerRestHandler::handleRequest(listener, rh, s, cl, mn, cx, args);
+    }
+}
+
 AbstractRestClass sub make_class(string class_name, hash<string, code> api) {
     return new OwnerClass(class_name, api);
 }
@@ -195,6 +213,10 @@ AbstractRestSchemaValidator sub make_validator() {
 
 AbstractHttpRequestHandler sub make_handler(Queue closed) {
     return new OwnerRestHandler(closed);
+}
+
+AbstractHttpRequestHandler sub make_overriding_handler(Queue closed, Queue handed, AbstractRestClass other) {
+    return new OverridingRestHandler(closed, handed, other);
 }
 
 #! the owner's code adds a class to another one

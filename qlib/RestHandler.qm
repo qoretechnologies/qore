@@ -1561,9 +1561,13 @@ public namespace RestHandler {
             @note
             - it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
               lookup in place
-            - a class that this method returns and that is not registered with addClass() counts as the code of this
-              class: if it returns classes or stream handlers of different owners, their requests on one connection
-              share the thread of a persistent session, and it is responsible for keeping them apart
+            - the thread of a persistent session belongs to the class registered with addClass() under the name in the
+              path (see @ref HttpServer::AbstractHttpRequestHandler::getSessionCodeKey()
+              "AbstractHttpRequestHandler::getSessionCodeKey()"): a class that this method returns in its place, or
+              that an overridden handleRequest() hands the request to, counts as the code of that class, or of the
+              class that returns it if none is registered.  Code that gives out the classes or stream handlers of
+              different owners in this way lets their requests on one connection share the thread of a session, and it
+              is responsible for keeping them apart
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
             # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
@@ -1592,12 +1596,16 @@ public namespace RestHandler {
             - A class that is returned runs under the sandbox of the object that returns it and under that of its own
               object.  Code that must know the %Program that it runs for must not rely on
               @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
-            - see the note of subClass() about classes of different owners
+            - see the note of subClass() about classes of different owners and the thread of a persistent session
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
         }
 
         #! this method is called by the RestHandler class to match the right object with incoming requests
+        /** @note a class that overrides this method and hands a request to another class than the one registered under
+            the name in the path is responsible for keeping the classes of different owners apart: the thread of a
+            persistent session belongs to the registered class (see the note of subClass())
+        */
         hash<HttpServer::HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh,
                 Socket s, *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
             if (!args && cx.body.typeCode() == NT_HASH) {
@@ -3123,19 +3131,18 @@ public namespace RestHandler {
         }
 
         #! Returns the names of the classes in the path of a request, for its dispatch and for getSessionCodeKey()
-        /** @param path the path without its query
+        /** @param path the path without its query and without a leading \c "/"
             @param encoded @ref True "True" if the names in the path are percent-encoded
 
-            @return the names without empty names before the first one: the handler serves an empty name itself and goes
-            on with the names after it
+            @return the names; the first one is empty if the path starts with another \c "/": the handler itself serves
+            an empty name and goes on with the names after it
         */
         private:internal static *list<string> getClassPath(*string path, bool encoded) {
-            # combine continuous "/" chars into a single one
-            path =~ s/\/\/+/\//g;
-            path =~ s/^\///;
             if (!path.val()) {
                 return;
             }
+            # combine continuous "/" chars into a single one
+            path =~ s/\/\/+/\//g;
             list<string> rv = path.split("/");
             return encoded ? (map decode_url($1), rv) : rv;
         }
@@ -3195,9 +3202,14 @@ public namespace RestHandler {
             if (method.startsWith("/")) {
                 splice method, 0, 1;
             }
+            *list<string> names = RestHandler::getClassPath(method, exists cx.raw_path);
+            # as in the dispatch, the handler serves an empty first name itself and goes on with the names after it
+            if (names && !names[0].val()) {
+                shift names;
+            }
             hash<string, bool> ids;
             AbstractRestClass cls = self;
-            foreach string name in (RestHandler::getClassPath(method, exists cx.raw_path)) {
+            foreach string name in (names) {
                 *AbstractRestClass next = RestHandler::getRegisteredClass(cls, name);
                 if (!next) {
                     break;

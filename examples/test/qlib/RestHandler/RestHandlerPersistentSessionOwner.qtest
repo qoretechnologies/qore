@@ -93,6 +93,16 @@ class HostRestHandler inherits RestHandler {
         return RestHandler::makeResponse(200, sprintf("root %d %y", gettid(), isPersistent()));
     }
 
+    #! the handler's own answer to a path with the name \c "item", for which it has no class
+    hash<auto> getItem(hash<auto> cx, *hash<auto> ah) {
+        return get(cx, ah);
+    }
+
+    #! the handler's own answer to an \c OPTIONS request
+    hash<auto> options(hash<auto> cx, *hash<auto> ah) {
+        return get(cx, ah);
+    }
+
     bool keepPersistentConnectionDedicated() {
         return keep_dedicated;
     }
@@ -103,6 +113,23 @@ class HostRestHandler inherits RestHandler {
 
     removeRootPath(reference<string> path) {
         path =~ s/^\/?rest\///;
+    }
+}
+
+#! A REST handler of the host that overrides the method that serves a path that starts with an empty name
+class OverridingHostRestHandler inherits HostRestHandler {
+    public {
+        #! the thread of each call of the method
+        Queue handed();
+    }
+
+    constructor(AbstractRestSchemaValidator validator) : HostRestHandler(validator) {
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        handed.push(gettid());
+        return HostRestHandler::handleRequest(listener, rh, s, cl, mn, cx, args);
     }
 }
 
@@ -253,6 +280,39 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
             addTestCase(sprintf("%s: %s -> %s", row[3], row[0], row[1]), \sessionTest(),
                 (row[0], row[1], row[2]));
         }
+        # forms of the path: the class of the session, the next path, if it is in the session, the code that answers
+        foreach list<auto> row in (
+            ("h", "///a", False, "a"),
+            ("a", "///a", True, "a"),
+            ("h", "///h2", True, "h2"),
+            ("h", "a/", False, "a"),
+            ("a", "a/", True, "a"),
+            ("h", "h2/", True, "h2"),
+            ("h", "h//h3", True, "h3"),
+            ("h", "h//added", False, "added"),
+            ("h", "//h/added", False, "added"),
+            ("h", "//item", True, "root"),
+            ("a", "//item", False, "root"),
+            ("h", "//unknown", True, "root", "OPTIONS"),
+            ("a", "//unknown", False, "root", "OPTIONS"),
+            ("h", "%61", False, "a"),
+            ("a", "%61", True, "a"),
+            ("a", "%62", False, "b"),
+            ("h", "%682", True, "h2"),
+            ("h", "//%61", False, "a"),
+            ("a", "//%61", True, "a"),
+            ("h", "h%2F4", True, "h/4"),
+            ("h", "a%2F4", False, "a/4"),
+            ("a", "a%2F4", True, "a/4"),
+            ("h", "//a%2F4", False, "a/4"),
+            ("h", "%2Fa", False, "/a"),
+            ("h", "//%2Fa", False, "/a"),
+            ("a", "%2Fa", True, "/a")) {
+            addTestCase(sprintf("path form: %s -> %s %s", row[0], row[4] ?? "GET", row[1]), \sessionTest(),
+                (row[0], row[1], row[2], row[3], row[4]));
+        }
+        addTestCase("a host's handler that overrides handleRequest() for its classes", \overridingHostTest());
+        addTestCase("a restricted handler that overrides handleRequest() for its classes", \overridingOwnerTest());
         addTestCase("the path in the context of a request with empty names", \contextPathTest());
         addTestCase("a stream of a service continues on its thread", \streamTest());
         addTestCase("a schema validator with a base path", \basePathTest());
@@ -293,13 +353,14 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
 
     #! starts a server with the classes of the host and of two owners
     private hash<OwnerSetup> start(*AbstractRestSchemaValidator validator, bool keep_dedicated = False,
-            *hash<HttpServerOptionInfo> opts) {
+            *hash<HttpServerOptionInfo> opts, *HostRestHandler own_handler) {
         Program host = owner("host", False);
         Program pa = owner("owner-a");
         Program pb = owner("owner-b");
         Api api();
         hash<string, code> calls = api.get();
-        HostRestHandler handler(validator ?? new NullRestSchemaValidator(), keep_dedicated);
+        HostRestHandler handler = own_handler
+            ?? new HostRestHandler(validator ?? new NullRestSchemaValidator(), keep_dedicated);
         api.setHandler(handler);
 
         AbstractRestClass a = pa.callFunction("make_class", "a", calls);
@@ -311,6 +372,10 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         pa.callFunction("add_class", h, pa.callFunction("make_class", "added", calls));
         handler.addClass(a);
         handler.addClass(pa.callFunction("make_class", "a2", calls));
+        # names with a slash, which is percent-encoded in a path
+        handler.addClass(pa.callFunction("make_class", "a/4", calls));
+        handler.addClass(pa.callFunction("make_class", "/a", calls));
+        handler.addClass(host.callFunction("make_class", "h/4", calls));
         handler.addClass(pb.callFunction("make_class", "b", calls));
         handler.addClass(pb.callFunction("make_gated", "gated", calls));
         handler.addClass(h);
@@ -345,25 +410,26 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
     private list<auto> get(HTTPClient client, string path, string method = "GET", *string body, *hash<auto> hdr) {
         hash<auto> r = client.send(body, method, "/rest/" + path, hdr);
         assertEq(200, r.status_code, path + ": the request is answered");
-        *list<*string> l = (r.body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+        *list<*string> l = (r.body =~ x/([a-z0-9\/]+) ([0-9]+) (True|False)/);
         return l ? (l[0], l[1].toInt(), l[2] == "True") : (r.body,);
     }
 
     #! a session of one class and a request for another one on its connection
-    sessionTest(string path, string next, bool same) {
+    sessionTest(string path, string next, bool same, *string answer, *string method) {
         hash<OwnerSetup> env = start();
         on_exit env.server.stop();
         HTTPClient c = client(env.port);
         on_exit c.disconnect();
-        checkSession(c, env.api, path, next, same);
+        checkSession(c, env.api, path, next, same, answer, method);
     }
 
-    private checkSession(HTTPClient c, Api api, string path, string next, bool same) {
+    private checkSession(HTTPClient c, Api api, string path, string next, bool same, *string answer,
+            *string method) {
         list<auto> r = get(c, path + "?action=begin");
         int tid = r[1];
         assertEq((path.split("/").last(), True), (r[0], r[2]), "the class makes the connection persistent");
-        r = get(c, next);
-        assertEq((select next.split("/"), $1.val()).last() ?? "root", r[0],
+        r = get(c, next, method ?? "GET");
+        assertEq(answer ?? (select next.split("/"), $1.val()).last() ?? "root", r[0],
             "the class of the path answers the next request");
         if (same) {
             assertEq((tid, True), (r[1], r[2]), "it runs on the thread of the session");
@@ -377,6 +443,53 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         c.disconnect();
         assertEq(tid, api.closed.get(HangGuard), "the session ends with its connection, on its thread");
         assertEq(0, api.closed.size(), "the close notification ran once");
+    }
+
+    #! the handler's method serves only a path that starts with an empty name, on the thread of the class it leads to
+    overridingHostTest() {
+        foreach list<auto> row in (("a", "//a", True), ("a", "//b", False), ("h", "//a", False), ("h", "//h2", True),
+                ("a", "//h", False), ("h", "//", True), ("a", "//", False)) {
+            OverridingHostRestHandler handler(new NullRestSchemaValidator());
+            hash<OwnerSetup> env = start(NOTHING, False, NOTHING, handler);
+            on_exit env.server.stop();
+            HTTPClient c = client(env.port);
+            on_exit c.disconnect();
+            string label = row[0] + " -> " + row[1];
+            int tid = get(c, row[0] + "?action=begin")[1];
+            assertEq(0, handler.handed.size(), label + ": the method does not serve the first request");
+            list<auto> r = get(c, row[1]);
+            assertEq((select row[1].split("/"), $1.val()).last() ?? "root", r[0], label + ": the answer");
+            assertEq(row[2], r[1] == tid, label + ": if the request is in the session");
+            assertEq(r[1], handler.handed.get(HangGuard), label + ": the method runs on the thread of the class");
+            assertEq(tid, get(c, row[0])[1], label + ": the session continues");
+        }
+    }
+
+    #! the handler is one owner's and has a class of another one
+    overridingOwnerTest() {
+        Program pa = owner("owner-a");
+        Program pb = owner("owner-b");
+        Queue closed();
+        Queue handed();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("rest", "/rest", NOTHING, pa.callFunction("make_overriding_handler", closed, handed,
+            pb.callFunction("make_class", "b", {"persistent": bool sub () { return False; }})));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        HTTPClient c = client(port);
+        on_exit c.disconnect();
+        int tid = get(c, "own?action=begin")[1];
+        assertEq(("own", tid), get(c, "//own")[0..1], "the owner's class is in the session");
+        assertEq(tid, handed.get(HangGuard), "the handler's method runs on its thread");
+        list<auto> r = get(c, "//b");
+        assertEq("b", r[0], "the other owner's class answers");
+        assertNeq(tid, r[1], "it runs on a thread of its own");
+        assertEq(r[1], handed.get(HangGuard), "with the handler's method");
+        assertEq(tid, get(c, "own")[1], "the session continues");
+        assertEq(0, closed.size(), "the session has not ended");
+        c.disconnect();
+        assertEq(tid, closed.get(HangGuard), "the session ends with its connection");
     }
 
     contextPathTest() {
