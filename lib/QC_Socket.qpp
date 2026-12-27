@@ -9663,6 +9663,10 @@ int Socket::submitHttp2StreamingResponseWithStream(int stream_id, int status_cod
     not needed — the I/O thread's existing flush poll operation drives the
     session.
 
+    The operation ends when the frames and the data that were given to the session have been written; streams may stay
+    open.  While the peer's flow-control window holds data back, the operation waits for the peer.  It does not read
+    the @ref Qore::InputStream "InputStream" of a response (see @ref submitHttp2StreamingResponseWithStream()).
+
     @par Example:
     @code{.py}
     sock.submitHttp2StreamingResponseHeaders(stream_id, 200, headers);

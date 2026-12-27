@@ -1158,20 +1158,14 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         wf.write("hello");
 
         Socket ls();
-        ls.setCertificate(new SSLCertificate(CertPem));
-        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
         ls.bind("127.0.0.1:0");
         ls.listen();
         on_exit ls.close();
         int port = ls.getPort();
 
-        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-            "protocol": "h2",
-            "accept_all_certs": True,
-            "connect_timeout": 10s,
-            "request_timeout": 10s,
-        });
-        on_exit mgr.closeAll();
+        # a plain client that takes 5 bytes of a stream, so that the next bytes of the FIFO wait for its WINDOW_UPDATE
+        Socket client();
+        on_exit client.close();
 
         Queue client_ready();
         Queue flush_sock_ready();
@@ -1185,8 +1179,6 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket s = TestConnectionCount::acceptOwn(ls, 10s);
-                s.setAlpnProtocols(("h2",));
-                s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
 
                 # Request 1: /stream -> submit half-read FIFO stream on sid1
@@ -1223,7 +1215,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
                 # (keeping non_block_flags claimed by this thread) and then calls
                 # flushHttp2PendingDataForAsyncPoll() -> SocketHttp2FlushPollOperation(
                 # defer_init=true, set_non_block=false), which parks in H2F_FLUSHING waiting
-                # on SOCK_POLLIN because sid1's fis data provider is still open.
+                # on SOCK_POLLIN because the client's window holds back the FIFO data of sid1.
                 flush_sock_ready.push(s);
 
                 Http2PollOperationBase h2op(s, read_op, False);
@@ -1258,17 +1250,18 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
             }
             start_real_teardown.push(True);
             release_server_refs.push(True);
-            try { mgr.closeAll(); } catch () {}
             try { server_exit.get(10s); } catch () {}
         }
 
-        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
-        sh1.startStreaming("GET", "/stream");
-        assertEq("hello", readInitialChunk(sh1, "nested-flush-abort"),
-            "client received initial chunk from live sibling FIFO stream");
+        client.connect("127.0.0.1:" + port, 10s);
+        # SETTINGS_INITIAL_WINDOW_SIZE = 5
+        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + h2Frame(4, 0, 0, <000400000005>)
+            + h2Request(1, "/stream"));
+        assertEq("hello", readH2Data(client, 1), "client received initial chunk from live sibling FIFO stream");
 
-        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
-        sh2.startStreaming("GET", "/ping");
+        # the client's window for the stream is used up now
+        wf.write("held");
+        client.send(h2Request(3, "/ping"));
         client_ready.push(True);
 
         auto srv_sock = flush_sock_ready.get(10s);
@@ -1311,10 +1304,41 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         assertEq(binary("world"), fis.read(16),
             "genuine teardown after nested flush abort releases half-read FIFO stream");
         assertEq(NOTHING, fis.read(16), "half-read FIFO stream reaches EOF cleanly");
+    }
 
-        sh1.cancel();
-        sh2.cancel();
-        mgr.closeAll();
+    #! Returns an HTTP/2 frame
+    private static binary h2Frame(int type, int flags, int stream_id, binary payload) {
+        return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, stream_id)) + payload;
+    }
+
+    #! Returns the HEADERS frame of a GET request, with its fields as literals without indexing
+    private static binary h2Request(int stream_id, string path) {
+        binary block = binary();
+        foreach hash<auto> i in ({
+            ":method": "GET",
+            ":scheme": "http",
+            ":path": path,
+            ":authority": "127.0.0.1",
+        }.pairIterator()) {
+            block += parse_hex_string(sprintf("00%02x", i.key.size())) + binary(i.key)
+                + parse_hex_string(sprintf("%02x", i.value.size())) + binary(i.value);
+        }
+        # END_STREAM | END_HEADERS
+        return h2Frame(1, 5, stream_id, block);
+    }
+
+    #! Returns the data of the next DATA frame, which must be on the given stream
+    private string readH2Data(Socket client, int stream_id) {
+        while (True) {
+            binary header = client.recvBinary(9, 10s);
+            int size = (get_byte(header, 0) & 0xff) * 65536 + (get_byte(header, 1) & 0xff) * 256
+                + (get_byte(header, 2) & 0xff);
+            binary data = size ? client.recvBinary(size, 10s) : binary();
+            if (!get_byte(header, 3)) {
+                assertEq(stream_id, get_byte(header, 8) & 0xff, "stream of the DATA frame");
+                return data.toString();
+            }
+        }
     }
 
     #! Verifies that a concurrent terminal cleanup of Http2Session cannot return before an earlier
