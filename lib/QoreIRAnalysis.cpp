@@ -25090,15 +25090,12 @@ const std::vector<uint32_t>* qore_ir_exception_catch_returns(const QoreIRFunctio
 
 // documented in QoreIRAnalysis.h
 bool qore_ir_lvalue_type_may_hold_object(const QoreTypeInfo* ti) {
-    if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
-        return qore_ir_type_may_hold_object(target);
-    }
-    return qore_ir_type_may_hold_object(ti);
+    return QoreTypeInfo::getReferenceTarget(ti) || qore_ir_type_may_hold_object(ti);
 }
 
 //! Returns true if the variable of an lvalue expression can hold a value that may hold an object
-/** A local of the function counts with its declared type, or the type that it refers to for a reference; any other
-    variable, and an expression without a variable, as possibly holding an object.
+/** A local of the function counts with its declared type; a reference, any other variable, and an expression without a
+    variable count as possibly holding an object.
 */
 static bool qore_ir_var_ref_may_hold_object(const VarRefNode* var) {
     if (!var) {

@@ -16035,8 +16035,9 @@ QoreIRValue QoreIRLowering::lowerHashObjectDereference(const QoreValue& expr, st
         const QoreTypeInfo* hash_val_type =
             QoreTypeInfo::getReturnComplexHashOrNothing(base_value_type);
         // HashKeyAccessInt returns the value as a native int, which a value of an enum type is not (qore#6236), except
-        // for an operand that the operation converts to an int, which is the enum's base value (qore#6477)
-        bool known_int_hash = hash_val_type
+        // for an operand that the operation converts to an int, which is the enum's base value (qore#6477); the target
+        // type of a reference is no fact about the value that it names, which can be an element of a list or a hash
+        bool known_int_hash = hash_val_type && base_value_type == base_type
             && (qore_ir_returns_plain(builder.getFunction(), hash_val_type, NT_INT)
                 || (int_operand && qore_ir_returns_int_enum(builder.getFunction(), hash_val_type)));
         bool raises_in_try = !known_int_hash
