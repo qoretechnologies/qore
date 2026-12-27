@@ -3653,6 +3653,29 @@ void qore_program_private::releasePendingCaseValues(ExceptionSink* xsink) {
     }
 }
 
+void qore_program_private::addPendingModuleError(QoreHashNode* h) {
+    pending_module_errors.push_back(h);
+    h->ref();
+}
+
+void qore_program_private::forgetPendingModuleErrors(ExceptionSink* xsink) {
+    std::vector<QoreHashNode*> hashes;
+    hashes.swap(pending_module_errors);
+    for (QoreHashNode* h : hashes) {
+        h->deref(xsink);
+    }
+}
+
+void qore_program_private::releasePendingModuleErrors(ExceptionSink* xsink) {
+    std::vector<QoreHashNode*> hashes;
+    hashes.swap(pending_module_errors);
+    for (QoreHashNode* h : hashes) {
+        // not the static clear(), which is for a hash with one reference: the statement holds the hash too
+        qore_hash_private::get(*h)->clear(xsink);
+        h->deref(xsink);
+    }
+}
+
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     // the code that the rollback runs changes no pending code
     RollbackInProgressHelper riph(*this);
@@ -4058,6 +4081,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         // delete code
         // method call can be repeated
+        forgetPendingModuleErrors(xsink);
         sb.del();
         //printd(5, "QoreProgram::~QoreProgram() this: %p deleting root ns %p\n", this, RootNS);
 
@@ -4744,6 +4768,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // add pending code again with PO_ALLOW_REPARSE (qore#9230)
             code_pending = false;
             commitPendingCaseValues();
+            // the statements still hold the hashes: nothing is released here
+            forgetPendingModuleErrors(parseSink);
             ++commit_serial;
             // restores the restrictions of the commit whose code runs this one, or lifts them if there is none, when
             // the commit ends, also with an exception

@@ -5959,6 +5959,7 @@ void QoreRollbackRemoval::releaseValues() {
     // the other values that the pending code holds, before the code is deleted
     if (pgm) {
         qore_program_private::get(*pgm)->releasePendingCaseValues(xsink);
+        qore_program_private::get(*pgm)->releasePendingModuleErrors(xsink);
     }
 }
 

@@ -1598,6 +1598,12 @@ public:
     */
     std::vector<CaseNode*> pending_case_values;
 
+    //! the exception hashes of modules that %try-module did not load, which the pending top-level statements assign
+    /** Each is referenced here too.  A rollback frees their members (releasePendingModuleErrors()) before it deletes
+        the code; no code can reach the hashes before the statements run
+    */
+    std::vector<QoreHashNode*> pending_module_errors;
+
     //! Set once the program cleanup callbacks have been run for this Program
     /** There are two teardown entry points - waitForTerminationAndClear() and clearNamespaceData()
         - and the callbacks must run exactly once per Program from whichever gets there first.
@@ -5930,6 +5936,15 @@ public:
 
     //! Releases the values of the cases, which match nothing then
     DLLLOCAL void releasePendingCaseValues(ExceptionSink* xsink);
+
+    //! Records the exception hash \a h, which a pending top-level statement holds; it is referenced for the record
+    DLLLOCAL void addPendingModuleError(QoreHashNode* h);
+
+    //! Forgets the hashes: their code is committed, or is deleted with the Program
+    DLLLOCAL void forgetPendingModuleErrors(ExceptionSink* xsink);
+
+    //! Frees the members of the hashes, which are empty then, and forgets them
+    DLLLOCAL void releasePendingModuleErrors(ExceptionSink* xsink);
 
     //! Sets rollback_in_progress until the scope ends
     class RollbackInProgressHelper {

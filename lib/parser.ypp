@@ -3823,7 +3823,9 @@ top_level_command:
             parse_error(*loc, "'%%try-module' with exception variable cannot be used with parse option NO_TOP_LEVEL_STATEMENTS; use %%try-module without an exception variable instead");
         } else if (!err) {
             VarRefTryModuleErrorNode* left = new VarRefTryModuleErrorNode(loc, $1->takeName());
-            QoreAssignmentOperatorNode* exp = new QoreAssignmentOperatorNode(loc, left, $1->takeExceptionHash());
+            QoreHashNode* h = $1->takeExceptionHash();
+            qore_program_private::get(*getProgram())->addPendingModuleError(h);
+            QoreAssignmentOperatorNode* exp = new QoreAssignmentOperatorNode(loc, left, h);
             qore_program_private::addStatement(*(getProgram()), new ExpressionStatement(loc, exp), @1.native_parse_info);
         }
         delete $1;
