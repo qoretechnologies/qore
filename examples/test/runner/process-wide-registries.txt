@@ -596,14 +596,15 @@ gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::getCa
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::setCreatorBound
 gate - qlib/FileLocationHandler/FileLocationHandler.qc AbstractFileLocationHandler::checkCaller  # the handler's own domains for a scheme
 gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkCallerLocation  # the domains of the location's handler
-gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkDynamicInit  # a load that failed for such code is tried again by the next caller
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkHandlerModule  # the error of a handler module is not reported for a restricted caller, as it can name paths
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::isRestrictedCaller  # for the two gates beside this line
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::loadOtherModule  # a restricted caller does not load a handler module given by a path outside the module path
 gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::prepareOutputStreamForLocation  # the creator must have the output handler's domains
 helper - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkRegistration
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getConnectionFilter
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandler
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlerInfo
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlers
-gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getInfo  # loads the handler modules of the environment first (checkDynamicInit())
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getSupportedSchemes
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::isSchemeSupported
 gate - qlib/FileLocationHandler/FileLocationHandler.qc get_denied_domain_names  # names the domains for checkCaller, checkCallerLocation and option string errors

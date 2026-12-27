@@ -3875,6 +3875,9 @@
       effect until now; check these values before the update
     - connections of Freshsales, Gorgias, and Smartsheet still build the URLs from their domain options, and connections
       that were stored with the default values need no change
+    - @ref filelocationhandlerintro "FileLocationHandler" 3.20 loads the modules of \c QORE_FILE_LOCATION_HANDLERS
+      independently of the code that needs a handler first, and other threads wait for the load
+      (see @ref filelocationhandler_env)
     - @ref filelocationhandlerintro "FileLocationHandler" 3.17 verifies the server against the CA certificates of the
       client that a handler is bound to (see @ref filelocationhandler_v3_17)
     - @ref filelocationhandlerintro "FileLocationHandler" 3.14 gives the effective location of a local file only to code

@@ -1,0 +1,105 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a handler module of QORE_FILE_LOCATION_HANDLERS for FileLocationHandlerEnvModules.qtest: while it is initialized,
+# another thread looks up its scheme
+
+%modern
+
+%requires FileLocationHandler
+
+module EnvHandlerModule {
+    version = "1.0";
+    desc = "registers the scheme \"envtest\" (tests of the handler modules of the environment)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "THREAD_CONTROL";
+    init = sub () { EnvHandlerModule::EnvTestHandler::init(); };
+}
+
+public namespace EnvHandlerModule {
+#! The handler of the scheme "envtest"
+/** The location "second" gives the answer that another thread got during the initialization of the module, and "loads"
+    how often the module was initialized
+*/
+public class EnvTestHandler inherits FileLocationHandler::AbstractFileLocationHandler {
+    private:internal {
+        #! the answer of the other thread
+        static Queue answers();
+
+        #! how often the module was initialized
+        static int loads = 0;
+    }
+
+    #! Looks up the scheme in another thread and registers it afterwards
+    /** The other thread must wait for the end of the initialization; one that does not wait answers at once, which ends
+        the wait here, so the scheme is registered too late for it
+    */
+    static init() {
+        ++loads;
+        background EnvTestHandler::lookup();
+        *string answer;
+        try {
+            answer = answers.get(1s);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        FileLocationHandler::FileLocationHandler::registerHandler("envtest", new EnvTestHandler());
+        if (exists answer) {
+            answers.push(answer);
+        }
+    }
+
+    #! Reports if the scheme is known
+    private:internal static lookup() {
+        try {
+            answers.push(FileLocationHandler::FileLocationHandler::isSchemeSupported("envtest") ? "known" : "unknown");
+        } catch (hash<ExceptionInfo> ex) {
+            answers.push(ex.err);
+        }
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        switch (location) {
+            case "second": return answers.get(30s);
+            case "loads": return loads.toString();
+        }
+        throw "UNKNOWN-LOCATION", location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary(getTextFileImpl(scheme, location, opts));
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+}
