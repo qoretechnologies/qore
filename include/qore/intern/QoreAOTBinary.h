@@ -894,6 +894,15 @@ constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
 //!        reader does not know (qore#10175)
 //! The shared format version for the changes of the AOT8 batch (see v59 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
+//! v60 (the AOT9 batch; the reader refuses v59 and older images, also those that a qcc executable embeds):
+//!      - the source kind of an IteratorCreateSource instruction (opcode 430) can be QoreIRIteratorSourceKind::Value,
+//!        the source of map or select, for which a buffer is one value; the layout is unchanged, but a v59 reader would
+//!        make no iterator for the kind, so that the operator would give no value
+//!      - the IsCollectionType instruction (opcode 342) can have a second operand, a constant, which marks a slice, for
+//!        which a buffer is a collection (qore_rt_is_collection_slice()); a v59 reader would refuse the operand count
+//!        (a v59 reader refuses a v60 image by its version first)
+//! The shared format version for the changes of the AOT9 batch (see v60 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT9_VERSION = 60;
 //! First format version whose header has the second word of required features (see v58 above, qore#8615)
 constexpr uint16_t QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
@@ -1015,7 +1024,9 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! initial_assignment byte of the defining write of a read-only local (qore#9952)
 //! Old compiled artifacts must be rebuilt (see v59 above): the reader refuses v58 and older images the same way; the
 //! CAST_CLASS records of a v59 image can have the path of the cast's type
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT8_VERSION;
+//! Old compiled artifacts must be rebuilt (see v60 above): the reader refuses v59 and older images the same way; the
+//! code of a v59 image can iterate the elements of a buffer that is the source of map or select
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1225,7 +1236,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT8_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1249,9 +1260,9 @@ static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERS
     && QORE_AOT_FEATURE_WORD2_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
     "the format changes of the AOT7 batch share one format version (v58)");
-static_assert(QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT8_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT8_VERSION,
-    "the format changes of the AOT8 batch share one format version (v59), which the reader requires");
+static_assert(QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT9_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
+    "the format changes of the AOT9 batch share one format version (v60), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {

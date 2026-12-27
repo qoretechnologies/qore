@@ -47534,10 +47534,10 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
         // the headers of the batches before the format floor are refused: v56 (AOT5), v57 (AOT6, whose closure
-        // records have no implicit-arguments bit, qore#8613) and v58 (AOT7)
+        // records have no implicit-arguments bit, qore#8613), v58 (AOT7) and v59 (AOT8)
         for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION,
-                QORE_AOT_BATCH_AOT7_VERSION}) {
-            static_assert(QORE_AOT_BATCH_AOT7_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION}) {
+            static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION,
                 "the old versions of the case are below the format floor");
             QoreAOTBinaryWriter w_old;
             uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
