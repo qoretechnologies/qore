@@ -4004,6 +4004,9 @@ bool QoreIRLowering::lowerOnBlockExitStatement(const OnBlockExitStatement* on_bl
             return false;
         }
         auto* obe_inst = builder.createOnBlockExit(on_block_exit_stmt, scope_stack.back(), stmt->loc);
+        // the registration raises an exception if the stack left is not enough for the handler
+        obe_inst->checks_stack = on_block_exit_stmt->checksStack();
+        obe_inst->exception_target = getCurrentExceptionTarget();
 
         // Register for inline lowering at exit points and handler IR compilation
         block_handlers.emplace_back(InlineHandler{
@@ -7439,6 +7442,7 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
         handler_func->native_throw_terminates = parent_func->native_throw_terminates;
         handler_func->lower_call_forms_for_debug_ir = parent_func->lower_call_forms_for_debug_ir;
         handler_func->handler_body = true;
+        handler_func->handler_code = handler.code;
 
         uint32_t parent_slot_count = parent_func->local_var_slots.size();
         handler_func->local_var_slots = parent_func->local_var_slots;
@@ -7608,6 +7612,7 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
         handler_func->native_throw_terminates = parent_func->native_throw_terminates;
         handler_func->lower_call_forms_for_debug_ir = parent_func->lower_call_forms_for_debug_ir;
         handler_func->handler_body = true;
+        handler_func->handler_code = handler.code;
 
         // Phase B1: Pre-seed handler's local_var_slots with parent's entries
         // This allows handler code to reference parent-scope variables by their parent slot IDs
@@ -8042,6 +8047,7 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
     // cleanup_stack where there's nothing to protect against.  In
     // that case we skip the barrier entirely.
     const bool have_barrier = (barrier_depth != SIZE_MAX);
+    const size_t barrier_index = cleanup_stack.size();
     if (have_barrier) {
         BlockCleanupEntry barrier;
         barrier.type = BlockCleanupEntry::HandlerBarrier;
@@ -8190,6 +8196,12 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
         --inline_handler_body_depth;
     }
 
+    if (!ok) {
+        // the lowering ended in the body (ex: for lack of stack), which can leave its own entries
+        assert(cleanup_stack.size() >= barrier_index);
+        cleanup_stack.resize(barrier_index);
+        return false;
+    }
     if (have_barrier) {
         // The barrier must still be on top — handler bodies push
         // their own entries above it and are responsible for popping
@@ -8199,9 +8211,6 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
             && cleanup_stack.back().type == BlockCleanupEntry::HandlerBarrier
             && "HandlerBarrier disturbed by handler body");
         cleanup_stack.pop_back();
-    }
-    if (!ok) {
-        return false;
     }
     // a debugger's request that ended the handler: the exit goes on after it (#6201)
     if (QoreIRBasicBlock* join = handler_flow_paths ? inline_handler_flow_stack.back().join : nullptr) {

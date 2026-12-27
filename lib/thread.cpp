@@ -2424,6 +2424,21 @@ public:
     //! the limit that the floor of a destructor at the stack limit replaced, and the floor (qore#6861)
     size_t destructor_floor_old_limit = 0;
     size_t destructor_floor_limit = 0;
+    //! the exit blocks that run because of the stack limit (see qore_exit_block_check_stack()): their number, the
+    //! failures since the outermost one started, and the innermost one
+    unsigned exit_block_depth = 0;
+    unsigned exit_block_failures = 0;
+    const QoreExitBlockStackHelper* exit_block = nullptr;
+    //! the outermost exit blocks that exceeded the limit with the whole reserve since many others had exceeded it, the
+    //! running one if it has the whole reserve, and the number of failures with which it started
+    const void* exit_blocks_repeated[QORE_EXIT_BLOCK_STACK_REPEATED];
+    unsigned exit_blocks_repeated_count = 0;
+    unsigned exit_block_start_failures = 0;
+    const void* exit_block_with_reserve = nullptr;
+    //! true while a block runs that was given the step
+    bool exit_block_stepped = false;
+    //! true while an exception of the stack limit is made in such a block
+    bool exit_block_raising = false;
     // this thread's stack size for error reporting
     size_t stack_size;
     // the primary thread only: where its stack starts (the highest address of a stack that grows down) and its full
@@ -5338,6 +5353,11 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool destructor_stack_floor(ThreadD
 }
 #endif
 
+//! Returns the stack limit of the running calls: that in force, or the one that an exit block's limit has replaced
+static inline size_t call_stack_limit(const ThreadData* td) {
+    return td->exit_block ? td->exit_block->getReplacedLimit(td->stack_limit) : td->stack_limit;
+}
+
 //! Raises the exception of a call whose stack is beyond the thread's limit
 /** A sandbox call can have tightened the limit (see qore_sandbox_tighten_stack()), or closed the stack because its
     limits cannot be enforced, or because the code of another tenant was entered in a trusted build (qore#6536).  Out
@@ -5345,7 +5365,8 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool destructor_stack_floor(ThreadD
 
     @return -1
 */
-static __attribute__((noinline, cold)) int raise_stack_limit(ExceptionSink* xsink, ThreadData* td) {
+static __attribute__((noinline, cold)) int raise_stack_limit(ExceptionSink* xsink, ThreadData* td,
+        size_t exit_block_reserve = 0) {
     if (td->sandbox_budgets.isIsolationRefused()) {
         td->sandbox_budgets.raiseIsolation(xsink, "call");
         return -1;
@@ -5354,12 +5375,34 @@ static __attribute__((noinline, cold)) int raise_stack_limit(ExceptionSink* xsin
         td->sandbox_budgets.raiseLost(xsink, "call");
         return -1;
     }
-    if (int64 sandbox_bytes = td->sandbox_budgets.findStackLimit(td->stack_limit)) {
-        QoreSandboxBudgetStack::raiseStackLimit(xsink, sandbox_bytes);
-        return -1;
+    if (td->exit_block_depth) {
+        ++td->exit_block_failures;
+        td->exit_block_raising = true;
     }
-    xsink->raiseException("STACK-LIMIT-EXCEEDED", "this thread's stack has exceeded the stack size limit " \
-        "(%lu bytes)", td->getUsableStackSize());
+    // also if an exception cannot be made (std::bad_alloc)
+    ON_BLOCK_EXIT([td]() { td->exit_block_raising = false; });
+    int64 sandbox_bytes = td->sandbox_budgets.findStackLimit(call_stack_limit(td));
+    if (exit_block_reserve) {
+        QoreStringNodeMaker* desc = new QoreStringNodeMaker("an exit block (on_exit, on_success, or on_error) needs "
+            "%lu bytes of free stack when it is registered, which are not left within the %sstack size limit of %lu "
+            "bytes", static_cast<unsigned long>(exit_block_reserve), sandbox_bytes ? "sandbox " : "",
+            static_cast<unsigned long>(sandbox_bytes ? sandbox_bytes : td->getUsableStackSize()));
+        if (sandbox_bytes) {
+            QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+            arg->setKeyValue("max_stack_size", sandbox_bytes, nullptr);
+            xsink->raiseExceptionArg("STACK-LIMIT-EXCEEDED", arg, desc);
+        } else {
+            xsink->raiseException("STACK-LIMIT-EXCEEDED", desc);
+        }
+    } else if (sandbox_bytes) {
+        QoreSandboxBudgetStack::raiseStackLimit(xsink, sandbox_bytes);
+    } else {
+        xsink->raiseException("STACK-LIMIT-EXCEEDED", "this thread's stack has exceeded the stack size limit " \
+            "(%lu bytes)", td->getUsableStackSize());
+    }
+    if (QoreException* ex = qore_es_private::get(*xsink)->tail) {
+        ex->stack_limit = true;
+    }
     return -1;
 }
 
@@ -5436,6 +5479,18 @@ size_t qore_dbg_close_stack() {
 void qore_dbg_restore_stack(size_t limit) {
     thread_data.get()->setStackLimit(limit);
 }
+
+size_t qore_dbg_stack_limit() {
+    const ThreadData* td = thread_data.get();
+    if (!td->stack_limit) {
+        return 0;
+    }
+#ifdef STACK_DIRECTION_DOWN
+    return td->stack_start - td->stack_limit;
+#else
+    return td->stack_limit - td->stack_start;
+#endif
+}
 #endif
 
 // the stack check of check_stack_intern() for a frame that is not allocated yet (qore#6414); a function of its own, so
@@ -5463,9 +5518,222 @@ int check_stack_reserve(ExceptionSink* xsink, size_t reserve) {
     // the frame does not fit: raised as check_stack_intern() raises it for the limit
     return raise_stack_limit(xsink, td);
 }
+
+//! Returns the stack left above \a limit at \a pos
+static inline size_t stack_left(size_t pos, size_t limit) {
+#ifdef STACK_DIRECTION_DOWN
+    return pos > limit ? pos - limit : 0;
+#else
+    return limit > pos ? limit - pos : 0;
+#endif
+}
+
+//! Returns the limit that leaves \a bytes at \a pos; never 0, which means no limit
+static inline size_t stack_limit_at(size_t pos, size_t bytes) {
+#ifdef STACK_DIRECTION_DOWN
+    return pos > bytes ? pos - bytes : 1;
+#else
+    return pos < SIZE_MAX - bytes ? pos + bytes : SIZE_MAX;
+#endif
+}
+
+constinit thread_local unsigned q_exit_blocks_running = 0;
+
+// the check of qore_exit_block_check_stack() where the reserve is not left
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int exit_block_check_low_stack(ExceptionSink* xsink, ThreadData* td,
+        size_t pos) {
+    // where a sandbox's stack is closed, no call can be made and none is needed to say so: as without the check
+    if (td->sandbox_budgets.isIsolationRefused() || td->sandbox_budgets.isStackLost()) {
+        return 0;
+    }
+    // small stacks and limits: a quarter, so that a function with an exit block can be called at all
+    int64 sandbox_bytes = td->sandbox_budgets.findStackLimit(call_stack_limit(td));
+    size_t reserve = (sandbox_bytes ? static_cast<size_t>(sandbox_bytes) : td->getUsableStackSize()) / 4;
+    if (reserve > QORE_EXIT_BLOCK_STACK_RESERVE) {
+        reserve = QORE_EXIT_BLOCK_STACK_RESERVE;
+    } else if (reserve < QORE_EXIT_BLOCK_STACK_STEP) {
+        reserve = QORE_EXIT_BLOCK_STACK_STEP;
+    }
+#if QORE_DESTRUCTOR_STACK_SLICE > 0
+    if (stack_left(pos, td->stack_limit) < reserve && !td->exit_block_depth
+        && destructor_stack_floor(td, pos, reserve)) {
+        return 0;
+    }
+#endif
+    // code that an exit block calls needs the step only, as code that runs on a destructor's slice of the guard does
+    if (q_exit_blocks_running || qore_native_exit_blocks_running() || q_destructor_floor_depth()) {
+        reserve = QORE_EXIT_BLOCK_STACK_STEP;
+    }
+    return stack_left(pos, td->stack_limit) < reserve ? raise_stack_limit(xsink, td, reserve) : 0;
+}
+
+int qore_exit_block_check_stack(ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    size_t pos = get_stack_pos();
+    // a thread with no stack guard (QTF_NO_STACK_GUARD) has no limit
+    if (!td->stack_limit || stack_left(pos, td->stack_limit) >= QORE_EXIT_BLOCK_STACK_RESERVE) [[likely]] {
+        return 0;
+    }
+    return exit_block_check_low_stack(xsink, td, pos);
+}
+
+const QoreStackLocation* qore_exit_block_call_stack_end() {
+    ThreadData* td = thread_data.get();
+    return td && td->exit_block_raising && td->exit_block ? td->exit_block->getLocation() : nullptr;
+}
+
+//! returns true if the value is a string equal to the given one
+static bool qore_value_is_string(const QoreValue& v, const char* str) {
+    // the value can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper sv(v);
+    return sv && !strcmp(sv.c_str(), str);
+}
+
+//! Returns true if the exception says that the stack limit was exceeded, also one that was rethrown
+static bool is_stack_limit_exception(const QoreException* ex) {
+    return ex->stack_limit || qore_value_is_string(ex->err, "STACK-LIMIT-EXCEEDED");
+}
+
+//! Returns the limit of an exit block that starts at \a pos with less than the step, or 0 if it does not get the step
+static size_t exit_block_step_limit(const ThreadData* td, size_t pos) {
+    if (td->exit_block_stepped || td->sandbox_budgets.isIsolationRefused() || td->sandbox_budgets.isStackLost()
+        || td->sandbox_budgets.isStackLimitLost()) {
+        return 0;
+    }
+    size_t limit = stack_limit_at(pos, QORE_EXIT_BLOCK_STACK_STEP);
+    size_t current = call_stack_limit(td);
+    if (!td->sandbox_budgets.getExitBlockStepLimit(td->current_pgm, current, limit)) {
+        return 0;
+    }
+#if QORE_DESTRUCTOR_STACK_SLICE > 0
+    return limit;
+#else
+    // the thread has no guard that a block can use here
+    size_t own = current;
+    td->sandbox_budgets.getOuterStackLimit(own);
+    return !own || stack_left(pos, own) >= stack_left(pos, limit) ? limit : own;
+#endif
+}
+
+//! Returns true if an outermost exit block that runs after many failures can use the reserve
+/** Not if it has exceeded the limit with it before: a function that calls itself in its exit block would do so at each
+    level of the stack
+*/
+static bool exit_block_can_use_reserve(const ThreadData* td, const void* code) {
+    const void* const* end = td->exit_blocks_repeated + td->exit_blocks_repeated_count;
+    return td->exit_blocks_repeated_count < QORE_EXIT_BLOCK_STACK_REPEATED
+        && std::find(td->exit_blocks_repeated, end, code) == end;
+}
+
+QORE_INTERN_NOINLINE void QoreExitBlockStackHelper::enter(const ExceptionSink& pending, const void* code) {
+    // the first exception is the one that left the block, unless a block before this one added the last
+    const qore_es_private* es = qore_es_private::get(pending);
+    // a rethrow with new values keeps only the number of those that it stands for
+    if (!is_stack_limit_exception(es->head) && !is_stack_limit_exception(es->tail) && !es->countStackLimit()) {
+        return;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td->stack_limit) {
+        return;
+    }
+    active = true;
+    bool outermost = !td->exit_block_depth++;
+    if (outermost) {
+        assert(!td->exit_block_failures);
+        td->exit_block_failures = es->countStackLimit() / QORE_EXIT_BLOCK_STACK_UNWIND_SHARE;
+        assert(!td->exit_block_with_reserve);
+        if (td->exit_block_failures < 2 * QORE_EXIT_BLOCK_STACK_FAILURES) {
+            // the blocks of an earlier exception
+            td->exit_blocks_repeated_count = 0;
+        }
+    }
+    outer = td->exit_block;
+    location = get_runtime_stack_location();
+    floor_set = q_destructor_floor_depth();
+    saved_limit = limit = td->stack_limit;
+
+    size_t pos = get_stack_pos();
+    size_t left = stack_left(pos, limit);
+    if (td->exit_block_failures >= QORE_EXIT_BLOCK_STACK_FAILURES) {
+        // with the step only, no function that the block calls could register an exit block, also far above the place
+        // where the stack was used up
+        bool many = td->exit_block_failures >= 2 * QORE_EXIT_BLOCK_STACK_FAILURES;
+        size_t cap = many && !(outermost && exit_block_can_use_reserve(td, code)) ? QORE_EXIT_BLOCK_STACK_STEP
+            : QORE_EXIT_BLOCK_STACK_RESERVE;
+        if (left > cap) {
+            limit = stack_limit_at(pos, cap);
+            if (many && cap == QORE_EXIT_BLOCK_STACK_RESERVE) {
+                td->exit_block_with_reserve = code;
+                td->exit_block_start_failures = td->exit_block_failures;
+            }
+        }
+    }
+    if (left < QORE_EXIT_BLOCK_STACK_STEP) {
+        // another sandbox's limit can be nearer than what is left: the block keeps that then
+        size_t step_limit = exit_block_step_limit(td, pos);
+        if (step_limit && stack_left(pos, step_limit) > left) {
+            limit = step_limit;
+            stepped = td->exit_block_stepped = true;
+        }
+    }
+    if (limit != saved_limit) {
+        td->setStackLimit(limit);
+    }
+    td->exit_block = this;
+}
+
+QORE_INTERN_NOINLINE void QoreExitBlockStackHelper::leave() {
+    ThreadData* td = thread_data.get();
+    if (limit != saved_limit) {
+#if QORE_DESTRUCTOR_STACK_SLICE > 0
+        if (!floor_set && q_destructor_floor_depth() && td->destructor_floor_old_limit == limit) {
+            // a destructor that this block runs in got its floor in the block: it goes on without the block's limit
+            bool in_force = td->stack_limit == td->destructor_floor_limit;
+            td->destructor_floor_old_limit = saved_limit;
+            td->destructor_floor_limit = stack_limit_at(saved_limit, QORE_DESTRUCTOR_STACK_SLICE);
+            if (in_force) {
+                td->setStackLimit(td->destructor_floor_limit);
+            }
+        } else
+#endif
+        // a limit set for the thread itself while the block ran (enforcePrimaryStackSize()) is kept
+        if (td->stack_limit == limit) {
+            td->setStackLimit(saved_limit);
+        }
+    }
+    if (stepped) {
+        td->exit_block_stepped = false;
+    }
+    td->exit_block = outer;
+    assert(td->exit_block_depth);
+    if (!--td->exit_block_depth) {
+        if (td->exit_block_with_reserve) {
+            if (td->exit_block_failures > td->exit_block_start_failures) {
+                assert(td->exit_blocks_repeated_count < QORE_EXIT_BLOCK_STACK_REPEATED);
+                td->exit_blocks_repeated[td->exit_blocks_repeated_count++] = td->exit_block_with_reserve;
+            }
+            td->exit_block_with_reserve = nullptr;
+        }
+        td->exit_block_failures = 0;
+    }
+}
+#else
+int qore_exit_block_check_stack(ExceptionSink* xsink) {
+    return 0;
+}
+
+const QoreStackLocation* qore_exit_block_call_stack_end() {
+    return nullptr;
+}
+
+void QoreExitBlockStackHelper::enter(const ExceptionSink& pending, const void* code) {
+}
+
+void QoreExitBlockStackHelper::leave() {
+}
 #endif
 
-size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved) {
+size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved, size_t* end) {
 #ifdef QORE_MANAGE_STACK
     assert(bytes > 0);
     ThreadData* td = thread_data.get();
@@ -5475,11 +5743,17 @@ size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved) {
 #ifdef STACK_DIRECTION_DOWN
     // the lowest address the call may reach; a thread with no stack guard (0) has no limit of its own
     limit = static_cast<size_t>(bytes) >= pos ? 1 : pos - static_cast<size_t>(bytes);
+    if (end) {
+        *end = limit;
+    }
     if (td->stack_limit && limit <= td->stack_limit) {
         return 0;
     }
 #else
     limit = static_cast<size_t>(bytes) > SIZE_MAX - pos ? SIZE_MAX : pos + static_cast<size_t>(bytes);
+    if (end) {
+        *end = limit;
+    }
     if (td->stack_limit && limit >= td->stack_limit) {
         return 0;
     }
@@ -10883,13 +11157,6 @@ void qore_raise_module_programs_closed_current(ExceptionSink* xsink) {
 
 const char* qore_module_programs_closed_desc() {
     return QORE_MODULE_PROGRAMS_CLOSED_DESC;
-}
-
-//! returns true if the value is a string equal to the given one
-static bool qore_value_is_string(const QoreValue& v, const char* str) {
-    // the value can be an inline short string, which has no node (issue #7038)
-    QoreStringDataHelper sv(v);
-    return sv && !strcmp(sv.c_str(), str);
 }
 
 bool qore_module_entry_refusals_only(ExceptionSink* xsink) {
@@ -27339,6 +27606,8 @@ namespace {
                 };
                 report_exceptions();
 
+                // every exit block of the thread's code has ended
+                assert(!q_exit_blocks_running && !qore_native_exit_blocks_running());
                 // cleanup thread resources
                 end_thread_resources(&xsink);
                 report_exceptions();

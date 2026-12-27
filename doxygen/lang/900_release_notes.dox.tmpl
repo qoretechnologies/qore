@@ -125,6 +125,11 @@
     files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).  REST
     clients and data providers that take a location have no such option: build the schema with it and give it to them.
 
+    @par A Function with an Exit Block Needs 32 KB of Free Stack
+    An \c on_exit, \c on_success or \c on_error statement raises \c STACK-LIMIT-EXCEEDED if less than 32 KB of stack are
+    left when it is reached, and its code still runs, so that what it releases is released wherever the stack limit is
+    reached (see @ref on_exit_stack "Handlers and the Stack Limit").
+
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
     \c allOf or <tt>additionalProperties: true</tt>; invalid values previously sent unchecked are refused with

@@ -49,6 +49,89 @@ static unsigned exception_report_limit() {
     return result.ec == std::errc{} && result.ptr == text.data() + text.size() && limit ? limit : 10;
 }
 
+unsigned qore_es_private::countStackLimit() const {
+    unsigned rv = 0;
+    for (const QoreException* e = head; e; e = e->next) {
+        rv = qore_add_stack_failures(rv, e->countStackLimit());
+    }
+    return rv;
+}
+
+unsigned qore_es_private::dropStackLimit(unsigned keep, QoreException*& note) {
+    unsigned rv = 0;
+    QoreException* prev = nullptr;
+    for (QoreException* e = head; e;) {
+        QoreException* next = e->next;
+        if (!e->dropped && (keep || !e->stack_limit)) {
+            if (keep) {
+                --keep;
+            }
+            prev = e;
+            e = next;
+            continue;
+        }
+        rv = qore_add_stack_failures(rv, e->countStackLimit());
+        (prev ? prev->next : head) = next;
+        if (tail == e) {
+            tail = prev;
+        }
+        if (!externally_managed) {
+            assert(count);
+            --count;
+            inc_active_exceptions(-1);
+        }
+        e->next = nullptr;
+        if (e->dropped && !note) {
+            // its number is in the returned one
+            e->stack_failures = 0;
+            note = e;
+        } else {
+            e->del(nullptr);
+        }
+        e = next;
+    }
+    syncPending();
+    return rv;
+}
+
+void qore_exit_block_merge(ExceptionSink& xsink, ExceptionSink& block_xsink) {
+    qore_es_private* es = qore_es_private::get(xsink);
+    // the exceptions themselves are counted, as a sink that is managed outside of Qore keeps no number of them
+    unsigned kept = 0;
+    bool noted = false;
+    for (const QoreException* e = es->head; e; e = e->next) {
+        if (e->dropped) {
+            noted = true;
+        } else if (kept < QORE_EXIT_BLOCK_STACK_KEPT) {
+            ++kept;
+        }
+    }
+    // the exceptions of the exit block for which there is room are kept, the first ones first; one exception, the last
+    // of the chain, gives the number of all others of the stack limit
+    QoreException* note = nullptr;
+    unsigned dropped = noted ? es->dropStackLimit(UINT_MAX, note) : 0;
+    dropped = qore_add_stack_failures(dropped,
+        qore_es_private::get(block_xsink)->dropStackLimit(QORE_EXIT_BLOCK_STACK_KEPT - kept, note));
+    xsink.assimilate(block_xsink);
+    if (!dropped) {
+        assert(!note);
+        return;
+    }
+    if (note) {
+        es->insert(note);
+    } else {
+        xsink.raiseException("STACK-LIMIT-EXCEEDED", new QoreStringNode);
+        note = es->tail;
+        note->stack_limit = true;
+    }
+    QoreStringNode* desc = new QoreStringNodeMaker("the stack size limit was exceeded %u more time%s in exit blocks "
+        "(on_exit, on_success, or on_error); these exceptions are not reported one by one", dropped,
+        dropped == 1 ? "" : "s");
+    note->desc.discard(nullptr);
+    note->desc = desc;
+    note->dropped = dropped;
+}
+
 void qore_es_private::assimilate(qore_es_private& xs) {
     if (xs.thread_exit) {
         thread_exit = xs.thread_exit;

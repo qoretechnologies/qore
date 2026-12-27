@@ -263,9 +263,13 @@ void QoreExceptionBase::init(const char* n_err) {
         callStack = new QoreListNode(autoTypeInfo);
         // populate call stack, with the Programs that decide which code sees the location of each entry (qore#9255)
         const QoreStackLocation* w = get_runtime_stack_location();
+        const QoreStackLocation* last = qore_exit_block_call_stack_end();
         while (w) {
             frame_pids.push_back(qore_get_call_stack_frame_pids(w));
             callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
+            if (w == last) {
+                break;
+            }
             w = w->getNext();
         }
         // the location of the exception is in the code running now
@@ -423,6 +427,10 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
     if (new_ex.size() > 0) {
         // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
         deleted_obj = nullptr;
+        // the text is the code's own from now on: the exception is only counted as one of the stack limit
+        stack_failures = countStackLimit();
+        stack_limit = false;
+        dropped = 0;
         err.discard(&xsink);
         err = new_ex.getReferencedEntry(0);
         if (new_ex.size() > 1) {
@@ -449,6 +457,15 @@ QoreException* QoreException::rethrow() {
     QoreExceptionHolder e(new QoreException(*this));
     // Preserve runtime deleted-object identity only across rethrow (not arbitrary stored copies; qore#9112)
     e->deleted_obj = deleted_obj;
+    // the whole chain is rethrown: each of its exceptions of the stack limit counts as before for the exit blocks that
+    // run next, and can be dropped as before (see qore_exit_block_merge())
+    QoreException* copy = e.operator->();
+    for (const QoreException* c = this; c; c = c->next, copy = copy->next) {
+        assert(copy);
+        copy->stack_limit = c->stack_limit;
+        copy->dropped = c->dropped;
+        copy->stack_failures = c->stack_failures;
+    }
 
     // insert current position as a rethrow entry in the new callstack
     QoreListNode* l = e->callStack;
