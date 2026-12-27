@@ -192,6 +192,8 @@ list<int> l1(1);
     @section local_variables Local Variables
     Local variables are local to the block in which they are declared; they are also thread-local, meaning that each thread will have its own value of a local variable.
 
+    Each time that a block runs, its local variables are new: a variable has no value until it is assigned, and a @ref closure "closure" created in an earlier run of the block keeps the variable of that run. The variables declared in the head of a @ref for "for", @ref foreach "foreach", @ref while "while" or @ref do "do" statement are new each time that the statement runs, however its last run ended (at its end, with a @ref break "break" or a @ref return "return" statement or with an exception), and all the iterations of one run share them.
+
     Local variables are generally accessed without any mutual-exclusion locking (with the exception of local variables bound in @ref closure "closures" and local variables that have a @ref lvalue_references "reference" taken of them).
 
     @note Declaring a variable with \b my at the top-level of a program creates a local variable with global scope; in effect this is a global thread-local variable; see @ref threading_and_variables for more information.

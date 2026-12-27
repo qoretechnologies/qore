@@ -1520,7 +1520,7 @@ private:
         //! when a ScopeExit runs them (qore#9860); otherwise nullptr
         QoreIRBasicBlock* after_scope_exit_target = nullptr;
     };
-    //! The cleanups of the variables that the head of a for, while or do statement declares (qore#9916)
+    //! The cleanups of the variables that the head of a loop declares (qore#9916)
     class LoopHeadLocals;
 
     //! Unified cleanup stack tracking scope exits, block-scoped locals, and ref foreach state
