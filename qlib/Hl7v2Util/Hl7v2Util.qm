@@ -319,8 +319,13 @@ printf("%s defines %d segments\n", summary.version, summary.counts.segments);
     - the write provider accepts a parsed message (@ref Hl7v2Util::Hl7v2MessageInfo "Hl7v2MessageInfo"), a parsed
       segment (@ref Hl7v2Util::Hl7v2Segment "Hl7v2Segment") and other typed hashes as the record, which it refused with
       \c INVALID-MEMBER, and a plain hash as \c message; segments that are given with \c delimiters are written with
-      them (see @ref Hl7v2Util::Hl7v2WriteDataProvider "Hl7v2WriteDataProvider";
+      them, and the record type of the provider has the field \c delimiters (see
+      @ref Hl7v2Util::Hl7v2WriteDataProvider "Hl7v2WriteDataProvider";
       <a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
+    - @ref Hl7v2Util::Hl7v2Base::formatSegment() "Hl7v2Base::formatSegment()",
+      @ref Hl7v2Util::hl7v2_build_oru_r01() "hl7v2_build_oru_r01()" and the schema generators accept typed hashes that
+      do not declare every member that they look for; they refused them with \c INVALID-MEMBER
+      (<a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
 
     Version 1.3
     - a schema of a remote location is cached for the process-wide TLS verification mode that it is read in

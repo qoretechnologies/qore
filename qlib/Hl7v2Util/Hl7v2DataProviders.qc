@@ -108,6 +108,8 @@ public namespace Hl7v2Util {
 
         A message is written with its own delimiters; the default delimiters are used for segments without delimiters
         and for a single segment.
+        The delimiters of a message given as \c message belong in that message: \c delimiters beside \c message is
+        ignored.
 
         @par Example
         @code{.py}

@@ -179,14 +179,22 @@ public namespace Hl7v2Util {
         }
 
         #! Formats a parsed or simple segment
+        /** @param segment a plain or a typed hash: a parsed segment (@ref Hl7v2Segment), or a simple segment with only
+            \c tag and \c fields
+
+            @return the segment without a segment separator
+        */
         string formatSegment(hash<auto> segment) {
-            string tag = segment.tag;
+            # a plain copy without the hashdecl of the segment, as reading a member that a typed hash does not declare
+            # raises an exception (qore#10245)
+            hash<auto> h += segment;
+            string tag = h.tag;
             validateSegmentTag(tag);
-            if (exists segment.raw && exists segment.fields) {
-                return formatParsedSegment(tag, segment.fields);
+            if (exists h.raw && exists h.fields) {
+                return formatParsedSegment(tag, h.fields);
             }
-            if (exists segment.fields) {
-                return formatSimpleSegment(tag, segment.fields);
+            if (exists h.fields) {
+                return formatSimpleSegment(tag, h.fields);
             }
             throw "HL7V2-WRITE-ERROR", "segment must have `tag` and `fields` keys";
         }
