@@ -116,6 +116,7 @@ public class MissingValuesTest inherits QUnit::Test {
         addTestCase("comparisons with a missing value", \comparisons());
         addTestCase("written no value", \writtenNoValue());
         addTestCase("lists and ranges", \listsAndRanges());
+        addTestCase("a list with an element without a value", \missingElements());
         addTestCase("text operators", \textOperators());
         addTestCase("conditions in DPQL", \dpqlConditions());
         addTestCase("template references", \templateReferences());
@@ -291,6 +292,83 @@ public class MissingValuesTest inherits QUnit::Test {
         check("F", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (five, n, 5)}, "inRange, upper bound");
         check("U", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (five, n, 6)}, "inRange, lower bound");
         check("T", Rec, <DataProviderExpression>{"exp": DP_OP_RANGE, "args": (five, 5, 6)}, "inRange, value");
+    }
+
+    #! True if an element equals the value, otherwise unknown, as in SQL
+    missingElements() {
+        auto current;
+        DataProvider::setTemplateCallbacks(auto sub (string tmpl_context, string value, *hash<auto> tc) {
+            return current;
+        });
+        on_exit DataProvider::clearTemplateCallbacks();
+        hash<DataProviderFieldReference> a({"field": "a"});
+        hash<DataProviderTemplateReference> ref({"tmpl_context": "local", "tmpl_value": "x", "raw": "$local:x"});
+        list<hash<auto>> values = (
+            {"v": 5, "other": 7},
+            {"v": "5", "other": "x"},
+            {"v": 2026-12-27T10:11:12.123456Z, "other": 2026-12-28Z},
+            {"v": 0, "other": 1},
+            {"v": "", "other": "a"},
+        );
+        hash<auto> missing = MissingValues + {"template": ref};
+        foreach hash<auto> i in (values) {
+            hash<auto> rec = {"a": i.v};
+            foreach hash<auto> m in (missing.pairIterator()) {
+                foreach auto no_value in ((NOTHING, NULL)) {
+                    current = no_value;
+                    # the elements and the expected results of "in" and "not in"
+                    foreach list<auto> row in ((
+                        ((i.v, m.value), "T", "F"),
+                        ((m.value, i.v), "T", "F"),
+                        ((i.other, m.value, i.v), "T", "F"),
+                        ((i.other, m.value), "U", "U"),
+                        ((m.value, i.other), "U", "U"),
+                        ((m.value, m.value), "U", "U"),
+                    )) {
+                        list<auto> l = row[0];
+                        string label = sprintf("%y in %y", i.v, l);
+                        checkIn(row[1], row[2], rec, (a,) + l, label + ", separate values");
+                        if (m.key == "template") {
+                            continue;
+                        }
+                        checkIn(row[1], row[2], rec, (a, l), label + ", one list");
+                        assertEq(row[1] == "T", AbstractDataProviderRecordIterator::matchGeneric(rec,
+                            {"a": dp_op_in(l)}), label + ", hash");
+                        assertFalse(AbstractDataProviderRecordIterator::matchGeneric(rec,
+                            {"a": dp_op_not(dp_op_in(l))}), label + ", not in, hash");
+                    }
+                }
+            }
+        }
+        # the whole list from a template
+        foreach list<auto> row in ((((5, NULL), "T", "F"), ((7, NOTHING), "U", "U"))) {
+            current = row[0];
+            checkIn(row[1], row[2], {"a": 5}, (a, ref), sprintf("template %y", row[0]));
+        }
+        checkDpql("T", "@five in (5, null)");
+        checkDpql("F", "@five not in (null, 5)");
+        checkDpql("U", "@five in (7, null)");
+        checkDpql("U", "@five not in (7, null)");
+        # refused in an update or a delete before anything is read, also if an element would match
+        foreach list<auto> l in (((5, NULL), (NOTHING, 5), (7, NULL))) {
+            foreach hash<auto> cond in (({"n": dp_op_in(l)}, {"n": dp_op_not(dp_op_in(l))},
+                op(DP_SEARCH_OP_IN, (<DataProviderFieldReference>{"field": "n"}, l)))) {
+                MemoryProvider p(({"n": 5}, {"n": 6}, {"n": NOTHING}));
+                assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", sub () { p.updateRecords({"n": 1}, cond); });
+                assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", sub () { p.deleteRecords(cond); });
+                assertEq(0, p.reads + p.changes);
+            }
+        }
+    }
+
+    #! Checks "in", "not in" and their opposites with the same arguments
+    private checkIn(string expected_in, string expected_not, hash<auto> rec, list<auto> args, string label) {
+        hash<DataProviderExpression> in_exp = op(DP_SEARCH_OP_IN, args);
+        hash<DataProviderExpression> not_exp = op(DP_OP_NOT_IN, args);
+        check(expected_in, rec, in_exp, label);
+        check(expected_not, rec, not_exp, label + ", not in");
+        check(expected_not, rec, op(DP_SEARCH_OP_NOT, (in_exp,)), label + ", opposite of in");
+        check(expected_in, rec, op(DP_SEARCH_OP_NOT, (not_exp,)), label + ", opposite of not in");
     }
 
     textOperators() {
