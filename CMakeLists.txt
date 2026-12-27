@@ -567,6 +567,10 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/255_keywords.dox.tmpl
     doxygen/lang/258_common_pitfalls.dox.tmpl
     doxygen/lang/900_release_notes.dox.tmpl
+    doxygen/lang/901_porting_3_0.dox.tmpl
+    doxygen/lang/902_new_features_3_0.dox.tmpl
+    doxygen/lang/903_module_changes_3_0.dox.tmpl
+    doxygen/lang/904_bug_fixes_3_0.dox.tmpl
 )
 
 # qore interpreter

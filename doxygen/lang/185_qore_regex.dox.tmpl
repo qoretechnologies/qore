@@ -268,7 +268,8 @@ l = ("aaa" =~ x/(a)a/g);                       # ("a",)
 
     @note %Qore 2 stopped a global extraction at a match whose first group was empty or that set no group, returned
     @ref nothing for an empty sole capture, started the next match at the end of the last capture (so that matches
-    could overlap), and found no match at the end of the subject (see @ref qore_3_0_0_compatibility)
+    could overlap), and found no match at the end of the subject (see
+    @ref porting_3_0_regex_extraction "Regular Expression Extraction Returns Empty Captures and Finds Every Global Match")
 
     @since %Qore 3.0 these rules apply to global matching, extraction and counting, to splitting, and to the
     @ref Qore::RegexMatchIterator "RegexMatchIterator" and

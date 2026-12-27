@@ -348,6 +348,17 @@ class ReleaseNotesStructureTest(unittest.TestCase):
         # commands and the targets of links are not words
         self.assertEqual(3, checker.count_words(['- @ref some_id "two words" \\c x']))
 
+    def test_limits_from_3_0_0(self):
+        # the limits apply to Qore 3.0.0, whose notes were split, but not to earlier releases
+        long = GOOD.replace('Bugfix release\n\n    @subsection qore_3_0_0_bug_fixes',
+                            'word ' * (checker.MAX_SECTION_WORDS + 1)
+                            + '\n\n    @subsection qore_3_0_0_bug_fixes')
+        found = [issue for issue in messages(long) if 'words, more than' in issue]
+        self.assertEqual(1, len(found), found)
+        self.assertIn('qore_3_0_0: the section has', found[0])
+        old = long.replace('qore_3_0_0', 'qore_2_2_1').replace('Qore 3.0.0', 'Qore 2.2.1')
+        self.assertEqual([], [issue for issue in messages(old) if 'words, more than' in issue])
+
     def test_detail_page_links(self):
         details = ('bug_fixes_3_1',)
         link = '    The most important fixes. See\n    @ref bug_fixes_3_1 for all.\n\n'

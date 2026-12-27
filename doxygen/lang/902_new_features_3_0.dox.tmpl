@@ -1,0 +1,1293 @@
+/** @page new_features_3_0 All New Features in Qore 3.0
+
+    @tableofcontents
+
+    This page lists every new feature of the %Qore 3.0 language, runtime, API and tools, grouped by area. In each area,
+    the most important features come first. See @ref release_notes for the most important changes only and
+    @ref module_changes_3_0 for the changes of the modules.
+
+    @section new_features_3_0_language Language and Types
+
+    @par Language and Runtime
+    @parblock
+    - @ref modern "%modern" bundles new-style syntax, required types, strict arguments, strong encapsulation and all
+      warnings; it is the recommended way to write new code, and files with the <tt>.qr</tt> extension enable it
+    - strict @ref ambiguous-call-resolution and @ref ambiguous-overload warnings, enabled with
+      @ref strict-warnings "%strict-warnings", \c --strict-warnings or \c WARN_STRICT
+      (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
+    - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug", which
+      cannot declare global variables, nor local variables in their expressions (see @ref enable-debug;
+      <a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9184">9184</a>, <a href="https://github.com/qoretechnologies/qore/issues/9359">9359</a>)
+    - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
+    - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
+      @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
+    - new @ref char "char" type for single Unicode codepoints with \c c'...' literals; a single string index and
+      string iteration yield \c char values (@ref no-string-index-char "%no-string-index-char" restores strings)
+    - new @ref string_escape_chars "Unicode string escapes" \c \\u{...}, \c \\uXXXX and \c \\UXXXXXXXX
+    - @ref negative-offsets "%negative-offsets" for from-end indexes and slices, implied by @ref modern "%modern"
+    - @ref function_named_arguments "named arguments" in calls of functions, methods and constructors and through
+      call references and closures
+    - \c const for @ref constants "typed constants", @ref readonly_local_variables "read-only local variables" and
+      parameters, and @ref const_methods "const methods"
+    - <tt>?:</tt> as an alias of the @ref value_coalescing_operator "value coalescing operator"
+    - the @ref opaque_assignment_operator "opaque reference assignment operator (\@=)" for references that the
+      garbage collector does not scan
+    - <tt>cast&lt;hash&lt;auto&gt;&gt;</tt> and <tt>cast&lt;list&lt;auto&gt;&gt;</tt> are parse errors as no-op
+      casts (@ref broken-auto-cast "%broken-auto-cast" accepts them)
+    - the \c %%Y pseudo-YAML @ref string_formatting "format specifier", and
+      @ref Qore::format_bounded() "format_bounded()" and related functions for formatting arbitrarily large values
+    - values are NaN-boxed in 8 bytes with short strings stored inline, transparently to code
+      (<a href="https://github.com/qoretechnologies/qore/issues/5084">issue 5084</a>)
+    - HTTP/2 and HTTP/3 with fully asynchronous I/O, used by @ref Qore::HTTPClient "HTTPClient" without code changes
+      and controlled with @ref Qore::HTTPClient::setHttp2Mode() "setHttp2Mode()" and
+      @ref Qore::HTTPClient::setHttp3Mode() "setHttp3Mode()"; see also @ref httpclientiointro "HttpClientIo"
+    - @ref Qore::SandboxManager "SandboxManager" for filesystem, network, thread and per-call
+      @ref sandbox_resource_limits "wall time", @ref sandbox_cpu_limit "CPU time" and @ref sandbox_stack_limit "stack size"
+      limits, a @ref sandbox_memory_limit "memory limit" and safe interruption of running code; see @ref sandboxing (issues
+      <a href="https://github.com/qoretechnologies/qore/issues/5000">5000</a>, <a href="https://github.com/qoretechnologies/qore/issues/5581">5581</a>)
+    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()",
+      whose requests are kept per requester, and @ref cancel_scopes "cancellation scopes"
+    - threading primitives @ref Qore::Thread::Future "Future", @ref Qore::Thread::Channel "Channel",
+      @ref Qore::Thread::WaitGroup "WaitGroup", @ref Qore::Thread::Semaphore "Semaphore",
+      @ref Qore::call_async() "call_async()" and @ref Qore::parallel_map() "parallel_map()"; see
+      @ref thread_synchronization
+    - debugger APIs for statements, step-in targets, local variables and expression evaluation in
+      @ref Qore::ProgramControl "ProgramControl"; see @ref debugging_api
+    - @ref Qore::ParseOptions "ParseOptions" for parse options beyond 64 bits
+      (<a href="https://github.com/qoretechnologies/qore/issues/5145">issue 5145</a>)
+    - an @ref repl_mode "interactive REPL" in the \c qore binary, with @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"
+      for incremental parsing of one @ref Qore::Program "Program"
+    - the @ref garbage_collection "garbage collector" collects cycles through @ref Qore::Thread::Queue "Queue",
+      @ref Qore::TreeMap "TreeMap" and binary-module data, skips unchanged graphs, and reports its scans with
+      @ref Qore::get_scan_stats() "get_scan_stats()"
+    - pre-compiled regular expression classes @ref Qore::Regex "Regex", @ref Qore::RegexSubst "RegexSubst" and
+      @ref Qore::RegexExtract "RegexExtract"
+    - @ref Qore::Dir "Dir" methods such as @ref Qore::Dir::listNames() "listNames()" with concrete return types
+    - size limits for untrusted data: the \c max_size argument of the decompression functions,
+      @ref Qore::HTTPClient::setMaxResponseBodySize() "HTTPClient::setMaxResponseBodySize()", and the
+      \c max_event_size argument of @ref Qore::HTTPClient::readServerSentEvent() "readServerSentEvent()"
+    - non-blocking I/O APIs: @ref Qore::AsyncIoController::exec() "AsyncIoController::exec()",
+      @ref Qore::getaddrinfo_async() "getaddrinfo_async()", HTTP response methods of @ref Qore::Socket "Socket" such
+      as @ref Qore::Socket::startPollLingeringClose() "startPollLingeringClose()", and
+      @ref Qore::PollPipeline::addRecvImapResponse() "PollPipeline::addRecvImapResponse()"
+    - @ref Qore::AsyncIoController::addTimerDelay() "AsyncIoController::addTimerDelay()" arms a timer for an interval
+      on the monotonic clock, which a step of the system clock does not move; the WebSocket, SSE and HTTP server
+      heartbeat, idle and close timers use it and measure their intervals on the monotonic clock
+    - other new functions and methods: @ref Qore::deflate_raw() "deflate_raw()" and the raw inflate functions
+      (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>),
+      @ref Qore::Thread::Queue::tryGet() "Queue::tryGet()" and @ref Qore::check_line_text() "check_line_text()"
+    - new @ref Qore::SQL::make_datasource_string() "make_datasource_string()",
+      @ref Qore::get_value_byte_size() "get_value_byte_size()", @ref <binary>::toHexArray() "<binary>::toHexArray()" and
+      @ref Qore::ReadOnlyFile::readShortBinary() "ReadOnlyFile::readShortBinary()"
+    - @ref Qore::get_qore_library_info() "get_qore_library_info()" also reports the compiler version and target, the
+      build type and its compiler flags, the hardening options the compiler applied, whether link-time optimization
+      was used and whether the library was compiled as a single compilation unit
+    @endparblock
+
+    @par Source-Defined Generic Classes
+    Classes, hashdecls, functions and methods declared in %Qore can have type parameters, with defaults, upper bounds,
+    wildcard type arguments, type-argument inference and attributes for interoperating with unparameterized code;
+    generic types are preserved by serialization, reflection and the API metadata tools.  See
+    @ref generic_classes "Generic Classes" and @ref hashdecl_generic "Generic Hashdecls".
+
+    @par Generic Builtin Classes and Result Records
+    The thread value containers (@ref Qore::Thread::Queue "Queue<T>", @ref Qore::Thread::Channel "Channel<T>",
+    @ref Qore::Thread::Promise "Promise<T>", @ref Qore::Thread::Future "Future<T>"), @ref Qore::TreeMap "TreeMap<V>",
+    the iterators, poll operations and result hashdecls (ex: @ref Qore::KeyValueInfo<V> "KeyValueInfo<T>") are generic,
+    runtime-checked types; a raw <tt>Queue q()</tt> means <tt>Queue&lt;auto&gt;</tt> (see @ref generic_classes).
+
+    @par Checked Method Overrides (\@override)
+    Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
+    with an exact matching resolved parameter signature exists, catching stale overrides that would otherwise silently
+    become separate overloads (see @ref override_methods;
+    <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
+
+    @par Strict Parse Errors
+    The @ref strict-parse-errors "%strict-parse-errors" parse option, implied by @ref modern "%modern", raises the
+    errors that the parser can prove as parse errors, starting with a local variable that cannot have been assigned
+    whose value is given to a type that does not accept @ref nothing "NOTHING"
+    (<a href="https://github.com/qoretechnologies/qore/issues/5937">issue 5937</a>).
+
+    @par Redeclaring a Constant of a Required Module
+    A module, or code outside a module, can declare a public constant of a module that it requires again with the same
+    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
+    @ref user_module_inherited_exports "inherited constants and functions"; <a
+    href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
+
+    @par New @@discard Statement
+    The new @ref discard_statement "@@discard" statement evaluates an expression and discards its result without a
+    @ref return-value-ignored "return-value-ignored" warning.
+
+    @par Identity Functions That Call No Method of the Object
+    @ref Qore::get_object_unique_hash() "get_object_unique_hash()" and @ref Qore::has_callable_method()
+    "has_callable_method()" answer for an object without calling a method of its class, also one that declares a method
+    of the same name (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>).
+
+    @par Deprecation Messages
+    A function or method can supply a @ref deprecated-functions "deprecation message" for call-site warnings and
+    @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
+
+    @par Hashdecls Created at Runtime from Field Metadata
+    @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from field
+    metadata known only at runtime (SQL projections, SOAP types); create one for each schema, not for each row, and
+    watch @ref Qore::Reflection::TypedHash::getRuntimeCount() "getRuntimeCount()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
+
+    @par Deprecated Classes
+    A class can be declared \c deprecated, and each reference to it by name in parsed code then raises a
+    @ref deprecated-warning "deprecated warning" (see @ref deprecated_classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/95">issue 95</a>).
+
+    @par Hash Identity Test
+    @ref <hash>::isSame() "<hash>::isSame()" tests in a constant time whether two hashes are the same hash value
+    (identity, not equality; <a href="https://github.com/qoretechnologies/qore/issues/7240">issue 7240</a>).
+
+    @par Warning for a User Symbol that Unqualified Resolution Cannot Reach
+    The strict @ref warning-language-traps "language-traps" warning is raised at the declaration of a user function,
+    class, constant, hashdecl, typedef or global variable named like a @ref Qore "Qore" namespace symbol, which
+    @ref unqualified_symbol_resolution "unqualified resolution" reaches instead
+    (<a href="https://github.com/qoretechnologies/qore/issues/6034">issue 6034</a>).
+
+    @par Warning for a New Variant Under the Name of a Final Method
+    The strict @ref warning-language-traps "language-traps" warning is raised for a variant that a subclass adds with
+    another signature under the name of a @ref final_methods "final" method of a parent class, which a call that the
+    final method cannot take selects (<a href="https://github.com/qoretechnologies/qore/issues/7111">issue 7111</a>).
+
+    @par Program-owned Module Path Directives
+    @ref prepend-module-path "%prepend-module-path" and the new quoted form of
+    @ref append-module-path "%append-module-path" let a program declare its own module search path, which is kept in
+    @ref exec_mode_aot "AOT" artifacts; see also @ref no-module-path-directives "%no-module-path-directives".
+
+    @par Child Modules for Extensible Base Modules
+    The new @ref try-child-module "%try-child-module" directive lets a user module declare optional child modules
+    that extend it and are loaded after it; a missing child is ignored and a broken one is reported without failing
+    the parent; see @ref user_module_children "Child Modules".
+
+    @par Rewriting the Chained Exceptions of a Rethrown Exception
+    @ref Qore::set_exception_chain() "set_exception_chain()" replaces or removes the exceptions chained to the
+    exception being handled before a @ref rethrow "rethrow", so that a masking boundary can mask them too; see
+    @ref exception_chain (<a href="https://github.com/qoretechnologies/qore/issues/8755">issue 8755</a>).
+
+    @section new_features_3_0_strings Strings and Regular Expressions
+
+    @par Fast Text Processing APIs
+    @ref <string>::getByte() "<string>::getByte()", the @ref Qore::Scanner "Scanner" class and lazy string iterators
+    such as @ref Qore::StringSplitIterator "StringSplitIterator" scan large strings without allocating intermediate
+    values, and @ref map "map", @ref select "select" and @ref foldl "foldl" iterate the builtin iterators without a
+    method call per element; see @ref fast_text_processing.
+
+    @par Comprehensive Regular Expression Improvements
+    Regular expressions support named capture groups, @ref Qore::RegexMatchInfo "detailed match information",
+    callback substitution, @ref Qore::regex_count() "regex_count()", @ref Qore::regex_escape() "regex_escape()", the
+    \c U option, new @ref regex_constants "options", case conversion escapes and \c $0 in replacements, embedded NULs
+    in substitution and @ref split_trailing_empty_fields "trailing empty fields" in split(); see @ref qore_regex.
+
+    @par Brace-Delimited Regular Expressions
+    All regular expression operators accept brace delimiters, as in <tt>m{pattern}</tt> and
+    <tt>s{pattern}{replacement}</tt>, so patterns with forward slashes need no escapes; see
+    @ref qore_regex_brace_delimiters.
+
+    @par Unicode Case Conversion Fixes
+    Case conversion (@ref <string>::lwr() "<string>::lwr()", @ref <string>::upr() "<string>::upr()",
+    @ref Qore::tolower() "tolower()", @ref Qore::toupper() "toupper()" and the C++ \c QoreString::tolwr() and
+    \c QoreString::toupr()) applies the full Unicode case mappings, and conversions to an encoding that cannot represent
+    a character raise \c ENCODING-CONVERSION-ERROR with every \c iconv library (see @ref character_encoding_overview).
+
+    @par String Transliteration
+    @ref Qore::transliterate() "transliterate()" maps bytes in a string using source and target patterns supplied
+    at run time.
+
+    @par An encoding_errors Option for Text Readers
+    The file and stream readers and the line iterators take an \c encoding_errors option (\c "raise", \c "latin1"
+    or \c "keep") that sets what text read that is not valid in its encoding gives (see @ref encoding_errors;
+    issue #6604), as do the encoding conversion streams for their input (issue #6730).
+
+    @par Testing Whether a String Is Valid in Its Encoding
+    @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()" tests whether a string is valid in its
+    encoding (strict UTF-8 as RFC 3629 defines it), without raising an exception (issue #6554).
+
+    @par Strict Number Parsing
+    @ref parse_int(string, string, bool) "parse_int()", @ref parse_float(string, string, bool) "parse_float()" and
+    @ref parse_number(string, string, bool) "parse_number()" take a \a strict argument that raises
+    \c PARSE-NUMBER-ERROR unless the string is the number and nothing else (see @ref strict_number_parsing;
+    <a href="https://github.com/qoretechnologies/qore/issues/305">issue 305</a>).
+
+    @section new_features_3_0_data Dates, Data and Cryptography
+
+    @par Dense Buffers and Typed DBI Results
+    The new @ref buffer "buffer<T>" type stores numeric, boolean, string and decimal values without boxing, with views,
+    elementwise operators and reductions; @ref Qore::SQL::Datasource::selectTyped() "selectTyped()",
+    \c selectRowsTyped() and @ref Qore::SQL::Datasource::selectColumnar() "selectColumnar()" return typed results and
+    @ref Qore::SQL::ColumnarResult "ColumnarResult" columns for Arrow and the @ref dataframeintro "dataframe" module.
+
+    @par Password Hashing and Key Derivation
+    @ref password_hashing "Password hashing functions" generate and verify Argon2id, scrypt, bcrypt and PBKDF2
+    hashes in their @ref password_hash_formats "interoperable formats". For raw key bytes, use @ref Qore::argon2id()
+    "argon2id()", @ref Qore::scrypt() "scrypt()" or @ref Qore::pbkdf2() "pbkdf2()" (up to 100,000,000 iterations
+    for PBKDF2, <a href="https://github.com/qoretechnologies/qore/issues/2259">issue 2259</a>).
+
+    @par Data-Only Serialization
+    The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
+    \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
+    @ref serializable_data_only "data-only serialization"; <a
+    href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
+
+    @par Strict List and Hash Element Reads
+    @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
+    \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
+    and @ref <hash>::get() "<hash>::get()" return a default value instead (see @ref hash_key_presence "Testing for Key Presence";
+    <a href="https://github.com/qoretechnologies/qore/issues/2703">issue 2703</a>).
+
+    @par RFC 7231 / RFC 2822 Date Parsing
+    @ref Qore::date(string) "date(string)" and @ref Qore::TimeZone::date(string) "TimeZone::date(string)" parse
+    HTTP and email dates, and @ref Qore::TimeZone::date(string) "TimeZone::date(string)" raises \c INVALID-DATE for
+    an invalid string; @ref <date>::getUtcOffset() "<date>::getUtcOffset()" returns the offset at the represented
+    instant.  See @ref Qore::date(string) "date(string)".
+
+    @par Integer Bit Length and Bit Count
+    @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
+    two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
+    (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
+
+    @par Base64 Stream Transformations
+    @ref Qore::get_base64_encoder() "get_base64_encoder()", @ref Qore::get_base64_decoder() "get_base64_decoder()"
+    and their base64url variants return @ref Qore::Transform "Transform" objects that encode and decode base64 in
+    transformation streams as the base64 functions do
+    (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
+
+    @par Truncating and Rounding Dates to a Unit
+    @ref <date>::truncate() "<date>::truncate()" and @ref <date>::round() "<date>::round()" truncate or round a date to
+    a @ref Qore::DateUnit "DateUnit" from microseconds to years in the local time of its time zone (see
+    @ref date_truncation_and_rounding "Truncating and Rounding Date/Time Values"; <a
+    href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
+
+    @par Querying Available Parquet Compression Codecs
+    @ref Qore::DataFrame::DataFrame::getParquetCompressionCodecs() "DataFrame::getParquetCompressionCodecs()"
+    reports the Parquet codecs supported by the linked Apache Arrow library, and
+    @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()" raises \c DATAFRAME-IO-ERROR naming
+    an unavailable codec (<a href="https://github.com/qoretechnologies/qore/issues/8537">issue 8537</a>).
+
+    @par Extended Calendar Years
+    Date strings accept negative years and years with more than four digits, and date calculations, formatting and
+    @ref Qore::get_years() "get_years()" support the complete year; see
+    @ref date_extended_years "extended calendar years".
+
+    @par Qualified Container Types in Serialized Data
+    @ref Qore::Serializable "Serializable" writes namespace-qualified container types, so data deserializes to the class
+    it was written from when two modules use the same class name, and releases rejected input safely; see
+    @ref serializable_container_types "container types in serialized data" and
+    @ref serializable_rejected_input "rejected input".
+
+    @par Incremental Message Digests
+    The new @ref Qore::Digest "Digest" class calculates a message digest from data added in parts.
+
+    @section new_features_3_0_performance Performance and Execution Modes
+
+    @par LLVM-backed Execution Modes and AOT Compilation
+    One IR pipeline serves the @ref exec_mode_ir "IR interpreter", the LLVM @ref exec_mode_jit "JIT",
+    @ref exec_mode_tiered "tiered" execution (the default for @ref modern "%modern" code) and @ref exec_mode_aot "AOT"
+    compilation with the new @ref qcc_tool "qcc" compiler; standard user modules are installed
+    @ref aot_modules "AOT-compiled", and LLVM 16 or later is required; see @ref execution_modes "Execution Modes".
+
+    @par JIT Compilation for Regular Expressions
+    %Qore uses PCRE2 JIT on runtime PCRE2 10.43 and later (disabling it before 10.43, for variable-length lookbehinds
+    and backtracking control verbs, and under Valgrind when detected). On PCRE2 10.43 and later,
+    @ref environment_variables "QORE_PCRE2_NO_JIT" overrides the default (\c 1 disables JIT, \c 0 enables it when
+    available).
+
+    @par RPM Dependencies on the AOT Runtime Identity
+    RPM packages of AOT modules built with the %Qore RPM macros require the
+    @ref aot_module_runtime_identity "AOT runtime identity" that their modules were compiled for, which the package of
+    the %Qore library provides, so they cannot be installed with an incompatible %Qore library
+    (<a href="https://github.com/qoretechnologies/qore/issues/8479">issue 8479</a>).
+
+    @par Optional-Module Variants of AOT Modules
+    An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
+    variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
+    @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
+
+    @par Debugging AOT-Compiled Calls
+    @ref aot_debugging "qcc -g" preserves calls that a debugger can step into at every optimization level and reports
+    their entry and exit even when the debugger attaches while the caller is running. Set \c QORE_QMOD_DEBUGGING to
+    compile standard modules this way. A debugger receives one warning per Program containing AOT code compiled
+    without \c -g (<a href="https://github.com/qoretechnologies/qore/issues/7676">issue 7676</a> and <a href="https://github.com/qoretechnologies/qore/issues/7697">issue 7697</a>).
+
+    @par Faster Thread-Local Variable Access on x86_64 Linux
+    The %Qore library accesses its thread-local variables through TLS descriptors on x86_64 Linux with GCC or Clang
+    (the \c QORE_TLS_DESCRIPTORS build option, on by default; see the \c BUILDING file) instead of a call of
+    \c __tls_get_addr() for each access, and @ref Qore::get_qore_library_info() "get_qore_library_info()" reports it
+    as \c TlsDescriptors.
+
+    @par Faster Creation and Destruction of Objects
+    Creating and destroying objects costs less in every execution mode, especially for subclasses of builtin classes
+    (about 10-15% fewer instructions for a subclass of @ref Qore::Socket "Socket"; see @ref environment_variables for
+    \c QORE_DISABLE_DIRECT_OBJECT_CALLS; issue #7336).
+
+    @par Environment of the AOT Compile of a User Module
+    Projects that build user modules with the %Qore CMake macros can give the \c qcc compile of each module an
+    environment and dependencies of its own (@ref aot_module_compile_env;
+    <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
+
+    @section new_features_3_0_threads Threads, Programs and Runtime
+
+    @par Program Thread Coordination
+    @ref Qore::Program::waitForThreads() "Program::waitForThreads()" and @ref Qore::Program::waitForThread() "waitForThread()"
+    wait for Program activity and can be cancelled, and @ref Qore::Program::cancelThread() "cancelThread()" and
+    @ref Qore::Program::cancelThreads() "cancelThreads()" request cooperative cancellation scoped to the Program, as
+    @ref Qore::ProgramControl::cancelThread() "ProgramControl::cancelThread()" does for a debugger.
+
+    @par Cancellation Scopes
+    @ref Qore::Thread::CancellationScope "CancellationScope" bounds the code of a thread with a deadline or request of
+    its own that only its release withdraws, so a deadline or budget never discards another requester's cancellation;
+    see @ref cancel_scopes "Cancellation Scopes" (<a href="https://github.com/qoretechnologies/qore/issues/7941">issue
+    7941</a>).
+
+    @par Waiting for a Thread to Terminate
+    @ref Qore::thread_join() "thread_join()" waits until a thread started with @ref background has left the thread
+    list, which is later than a Counter signalled from @ref on_exit; see the teardown order in its documentation
+    (<a href="https://github.com/qoretechnologies/qore/issues/5575">issue 5575</a>).
+
+    @par Per-Program Output
+    @ref Qore::Program::setOutput() "Program::setOutput()" lets an embedding application receive standard output
+    and error from a Program and its background threads on a queue.
+
+    @par Running Work in the Context of the Submitting Call
+    @ref Qore::get_call_context() "get_call_context()" captures the context of a call and
+    @ref Qore::with_call_context() "with_call_context()" runs work in it on a worker thread, so that the work runs for
+    the caller's application under its restrictions (see @ref sandbox_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
+
+    @par Thread Variables
+    @ref Qore::get_thread_vars() "get_thread_vars()" and @ref Qore::set_thread_var_value() "set_thread_var_value()"
+    read and set the current thread's values of the top-level local and \c thread_local variables of a %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/2685">issue 2685</a>).
+
+    @par The Program ID of a Caller Frame
+    @ref Qore::get_caller_program_id() "get_caller_program_id()" and its C++ API \c qore_get_caller_program_id() give
+    the ID of the Program of a frame of the call stack without building a @ref Qore::CallStackInfo "CallStackInfo"
+    hash (<a href="https://github.com/qoretechnologies/qore/issues/7581">issue 7581</a>).
+
+    @par The Program of the Code That Calls a Builtin
+    Binary modules identify the %Program of the code that calls their builtins with
+    \c qore_get_builtin_call_site_program() and the sandbox of the code that created a %Program with
+    \c qore_program_get_creator_sandbox() in the C++ API (@ref sandbox_native_caller_program,
+    <a href="https://github.com/qoretechnologies/qore/issues/7028">issue 7028</a>).
+
+    @par Thread Capability Scopes
+    A host sets capabilities (such as \c start_thread) for the code it runs, or for one call also below sandboxed callers,
+    with @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope", which module code uses through
+    @ref Qore::get_thread_capability() "get_thread_capability()" (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/6737">issue 6737</a>; see @ref sandbox_thread_capabilities).
+
+    @par Program Thread Lifecycle Events
+    @ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()" delivers events to a
+    @ref Qore::Thread::Queue "Queue" when the Program's background threads start, are asked to cancel and end (with
+    how they ended), and when the Program becomes idle or active
+    (<a href="https://github.com/qoretechnologies/qore/issues/5633">issue 5633</a>).
+
+    @par Exit Hooks
+    register_exit_hook() registers code that the library calls before it waits for background threads to end, at the
+    end of the process or when a @ref Qore::Program "Program" is deleted, so that a module or a program can stop a
+    thread that runs until it is told to stop instead of keeping the process from ending (see
+    @ref user_module_exit_hooks "exit hooks of modules")
+
+    @par System Thread Capabilities
+    @ref Qore::SandboxManager::createSystemThreadCall() "SandboxManager::createSystemThreadCall()" lets a module start a
+    fixed operation in a thread that no sandbox governs, and @ref Qore::SandboxManager::isSandboxed()
+    "SandboxManager::isSandboxed()" tells trusted code whether the code it serves is sandboxed
+
+    @par Thread Entry and Exit Handlers
+    @ref Qore::Program::setThreadEntryHandler() "Program::setThreadEntryHandler()" sets code that runs every time a
+    thread enters and leaves a Program, so that an embedding application can keep a context of its own for each
+    Program on threads that run the code of many Programs, such as async I/O callback workers; a binary module asks
+    \c qore_program_thread_entry_pending() whether a call into its current Program must still enter it.
+
+    @par The Caller Program of Library Code
+    Library code can identify the %Program whose code it serves, also through other module code, threads and thread
+    pool tasks, to record the owner of an object it creates: @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()", and
+    \c qore_get_caller_program_id() and \c qore_get_caller_program() in the C++ API (\c QORE_HAVE_CALLER_PROGRAM)
+    (<a href="https://github.com/qoretechnologies/qore/issues/6852">issue 6852</a>).
+
+    @par The Immediate Caller of Library Code
+    @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()" and related methods tell
+    library code which code called it, directly or through given library modules (see @ref sandbox_immediate_caller; <a
+    href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>, <a
+    href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>).
+
+    @par ThreadPool Workers Can Leave the Pool
+    A task that keeps its thread for a long time can take its worker out of the pool with
+    @ref Qore::Thread::ThreadPool::detachCurrentThread() "ThreadPool::detachCurrentThread()", so that it no longer
+    counts against the pool's limit; the HTTP server does so for the thread of a persistent HTTP/1.x connection.
+
+    @par ThreadPool Callbacks for Canceled and Failed Tasks
+    The Program that created a pool can set callbacks that the pool calls, with the task's cancel data, for each task
+    that it cancels (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") and
+    for each task that raises an exception, which the callback can handle
+    (@ref Qore::Thread::ThreadPool::setTaskErrorCallback() "ThreadPool::setTaskErrorCallback()", <a href="https://github.com/qoretechnologies/qore/issues/8116">issue 8116</a>).
+
+    @par Read-Only Copy of the Startup Environment
+    @ref Qore::get_startup_environment() "get_startup_environment()" and the C++ functions
+    \c qore_get_startup_environment() and \c qore_get_startup_environment_value() return the environment as it was
+    when the library was initialized, which later changes do not affect (issue #8215).
+
+    @par Active Exception Count of the Current Thread
+    @ref Qore::active_exception_count() "active_exception_count()" returns the number of exceptions active on the
+    current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
+    when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
+
+    @par Per-Thread CPU Time Functions
+    @ref Qore::get_thread_cpu_time_ns() "get_thread_cpu_time_ns()" and
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" (returning
+    @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
+
+    @section new_features_3_0_files Files and Processes
+
+    @par Unnamed Files
+    @ref Qore::File::openUnnamed() "File::openUnnamed()" creates an unnamed file in a directory (Linux), which
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()" links to an absent path atomically, so that a complete file can
+    be published where a sandbox policy allows creating but not deleting files (see @ref sandbox_unnamed_files;
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    @par Atomic Rename Without Replacing the Target
+    @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
+    and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
+    (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
+    @par The Temporary Directory of a Program
+    @ref Qore::Program::setTempDir() "Program::setTempDir()" sets the directory that
+    @ref Util::tmp_location() "tmp_location()" and the library's temporary files use for the code of a %Program,
+    also code restricted from external information (see @ref sandbox_temp_dir;
+    <a href="https://github.com/qoretechnologies/qore/issues/7656">issue 7656</a>).
+
+    @par Timed and Nonblocking Reads from a StreamPipe
+    On the input stream returned by @ref Qore::StreamPipe::getInputStream() "StreamPipe::getInputStream()",
+    @ref Qore::InputStream::readWithTimeout() "readWithTimeout()" accepts a timeout in milliseconds and
+    @ref Qore::InputStream::readNonBlock() "readNonBlock()" returns immediately (issue #8159).
+
+    @par Filesystem Policy Query and the Mode of an Open File
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the filesystem policy in force for it allows an access to a path, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
+    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    @par Calls Confined to a Directory
+    @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
+    file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
+    the sandboxes in force (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>).
+
+    @par Foreground Terminal Test
+    @ref Qore::ReadOnlyFile::isForegroundTty() "ReadOnlyFile::isForegroundTty()" tells whether a file is the
+    controlling terminal and the process is in its foreground, so that it can read keys and set the terminal's
+    attributes (<a href="https://github.com/qoretechnologies/qore/issues/7387">issue 7387</a>).
+
+    @par Standard Descriptors at Startup
+    \c qore, \c qcc and library initialization open a missing standard file descriptor on the null device before
+    opening any other file, so a script or data file can never receive output meant for standard output or error;
+    see @ref cmdline_std_descriptors "Command-Line Processing".
+
+    @section new_features_3_0_http HTTP, Sockets and Asynchronous I/O
+
+    @anchor qore_3_0_0_http_socket_behavior
+    @par HTTP and Socket Behavior
+    @parblock
+    - new @ref Qore::get_http_body_encoding() "get_http_body_encoding()" and
+      @ref Qore::decode_http_body() "decode_http_body()" apply the rules that all HTTP clients and servers use for the
+      encoding of a text body (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>, issue
+      #6604)
+    - new @ref Qore::get_http_content_type_info() "get_http_content_type_info()" and
+      @ref Qore::get_http_accept_charset() "get_http_accept_charset()" return the character set, media type and response
+      encoding that an HTTP server reports for a request, the same for every HTTP version (issues
+      <a href="https://github.com/qoretechnologies/qore/issues/6318">6318</a>, <a href="https://github.com/qoretechnologies/qore/issues/6333">6333</a>)
+    - new @ref Qore::get_known_encoding() "get_known_encoding()" returns the encoding that a character set name from
+      untrusted data selects, without registering other names
+      (<a href="https://github.com/qoretechnologies/qore/issues/6460">issue 6460</a>)
+    - new @ref Qore::Socket::getQuicSSLCipherName() "Socket::getQuicSSLCipherName()" and
+      @ref Qore::Socket::getQuicSSLCipherVersion() "Socket::getQuicSSLCipherVersion()" for HTTP/3 QUIC sessions
+    - new @ref Qore::Socket::shutdownWrite() "Socket::shutdownWrite()" shuts down the sending side of a connection
+      only (a half-close): the peer reads the end of the stream, and the response that the peer sends can still be
+      read; a TLS connection sends its \c close_notify alert first
+    - a \c QOREADDRINFO-GETINFO-ERROR exception now gives the resolver's status in <tt>arg.status</tt>, so that a
+      name that does not exist (\c "ENOTFOUND") can be told from a temporary failure such as \c "ETIMEOUT"; also
+      raised by @ref Qore::getaddrinfo_async() "getaddrinfo_async()" (see @ref Qore::getaddrinfo() "getaddrinfo()")
+    @endparblock
+
+    @par Waiting in an Asynchronous I/O Callback
+    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
+    @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
+    functional domain and lets the callback wait while only the named thread's flushes skip it
+    (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
+
+    @par HTTP Server Fast Routes
+    A path can be registered with @ref HttpServer::HttpServer::addFastRoute() "addFastRoute()" so that the async I/O
+    thread answers its qualifying requests in microseconds, with no worker hand-off and a response identical to the
+    handler's; a @ref Qore::FastCell "FastCell" or a @ref Qore::FastResponseSlot "FastResponseSlot" that Qore code sets
+    selects or supplies the response without waiting.  See @ref Qore::HttpFastRoutes "HttpFastRoutes".
+
+    @par New Required Libraries and Async Networking Stack
+    Building %Qore requires Brotli, Zstd, LZ4, Eigen3, ICU, libprotobuf, Kerberos 5 (GSSAPI), LibYAML and the async
+    networking stack (nghttp2, ngtcp2, nghttp3, c-ares 1.34.9 or later), which the build downloads and links statically
+    if needed, so the @ref Qore::Option "Option" constants \c HAVE_BROTLI, \c HAVE_ZSTD, \c HAVE_LZ4, \c HAVE_HTTP2 and
+    \c HAVE_HTTP3 are always \c True; ONNX Runtime is optional (see \c BUILDING).
+
+    @par Socket Information Tells Whether an IPv6 Socket Is Dual-Stack
+    @ref Qore::Socket::getSocketInfo() "Socket::getSocketInfo()", and so the listener information of
+    @ref HttpServer::HttpServer "HttpServer", reports the effective \c IPV6_V6ONLY option of an IPv6 socket as the
+    \c v6only key of the @ref socket_info_hash "socket information hash"
+    (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
+
+    @par HTTP Server Frames With a Marker
+    The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame around
+    its code that the handler can verify, so that it can give a context only to the server's frames (see
+    @ref hsu_handler_context_boundary "The Handler Context Boundary"; <a
+    href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>).
+
+    @par Notification of Abandoned Protocol Upgrades
+    @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
+    called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
+    was never started, so that the handler can release what it reserved for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
+    @par FTPS Uploads
+    An FTPS upload of an @ref Qore::FtpClient "FtpClient" ends only after the server has read all of the data, which
+    could be cut before with TLS 1.3; a server that never closes the data connection gives a timeout error.
+
+    @par Persistent HTTPClient Option
+    The @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_CONNECTION "HAVE_HTTPCLIENT_PERSISTENT_CONNECTION" option and
+    parse define mark that @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its
+    connection (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
+    @par Waiting in a Poll Operation
+    @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" reports whether the
+    caller runs a poll operation's continuePoll() or an I/O thread of an async I/O controller, where a wait for another
+    operation of the controller cannot complete (<a href="https://github.com/qoretechnologies/qore/issues/8896">issue
+    8896</a>).
+
+    @par Machine-readable FTP listings
+    @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
+    @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
+
+    @par Minimum Send Rate Monitor
+    @ref Qore::SendRateMonitor "SendRateMonitor" measures the average rate at which a peer takes data while a sender
+    waits for it, over a sliding window (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
+
+    @par FTP File Sizes and Restarted Transfers
+    @ref Qore::FtpClient::size() "FtpClient::size()" returns the size of a remote file, and
+    @ref Qore::FtpClient::get() "FtpClient::get()" with an offset resumes an interrupted download.
+
+    @par FTP Transfers to Any Output Stream
+    @ref Qore::FtpClient::get() "FtpClient::get()" writes to an output stream of any class, including one implemented
+    in %Qore, and a failed transfer closes the control connection; see @ref Qore::FtpClient "FtpClient".
+
+    @section new_features_3_0_tls TLS and Certificates
+
+    @par Per-Connection TLS Verification Settings
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
+    "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
+    clients, connections and pollers set the verification of the server (see @ref Qore::set_global_tls_verify_mode()
+    "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par TLS Certificate Pinning
+    @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()" and the
+    \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
+    WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
+    (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
+
+    @par In-Memory TLS Trust Stores
+    An @ref Qore::SSLTrustStore "SSLTrustStore" holds CA certificates in memory that verify servers on every connection
+    path without reading a file (\c ssl_trust_store option, @ref Qore::Socket::setSslTrustStore() "setSslTrustStore()"),
+    and @ref Qore::get_default_ssl_ca_locations() "get_default_ssl_ca_locations()" returns the default CA locations
+    (<a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>).
+
+    @par Private Certificate Authorities for TLS Clients
+    @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" and the \c ssl_ca_file and \c ssl_ca_path
+    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" and of
+    @ref ConnectionProvider::HttpConnection "HTTP connections" set the CA certificates that server certificates are
+    verified against (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
+    @par In-Memory TLS Identities
+    @ref Qore::SSLPrivateKey::generate() "SSLPrivateKey::generate()" and
+    @ref Qore::SSLCertificate::createSelfSigned() "SSLCertificate::createSelfSigned()" create private keys,
+    self-signed certificates and CA-signed leaf certificates in memory.
+
+    @par Detecting Private Keys in PEM Data
+    @ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()" tells whether OpenSSL's PEM
+    reader reads a private key object from PEM data, as from a file of CA certificates, without decoding the key
+    (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
+    @par TLS Exporter Values and Channel Binding
+    @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
+    \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
+    QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
+    @par Per-Connection CA Certificates
+    The \c ssl_ca_file and new \c ssl_ca_cert_data connection options of @ref ConnectionProvider::HttpConnection
+    "HttpConnection" and the connections based on it, and of the IMAP, POP3, SMTP, Redis, Memcached and MLLP schemes,
+    give the CA certificates that the server is verified against, and only those
+    (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>).
+
+    @par CA Certificates of FTPS Connections
+    The new method @ref Qore::FtpClient::setSslTrustStore() "FtpClient::setSslTrustStore()" and the \c ssl_ca_file and
+    \c ssl_ca_cert_data options of FTP connections, \c ftps file locations and the FTP poller give the CA certificates
+    of an \c ftps server (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>).
+
+    @par TLS Certificate Pinning Option
+    The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
+    pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).
+
+    @par TLS credentials for HTTP clients
+    @ref Qore::HTTPClient::constructor() "HTTPClient" accepts a client certificate and private key for TLS use
+    while omitting those credentials from configuration exports and serialization.
+
+    @par Complete Certificate Serial Numbers
+    The new @ref Qore::SSLCertificate::getSerialNumberHex() "SSLCertificate::getSerialNumberHex()" returns serial
+    numbers of any size in hexadecimal.
+
+    @section new_features_3_0_urls URLs and Redirects
+
+    @par Opt-in Strict URL Parsing
+    URLs can be read strictly (@ref Qore::UrlParseMode "UrlParseMode::Strict") or checked for it (\c Warn) for the
+    process, a Program or a call, and the default reading accepts the URLs that %Qore 2 refused and the strict reading
+    accepts (see @ref url_parse_modes; the default is planned to become strict;
+    <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>).
+
+    @par RFC 3986 Reference Resolution and HTTP Redirect Metadata
+    The new @ref Qore::resolve_url() "resolve_url()" function resolves URI references (RFC 3986 section 5.2),
+    @ref Qore::HTTPClient "HTTPClient" reports the effective URL and the redirects followed (see
+    @ref httpclient_redirects), and @ref filelocationhandlerintro "FileLocationHandler" can return a resource with
+    this metadata (see @ref filelocationhandler_resources "Resources with Metadata").
+
+    @par Credential Headers on HTTP Redirects
+    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", @ref Qore::HTTPClient::isCredentialHeader()
+    "HTTPClient::isCredentialHeader()" and the \c sensitive_headers options define and extend the request headers
+    that carry credentials; see @ref httpclient_redirects.
+
+    @par A Floor of the URL Parse Mode for a Call
+    @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()" calls code with a floor of the URL
+    parse mode of the calling Program, so that a URL read later than it was given is read in the mode of the code
+    that gave it (see @ref url_parse_mode_floor "the floor of the URL parse mode").
+
+    @par URL Schemes in Messages
+    @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()" returns the scheme of a parsed URL for a message or a
+    log only if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>).
+
+    @par Fixed HTTP Endpoint URLs
+    The new @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" function builds the URL of a fixed HTTP
+    endpoint with a fallback path; see @ref http_client_migration_urls.
+
+    @section new_features_3_0_sql Databases and SQL
+
+    @par Set Operators in SqlUtil Selects
+    The \c "union", \c "union_all", \c "intersect" and \c "except" select options of @ref sqlutilintro "SqlUtil"
+    combine a select with selects of the same or other tables, with each database's SQL (ex: \c MINUS on Oracle),
+    and order and page the combined result; see @ref select_option_set_operators "Select Options union, union_all, intersect and except"
+    (<a href="https://github.com/qoretechnologies/qore/issues/2961">issue 2961</a>).
+
+    @par Recursive Queries in SqlUtil
+    The \c "recursive" select option of @ref sqlutilintro "SqlUtil" and search option of \c DbTableDataProvider
+    run a recursive query (a recursive common table expression) on PostgreSQL, MySQL, MariaDB, Oracle, SQL Server,
+    Firebird and SQLite, with each database's SQL and recursion limits; see @ref select_option_recursive "Select Option recursive"
+    (<a href="https://github.com/qoretechnologies/qore/issues/3544">issue 3544</a>).
+
+    @par Opt-In Structured Datasource Mutation Observer
+    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" accept a mutation
+    observer (@ref Qore::SQL::AbstractDatasource::setMutationObserver() "AbstractDatasource::setMutationObserver()")
+    that receives the start and outcome of every operation and can reject a mutation before it runs, with metadata
+    the caller declares with @ref Qore::SQL::SqlMutationDeclaration "SqlMutationDeclaration"; see @ref sql_mutation_admission "mutation observers".
+
+    @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
+    @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
+    @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and
+    @ref Qore::SQL::AbstractDatasource::currentThreadTransactionId() "AbstractDatasource::currentThreadTransactionId()"
+    return a per-allocation transaction ID for the current thread (@ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID "Option::HAVE_DATASOURCE_TRANSACTION_ID"; <a href="https://github.com/qoretechnologies/qore/issues/9337">issue 9337</a>).
+
+    @par DBI Drivers Check Their Own Reconnects Against the Sandbox
+    \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
+    makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
+    @ref sandbox_dbi_reconnect "reconnects of DBI drivers"; issue #8669).
+
+    @par Masked Datasource Descriptions for Messages
+    @ref Qore::SQL::mask_datasource() "mask_datasource()" (for a datasource string or hash) and
+    @ref Qore::SQL::AbstractDatasource::getMaskedDescription() "AbstractDatasource::getMaskedDescription()" (also of
+    Datasource and DatasourcePool) give the description that %Qore uses in its own exceptions, with the user name,
+    password and database name masked as \c "****", for exception messages and logs (issue #6988).
+
+    @par Sensitive DBI Driver Options
+    A DBI driver registers its options with option flags (\c QDBI_OPT_SENSITIVE in the C++ API, the \c "sensitive" key
+    of @ref Qore::SQL::dbi_get_driver_options() "dbi_get_driver_options()"); the masked forms that identify a connection
+    and @ref Qore::SQL::mask_datasource_options() "mask_datasource_options()" show only the values of options that a
+    loaded driver declares not sensitive, and the pool size (see @ref datasource_mask_options; issues #7070, #7545).
+
+    @par Sensitive DBI Database Names
+    A DBI driver whose database name can hold credentials declares
+    @ref Qore::SQL::DBI_CAP_SENSITIVE_DBNAME "DBI_CAP_SENSITIVE_DBNAME", and the masked forms that show a database name,
+    as for \c db:// connections, always mask the database name of such a loaded driver (see
+    @ref datasource_mask_options; issue #7275).
+
+    @par IPv6 Hosts in Datasource Strings
+    A datasource string gives an IPv6 address as its host in brackets (ex: <tt>%[::1]:5432</tt>), and
+    @ref Qore::SQL::make_datasource_string() "make_datasource_string()" writes one so (see
+    @ref Qore::SQL::parse_datasource() "parse_datasource()";
+    <a href="https://github.com/qoretechnologies/qore/issues/6997">issue 6997</a>).
+
+    @par Table Comments in SqlUtil Schemas
+    A @ref table_desc_hash "table description" of @ref sqlutilintro "SqlUtil" can have a \c "comment", which is
+    created and aligned with the table on PostgreSQL, Oracle, MySQL/MariaDB and SQL Server, and which
+    @ref SqlUtil::AbstractTable::getComment() "AbstractTable::getComment()" and SchemaReverse give
+    (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>).
+
+    @par View Alignment in SqlUtil Schemas
+    The \c "views" of a @ref schema_desc_hash "schema description" are aligned: created, created again when their query
+    differs as the database keeps it, renamed, dropped and commented; see
+    @ref schema_views "Views in Schema Descriptions" (<a
+    href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>).
+
+    @par DBI Drivers Can Report an Error Closing a Connection
+    A driver that registers the new \c QDBI_METHOD_CLOSE_SINK method can report a connection that it could not close
+    cleanly: @ref Qore::SQL::Datasource::close() "Datasource::close()" raises the error, or reports it as a warning
+    event when the close cleans up after another error.  See @ref Qore::SQL::Datasource::close() "Datasource::close()"
+    and the DBI driver page of the C++ API documentation.
+
+    @par C++ API: DBI Drivers Judge an Option by the Code That Set It
+    A datasource records the restrictions and the filesystem policy of the code that sets each option, which a driver
+    reads with the new \c Datasource::getOptionRestrictions() and \c Datasource::getOptionPolicyManagerRef(), so that
+    whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
+    (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
+
+    @par DBI Drivers Can Identify Options That Choose the Connection Destination
+    Drivers that declare @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS" mark the options that
+    choose a connection target with \c QDBI_OPT_DESTINATION so that %Qore checks their setters when opening the
+    connection (see @ref sandbox_datasource_connect_choosers, <a
+    href="https://github.com/qoretechnologies/qore/issues/8343">issue 8343</a>).
+
+    @par C++ API: DBI Drivers Judge a Connection by the Code That Chose It
+    A driver reads the code that created a datasource and set its connection values with the new
+    \c Datasource::getConnectChoosers() and judges a connection by it, not by the code that opens it (a behaviour
+    change for such drivers); see @ref sandbox_datasource_connect_choosers
+    (<a href="https://github.com/qoretechnologies/qore/issues/6142">issue 6142</a>).
+
+    @par Bulk Updates in SqlUtil
+    @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()" returns a closure that
+    updates many rows in one call, each with its own values and condition.
+
+    @par Drivers Can Declare That the Server Commits Each Statement
+    A database driver with the capability @ref Qore::SQL::DBI_CAP_SERVER_AUTOCOMMIT "DBI_CAP_SERVER_AUTOCOMMIT" leaves
+    no transaction open after a prepared statement in autocommit mode.
+
+    @section new_features_3_0_data_providers Data Providers
+
+    @par Data Provider Request Observation
+    @ref DataProvider::AbstractDataProvider::doRequestObserved() "Data providers" can report the effective request
+    and outcome of a single call, with sensitive fields redacted.
+
+    @par Host Datasource Subclasses from a Creator Snapshot
+    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors take a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", so a host's own subclass keeps a host-chosen
+    target under the sandbox's destination policy (see @ref sandbox_raw_datasource_host_duties "the duties of a host that lends datasources";
+    <a href="https://github.com/qoretechnologies/qore/issues/8539">issue 8539</a>).
+
+    @section new_features_3_0_sandboxing Sandboxing and Restricted Code
+
+    @par Sandbox Enforcement Levels
+    A sandbox isolates tenants (\c QSEL_TENANT_ISOLATION, the default) or only checks code safety (\c QSEL_CODE_SAFETY),
+    as its creator sets with @ref Qore::SandboxManager::setEnforcementLevel() "SandboxManager::setEnforcementLevel()"
+    (parse define and C++ macro \c QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL); see @ref sandbox_enforcement_level.
+
+    @par Isolation Domains (Tenants)
+    A host assigns its sandboxes to tenants with
+    @ref Qore::SandboxManager::setIsolationDomain() "SandboxManager::setIsolationDomain()", and a trusted build that one
+    tenant's code calls never runs another tenant's code or uses its %Program (see @ref sandbox_isolation_domains;
+    <a href="https://github.com/qoretechnologies/qore/issues/6536">issue 6536</a>).
+
+    @par Sandboxing I/O That Qore Does Not See
+    Java code called through the \c jni module checks its own I/O with \c org.qore.jni.QoreSandbox; data provider
+    apps declare I/O that the sandbox does not see with the new \c external_io and \c sandbox_aware fields, and
+    sandboxed callers are refused the actions, factories and connections of an app that is not sandbox-aware (see
+    @ref sandbox_external_io).
+
+    @par Trusted (Governed) and Restricting Sandbox Managers
+    The rules that restrict what code may do (shared objects, injection, private access, process-wide state, trusted
+    capabilities, deferral) apply only to code that a restricting sandbox governs, also code acting for it, which cannot
+    send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
+    limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
+
+    @par A Sandbox Can Refuse SQL Text
+    @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
+    that a sandbox governs, also on datasources that it owns and in the SQL fragments and names of structured
+    requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
+    @ref sqlutil_sandbox_sql_fragments "SQL Fragments of Structured Descriptions"; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
+    @par Trusted Authenticators Name the Credential Query Parameters That Restricted Handlers Do Not Get
+    @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"
+    names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
+    every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials "The Credentials of a Request";
+    <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par Whether an Object Was Created Under a Sandbox
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
+    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
+    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
+
+    @par Fail-Closed Attestation of the Host Context
+    Host services check with @ref Qore::HostAttestation "HostAttestation" that their caller runs for the host, and with
+    @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode() "SandboxManager::isCallChainFreeOfRestrictedCode()"
+    that no restricted code is on its call chain; for C++: \c qore_check_host_attestation(), \c qore/QoreEmbedding.h and
+    \c QoreForeignRuntimeFrameHelper (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
+
+    @par Sandboxing Errors Name the Restriction
+    The errors of a class (also of a class that inherits it, a call of its static methods or a reference to one), or of
+    a constant, that the sandboxing restrictions refuse name the functional domain and the parse option that refuses
+    it, as those of functions do, for example <tt>functional domain: FILESYSTEM (restricted by PO_NO_FILESYSTEM)</tt>
+    (see @ref sandboxing; <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
+
+    @par Process-Wide Values Built on First Use as Trusted Code
+    @ref Qore::Thread::LazySharedValue "LazySharedValue" and @ref Qore::Thread::LazySharedMap "LazySharedMap" build
+    process-wide state once, as trusted code, for whichever caller needs it first, so that it is marked as shared and
+    takes neither the sandbox nor the restrictions of that caller (see @ref sandbox_lazy_shared_values;
+    <a href="https://github.com/qoretechnologies/qore/issues/7684">issue 7684</a>).
+
+    @par Restricted Programs
+    @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()",
+    @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram()" and
+    @ref Qore::SandboxManager::getRestrictionEpoch() "getRestrictionEpoch()" let library code tell, and cache, whether
+    a restricting sandbox governs an object's class or a closure (see @ref sandbox_restricts; <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>).
+
+    @par Builtin Objects Retain Their Creator's Restrictions
+    Objects of builtin classes, including binary module classes, record the restrictions of the code that creates or
+    copies them. A builtin method that checks its caller applies those restrictions when trusted code calls it under
+    @ref Qore::SandboxManager::callWithSystemPolicy() "callWithSystemPolicy()" (issue #7039).
+
+    @par Process-Wide Registrations by Trusted (Governed) Code
+    Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()") and accept only callbacks bound to no object or closures built in trusted code,
+    not the callables of the modules of other languages (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
+    @par Registered Objects
+    The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
+    changes them only with plain data or registered objects, also through a reference that it kept, other code assigns
+    elements of their lists and hashes in place, and no registration accepts a %Program that governed code imported or
+    loaded code into (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes "changes of elements of registered objects"; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>, <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>, <a href="https://github.com/qoretechnologies/qore/issues/9569">issue 9569</a>).
+
+    @par Published Objects
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
+    @ref Qore::Thread::LazySharedValue::setPublicationClasses() "LazySharedValue::setPublicationClasses()" publish a
+    process-wide value and freeze selected objects, including types and fields retained by %DataProvider and REST
+    schema registries; @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value without marking (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
+
+    @par Checks of Published Objects
+    The strict form of @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()"
+    and @ref Qore::SandboxManager::checkPublishedObjects() "SandboxManager::checkPublishedObjects()" refuse a published
+    value that reaches an object that is not frozen (@ref sandbox_published_objects; <a
+    href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
+
+    @par Module Commands Know the Restrictions of the Code That Issues Them
+    A binary module's command handler gets the effective restrictions of the issuing code, not those of the target
+    %Program, from the new \c QoreModuleCommandContext (module API 2.3; see @ref qore_modules), also for
+    \c %module-cmd and for commands that a compiled program replays when it is loaded.
+
+    @par Functional-Domain Declarations on Functions and Methods
+    Functions and methods written in %Qore declare the @ref function_domains "functional domains" they provide with an
+    attribute list (<tt>sub f() [dom=PROCESS_CONTROL]</tt>), which a restricted Program cannot reference or call, and a
+    user module declares the domains its own code uses in its @ref user_module_declarations "module declaration"
+    (\c domains key; <a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>).
+
+    @par Module Initialization Belongs to No Sandbox
+    A module from the process-wide module path is initialized as library code, with no sandbox, also when sandboxed
+    code loads it first; every later call into it is governed by its caller (see @ref sandbox_module_init)
+
+    @par Sandboxed Module Loads Cannot Replace Library Modules
+    Sandboxed and restricted code can no longer extend the process-wide module path, replace a library module, or
+    choose the dependencies of a library module; a module that it loads from elsewhere is used
+    only by its own sandbox (see @ref sandbox_module_init)
+
+    @par Reflection Member Access
+    Code that a sandbox governs, and code whose parse options restrict a functional domain, may use the \c private and
+    \c private:internal elements of a class through the @ref reflectionintro "reflection" module only where the language
+    allows it (see @ref reflection_member_access "Member Access of Sandboxed and Restricted Callers")
+
+    @par Module Parse Option Masks
+    A process can let code with fewer privileges load trusted modules that use more functionality with a module
+    parse option mask, which strips restrictions from what modules inherit from their loader or adds restrictions to
+    them (ex: set_module_parse_option_mask()); see @ref module_parse_option_masks.
+
+    @par Sandbox Policy for Raw Datasources
+    Hosts can configure @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()"
+    and libraries can query
+    @ref Qore::SandboxManager::isRawDatasourceCreationAllowed() "isRawDatasourceCreationAllowed()" before creating a
+    datasource for a caller (see @ref sandbox_raw_datasources).
+
+    @par Library Code Restricts the Connections That It Chooses for Restricted Callers
+    A datasource also records the functional domains of the code that library code acts for when it chooses a
+    connection, and the new @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates datasources
+    for code that only uses them (see @ref sandbox_datasource_connect_choosers;
+    <a href="https://github.com/qoretechnologies/qore/issues/7910">issue 7910</a>).
+
+    @par Calling Host Code Under a Composed Sandbox
+    The new @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" calls host code
+    under both the sandbox that governs the calling code and the sandbox of a governed %Program, never weaker than
+    either, also for host code that a sandboxed caller calls
+    (<a href="https://github.com/qoretechnologies/qore/issues/7962">issue 7962</a>).
+
+    @par Checking a Network Destination Without Connecting
+    @ref Qore::SandboxManager::checkNetworkConnect() "SandboxManager::checkNetworkConnect()" raises what a TCP
+    connection made by the calling code would raise under its sandbox's network policy, without connecting, so that
+    shared code serves data cached from a destination only to callers that could reach it; see
+    @ref sandbox_net_cached_data (<a href="https://github.com/qoretechnologies/qore/issues/6745">issue 6745</a>).
+
+    @par Asking Whether a Sandbox Restricts Anything
+    @ref Qore::SandboxManager::restricts() "SandboxManager::restricts()", \c networkRestricts(), \c filesystemRestricts()
+    and \c limitsRestrict() tell whether a sandbox manager restricts network or filesystem access or resource use, and
+    @ref Qore::SandboxManager::trustsUncontrolledApis() "trustsUncontrolledApis()" whether it trusts its code with
+    uncontrolled APIs; binary modules use the matching \c QoreSandboxManager methods (see @ref sandbox_restricts).
+
+    @par Asking Whether the Calling Code Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()" tells module code whether its
+    caller is restricted from a functional domain (see @ref sandbox_caller_domains; <a href="https://github.com/qoretechnologies/qore/issues/6257">issue 6257</a>), and
+    @ref Qore::SandboxManager::isTerminalIoAllowed() "isTerminalIoAllowed()" whether it may use the terminal for it (see
+    @ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>).
+
+    @par Asking Whether Input in a Governed Call Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCallerOrGovernedRestricted() "SandboxManager::isCallerOrGovernedRestricted()" also
+    counts the restrictions of the governed %Program of a governed call, for library code that evaluates input as code
+    (see @ref Qore::SandboxManager::callGoverned() "callGoverned()";
+    <a href="https://github.com/qoretechnologies/qore/issues/9727">issue 9727</a>).
+
+    @par Asking Whether a Callback's Code Is Restricted From a Domain
+    @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "SandboxManager::isCodeFromProgramRestrictedFrom()"
+    tells library code whether a closure or call reference runs code of a Program that a restricting sandbox governs or
+    that its parse options restrict from any of the functional domains given as its \c domain argument, also without a
+    sandbox (<a href="https://github.com/qoretechnologies/qore/issues/9492">issue 9492</a>).
+
+    @par Asking Whether the Calling Code May Read the Host's Environment or Receive Its Secrets
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()",
+    @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()" and their C++ functions
+    tell library code whether it may resolve ambient data or credentials of the host for its caller (see
+    @ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>).
+
+    @par Process-Wide Registries Refuse Changes by Code Restricted by Its Sandbox
+    Process-wide callback, hook and handler registries, the async I/O controller settings, the module blacklist and
+    options and the factory, child data provider and SSH provider registries of the standard modules refuse changes by
+    code restricted by its sandbox (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/6836">6836</a>, <a href="https://github.com/qoretechnologies/qore/issues/6744">6744</a>).
+
+    @par Sandboxed Code Changes Only the Objects That Its Sandbox Created
+    At tenant isolation, sandboxed code cannot delete or write non-public members of objects its sandbox did not
+    create, setters check @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()", and trusted code hands objects over
+    with @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"; see @ref sandbox_object_ownership
+    (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
+
+    @par Sandboxed Code Stores No Code in Connections That It Was Lent
+    Sandboxed code changes the public members of a connection that its sandbox did not create only with data, and
+    classes get the same rule with
+    @ref Qore::SandboxManager::restrictBorrowedMemberChanges() "SandboxManager::restrictBorrowedMemberChanges()"; see
+    @ref sandbox_lent_members (<a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>).
+
+    @par The Host Hands Objects to a Sandboxed Program
+    @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" hands an object
+    that the host created to the code of a sandboxed %Program, such as a datasource provisioned for a tenant, which then
+    owns it (see @ref sandbox_object_ownership and @ref sqlutil_sandbox_sql_text "SQL Text in Sandboxed Code"; <a
+    href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
+    @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
+    At tenant isolation, the code of a class that sandboxed code declared cannot read a non-public member of an object
+    that its sandbox did not create, whole-object reads show it the public members only, and a copy keeps the source's
+    ownership; see @ref sandbox_object_ownership
+    (<a href="https://github.com/qoretechnologies/qore/issues/7033">issue 7033</a>).
+
+    @par Sandboxed Code Calls Only the Public Methods of the Objects That Other Code Created
+    At tenant isolation, the code of a class that sandboxed code declared cannot call a non-public method of an object
+    that its sandbox did not create, and binary modules check owners with the new \c qore_check_caller_owns_object();
+    see @ref sandbox_object_ownership (<a href="https://github.com/qoretechnologies/qore/issues/7102">issue 7102</a>).
+
+    @par Process-Wide Singletons Refuse Sandboxed Code
+    Sandboxed code cannot change the process-wide default thread stack size or logger start time, and does not get the
+    global loggers of the data provider modules; see @ref sandbox_process_wide_registries (<a
+    href="https://github.com/qoretechnologies/qore/issues/6746">issue 6746</a>).
+
+    @par Process-Wide State Is Not Readable by Sandboxed Code
+    Sandboxed code does not get the module options (@ref Qore::get_module_option() "get_module_option()"), the
+    application registry and the process-wide state of the standard modules that holds the configuration of the host or
+    of other tenants; see @ref sandbox_process_wide_registries (<a
+    href="https://github.com/qoretechnologies/qore/issues/6749">issue 6749</a>).
+
+    @par The Tenant of an Object's Class
+    Library code can identify the sandboxed %Program whose code declares the class of an object, to mark what such an
+    object produces, such as the messages that a data provider subclass writes to the host's process-wide logger:
+    @ref Qore::SandboxManager::getSandboxedProgramId() "SandboxManager::getSandboxedProgramId()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/7110">issue 7110</a>).
+
+    @par SandboxManager Default Policy for Binding and Listening
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()" sets a
+    default policy for binds separate from the one for connections, denied by default for tenant isolation and the
+    lockdown and web-safe presets; it counts as network restriction, and a wildcard bind is refused beside a denied
+    range; see @ref sandbox_net_rules (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
+
+    @section new_features_3_0_tools Debugging and Tools
+
+    @par Editor Syntax Highlighting and LSP Integration
+    Tree-sitter queries (\c indents.scm, \c folds.scm, \c locals.scm, \c textobjects.scm alongside \c highlights.scm),
+    editor integrations for Emacs 29+, Neovim, Vim, Helix, KDE Kate, Zed, Eclipse, Sublime Text, and JetBrains IDEs,
+    and the \c qore-setup-editors setup helper provide syntax highlighting and @ref qlsintro "QLS" LSP support across
+    common editors (see @ref qls_editor "Editor Integration").
+
+    @par qget Rewritten on Async I/O
+    \c qget is based on the new @ref urldownloaderintro "UrlDownloader" module: it downloads over HTTP/1.1, HTTP/2,
+    HTTP/3, FTP, FTPS and any @ref filelocationhandlerintro "FileLocationHandler" scheme with a progress display,
+    <tt>.part</tt> files and TLS and proxy options; see \c qget \c --help.
+
+    @par Data Breakpoints
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local, closure-bound or
+    \c thread_local variable, a member of an object or an element of its value, with conditions and hit conditions
+    (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
+    Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+
+    @par Debuggers Can Move a Thread to Another Statement
+    At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
+    execution to another statement in the current block or an enclosing block of the same function (\c thread/jump in
+    DebugProgramControl and \c jump in \c qdbg, see @ref debugger_jump "moving a thread to another statement", issue
+    #5566).
+
+    @par Option Descriptions and Usage Text in GetOpt
+    A @ref Qore::GetOpt "GetOpt" option can be given with its description (@ref Qore::GetOptOptionInfo
+    "GetOptOptionInfo"), and @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()" makes the usage text of the options
+    (<a href="https://github.com/qoretechnologies/qore/issues/1664">issue 1664</a>).
+
+    @par astparser Uses a tree-sitter Parser
+    The @ref astparserintro "astparser" module parses %Qore source with a tree-sitter grammar; the generated parser
+    is in the source distribution, so the Rust toolchain and the tree-sitter CLI are needed only to change the
+    grammar (see the \c BUILDING file).
+
+    @par Relocated Installations Find Their Modules
+    On UNIX systems, an installation moved or copied to another prefix loads its modules and expands
+    <tt>${QORE_PREFIX}</tt> from that prefix, recognized by the install marker that <tt>cmake --install</tt> writes
+    beside \c libqore (see @ref module_relocated_install "Relocated Installations";
+    <a href="https://github.com/qoretechnologies/qore/issues/8434">issue 8434</a>).
+
+    @par Debuggers Get the Runtime's Warnings
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
+    that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
+    clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
+
+    @par Configurable Exception Report Limit
+    @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
+    unhandled text report, including the errors from a syntax check (issue #2311).
+
+    @par Leading Command-Line Options
+    @ref Qore::GetOpt::parseLeading() "GetOpt::parseLeading()" lets a wrapper parse its options and leave the program
+    name and subsequent arguments together (<a href="https://github.com/qoretechnologies/qore/issues/1969">issue
+    1969</a>).
+
+    @par Debugger Exception IDs
+    The exception hash of @ref Qore::DebugProgram::onException() "DebugProgram::onException()" has the
+    \c debug_id key of @ref Qore::ExceptionInfo "ExceptionInfo", the same in each event of an exception, so that
+    @ref dc_v0_1_3 "DebugProgramControl" stops once per exception and a step after an exception stop goes to its
+    handler (<a href="https://github.com/qoretechnologies/qore/issues/5906">issue 5906</a>).
+
+    @par Debuggers Can Decline a Thread
+    A debugger can set @ref Qore::DebugDontAttach "DebugDontAttach" as the run state of an event, as for a thread of
+    another program that calls into the debugged program: the thread is not offered to it again until
+    @ref Qore::DebugProgram::attachThread() "DebugProgram::attachThread()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/3293">issue 3293</a>).
+
+    @par Debuggers Get the Result of a Program Run
+    The debugger receives the value that @ref Qore::Program::run() "Program::run()" returns when the code of a program
+    run ends, in @ref Qore::DebugProgram::onRunExit() "DebugProgram::onRunExit()", and can replace it
+    (<a href="https://github.com/qoretechnologies/qore/issues/3401">issue 3401</a>).
+
+    @par rest Accepts del for DELETE
+    The \c rest command-line REST client accepts \c del as an alias for the \c DELETE method.
+
+    @section new_features_3_0_building C++ API, Binary Modules and Packaging
+
+    @par Experimental Plugin-Type ABI
+    Binary modules can register plugin types with \c qore_register_plugin_types_v1(), with serialization,
+    reflection through @ref Qore::Reflection::PluginRegistry "PluginRegistry", IR and LLVM lowering hooks, and the new
+    @ref fp-fast-math "%fp-fast-math" parse directive; see @ref plugin_types.
+
+    @par C++ API: Cancellable Waits in Binary Modules
+    \c qore_cancellable_poll() and \c QoreCancelWakeupHelper end a binary module's waits when the thread is
+    @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
+    \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
+    @ref cancel_scopes "Cancellation Scopes" and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
+
+    @par Versioned C++ APIs Between Binary Modules
+    A binary module can publish a versioned C++ API that other binary modules resolve at run time with
+    \c q_get_module_cpp_api(), which raises a %Qore exception on a version mismatch, so an optional C++ dependency
+    between modules is possible; see "Sharing a C++ API Between Modules" in the C++ API documentation.
+
+    @par Module API for Runtimes That Enforce Restriction Classes
+    A module declares the restriction classes that its runtime enforces (\c qore_module_declare_enforced_domains(),
+    \c QoreClass::setEnforcedDomains(), additive in module API 2.4, \c QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT) and
+    records its callers with \c QoreCallerRestrictionSnapshot (see @ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
+
+    @par Pinned Paths for Binary Modules
+    Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
+    through it, so that a link swapped into the path after the check is not followed (see
+    @ref interruptible_io_pinned_paths; <a href="https://github.com/qoretechnologies/qore/issues/8548">issue 8548</a>).
+
+    @par Binary Modules Can Own the Classes That They Create on Demand
+    \c QoreClassOwnerModuleHelper (C++ API, \c _QORE_HAS_CLASS_OWNER_MODULE_HELPER) lets a binary module give the
+    classes that it creates for any %Program an owner of its own, so that compiled modules refer to them independently
+    of the order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue
+    7858</a>).
+
+    @par The Destructors of Base Classes Can Call the Methods of a Builtin Subclass
+    \c QoreClass::setReleasePrivateDataAfterDestructors() (C++ API, \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS)
+    keeps a builtin class's private data until all of an object's destructors have run, so a base class's destructor
+    can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED (see Destructor Methods in the C++ API
+    docs; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
+
+    @par Builtin Constructors Can Give Arguments to the Constructors of Their Base Classes
+    \c QoreClass::setConstructorRunsBaseClassConstructors() and \c QoreObject::execBaseClassConstructors() (C++ API,
+    \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS) let the builtin constructor of a class run the constructors of
+    its base classes itself, with arguments that it chooses from its own (see Constructor Methods in the C++ API docs;
+    <a href="https://github.com/qoretechnologies/qore/issues/8874">issue 8874</a>).
+
+    @par Blocking Waits of Binary Modules No Longer Keep the Declarations of Deleted Programs
+    \c QoreQuiescentWaitHelper (C++ API, \c _QORE_HAS_QUIESCENT_WAIT_HELPER) lets the blocking waits of a binary module
+    free the classes, hashdecls and enums of deleted %Programs, as the waits of %Qore's builtins do; before, a thread in
+    a module's wait kept them, so a process that loaded and deleted %Programs grew without bound (see
+    @ref interruptible_io_quiescent; <a href="https://github.com/qoretechnologies/qore/issues/8758">issue 8758</a>).
+
+    @par Class Constants in qpp
+    The qpp code generator declares the constants of builtin classes (<tt>const Class::NAME = value;</tt> in the
+    class's qpp file), registering and documenting them with the class
+    (<a href="https://github.com/qoretechnologies/qore/issues/1789">issue 1789</a>).
+
+    @par C++ API for Running Work in the Context of the Submitting Call
+    Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
+    classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
+    @par Descriptor-Backed C++ File Streams in the C++ API
+    Binary modules that need \c std::istream or \c std::ostream file I/O can use \c QoreFdStreambuf,
+    \c QoreFdIStream, and \c QoreFdOStream (\c qore/QoreFdStreambuf.h, \c _QORE_HAS_FD_STREAMBUF; additive in module
+    API 2.4; see @ref interruptible_io_descriptors;
+    <a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>).
+
+    @par Close-On-Exec Sockets for Binary Modules
+    Binary modules create their sockets with the new <tt>q_socket_cloexec()</tt> (\c qore/QoreLib.h, POSIX; additive
+    in module API 2.4), close-on-exec also on systems without \c SOCK_CLOEXEC (macOS); see
+    @ref interruptible_io_descriptors (<a href="https://github.com/qoretechnologies/qore/issues/8844">issue 8844</a>).
+
+    @par Locale-Independent Float Text in the C++ API
+    Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
+    locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
+    <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
+
+    @par Holding a Program Without Entering It in the C++ API
+    Binary modules keep a @ref Qore::Program "Program" from being deleted while they read its declarations in the
+    context of the calling code with the new \c QoreExternalProgramHold class (\c _QORE_HAS_EXTERNAL_PROGRAM_HOLD;
+    additive in module API 2.4;
+    <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>).
+
+    @par Reflection of Declarations of Deleted Programs in the C++ API
+    Binary modules find the namespace of a declaration in a Program with \c qore_program_find_decl_namespace() and
+    retain the Program that declares a typed hash with \c TypedHashDecl::getProgramDepRef()
+    (\c _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF), as either can be deleted in another thread (additive in module API
+    2.4; <a href="https://github.com/qoretechnologies/qore/issues/8591">issue 8591</a>).
+
+    @par Direct Module Requirements in the Module Hash
+    @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
+    \c required-modules, and the reexports of a compiled module as \c reexported-modules as for its source
+    (<a href="https://github.com/qoretechnologies/qore/issues/7796">issue 7796</a>).
+
+    @par Shared Objects in Binary Modules
+    Binary modules mark the objects that they keep for every %Program as shared, check changes and callbacks and
+    update them in an update scope with a C++ API (\c qore_share_object(), \c qore_update_shared_object() and their
+    relatives; see @ref interruptible_io_sandbox_shared_objects;
+    <a href="https://github.com/qoretechnologies/qore/issues/7669">issue 7669</a>).
+
+    @par Class Members and Static Variables Backed by Module Storage
+    A binary module can declare a static class variable or a normal member whose every read and write calls the
+    module's accessor functions (\c QoreClass::addBuiltinStaticVarWithAccessors() and
+    \c QoreClass::addBuiltinMemberWithAccessors() in the C++ API), so it mirrors a value the module owns, such as a
+    Java field in the jni module.
+
+    @par Module State Released Before the Library Shuts Down
+    A binary module registers its static namespace with \c QoreModuleInfo::ns (\c QORE_HAS_MODULE_NS_PURGE), and the
+    library releases it when it deletes the module, not in a C++ static destructor.  All bundled modules do, so a
+    process that exits during a background JIT compile no longer leaks their values; see "Releasing Module State at
+    Shutdown" in the module development guide of the C++ API documentation.
+
+    @par Process-End Callbacks for Binary Modules
+    A binary module can register a callback that runs once when the process ends, also when \c exit() ends it with
+    \c _Exit() (on the signal handler thread or while other threads run) and at the start of qore_cleanup(), before
+    anything is torn down (\c qore_register_process_end_callback(), \c QORE_HAS_PROCESS_END_CALLBACKS; issue #7191);
+    see "Cleanup When the Process Ends" in the module development guide of the C++ API documentation.
+
+    @par Cross-Module Links in External Module Documentation
+    The %Qore SDK installs reference indexes of the language and bundled module documentation, so the documentation
+    of an external module can link to %Qore types and to the modules named in \c QORE_DOXYGEN_MODULES; see
+    "Module Documentation and Cross-Module Links" in the C++ API documentation.
+
+    @par C++ API: Module Threads and Callbacks Run Under the Caller's Sandbox
+    A binary module can run work for sandboxed callers on its own worker or callback threads under each caller's
+    @ref sandboxing "sandbox" with the new \c QoreSandboxCapture and \c QoreSandboxCaptureHelper classes, and check
+    an operation against a captured policy on any thread; see
+    @ref interruptible_io_sandbox_threads "Carrying the Caller's Sandbox onto Another Thread".
+
+    @par C++ API: Pending Class Types
+    A binary module that creates classes at run time can use the type of a class that is still being created in its
+    signatures and member declarations with the new \c QorePendingClass (\c qore/QorePendingClass.h), global or
+    scoped to a %Program, whose types are the class's types once the module binds them to it
+    (<a href="https://github.com/qoretechnologies/qore/issues/7703">issue 7703</a>).
+
+    @par C++ API: Declarations Report Their Program
+    \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
+    \c qore_register_program_cleanup_callback() lets a module release data it caches for a %Program's declarations
+    (<a href="https://github.com/qoretechnologies/qore/issues/5517">issue 5517</a>).
+
+    @par C++ API: Finalizing a Builtin Class Without a Namespace
+    \c QoreClass::finalizeBuiltinWithoutRegistration() lets a @ref binary_modules "binary module" finalize a builtin
+    class that it does not add to a namespace, so that the subclasses created before the class was complete get its
+    members (<a href="https://github.com/qoretechnologies/qore/issues/7701">issue 7701</a>).
+
+    @par Builtin Classes Can Hold Undeclared Members in External Storage
+    A builtin class can handle writes to its undeclared members with a callback registered with
+    \c QoreClass::setMemberWriteGate(), and its \c memberGate() method and write gate are inherited by %Qore
+    subclasses; see @ref member_write_gate
+    (<a href="https://github.com/qoretechnologies/qore/issues/5511">issue 5511</a>).
+
+    @par Module-Loading Lock Hierarchy
+    Modules load concurrently, one thread initializing each module, and a dependency cycle between loading threads
+    raises \c CIRCULAR-MODULE-DEPENDENCY instead of deadlocking; a module must not hold its private locks across the
+    start of a module load.  See @ref module_load_concurrency.
+
+    @par Binary Modules Report the Errors of Their Program Data
+    The %Program data of a binary module derived from the new C++ class \c AbstractQoreProgramExternalDataEx reports
+    the errors of its copy, initialization and release as %Qore exceptions, which fail the creation of a child
+    @ref Qore::Program "Program" or are raised by its deletion (see @ref qore_modules; issue #6786).
+
+    @par C++ API: Converting Text in Blocks
+    \c q_get_encoding_conversion_transform() (\c _QORE_HAS_ENCODING_CONVERSION_TRANSFORM) converts text in blocks,
+    keeping the state of the conversion between blocks, and reports the first invalid byte sequence with its offset,
+    as @ref Qore::EncodingConversionInputStream "EncodingConversionInputStream" does
+    (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>).
+
+    @par C++ API: Variants That Take All Their Parameters or None
+    A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c NO_PARTIAL_ARGS in qpp) matches a call with none or
+    all of its parameters without a default value, but not one with only some of them, so that modules mapping methods
+    whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
+    <a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
+
+    @par C++ API: Variants That Their Module Can Make Uncallable
+    With @ref CONDITIONAL_ACCESS "QCF_CONDITIONAL_ACCESS", a module can tell the run-time overload search which
+    builtin methods or constructors are callable. If every matching variant is refused, the best match runs so the
+    module can report its error. The SDK advertises this interface with \c _QORE_HAS_QCF_CONDITIONAL_ACCESS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
+
+    @par C++ API: Modules With Isolated Library Dependencies
+    A binary module that declares \c QORE_MODULE_ISOLATED_DEPENDENCIES is loaded on Linux with glibc so that it and its
+    libraries bind to their own dependencies and not to another version of a library that another module loaded, and
+    \c qore_module_dependencies_isolated() tells it whether it was (\c _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES;
+    <a href="https://github.com/qoretechnologies/qore/issues/8402">issue 8402</a>).
+
+*/

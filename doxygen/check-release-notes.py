@@ -34,7 +34,7 @@ SUBSECTIONS = (
 STRICT_FROM = (3, 0, 0)
 
 # the first release whose section on the main page has a limited size
-LIMITS_FROM = (3, 0, 1)
+LIMITS_FROM = (3, 0, 0)
 
 # the maximum number of lines of a list item (without its nested items) or of a paragraph in the sections of a release
 # from STRICT_FROM on: an entry summarizes a change and links to its documentation
