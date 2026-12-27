@@ -178,7 +178,7 @@ class TestGitLabNewIssueProvider inherits GitLabDataProvider::GitLabNewIssueData
     }
 }
 
-public #! A client for a service that filters projects by their last activity
+#! A client for a service that filters projects by their last activity
 class ActivityRestClient inherits FakeGitLabRestClient {
     public {
         #! The projects
@@ -215,7 +215,7 @@ class ActivityRestClient inherits FakeGitLabRestClient {
     }
 }
 
-class GitLabDataProviderTest inherits QUnit::Test {
+public class GitLabDataProviderTest inherits QUnit::Test {
     public {
         #! The operations the TypeScript application this module replaces exported
         /** Every one of these must still be exported, because an existing workflow may call it.  The
