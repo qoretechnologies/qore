@@ -1,0 +1,55 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# TrustedChain.qm: test fixture for the release of exceptions (qore/misc/exception-release.qtest)
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module TrustedChain {
+    version = "1.0";
+    desc = "test fixture: classes of a trusted library module used by the release-of-exceptions test";
+    author = "David Nichols";
+}
+
+public namespace TrustedChain {
+#! a trusted-module class whose re-raising destructor is kept until the release reaches its hard cap (unlike a user
+#! class, whose destructor is left out at the soft cap): a chain of these raises HardMax exceptions, one after the
+#! other, and the release ends with one report that names no class
+public class TChain {
+    destructor() {
+        throw "TCHAIN", "trusted chain", new TChain();
+    }
+}
+
+#! a trusted-module class that holds a lock (an AutoGate on the given Gate) and whose destructor re-raises; a chain of
+#! these reaches the hard cap, where the destructor is left out but the AutoGate member is released, so the gate is
+#! free afterwards
+public class THolder {
+    private {
+        Gate g;
+        AutoGate ag;
+    }
+    constructor(Gate n_g) {
+        g = n_g;
+        ag = new AutoGate(g);
+    }
+    destructor() {
+        throw "THOLDER", "trusted holder", new THolder(g);
+    }
+}
+
+#! a trusted-module class whose re-raising destructor holds a connection pool (made by the given factory) together
+#! with the next link: a chain of these reaches the hard cap, and the pool held when the cap is reached is destroyed
+#! there, where the hard-cap guard in QoreConnectionPool::destroyResourceImpl() skips its destroyResource() (so the
+#! release is not driven one past the cap).  The factory keeps the pool class in the test script
+public class TPoolChain {
+    private {
+        code<auto ()> make;
+    }
+    constructor(code<auto ()> n_make) {
+        make = n_make;
+    }
+    destructor() {
+        throw "TPOOLCHAIN", "trusted pool chain", (make(), new TPoolChain(make));
+    }
+}
+}

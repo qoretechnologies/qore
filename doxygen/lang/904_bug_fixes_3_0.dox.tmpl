@@ -1632,6 +1632,9 @@
       which were deleted first (no value or a crash); they are now released after the variables, while the objects
       that only they hold are still destroyed before them
       (<a href="https://github.com/qoretechnologies/qore/issues/8590">issue 8590</a>)
+    - The release of the values of a reported exception ends after a fixed number of exceptions that its own
+      destructors raise, one after the other; the rest is reported together in one line (see
+      @ref exception_handling).
 
     @section bug_fixes_3_0_http HTTP, Sockets and Network Clients
 

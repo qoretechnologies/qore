@@ -7816,6 +7816,18 @@ public:
         return destructor || (sys && defaultDestructorReleasesPrivateData());
     }
 
+    //! Returns true if the destructor of the class is Qore code: the class has a user (Qore) destructor
+    /** Used at the hard cap of a runaway exception release (QoreDestructorCancelHelper): a Qore destructor could
+        raise again and keep the release from ending, so it is left out there.  A builtin destructor is run at the
+        hard cap, so that it cannot keep a lock or a resource for good; the few builtin destructors that call a Qore
+        method (AbstractThreadResource's cleanup(), AbstractConnectionPool's destroyResource(),
+        SqlMutationDeclaration's popMutationDeclaration()) skip only that call at the hard cap
+        (qore_exception_release_at_hard_cap()), doing their C++ work either way, so they need not be named here.
+    */
+    DLLLOCAL bool destructorIsQoreCode() const {
+        return destructor && destructor->isUser();
+    }
+
     //! Returns true if sandboxed code declared the class (qore#6843)
     /** For a committed class, the state of its Program when it was committed (sandbox_ctx); for a class being parsed,
         the state of its Program now (isRestrictedCode()) and the sandbox of the code that parses it, which is attached

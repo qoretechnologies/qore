@@ -1,0 +1,410 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ExceptionReleaseTest
+
+#! The release of an exception ends, also if the destructors that it runs raise further exceptions again and again
+/** The release of an unhandled exception runs the destructor of an object in its argument, which can raise an exception
+    with an object of the same class.  After 100 such exceptions, the destructors of Qore code are not run any more:
+    the members of the object are released, and a last exception names its class.  A chain of trusted library-module
+    objects, whose destructors are not left out at that soft limit, is instead ended at a hard limit of 200 with one
+    report that names no class; the members of the skipped objects are still released, so a lock that such an object
+    holds is freed.  See qore_es_private::releaseExceptions() and the script exception-release/release.q.
+*/
+class ExceptionReleaseTest inherits QUnit::Test {
+    public {
+        const Places = ("thread", "main", "pool", "on_exit", "catch", "sandbox");
+
+        #! the exceptions of a kind, and the classes one of whose destructors is not run
+        const Kinds = {
+            "same": {"errs": ("AGAIN",), "classes": "Again"},
+            "alternating": {"errs": ("PING", "PONG"), "classes": "Ping|Pong"},
+            "builtin": {"errs": ("HOLDER",), "classes": "Holder"},
+        };
+
+        #! the exceptions raised by releases before the destructors are left out
+        const Max = 100;
+
+        #! the exceptions raised by releases of a trusted chain before it is ended at the hard limit
+        const HardMax = Max * 2;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("release of exceptions", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        # the script is not called often enough for native code in tiered execution
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        map addTestCase("exceptions without an end: " + $1, \endlessTest(), $1), Places;
+        addTestCase("exceptions with an end", \finiteTest());
+        addTestCase("a list argument raises several exceptions per round", \multiTest());
+        addTestCase("a connection pool released during an exception release", \poolReleaseTest());
+        addTestCase("a chain of connection pools released during an exception release", \poolChainTest());
+        addTestCase("a trusted chain ended at the hard limit", \hardCapTest());
+        addTestCase("a connection pool held by a trusted chain at the hard limit", \poolGuardTest());
+        addTestCase("a normal release after one ended at the hard limit", \resetTest());
+        addTestCase("a nested release shares the per-thread budget", \nestedReleaseTest());
+        addTestCase("a thread resource whose cleanup raises a chain", \threadResourceTest());
+        addTestCase("a chain of thread resources released during an exception release", \threadResourceChainTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the release ends with one report that names the class, and later objects are destroyed as usual
+    private endlessTest(string place) {
+        foreach string kind in (keys Kinds) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("%s: %s: %s", mode, place, kind);
+                checkEndless(ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin, mode,
+                    scriptPath()), place, kind)), place, kind, label);
+            }
+        }
+    }
+
+    #! an exception argument that is a connection pool with one resource: releasing the exception destroys the pool,
+    #! which runs the built-in destroyResource() during the release (the one built-in place that runs then).  This
+    #! exercises that path for memory safety; it is run under valgrind as part of the qualification
+    private poolReleaseTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("%s: pool released during release", mode);
+            hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                mode, scriptPath()), "main", "pool_resource"));
+            # the unhandled exception of the main thread ends the script after its argument is released
+            assertEq(3, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+            assertEq("", r.stdout, label + ": output");
+            assertRegex("destroyResource ran during the release", r.stderr,
+                label + ": the pool's resource is destroyed during the release");
+        }
+    }
+
+    #! a chain of connection pools released during an exception release, each re-raising with the next pool
+    /** Each pool's destroyResource() re-raises with the next pool, so the chain runs through ConnectionPool's
+        nested ExceptionSink::clear() - a release inside a release.  destroyResource() is a pool method, not a
+        destructor, so the exception-release cap (which skips only destructors) does not bound it; the pre-existing
+        Qore stack-depth guard does.  A chain that fits the stack runs to the end; a chain longer than the stack
+        allows is stopped cleanly by the guard, which reports nothing of its own and lets the process end by
+        reporting the original unhandled exception, on a background thread and on a pool worker alike - never a
+        crash.  @note a chain stopped by the guard leaves the undestroyed tail's values unreleased (an open leak
+        documented with the release and repaired separately), so this test makes no statement on memory and is not
+        run under a leak check.
+    */
+    private poolChainTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a chain that fits the default stack runs to the end, on a background thread and on a pool worker
+            foreach string place in ("thread", "pool") {
+                foreach int count in (90, 300) {
+                    string label = sprintf("%s/%s: pool chain of %d runs to the end", mode, place, count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "pool_chain", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", count), r.stdout, label);
+                }
+            }
+            # a chain longer than a small (1 MB) thread stack is stopped cleanly by the stack-depth guard: the
+            # process still reports the original unhandled exception and runs on to the end, never crashing, on a
+            # background thread and a pool worker.  The number destroyed depends on the stack size, so only that
+            # the chain was cut short is asserted, not an exact count
+            if (Option::HAVE_MANAGE_STACK) {
+                foreach string place in ("thread", "pool") {
+                    int count = 3000;
+                    string label = sprintf("%s/%s: pool chain longer than a 1MB stack is stopped cleanly", mode,
+                        place);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "pool_chain", count, 1024 * 1024));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    *list<*string> m = (r.stdout =~ x/^destroyed: ([0-9]+), in the gate: 0/);
+                    assertEq(Type::List, m.type(), label + ": the run ended with the destroyed count");
+                    int destroyed = m[0].toInt();
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", destroyed), r.stdout,
+                        label + ": ends cleanly, running on to the end");
+                    assertTrue(destroyed > 0 && destroyed < count,
+                        label + sprintf(": the chain was cut short (%d of %d)", destroyed, count));
+                }
+            }
+        }
+    }
+
+    #! the released argument is a list, so each round raises several exceptions, yet the release still ends at the
+    #! soft limit, which counts the exceptions raised and not the rounds; the report names the class and the number
+    #! of destructors it left out, which is far more than one because the working set is a list, not a single chain
+    private multiTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkMulti(ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin, mode,
+                scriptPath()), "thread", "multi")), sprintf("%s: multi", mode));
+        }
+    }
+
+    #! checks a release whose exceptions each carry a list of objects: it ends at the soft limit of 100 exceptions,
+    #! names the class, and leaves out far more than one destructor (the proof that the limit counts exceptions)
+    private checkMulti(hash<ModeRunResult> r, string label) {
+        assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+        assertEq("destroyed: 0, in the gate: 0\nafter\n", r.stdout, label + ": output");
+        assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+        assertRegex("raised " + Max + " exceptions, one after the other", r.stderr,
+            label + ": the soft limit counts the exceptions raised");
+        assertRegex("destructors of the following classes were not run.* 'Multi'", r.stderr,
+            label + ": the report names the class");
+        # the number of destructors left out is far more than one: the working set is a list of objects, not a
+        # single chain, so the limit cannot be a count of rounds or of a single running destructor
+        *list<*string> m = (r.stderr =~ x/; ([0-9]+) destructors of the following classes were not run/);
+        assertTrue(exists m[0], label + ": the report gives the number of skipped destructors");
+        assertTrue(m[0].toInt() > Max, label + ": more than Max destructors are left out (a list working set)");
+    }
+
+    #! an exception whose release raises up to 100 others is released with every destructor
+    private finiteTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int count in (1, 2, Max, Max + 1, Max + 2, Max + 10) {
+                string label = sprintf("%s: %d objects", mode, count);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                    mode, scriptPath()), "thread", "finite", count));
+                assertEq(0, r.rc, label + ": exit status: " + r.stderr);
+                assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", min(count, Max)), r.stdout, label);
+                assertEq(count > Max ? 1 : 0, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label);
+            }
+        }
+    }
+
+    #! the release of a trusted chain is ended at the hard limit with one report that names no class, and a lock that
+    #! a skipped object holds is freed because its members are released
+    private hardCapTest() {
+        foreach string kind in ("trusted", "trusted_holder") {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                checkHardCap(ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin, mode,
+                    scriptPath()), "thread", kind)), sprintf("%s: %s", mode, kind));
+            }
+        }
+    }
+
+    #! after a release ends at the hard limit, the same thread releases the next chain normally (at the soft limit,
+    #! naming its class): the per-thread round counter and hard-limit flag are reset when a release ends
+    private resetTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("%s: reset", mode);
+            hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                mode, scriptPath()), "reset", "same"));
+            assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+            assertEq("destroyed: 0, in the gate: 0\nafter\n", r.stdout, label + ": output");
+            assertEq(2, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": two reports");
+            int hard = index(r.stderr, "ended at its hard limit");
+            int named = index(r.stderr, "was not run");
+            assertTrue(hard > -1, label + ": the first release is ended at the hard limit");
+            assertTrue(named > hard, label + ": the second release names its class after the first ends");
+            assertRegex("was not run.*'Again'", r.stderr, label + ": the second release names its class");
+        }
+    }
+
+    #! a connection pool whose destroyResource() raises a chain starts a NESTED release (depth 2) that shares the
+    #! one per-thread budget with the outer release; if a nested release restarted the budget the chain would run
+    #! past the soft limit with no report, so this is the regression test for the shared-budget invariant
+    private nestedReleaseTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # below the soft limit the whole nested chain runs, with no report
+            {
+                int count = 40;
+                string label = sprintf("%s: nested %d objects (below the limit)", mode, count);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                    mode, scriptPath()), "pool", "nested_cap", count));
+                assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", count * 2), r.stdout, label);
+                assertEq(0, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": no report");
+            }
+            # at and past the soft limit the shared budget ends the nested chain, naming the nested class; under a
+            # per-nested-release budget restart the destroyed count would be far higher and no report would appear
+            foreach int count in (60, 90) {
+                string label = sprintf("%s: nested %d objects (shared budget)", mode, count);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                    mode, scriptPath()), "pool", "nested_cap", count));
+                assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", Max - 1), r.stdout, label);
+                assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+                assertRegex("was not run.*'AgainN'", r.stderr, label + ": the report names the nested class");
+            }
+        }
+    }
+
+    #! a thread resource whose cleanup() raises a chain of re-raising destructors at thread exit: the release of
+    #! that unhandled exception is bounded at the soft limit for a non-library class, like any other release
+    private threadResourceTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string place in ("thread", "pool") {
+                # below the soft limit the whole chain runs, with no report
+                {
+                    int count = 50;
+                    string label = sprintf("%s/%s: thread-resource %d objects (below the limit)", mode, place, count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "thread_resource", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", count), r.stdout, label);
+                    assertEq(0, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": no report");
+                }
+                # past the hard limit the release is still bounded at the soft limit, naming the class
+                {
+                    int count = HardMax + 100;
+                    string label = sprintf("%s/%s: thread-resource %d objects (soft limit)", mode, place, count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "thread_resource", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", Max), r.stdout, label);
+                    assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+                    assertRegex("was not run.*'Finite'", r.stderr, label + ": the report names the class");
+                }
+            }
+        }
+    }
+
+    #! a chain of still-set thread resources, thrown as an unhandled exception's argument: releasing that argument
+    #! deletes each still-set resource during the release, and AbstractThreadResource::destructor() runs cleanup()
+    #! then.  Each cleanup() raises, so the release reaches the hard limit; cleanup() is a method, not a destructor,
+    #! so the soft-cap destructor skip does not bound it - only the hard-cap guard in QoreThreadResource::cleanup()
+    #! leaves out the remaining cleanups once the hard cap is reached, so exactly HardMax of them run.
+    #! Mutant this kills: remove the hard-cap guard in QoreThreadResource::cleanup() -> more than HardMax of the 300
+    #! cleanups run in threadResourceChainTest() (observed 300).
+    private threadResourceChainTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string place in ("thread", "pool") {
+                # below the hard limit the whole chain of cleanups runs during the release, with no report
+                {
+                    int count = 50;
+                    string label = sprintf("%s/%s: thread-resource chain %d objects (below the hard limit)", mode,
+                        place, count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "thread_resource_chain", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", count), r.stdout, label);
+                    assertEq(0, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": no report");
+                }
+                # past the hard limit the release is ended at the hard cap: cleanup() is reached during the release
+                # through AbstractThreadResource::destructor(), and the hard-cap guard leaves out the rest, so exactly
+                # HardMax cleanups run and the one report names no class (the hard-limit form)
+                {
+                    int count = HardMax + 100;
+                    string label = sprintf("%s/%s: thread-resource chain %d objects (hard limit)", mode, place,
+                        count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "thread_resource_chain", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", HardMax), r.stdout, label);
+                    assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+                    assertRegex("raised at least " + HardMax + " exceptions.*ended at its hard limit", r.stderr,
+                        label + ": the hard-limit form");
+                    assertEq(0, occurrences(r.stderr, "was not run"), label + ": the hard-limit report names no class");
+                }
+            }
+        }
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the executables
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("exception-release-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = dir.path + "/release" + opt;
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            foreach string kind in (keys Kinds) {
+                checkEndless(ExecModeHarness::run_command(command(exe, "thread", kind)), "thread", kind,
+                    sprintf("AOT %s: %s", opt, kind));
+            }
+            checkMulti(ExecModeHarness::run_command(command(exe, "thread", "multi")),
+                sprintf("AOT %s: multi", opt));
+            foreach string kind in ("trusted", "trusted_holder") {
+                checkHardCap(ExecModeHarness::run_command(command(exe, "thread", kind)),
+                    sprintf("AOT %s: %s", opt, kind));
+            }
+        }
+    }
+
+    #! checks the result of a script whose exceptions have no end
+    private checkEndless(hash<ModeRunResult> r, string place, string kind, string label) {
+        # an unhandled exception of the main thread ends the script
+        assertEq(place == "main" ? 3 : 0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+        assertEq(place == "main" ? "" : "destroyed: 0, in the gate: 0\nafter\n", r.stdout, label + ": output");
+        int raised = 0;
+        map raised += occurrences(r.stderr, $1 + ": "), Kinds{kind}.errs;
+        # code in a catch block handled the first exception, so the first one reported was raised by its release
+        assertEq(Max + (place == "catch" ? 1 : 0), raised, label + ": exceptions raised by releases");
+        assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": last exception");
+        assertRegex("EXCEPTION-RELEASE-ERROR: .*1 destructor .* was not run.*'(" + Kinds{kind}.classes + ")'",
+            r.stderr, label + ": last exception");
+    }
+
+    #! checks the result of a trusted chain whose release is ended at the hard limit
+    private checkHardCap(hash<ModeRunResult> r, string label) {
+        assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+        # the skipped objects' members are released, so a gate that an object holds is free afterwards
+        assertEq("destroyed: 0, in the gate: 0\nafter\n", r.stdout, label + ": output");
+        assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+        assertRegex("EXCEPTION-RELEASE-ERROR: .*raised at least " + HardMax + " exceptions.*ended at its hard limit",
+            r.stderr, label + ": the report is the hard-limit form");
+        # the hard-limit report names no class (unlike the soft-limit report)
+        assertEq(0, occurrences(r.stderr, "was not run"), label + ": the report names no class");
+    }
+
+    #! a trusted chain whose exceptions each hold a connection pool reaches the hard limit; the pool that would be
+    #! destroyed at the cap has its destroyResource() skipped by QoreConnectionPool::destroyResourceImpl() (a script
+    #! destroyResource() is not run at the cap, as it could raise with a new pool and extend the release), so exactly
+    #! HardMax - 1 pools are destroyed and the one report is the hard-limit form.
+    #! Mutants this kills: (A) remove the hard-cap guard in QoreConnectionPool::destroyResourceImpl() -> the pool at
+    #! the cap runs its destroyResource() too and HardMax (200) are destroyed; (B) remove the !cls->sys guard in
+    #! qore_class_private::deletionTimeOver() (lib/thread.cpp) -> TPoolChain is not a sys class (sys=0) and keeps its
+    #! destructor by the declaring-Program (library-module) trust test, which this mutant does not touch; the mutant
+    #! instead subjects the builtin (sys=1) pool destructors AbstractConnectionPool and AbstractPoolableResource to
+    #! the deletion-time budget, so from the soft limit on those builtin pool destructors are skipped, the pools are
+    #! no longer destroyed, and the destroyed count comes out too small.
+    private poolGuardTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("%s: trusted_pool", mode);
+            hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                mode, scriptPath()), "thread", "trusted_pool"));
+            assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+            assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", HardMax - 1), r.stdout, label + ": output");
+            assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+            assertRegex("raised at least " + HardMax + " exceptions.*ended at its hard limit", r.stderr,
+                label + ": the report is the hard-limit form");
+        }
+    }
+
+    #! returns the command that runs a program with the environment of the script
+    private string command(string program, string place, string kind, int count = 0, *int stack) {
+        string stackenv = exists stack ? sprintf("RELEASE_STACK=%d ", stack) : "";
+        return sprintf("%s QORE_MODULE_DIR=%s RELEASE_WHERE=%s RELEASE_KIND=%s RELEASE_COUNT=%d %s%s", env,
+            moduleDir(), place, kind, count, stackenv, program);
+    }
+
+    #! returns the number of occurrences of a string in a text
+    private static int occurrences(string text, string str) {
+        return text.split(str).size() - 1;
+    }
+
+    #! returns the path of the script
+    private static string scriptPath() {
+        return get_script_dir() + "/exception-release/release.q";
+    }
+
+    #! returns the directory of the test's library fixture modules (TrustedChain.qm)
+    private static string moduleDir() {
+        return get_script_dir() + "/exception-release";
+    }
+}

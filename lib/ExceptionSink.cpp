@@ -39,6 +39,7 @@
 
 #include <charconv>
 #include <cstdlib>
+#include <optional>
 
 // Read once per report so a running host can adjust its next report without changing a report in progress.
 static unsigned exception_report_limit() {
@@ -246,6 +247,58 @@ void ExceptionSink::handleExceptions() {
     }
 }
 
+void qore_es_private::releaseExceptions(QoreException* e, ExceptionSink& xs) {
+    assert(e);
+    // count the chain this release starts with; the working sink xs is empty here (the caller's sink on the first
+    // turn, emptied by catchException() on the next)
+    unsigned starting_chain = 0;
+    for (QoreException* c = e; c; c = c->next) {
+        ++starting_chain;
+    }
+    // the release state is kept on the thread, so a destructor that re-enters the release (by clearing another sink)
+    // shares one budget with this release and the total counted recursion stays bounded (a chain that keeps raising
+    // ends at the cap; nested releases whose count returns are bounded by the stack-depth check); a nested release
+    // counts its starting chain against the limit while it runs
+    QoreExceptionReleaseScope scope(starting_chain, xs.priv);
+    // only the outermost release holds the recorder of the classes left out and reports the summary
+    std::optional<QoreDestructorSkipHelper> skip;
+    if (scope.outermost()) {
+        skip.emplace();
+    }
+    while (true) {
+        // a thread exit raised by a destructor is dropped with the sink; xs is empty here
+        e->del(&xs);
+        if (!xs.isException()) {
+            break;
+        }
+        // report this turn's exceptions and detach them; the cancel helper of each destructor that runs next reads
+        // the thread's latched limits (set from the number seen at once) and leaves out the Qore destructors that
+        // are not part of a library module once the soft limit is passed, every Qore destructor once the hard cap is
+        // reached, so the loop always ends
+        const unsigned n = xs.priv->count;
+        qore_exception_sink_ops ops(&xs);
+        ops.defaultExceptionHandler(ops.getException());
+        e = ops.catchException();
+        scope.addFinished(n);
+    }
+    // the outermost release reports the summaries once, after the released exceptions; each summary is raised into a
+    // local sink whose destructor reports it through the same handler (ExceptionSink::handleExceptions()) and then
+    // releases it, so the order is the exceptions first and the summary last
+    if (scope.outermost()) {
+        if (skip && skip->count()) {
+            ExceptionSink sxs;
+            skip->raise(QORE_EXCEPTION_RELEASE_MAX, &sxs);
+        }
+        if (scope.hitHardCap()) {
+            ExceptionSink hxs;
+            hxs.raiseException("EXCEPTION-RELEASE-ERROR", "the release of an exception raised at least %d "
+                "exceptions, one after the other, and was ended at its hard limit; the destructors of Qore code "
+                "were left out so that the release could end, and the members and private data of the objects were "
+                "released", scope.peak());
+        }
+    }
+}
+
 void ExceptionSink::handleWarnings() {
     if (priv->head) {
         qore_exception_sink_ops(this).defaultWarningHandler(priv->head);
@@ -288,7 +341,10 @@ void ExceptionSink::clear() {
         QoreException* e = priv->head;
         priv->head = priv->tail = nullptr;
         priv->syncPending();
-        e->del(&xs);
+        // released in a loop, not by recursion, so that destructors raising exceptions cannot overflow the stack;
+        // xs, allocated above before the chain was detached, is the working sink (reused each turn) and keeps
+        // clear() from starting the teardown without the memory it needs (qore_es_private::releaseExceptions())
+        qore_es_private::releaseExceptions(e, xs);
     }
     assert(!priv->count);
     priv->thread_exit = false;

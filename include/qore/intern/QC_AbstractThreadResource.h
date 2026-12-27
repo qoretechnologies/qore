@@ -35,6 +35,9 @@
 
 #include <qore/AbstractThreadResource.h>
 
+//! see qore_thread_intern.h; declared here so this inline header needs no heavy include
+DLLLOCAL bool qore_exception_release_at_hard_cap() noexcept;
+
 DLLEXPORT extern qore_classid_t CID_ABSTRACTTHREADRESOURCE;
 DLLLOCAL extern QoreClass* QC_ABSTRACTTHREADRESOURCE;
 DLLLOCAL QoreClass* initAbstractThreadResourceClass(QoreNamespace& ns);
@@ -54,6 +57,24 @@ public:
    }
 
    DLLLOCAL virtual void cleanup(ExceptionSink* xsink) {
+      // at the hard cap of a runaway exception release a script cleanup() is not run (it could raise and extend the
+      // release without end); the thread resource is already removed by the destructor.  A builtin cleanup() runs no
+      // Qore code and is still run.
+      // This guard is reached when a thread exits with an unhandled exception whose argument holds still-set thread
+      // resources: releasing that argument deletes each one by its last deref, and AbstractQoreThreadResource::
+      // destructor() runs cleanup() during the release.  Each cleanup() can raise, so the release reaches the hard
+      // cap; cleanup() is a method, not a destructor, so the soft-cap destructor skip does not bound it - only this
+      // guard does, leaving the remaining non-builtin cleanups out so the release can end (proven by the
+      // thread-resource-chain case of examples/test/qore/misc/exception-release.qtest: exactly
+      // QORE_EXCEPTION_RELEASE_HARD_MAX cleanups run).  In that natural refcount->0 deletion the object's data is
+      // still valid, so cleanup() runs its body normally; the issue #3551 handling below is for an explicit delete of
+      // a still-set resource, where evalMethod() instead raises OBJECT-ALREADY-DELETED on the already-deleted object
+      if (qore_exception_release_at_hard_cap()) {
+         const QoreMethod* m = obj.getClass()->findMethod("cleanup");
+         if (!m || !m->isBuiltin()) {
+             return;
+         }
+      }
       obj.evalMethod("cleanup", 0, xsink).discard(xsink);
       // issue #3551: if the first exception is "OBJECT-ALREADY-DELETED", then ignore
       if (*xsink) {

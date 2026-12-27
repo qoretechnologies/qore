@@ -49,6 +49,7 @@ class RuntimeConfig;
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
@@ -5161,6 +5162,102 @@ DLLLOCAL void end_thread_cancellation(bool terminating = false);
     no code.
 */
 DLLLOCAL uint64_t qore_thread_destructor_runs();
+
+struct qore_es_private;
+
+//! True while a release of exceptions on the current thread has reached its hard cap (see
+//! QoreExceptionReleaseScope): the few builtin destructors that run a Qore method check this and skip that call, so
+//! the release can end (qore_es_private::releaseExceptions())
+DLLLOCAL bool qore_exception_release_at_hard_cap() noexcept;
+
+//! Leaves out the destructors of Qore code that the current thread would run while the object exists
+/** Used for the release of exceptions whose destructors raise exceptions without an end, see
+    qore_es_private::releaseExceptions().  The members and the private data of an object whose destructor is left out
+    are released, as for a destructor that QoreDestructorCancelHelper::skip() leaves out; the destructors of builtin
+    classes are run.
+*/
+class QoreDestructorSkipHelper {
+public:
+    DLLLOCAL QoreDestructorSkipHelper();
+    DLLLOCAL ~QoreDestructorSkipHelper();
+
+    //! records a destructor that was left out
+    DLLLOCAL void add(const char* user_class) noexcept;
+
+    //! returns the number of destructors that were left out
+    DLLLOCAL size_t count() const {
+        return skipped;
+    }
+
+    //! raises the exception that names the classes of the destructors that were left out
+    /** @param exceptions the number of exceptions raised before the destructors were left out
+        @param xsink raises the exception
+    */
+    DLLLOCAL void raise(unsigned exceptions, ExceptionSink* xsink) const;
+
+    DLLLOCAL QoreDestructorSkipHelper(const QoreDestructorSkipHelper&) = delete;
+    DLLLOCAL QoreDestructorSkipHelper& operator=(const QoreDestructorSkipHelper&) = delete;
+
+private:
+    //! the most class names that are recorded
+    static constexpr size_t MaxNames = 5;
+    //! the thread's data, or nullptr if the thread has none (it runs no destructor of Qore code then)
+    ThreadData* td;
+    //! the helper in effect before, if any
+    QoreDestructorSkipHelper* prev = nullptr;
+    size_t skipped = 0;
+    std::vector<std::string> names;
+    bool more_names = false;
+};
+
+//! Tracks the release of a chain of exceptions on the current thread (qore_es_private::releaseExceptions())
+/** The release state is kept on the thread, not on the call, so a destructor whose own release raises again (it
+    clears another sink, re-entering the release) shares one budget with the release it ran under; otherwise each
+    nested release would start its own and the recursion would be unbounded.  The soft limit
+    (QORE_EXCEPTION_RELEASE_MAX) leaves out the destructors of Qore classes that are not part of a library
+    module; the hard cap
+    (QORE_EXCEPTION_RELEASE_HARD_MAX) leaves out every Qore destructor and lets only builtin destructors run, so a
+    release that keeps raising ends at the cap; a chain of nested releases whose count returns (object deletions
+    deferred past the deletion-recursion depth) is bounded instead by the stack-depth check.  The limit counts
+    exceptions, not rounds: the number seen at once is
+    the finished-and-reported count plus the chain the working sink still holds plus the starting chains of the
+    nested releases that are still running.  Only the thread that creates the helper reads or writes the state it
+    changes.
+*/
+class QoreExceptionReleaseScope {
+public:
+    //! @param starting_chain the number of exceptions in the chain this release begins with; a nested release (one
+    //! entered while another is still running on the thread) counts its starting chain against the limit while it
+    //! runs, the outermost release does not
+    //! @param working_sink the release's working sink, whose live exception count is part of the number seen at once
+    DLLLOCAL QoreExceptionReleaseScope(unsigned starting_chain, qore_es_private* working_sink);
+    DLLLOCAL ~QoreExceptionReleaseScope();
+
+    //! true for the outermost release on the thread: the one that holds the skip recorder and reports the summary
+    DLLLOCAL bool outermost() const noexcept;
+
+    //! records one finished turn of the release: \a n exceptions were reported and detached from the working sink
+    DLLLOCAL void addFinished(unsigned n) noexcept;
+
+    //! true once the release has reached its hard cap (QORE_EXCEPTION_RELEASE_HARD_MAX)
+    DLLLOCAL bool hitHardCap() const noexcept;
+
+    //! the greatest number of exceptions the release held at once since the outermost release started
+    DLLLOCAL unsigned peak() const noexcept;
+
+    DLLLOCAL QoreExceptionReleaseScope(const QoreExceptionReleaseScope&) = delete;
+    DLLLOCAL QoreExceptionReleaseScope& operator=(const QoreExceptionReleaseScope&) = delete;
+
+private:
+    //! the thread's data, or nullptr if it has none
+    ThreadData* td;
+    //! the thread's working-sink pointer saved on entry and restored on return, so a nested release gives the outer
+    //! one back when it ends
+    qore_es_private* prev_sink = nullptr;
+    //! the starting-chain count this release added to the thread's nested total (0 for the outermost), removed on
+    //! return
+    unsigned added_nested = 0;
+};
 
 //! Applies the cancellation rule for destructors to the destructor of one class in an object's class hierarchy
 /** Used around the code of each class's own destructor (not its base classes', which have their own helper); see
