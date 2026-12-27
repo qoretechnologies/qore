@@ -37,7 +37,7 @@
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Memcached servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -299,6 +299,10 @@ module MemcachedDataProvider {
     @endverbatim
 
     @section memcacheddataprovider_relnotes Release Notes
+
+    @subsection memcacheddataprovider_v1_5 MemcachedDataProvider v1.5
+    - fixed creating a data provider with the \c url option, which raised a \c RUNTIME-TYPE-ERROR exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10236">issue 10236</a>)
 
     @subsection memcacheddataprovider_v1_4 MemcachedDataProvider v1.4
     - @ref MemcachedDataProvider::MemcachedClient::connect() now checks the return values of \c setRecvTimeout() and

@@ -36,7 +36,7 @@
 %requires QoreRagTypes >= 1.4
 
 module VoyageRestClient {
-    version = "1.3";
+    version = "1.3.1";
     desc = "user module for calling Voyage AI REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -105,6 +105,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section VoyageRestClientRelnotes Release Notes
+
+    @subsection VoyageRestClientv1_3_1 VoyageRestClient v1.3.1
+    - fixed creating embeddings with a configured output dimension
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection VoyageRestClientv1_3 VoyageRestClient v1.3
     - an observer that sandboxed code gives with its call to an embedder or reranker which it did not create gets no
@@ -882,7 +886,7 @@ public class VoyageEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
         # validates the retry options before any request is sent
         hash<auto> call_opts = embedderRequestOptions(config, opts, Backend);
 
-        hash<auto> body = {
+        hash<auto!> body = {
             "model": model_name,
         };
         *string input_type = call_opts.input_type;

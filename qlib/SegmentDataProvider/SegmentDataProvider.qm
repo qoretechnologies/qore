@@ -33,7 +33,7 @@
 module SegmentDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.0.1";
     desc = "user module providing a data provider API for Twilio Segment services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -617,6 +617,10 @@ module SegmentDataProvider {
     To use this module, use \c "%requires SegmentDataProvider" in your code.
 
     @section segmentdataproviderrelnotes Release Notes
+
+    @subsection segmentdataproviderv1_0_1 SegmentDataProvider v1.0.1
+    - fixed creating a destination with settings or \c enabled, and updating the name or \c enabled of a warehouse
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection segmentdataproviderv1_0 SegmentDataProvider v1.0
     - initial release

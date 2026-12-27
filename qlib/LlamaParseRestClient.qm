@@ -34,7 +34,7 @@
 %requires QoreAsyncJobUtils
 
 module LlamaParseRestClient {
-    version = "1.3";
+    version = "1.3.1";
     desc = "user module for calling LlamaParse document-extraction REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -119,6 +119,10 @@ module LlamaParseRestClient {
     variables.
 
     @section LlamaParseRestClientRelnotes Release Notes
+
+    @subsection LlamaParseRestClientv1_3_1 LlamaParseRestClient v1.3.1
+    - fixed parsing a document with \c parsing_instruction, \c language or \c extra options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection LlamaParseRestClientv1_3 LlamaParseRestClient v1.3
     - what \c LlamaParseChunker makes for the first request belongs to the code that created the object, so that an
@@ -286,7 +290,7 @@ public class LlamaParseRestClientIo inherits RestClientIo::RestClientIo, LlamaPa
                     result_type);
         }
 
-        hash<auto> body = {
+        hash<auto!> body = {
             "source_url": url,
             "tier": options.tier ?? DefaultTier,
             "version": options.version ?? "latest",

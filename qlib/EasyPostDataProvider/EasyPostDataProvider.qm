@@ -1295,6 +1295,8 @@ module EasyPostDataProvider {
     @subsection easypostdataproviderv1_2 EasyPostDataProvider v1.2
     - webhook deliveries are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
       returns; a deeper one is dropped
+    - fixed creating an address with \c verify or \c verify_strict
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection easypostdataproviderv1_1 EasyPostDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

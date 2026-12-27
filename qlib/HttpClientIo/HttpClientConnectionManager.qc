@@ -7184,6 +7184,10 @@ printf("%d connection(s) migrated\n", migrated);
                 return createConnection(url_info, key, "h1");
             }
             if (heSettled(h2conn)) {
+                # as in heRunRace(): a state can have changed after it was read above
+                if (h2conn.isReady() || heH2RefusedViaAlpn(h2conn)) {
+                    continue;
+                }
                 if (h2conn.getConnectionState() == HttpClientConnectionState::Draining) {
                     heCloseLegs(NOTHING, h2conn);
                     throw "HTTPCLIENT-STATE-ERROR", sprintf("connection %d to %s is draining (the server ended it "

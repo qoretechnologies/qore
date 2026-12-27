@@ -895,7 +895,7 @@ public class A2aClient {
         @throw A2A-ERROR if the task is not found or the call fails
     */
     hash<auto> getTask(string id, *hash<auto> opts) {
-        hash<auto> params = {"id": id};
+        hash<auto!> params = {"id": id};
         if (opts) {
             params += opts;
         }

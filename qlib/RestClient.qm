@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.40";
+    version = "2.41";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_41 RestClient v2.41
+    - fixed logging in at the server given with \c oauth2_alt_token_url with \c oauth2_alt_token_use_basic_auth or
+      \c oauth2_alt_token_only_secret, which raised a \c RUNTIME-TYPE-ERROR exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @section restclientv2_40 RestClient v2.40
     - the names of an error's fields that join \c author with \c p7 (also \c p7b, \c p7c, \c p7m and \c p7s), \c p8,
@@ -11939,7 +11944,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             throw "OAUTH2-ERROR", sprintf("This connection is using the '%s' grant type and must be manually "
                 "authorized before it can be used", grant_type);
         }
-        hash<auto> login = {
+        hash<auto!> login = {
             "client_id": oauth2_client_id,
             "client_secret": oauth2_client_secret,
             "grant_type": grant_type,

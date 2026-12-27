@@ -121,7 +121,7 @@ public class CustomerIoAddDeviceDataProvider inherits CustomerIoDataProviderBase
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> device = {
+        hash<auto!> device = {
             "id": req.device_id,
             "platform": req.platform,
         };

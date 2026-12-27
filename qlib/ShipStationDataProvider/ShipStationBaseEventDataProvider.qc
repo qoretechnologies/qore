@@ -210,7 +210,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         }
 
         # Transform to standard format
-        hash<auto> transformed = {
+        hash<auto!> transformed = {
             "event": event_type,
             "resource_url": payload.resource_url,
             "resource_type": payload.resource_type,
