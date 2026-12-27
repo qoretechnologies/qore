@@ -36,6 +36,7 @@
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/SendRateWindow.h"
 #include <qore/InputStream.h>
 #include <qore/QoreQueue.h>  // includes Queue class (AbstractPrivateData + QoreQueue)
@@ -993,8 +994,8 @@ public:
         is sent on them, and the removals of all sessions (the abort of the listener's operation, the close of the
         socket) do not either.
 
-        Locks: takes @ref mtx_, and may be called with the socket's lock held (the order is the one of
-        qore_socket_private::quic_sessions_lock: the socket's lock, the lock of the session map, mtx_).  It neither
+        Locks: takes @ref mtx_, and may be called with the socket's lock held, but not with the lock of its session map
+        (see qore_socket_private::quic_sessions_lock).  It neither
         takes nor releases a reference of a record, so no destructor runs under mtx_ here; the last reference of a
         record is released by a context without these locks, or by the destructor of the session, which runs without
         mtx_ held.  The last reference of a session must not be released with its own mtx_ held.
@@ -2102,6 +2103,8 @@ public:
     /** @since %Qore 3.0
     */
     struct StreamInputStreamInfo {
+        //! before input_stream, so that the stream is counted until it has been released
+        UnknownStreamValues unknown_values;
         SimpleRefHolder<InputStream> input_stream;
         int stream_fd = -1;
         bool is_pollable = false;
@@ -2112,8 +2115,9 @@ public:
         bool is_regular_file = false;
 
         StreamInputStreamInfo() = default;
-        StreamInputStreamInfo(InputStream* is)
-            : input_stream(is), stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
+        StreamInputStreamInfo(InputStream* is, std::atomic<int>& unknown_count)
+            : unknown_values(is, unknown_count), input_stream(is),
+              stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
               is_pollable(stream_fd >= 0) {
             if (is_pollable) {
                 struct stat st;
@@ -2126,6 +2130,27 @@ public:
     /** @since %Qore 3.0
     */
     DLLLOCAL void setStreamInputStream(int64_t stream_id, InputStream* is, ExceptionSink* xsink);
+
+    //! Adds the values in the Queues that are registered for the session's streams to \a values (qore#9742)
+    /** For the registration check of the socket (qore_socket_private::getValuesForCheck()), which calls it with the lock
+        of its sessions held.  No code runs under the locks taken here, connect_data_mutex_ and datagram_mutex_, and the
+        lock of a Queue, taken with them held, is a leaf lock.  mtx_ is not taken: it is held while packets are
+        processed and while Queues are released.
+
+        @param values the list to add the values to
+
+        @return 0 if all values were given, -1 if they cannot be read (now, if the check must not wait)
+
+        @throw std::bad_alloc is handled by the caller
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const;
+
+    //! Returns true if a stream that the session sends can hold values that are not known (qore#9742)
+    /** Such a stream is of a type of a binary module, see qore_input_stream_holds_no_values().  Read without a lock
+    */
+    DLLLOCAL bool hasUnknownStreamValues() const {
+        return unknown_stream_values_.load(std::memory_order_acquire) > 0;
+    }
 
     //! Returns true if there are active InputStreams being processed
     /** @since %Qore 3.0
@@ -3268,6 +3293,9 @@ private:
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, size_t> deferred_stream_credit_;
 
+    //! the number of streams that the session sends and whose values are not known; before the map, which lowers it
+    std::atomic<int> unknown_stream_values_{0};
+
     //! InputStream storage for I/O thread streaming (set by handler, read by I/O thread)
     /** @since %Qore 3.0
     */
@@ -3474,13 +3502,31 @@ private:
     //! stream credit granted, if any (issue #5877)
     DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue);
 
-    //! Ends a registration: removes its room listener and releases its queue reference and its pending data;
+    //! Takes the consumer of a CONNECT stream whose registration has ended, and releases it when it is destroyed
+    /** Declare it before connect_data_mutex_ is locked, so that the Queue is released after that lock, also when the
+        frame state holds the last reference to it: the values left in a Queue are released with it, which can run the
+        destructors of objects.  Code that runs under connect_data_mutex_ could wait for a thread that waits for the
+        lock, such as a registration check that reads the Queues (getValuesForCheck(); qore#9742)
+    */
+    struct EndedConnectConsumer {
+        ExceptionSink xsink;
+        ReferenceHolder<Queue> queue{&xsink};
+        std::shared_ptr<class WebSocketStreamFrameState> frame_state;
+
+        DLLLOCAL ~EndedConnectConsumer() {
+            frame_state.reset();
+            queue = nullptr;
+            xsink.clear();
+        }
+    };
+
+    //! Ends a registration: removes its room listener, gives its queue to \a ended and releases its pending data;
     //! returns the bytes whose stream credit was withheld; called with connect_data_mutex_ held
-    DLLLOCAL uint64_t finishConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
+    DLLLOCAL uint64_t finishConnectQueueLocked(ConnectStreamQueue& e, EndedConnectConsumer& ended);
 
     //! Pushes the end of a stream to its queue after its pending data, which is pushed first without a limit, as no
     //! more of the stream's data can arrive; called with connect_data_mutex_ held
-    DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
+    DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, EndedConnectConsumer& ended);
 
     //! The records of the close frames of the WebSocket streams, created when their frame state is registered and
     //! kept until the application has released the stream and its connection does not use it any more
@@ -3516,7 +3562,7 @@ private:
     std::unordered_map<int64_t, std::shared_ptr<class WebSocketStreamFrameState>>
         connect_stream_frame_states_;
 
-    std::mutex connect_data_mutex_;  //!< protects connect_stream_data_, connect_stream_queues_, and connect_stream_frame_states_
+    mutable std::mutex connect_data_mutex_;  //!< protects connect_stream_data_, connect_stream_queues_, and connect_stream_frame_states_
 
     //! Per-stream incoming datagram queue (RFC 9221/9297)
     /** Keyed by stream_id.  recvDatagramCallback routes datagrams here based on

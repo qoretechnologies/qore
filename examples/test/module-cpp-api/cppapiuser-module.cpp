@@ -144,6 +144,7 @@ static void cppapiuser_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     CppApiTestNs.addSystemClass(initSharedObjectProbeClass(CppApiTestNs));
     CppApiTestNs.addSystemClass(initUnlistedShapeProbeClass(CppApiTestNs));
     CppApiTestNs.addSystemClass(initExtraArgsProbeClass(CppApiTestNs));
+    CppApiTestNs.addSystemClass(initStreamProbeClass(CppApiTestNs));
     QoreClass* write_probe = initMemberWriteProbeClass(CppApiTestNs);
     write_probe->setMemberWriteGate(member_write_probe);
     write_probe->addMember("declared", Public, bigIntTypeInfo, QoreValue(7ll));

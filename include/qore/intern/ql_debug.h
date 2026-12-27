@@ -1056,6 +1056,15 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a read pass of an HTTP/2 client poll operation that has output to send is about to run (the I/O thread, with the
     //! operation's submission lock held; qore#9096)
     Http2WritePass,
+    //! a QUIC session is about to store a Queue for the datagrams of a stream (the thread that runs the registration,
+    //! with the lock of the session's datagram Queues held; qore#9742)
+    QuicDatagramQueueLock,
+    //! a QUIC session is about to store a Queue for the data of a CONNECT stream (the thread that runs the
+    //! registration, with the lock of the session's CONNECT stream Queues held; qore#9742)
+    QuicConnectQueueLock,
+    //! the registration check is about to read the QUIC sessions of a socket (the checking thread, with the lock of
+    //! the socket's sessions held; qore#9742)
+    QuicSessionsCheckLock,
     //! the number of hold points
     Count,
 };

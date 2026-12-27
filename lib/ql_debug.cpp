@@ -61826,6 +61826,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925);
     \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
     true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
+    \c "quic-datagram-queue-lock", \c "quic-connect-queue-lock": a QUIC session is about to store a Queue for the
+    datagrams of a stream or for the data of a CONNECT stream (the thread that runs the registration, with the lock of
+    the session's Queues of that kind held; qore#9742);
+    \c "quic-sessions-check-lock": the registration check is about to read the QUIC sessions of a socket (the checking
+    thread, with the lock of the socket's sessions held; qore#9742);
     \c "h3-queue-object-stored": the registration of a stream queue with an HTTP/3 server poll operation stored the
     queue's object in the operation and has not registered the queue yet (the registering thread, with no lock held;
     armed for the operation; qore#9678);
@@ -62068,6 +62073,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadWait);
     } else if (!strcmp(name->c_str(), "stream-given-up")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamGivenUp);
+    } else if (!strcmp(name->c_str(), "quic-datagram-queue-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicDatagramQueueLock);
+    } else if (!strcmp(name->c_str(), "quic-connect-queue-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectQueueLock);
+    } else if (!strcmp(name->c_str(), "quic-sessions-check-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicSessionsCheckLock);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {

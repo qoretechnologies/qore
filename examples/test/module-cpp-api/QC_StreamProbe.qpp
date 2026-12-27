@@ -1,0 +1,97 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/** @file QC_StreamProbe.qpp an input stream of a binary module that holds a Qore value (qore#9742) */
+/*
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+#include "cppapiuser-module.h"
+#include "QC_StreamProbe.h"
+
+#include "qore/InputStream.h"
+
+#include <algorithm>
+#include <cstring>
+
+// the private data of a StreamProbe: the value that it holds and the number of bytes that it still gives
+class StreamProbeData : public InputStream {
+public:
+    DLLLOCAL StreamProbeData(QoreValue v, int64 size) : v(v.refSelf()), left(size) {
+    }
+
+    // the value is released here: the library also releases a stream without an exception sink
+    DLLLOCAL ~StreamProbeData() {
+        ExceptionSink xsink;
+        v.discard(&xsink);
+    }
+
+    DLLLOCAL const char* getName() override {
+        return "StreamProbe";
+    }
+
+    // read() never blocks: the library accepts the stream for its I/O thread
+    DLLLOCAL bool isIoThreadSafe() const override {
+        return true;
+    }
+
+    DLLLOCAL int64 read(void* ptr, int64 limit, ExceptionSink*) override {
+        int64 n = std::min(limit, left);
+        memset(ptr, 'x', static_cast<size_t>(n));
+        left -= n;
+        return n;
+    }
+
+    DLLLOCAL int64 peek(ExceptionSink*) override {
+        return left ? 'x' : -1;
+    }
+
+private:
+    QoreValue v;
+    int64 left;
+};
+
+//! an input stream that holds any value, as a stream class of a binary module can
+/** The library sends it on its I/O thread and does not know what it holds (qore#9742)
+*/
+qclass StreamProbe [arg=StreamProbeData* s; ns=Qore::CppApiTest; vparent=InputStream];
+
+//! creates the stream
+/** @param value the value that the stream holds
+    @param size the number of bytes that it gives
+*/
+StreamProbe::constructor(auto value, int size) {
+    self->setPrivate(CID_STREAMPROBE, new StreamProbeData(value, size));
+}
+
+//! Returns up to the given number of bytes, or @ref nothing at the end of the stream
+/** @param limit the maximum number of bytes to return
+*/
+*binary StreamProbe::read(int limit) {
+    return s->readHelper(limit, xsink);
+}
+
+//! Returns the next byte, or -1 at the end of the stream
+/** @return the next byte, or -1 at the end of the stream
+*/
+int StreamProbe::peek() {
+    return s->peekHelper(xsink);
+}

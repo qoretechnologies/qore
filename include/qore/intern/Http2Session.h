@@ -40,6 +40,7 @@
 #include <qore/InputStream.h>
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 #include <cctype>
@@ -1782,6 +1783,8 @@ private:
     /** @since %Qore 3.0
     */
     struct StreamInputStreamInfo {
+        //! before input_stream, so that the stream is counted until it has been released
+        UnknownStreamValues unknown_values;
         SimpleRefHolder<InputStream> input_stream;
         int stream_fd = -1;
         bool is_pollable = false;
@@ -1817,8 +1820,9 @@ private:
         int64_t bytes_sent = 0;
 
         StreamInputStreamInfo() = default;
-        StreamInputStreamInfo(InputStream* is)
-            : input_stream(is), stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
+        StreamInputStreamInfo(InputStream* is, std::atomic<int>& unknown_count)
+            : unknown_values(is, unknown_count), input_stream(is),
+              stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
               is_pollable(stream_fd >= 0) {
             if (is_pollable) {
                 // Regular files are always readable and cannot be monitored by
@@ -1842,6 +1846,9 @@ private:
     DLLLOCAL void processStreamInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
     DLLLOCAL void resetFailedInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink& error,
         ExceptionSink* xsink);
+
+    //! the number of streams that the session sends and whose values are not known; before the map, which lowers it
+    std::atomic<int> unknown_stream_values_{0};
 
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamInputStreamInfo> stream_input_streams_;
@@ -2006,6 +2013,13 @@ public:
     */
     DLLLOCAL void setStreamInputStream(int32_t stream_id, InputStream* is, ExceptionSink* xsink,
         int64_t content_length = -1);
+
+    //! Returns true if a stream that the session sends can hold values that are not known (qore#9742)
+    /** Such a stream is of a type of a binary module, see qore_input_stream_holds_no_values().  Read without a lock
+    */
+    DLLLOCAL bool hasUnknownStreamValues() const {
+        return unknown_stream_values_.load(std::memory_order_acquire) > 0;
+    }
 
     //! Returns true if there are active InputStreams being processed
     /** @since %Qore 3.0

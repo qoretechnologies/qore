@@ -40,6 +40,8 @@ public class PendingRequest {
     public {
         Http3ServerPollOperation op;
         int session_id;
+        #! the stream of the request
+        int stream_id;
         int port;
     }
 
@@ -58,7 +60,37 @@ public class PendingRequest {
         startClient();
         run(bool sub () { return op.goalReached(); });
         # the operation reads the next request then
-        session_id = op.getOutput().session_id;
+        hash<auto> req = op.getOutput();
+        session_id = req.session_id;
+        stream_id = req.stream_id;
+    }
+
+    #! returns True if the requests of all clients have ended
+    bool requestsDone() {
+        return !clients.getCount();
+    }
+
+    #! sends another request on the connection of the first client and reads it
+    /** @return the stream of the request
+    */
+    int addRequest() {
+        clients.inc();
+        HttpClientIo::HttpClientConnectionManager mgr = mgrs[0];
+        background sub () {
+            on_exit clients.dec();
+            try {
+                mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                # the request ends with the connection
+            }
+        }();
+        run(bool sub () { return op.goalReached(); });
+        return op.getOutput().stream_id;
+    }
+
+    #! returns the number of requests that have not ended
+    int requestCount() {
+        return clients.getCount();
     }
 
     #! starts a client on a connection of its own; its request gets no response

@@ -1,0 +1,613 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  sandbox-registered-quic-queues.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires ../../PendingHttp3Request.qm
+%requires ../../TestCertificates.qm
+
+%exec-class SandboxRegisteredQuicQueuesTest
+
+#! the limit for each wait: a hang guard only
+const HangGuard = 60s;
+
+#! returns a closure that captures only the value; one made in a method also captures the test object
+code sub capture(auto v) {
+    return auto sub () { return v; };
+}
+
+#! returns the error of a publication of the value made in a new thread, or "checked"
+string sub publish(auto v) {
+    code c = capture(v);
+    Queue<string> result();
+    background sub () {
+        try {
+            SandboxManager::checkPublication(c);
+            result.push("checked");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    }();
+    return result.get(HangGuard);
+}
+
+#! publishes the socket when it is destroyed
+class PublishingValue {
+    private {
+        Socket sock;
+        Queue results;
+    }
+
+    constructor(Socket sock, Queue results) {
+        self.sock = sock;
+        self.results = results;
+    }
+
+    destructor() {
+        results.push(publish(sock));
+    }
+}
+
+#! Registers its socket when it is destroyed, once another thread closes the socket
+class RegisteringValue {
+    private {
+        Socket sock;
+        string k;
+        Queue started;
+        Queue results;
+    }
+
+    constructor(Socket sock, string k, Queue started, Queue results) {
+        self.sock = sock;
+        self.k = k;
+        self.started = started;
+        self.results = results;
+    }
+
+    destructor() {
+        started.push(True);
+        results.push(waitForClose());
+        try {
+            # this check waits for the locks
+            set_app_registry(k, capture(sock));
+            results.push("registered");
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
+    #! waits until the closing thread has the sessions of the socket, and returns how that was seen
+    /** A value of sandboxed code in a Queue of the session makes each publication fail while the socket has the
+        session.  A lock of the sessions that is held for a second is held by a thread that waits
+    */
+    private string waitForClose() {
+        int deadline = clock_get_monotonic_us() + 30000000;
+        int busy = 0;
+        while (clock_get_monotonic_us() < deadline) {
+            string rv = publish(sock);
+            if (rv == "checked") {
+                return "the sessions are gone";
+            }
+            busy = (rv == "SANDBOX-REGISTRATION-BUSY") ? busy + 1 : 0;
+            if (busy == 50) {
+                return "the closing thread holds the lock of the sessions";
+            }
+            usleep(20ms);
+        }
+        return "the socket was not closed";
+    }
+}
+
+#! Its construction fails after it was registered: it is released without its destructor, so its value stays in it
+class FailingQueue inherits Queue {
+    constructor(code reg, auto value) {
+        push(value);
+        reg(self);
+        throw "TEST-FAILED-CONSTRUCTION";
+    }
+}
+
+#! A host object that the test registers
+class Holder {
+    public {
+        auto value;
+    }
+}
+
+#! Runs a closure of the test in the dispatch of an extended CONNECT request, and gives its result on a queue
+class TunnelHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! gets the result of each request, or its exception
+        Queue results();
+        #! called with the server's socket, the session and the stream
+        *code<auto(Socket, int, int)> action;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<auto> info = cx."header-info";
+        try {
+            results.push(action(s, info.session_id, info.stream_id));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+        return makeResponse(200, "done");
+    }
+}
+
+#! The values in the Queues that a QUIC session of a socket holds, in the registration check (qore#9742)
+/** A Queue can be registered with a session of the socket directly, without an operation that has its object: a value
+    of sandboxed code in it can be reached from the socket, so the check has to be given it.
+*/
+class SandboxRegisteredQuicQueuesTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+        int key_seq = 0;
+        #! the sandboxed Program that makes the refused values
+        Program tenant;
+
+        #! a stream that the client has not opened yet: the registration of an ended stream ends at once
+        const StreamId = 4;
+    }
+
+    public {
+        const TenantSource = "
+code sub tenant_closure() {
+    return int sub () { return 1; };
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredQuicQueuesTest", "1.0", \ARGV) {
+        tenant = new Program(PO_NEW_STYLE);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse(TenantSource, "tenant");
+
+        foreach string kind in (keys getKinds()) {
+            addTestCase(kind + ": a value of sandboxed code", \valueTest(), kind);
+            addTestCase(kind + ": a Queue that is replaced", \replaceTest(), kind);
+            addTestCase(kind + ": a value is released without the lock of the Queues", \releaseTest(), kind);
+        }
+        foreach string kind in ("CONNECT stream data", "CONNECT stream messages") {
+            foreach string how in ("the client ends it", "the server cancels it") {
+                addTestCase(sprintf("%s, a value is released without the lock when a tunnel ends, %s", kind, how),
+                    \tunnelEndTest(), (kind, how));
+            }
+        }
+        addTestCase("a value that is released with the lock of a session registers the socket while it is closed",
+            \closeTest());
+        addTestCase("a store into a registered object does not mark the contents of a Queue", \notMarkedTest());
+        addTestCase("a frame state replaces the Queue of the raw data", \frameStateReplacesQueueTest());
+        addTestCase("a Queue of each kind, only the last with a value of sandboxed code", \allKindsTest());
+        foreach string point in ("quic-datagram-queue-lock", "quic-connect-queue-lock") {
+            addTestCase("a publication waits for no lock: " + point, \busyTest(), point);
+        }
+        addTestCase("a publication waits for no lock: the sessions of the socket", \sessionsBusyTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (keys reg_keys) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! the methods that register and deregister a Queue of each kind
+    private static hash<string, hash<string, code>> getKinds() {
+        return {
+            "datagrams": {
+                "reg": sub (Socket s, int session_id, Queue q) {
+                    s.registerQuicDatagramQueue(session_id, StreamId, q);
+                },
+                "dereg": sub (Socket s, int session_id) {
+                    s.unregisterQuicDatagramQueue(session_id, StreamId);
+                },
+            },
+            "CONNECT stream data": {
+                "reg": sub (Socket s, int session_id, Queue q) {
+                    s.registerQuicConnectStreamQueue(session_id, StreamId, q);
+                },
+                "dereg": sub (Socket s, int session_id) {
+                    s.deregisterQuicConnectStreamQueue(session_id, StreamId);
+                },
+            },
+            "CONNECT stream messages": {
+                "reg": sub (Socket s, int session_id, Queue q) {
+                    s.registerQuicConnectStreamFrameState(session_id, StreamId, q);
+                },
+                "dereg": sub (Socket s, int session_id) {
+                    s.deregisterQuicConnectStreamFrameState(session_id, StreamId);
+                },
+            },
+        };
+    }
+
+    valueTest(string kind) {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<string, code> k = getKinds(){kind};
+        assertAccepted(s, "no Queue");
+        Queue q();
+        k.reg(s, req.session_id, q);
+        assertAccepted(s, "an empty Queue");
+        q.push({"a": (1, "x")});
+        assertAccepted(s, "a Queue with values of the host");
+        q.push(closure());
+        assertRefused(s, "a Queue with a value of sandboxed code");
+        # the operation leads to its socket
+        assertRefused(req.op, "an operation of the socket");
+        q.clear();
+        assertAccepted(s, "the value is gone");
+        q.push(closure());
+        assertRefused(s, "a value again");
+        k.dereg(s, req.session_id);
+        assertAccepted(s, "the Queue is not registered any more");
+        # a deleted Queue has no values
+        k.reg(s, req.session_id, q);
+        assertRefused(s, "registered with its value");
+        delete q;
+        assertAccepted(s, "the Queue was deleted");
+    }
+
+    replaceTest(string kind) {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<string, code> k = getKinds(){kind};
+        Queue q1();
+        q1.push(closure());
+        k.reg(s, req.session_id, q1);
+        assertRefused(s, "the first Queue");
+        Queue q2();
+        k.reg(s, req.session_id, q2);
+        assertAccepted(s, "the second Queue replaced it");
+        q2.push(closure());
+        assertRefused(s, "a value in the second Queue");
+        q2.clear();
+    }
+
+    #! the destructor of a value can run any code, also in another thread that uses the connection
+    releaseTest(string kind) {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<string, code> k = getKinds(){kind};
+        Queue results();
+        code reg = sub (Queue q) {
+            k.reg(s, req.session_id, q);
+        };
+        # only the registration has the Queue afterwards
+        code add = sub () {
+            assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+                new FailingQueue(reg, new PublishingValue(s, results));
+            });
+        };
+        add();
+        assertEq(0, results.size(), "the session holds the Queue");
+        k.reg(s, req.session_id, new Queue());
+        assertEq("checked", results.get(HangGuard), "replaced");
+        add();
+        k.dereg(s, req.session_id);
+        assertEq("checked", results.get(HangGuard), "deregistered");
+        add();
+        s.cleanupQuicStream(req.session_id, StreamId);
+        assertEq("checked", results.get(HangGuard), "the stream is released");
+    }
+
+    #! only the session has the Queue when the tunnel ends
+    tunnelEndTest(string kind, string how) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        bool client = how =~ /client/;
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("quic-queues", LoggerLevel::getLevelFatal())});
+        on_exit hs.stop();
+        Queue registered();
+        Queue released();
+        TunnelHandler handler();
+        handler.action = auto sub (Socket s, int session_id, int stream_id) {
+            hash<string, code> k = {
+                "CONNECT stream data": sub (Queue q) {
+                    s.registerQuicConnectStreamQueue(session_id, stream_id, q);
+                },
+                "CONNECT stream messages": sub (Queue q) {
+                    s.registerQuicConnectStreamFrameState(session_id, stream_id, q);
+                },
+            };
+            try {
+                new FailingQueue(k{kind}, new PublishingValue(s, released));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "TEST-FAILED-CONSTRUCTION") {
+                    rethrow;
+                }
+            }
+            int held = released.size();
+            registered.push(True);
+            if (!client) {
+                s.cancelQuicStream(session_id, stream_id);
+            }
+            return {"held": held, "check": released.get(HangGuard)};
+        };
+        hs.setHandler("tunnel", "/tunnel", NOTHING, handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/tunnel", port));
+        stream.startStreaming("CONNECT", "/tunnel", {":protocol": "test-protocol"}, True);
+        registered.get(HangGuard);
+        if (client) {
+            stream.sendData(binary(), True);
+        }
+        assertEq({"held": 0, "check": "checked"}, handler.results.get(HangGuard), how);
+    }
+
+    #! the thread that closes a socket must not wait for the lock of a session with the lock of the sessions held
+    /** Such a thread and the one that releases the value would wait for each other: this case, and with it the test,
+        doesn't end then, and the time limit of the runner ends it with the stacks of the threads
+    */
+    closeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_socket_close_io())");
+        }
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        # not a Queue of the stream that is released
+        Queue marker();
+        marker.push(closure());
+        s.registerQuicDatagramQueue(req.session_id, 2 * StreamId, marker);
+        string k = key();
+        Queue started();
+        Queue results();
+        # only the session has the Queue afterwards
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                s.registerQuicConnectStreamQueue(req.session_id, StreamId, q);
+            }, new RegisteringValue(s, k, started, results));
+        });
+        Counter done(2);
+        background sub () {
+            on_exit done.dec();
+            # releases the Queue with the lock of the session held
+            s.cleanupQuicStream(req.session_id, StreamId);
+        }();
+        started.get(HangGuard);
+        background sub () {
+            on_exit done.dec();
+            # closes on this thread: the I/O thread, which closes a socket otherwise, releases the value
+            call_function("dbg_socket_close_io", s);
+        }();
+        assertEq("the sessions are gone", results.get(HangGuard), "the lock of the sessions is free during the close");
+        assertEq("registered", results.get(HangGuard), "the registration");
+        assertEq(0, done.waitForZero(HangGuard), "both threads ended");
+        assertTrue(exists get_app_registry(k));
+    }
+
+    #! host code stores a socket and its poll operation in an object that is registered already: the store marks what the
+    #! value holds, but not the contents of a Queue, which are the data of a channel (qore#7882)
+    notMarkedTest() {
+        foreach hash<auto> i in (getKinds().pairIterator()) {
+            PendingRequest req = pendingRequest();
+            on_exit req.end();
+            Socket s = req.op.getSocket();
+            Mutex value();
+            Queue q();
+            q.push(value);
+            i.value.reg(s, req.session_id, q);
+            Mutex plain_value();
+            Queue plain();
+            plain.push(plain_value);
+            Holder holder();
+            string k = key();
+            set_app_registry(k, capture(holder));
+            on_exit set_app_registry(k, NOTHING);
+            Mutex control();
+            holder.value = {"socket": s, "operation": req.op, "queue": plain, "control": control};
+            assertTrue(SandboxManager::isRegisteredObject(control), i.key + ": a direct value");
+            assertTrue(SandboxManager::isRegisteredObject(s), i.key + ": the socket");
+            assertTrue(SandboxManager::isRegisteredObject(req.op), i.key + ": the operation");
+            assertFalse(SandboxManager::isRegisteredObject(plain_value), i.key + ": in a Queue");
+            assertFalse(SandboxManager::isRegisteredObject(value), i.key + ": in a Queue of the session");
+        }
+    }
+
+    frameStateReplacesQueueTest() {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Queue raw();
+        raw.push(closure());
+        s.registerQuicConnectStreamQueue(req.session_id, StreamId, raw);
+        assertRefused(s, "the Queue of the raw data");
+        s.registerQuicConnectStreamFrameState(req.session_id, StreamId, new Queue());
+        assertAccepted(s, "the frame state replaced it");
+
+        # its value is released without the lock too
+        Queue results();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                s.registerQuicConnectStreamQueue(req.session_id, 2 * StreamId, q);
+            }, new PublishingValue(s, results));
+        });
+        assertEq(0, results.size(), "the session holds the Queue");
+        s.registerQuicConnectStreamFrameState(req.session_id, 2 * StreamId, new Queue());
+        assertEq("checked", results.get(HangGuard));
+    }
+
+    allKindsTest() {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<string, Queue> queues;
+        int id = StreamId;
+        foreach int i in (xrange(2)) {
+            queues{"d" + i} = new Queue();
+            s.registerQuicDatagramQueue(req.session_id, id, queues{"d" + i});
+            queues{"c" + i} = new Queue();
+            s.registerQuicConnectStreamQueue(req.session_id, id, queues{"c" + i});
+            id += 4;
+            queues{"f" + i} = new Queue();
+            s.registerQuicConnectStreamFrameState(req.session_id, id, queues{"f" + i});
+            id += 4;
+        }
+        assertAccepted(s, "six empty Queues");
+        foreach hash<auto> i in (queues.pairIterator()) {
+            i.value.push(closure());
+            assertRefused(s, i.key);
+            i.value.clear();
+        }
+        assertAccepted(s, "no value left");
+    }
+
+    #! a thread that registers a Queue holds the lock of the Queues
+    busyTest(string point) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        assertEq("checked", publish(s), "control");
+        Counter reached(1);
+        Counter release(1);
+        Counter done(1);
+        # run in reverse order: the thread ends also if an assertion fails
+        on_exit done.waitForZero();
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit if (release.getCount()) { release.dec(); }
+        call_function("dbg_http_hold_at", point, reached, release);
+        background sub () {
+            on_exit done.dec();
+            getKinds(){point =~ /datagram/ ? "datagrams" : "CONNECT stream data"}.reg(s, req.session_id, new Queue());
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "a thread holds the lock");
+        assertEq("SANDBOX-REGISTRATION-BUSY", publish(s), "the check did not wait");
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard), "the thread ended");
+        assertEq("checked", publish(s), "the lock is free");
+    }
+
+    #! a thread that checks a registration holds the lock of the sessions
+    sessionsBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Counter reached(1);
+        Counter release(1);
+        Counter done(1);
+        on_exit done.waitForZero();
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit if (release.getCount()) { release.dec(); }
+        call_function("dbg_http_hold_at", "quic-sessions-check-lock", reached, release);
+        string k = key();
+        code c = capture(s);
+        background sub () {
+            on_exit done.dec();
+            set_app_registry(k, c);
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "a check holds the lock");
+        assertEq("SANDBOX-REGISTRATION-BUSY", publish(s), "the check of the publication did not wait");
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard), "the thread ended");
+        assertTrue(exists get_app_registry(k), "the registration was made");
+        assertEq("checked", publish(s), "the lock is free");
+    }
+
+    private code closure() {
+        return tenant.callFunction("tenant_closure");
+    }
+
+    private string key() {
+        string k = sprintf("q9742-%d-%d", ++key_seq, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! host code registers and publishes a closure that captures the value
+    private assertAccepted(auto v, string label) {
+        string k = key();
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: the registration was refused: %s: %s", label, ex.err, ex.desc));
+        }
+        assertTrue(exists get_app_registry(k), label + ": registered");
+        set_app_registry(k, NOTHING);
+        assertEq("checked", publish(v), label + ": published");
+    }
+
+    #! host code can neither register nor publish the value, for what it holds and not as data that cannot be read
+    private assertRefused(auto v, string label) {
+        string k = key();
+        foreach code c in ((sub () { set_app_registry(k, capture(v)); },
+                sub () { SandboxManager::checkPublication(capture(v)); })) {
+            *hash<auto> err;
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            string l = sprintf("%s: %s", label, $# ? "publication" : "registration");
+            assertEq("SANDBOX-REGISTRATION-ERROR", err.err, l + " refused");
+            assertFalse((err.desc ?? "") =~ /cannot be (walked|checked)/, l + " refused for the value: " + err.desc);
+        }
+        assertNothing(get_app_registry(k), label + ": not registered");
+    }
+
+    #! returns a pending request on a live QUIC session, or skips the test case where QUIC is not available
+    private PendingRequest pendingRequest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        return new PendingRequest();
+    }
+}
