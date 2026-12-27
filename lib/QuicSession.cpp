@@ -1467,7 +1467,7 @@ QuicSession::~QuicSession() {
     }
     // Drop frame-state registrations; a frame state releases its Queue
     for (auto& [id, state] : connect_stream_frame_states_) {
-        mtx_.releaseUnlocked(nullptr, std::move(state));
+        mtx_.releaseUnlocked({nullptr, std::move(state)});
     }
     connect_stream_frame_states_.clear();
 
@@ -1478,7 +1478,7 @@ QuicSession::~QuicSession() {
     }
     datagram_queue_info_.clear();
     for (auto& [id, r] : datagram_qqueues_) {
-        mtx_.releaseUnlocked(r.queue, nullptr);
+        mtx_.releaseUnlocked({r.queue, nullptr});
     }
     datagram_qqueues_.clear();
 }
@@ -6322,16 +6322,8 @@ void QuicSession::removeClosedStream(int64_t stream_id) {
 }
 
 void QuicSession::releaseStream(int64_t stream_id) {
-    ExceptionSink xsink;
-    {
-        // released after the locks
-        ReferenceHolder<Queue> queue(&xsink);
-        releaseStreamIntern(stream_id, queue);
-    }
-    xsink.clear();
-}
-
-void QuicSession::releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue) {
+    // released after the lock, which a caller can hold too (cleanupStream())
+    EndedQuicConsumer ended(mtx_);
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     // first, so that no datagram is taken for the stream after those that are kept are dropped
     application_streams_.erase(stream_id);
@@ -6340,7 +6332,7 @@ void QuicSession::releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>&
     if (!is_server_) {
         // a Queue that the application registered itself and did not unregister; one that is registered after this is
         // released at once (registerDatagramQueue())
-        queue = takeDatagramRegistration(stream_id);
+        ended.queue = takeDatagramRegistration(stream_id);
     }
     dropDatagrams(stream_id);
     // a thread that waits for the datagrams of the stream (datagramsEnded())
@@ -6953,7 +6945,7 @@ void QuicSession::endDatagrams() {
         }
         // after mtx_ if the caller holds it, as an idle close does (closeIdleLocked())
         for (auto& [sid, r] : ended) {
-            mtx_.releaseUnlocked(r.queue, nullptr);
+            mtx_.releaseUnlocked({r.queue, nullptr});
         }
     }
 
@@ -8790,7 +8782,10 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             // send callback, which re-enters sendStreamData() and takes
             // mtx_.  Holding connect_data_mutex_ across feedData() would
             // cause lock-order inversion against concurrent deregistration.
-            std::shared_ptr<WebSocketStreamFrameState> frame_state;
+            // The copy is the last reference if another thread ends the registration meanwhile: it is released once
+            // this thread has left mtx_ (qore#9742).
+            EndedQuicConsumer used(session->mtx_);
+            std::shared_ptr<WebSocketStreamFrameState>& frame_state = used.frame_state;
             bool pushed_to_queue = false;
             bool buffered = false;
             // set when a bounded queue has no room for the data, whose stream credit is then withheld (issue #5877)
@@ -8830,6 +8825,15 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             }
             if (frame_state) {
                 [[maybe_unused]] int pushed = frame_state->feedData(data, datalen);
+#ifdef DEBUG
+                if (qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicConnectFrameData)) {
+                    // the test has another thread end the registration, whose call cannot return before this step has
+                    // ended: wait until that thread has released its reference; the limit is a hang guard only
+                    for (int i = 0; i < 6000 && frame_state.use_count() > 1; ++i) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                }
+#endif
                 ASYNC_IO_TRACE("QuicSession::h3RecvDataCallback CONNECT_SRV_FRAME session=%lld stream_id=%lld datalen=%zu msgs_pushed=%d\n",
                     (long long)session->getSessionId(), (long long)stream_id,
                     datalen, pushed);
@@ -10162,7 +10166,11 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
                 tmp.clear();
                 it->second.claim_tid = -1;
             }
+            // released after the locks, as it can run code; no check finds it in the session from here on
+            EndedQuicReferences ended;
+            ended.input_stream = it->second.input_stream.release();
             it = stream_input_streams_.erase(it);
+            mtx_.releaseUnlocked(std::move(ended));
             erased = true;
         } else {
             ++it;
@@ -10251,7 +10259,7 @@ void QuicSession::cleanupStreamInputStreams() {
     // unassignThreadOf() CAS under mtx_ so any concurrent caller of cleanupStreamInputStreams()
     // that acquires mtx_ and observes an empty map is strictly serialized AFTER every stream's
     // recorded TID has been released.  Keep potentially reentrant stream reference destruction
-    // outside mtx_ (when streams_to_release leaves scope below).
+    // outside mtx_ and the lock of the socket (releaseUnlocked() below).
     std::unordered_map<int64_t, StreamInputStreamInfo> streams_to_release;
     {
         std::lock_guard<QuicSessionMutex> lock(mtx_);
@@ -10277,6 +10285,11 @@ void QuicSession::cleanupStreamInputStreams() {
                 }
             }
         }
+    }
+    for (auto& i : streams_to_release) {
+        EndedQuicReferences ended;
+        ended.input_stream = i.second.input_stream.release();
+        mtx_.releaseUnlocked(std::move(ended));
     }
 }
 
@@ -10646,9 +10659,10 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
     // QC_Socket.qpp), also if an exception is thrown here; it is the registration's from the point where nothing can
     // fail, and released on unregister / the end of the stream / the close of the session.  Declared before the locks,
     // so that the Queue is released after them
-    ReferenceHolder<Queue> holder(queue, xsink);
+    EndedQuicConsumer holder(mtx_);
+    holder.queue = queue;
     // a Queue that is registered already is replaced
-    ReferenceHolder<Queue> earlier(xsink);
+    EndedQuicConsumer earlier(mtx_);
     // the registration can end at once, see below
     EndedQuicConsumer ended(mtx_);
 
@@ -10689,10 +10703,10 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
     // forget it
     ++dq.registrations;
     if (r.queue) {
-        earlier = endDatagramRegistration(r);
+        earlier.queue = endDatagramRegistration(r);
     }
     r = {queue, &dq};
-    holder.release();
+    holder.queue = nullptr;
 
     // Backfill: push any already-buffered datagrams so the first Queue::get()
     // sees datagrams that arrived before registration.
@@ -10734,9 +10748,10 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
     }
 }
 
-void QuicSession::unregisterDatagramQueue(int64_t stream_id, ExceptionSink* xsink) {
+void QuicSession::unregisterDatagramQueue(int64_t stream_id, ExceptionSink* /* xsink */) {
     // released after the lock
-    ReferenceHolder<Queue> queue(takeDatagramRegistration(stream_id), xsink);
+    EndedQuicConsumer ended(mtx_);
+    ended.queue = takeDatagramRegistration(stream_id);
 }
 
 Queue* QuicSession::takeDatagramRegistration(int64_t stream_id) {

@@ -518,6 +518,9 @@ QoreValue Http3ServerPollOperationPriv::getOutput() const {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http3ServerPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // a call of continuePoll() on the object does not come from the shared entry of the steps, which has a scope: what
+    // the step ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     // Drain any staged cert/key swap before entering the op_lock / socket-lock
     // chain.  This is the safe boundary: we are on the I/O thread but not yet
     // holding any of the locks that setCertificateAndPrivateKey acquires, so
@@ -801,6 +804,8 @@ bool qore_http3_server_poll_op_end_with_error(SocketPollOperationBase* op) {
 }
 
 void Http3ServerPollOperationPriv::abort(ExceptionSink* xsink) {
+    // what the abort ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     // Break any handler thread blocked in Socket::readQuicStreamDataBlock()
     // BEFORE we tear down inner ops or transition to CLOSED — this is what
     // unblocks HttpServer.stop()'s handler_pool.stopWait() when an

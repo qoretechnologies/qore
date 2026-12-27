@@ -2392,6 +2392,9 @@ public:
                 break;
 
             case Action::DeregisterConnectFrameState:
+#ifdef DEBUG
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicConnectFrameStateEnd);
+#endif
                 session->deregisterConnectStreamFrameState(stream_id);
                 output = 0;
                 break;

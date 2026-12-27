@@ -61846,6 +61846,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the session's Queues of that kind held; qore#9742);
     \c "quic-sessions-check-lock": the registration check is about to read the QUIC sessions of a socket (the checking
     thread, with the lock of the socket's sessions held; qore#9742);
+    \c "quic-connect-frame-data": a QUIC session gave data of a CONNECT stream to the frame state registered for it (the
+    thread that runs the step, with the lock of the session held; after the release, it waits until it has the last
+    reference to the frame state, which the test has another thread deregister; qore#9742);
+    \c "quic-connect-frame-state-end": Socket::deregisterQuicConnectStreamFrameState() found the session and is about
+    to end the registration (the I/O thread, with no lock held; qore#9742);
     \c "h3-queue-object-stored": the registration of a stream queue with an HTTP/3 server poll operation stored the
     queue's object in the operation and has not registered the queue yet (the registering thread, with no lock held;
     armed for the operation; qore#9678);
@@ -62096,6 +62101,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectQueueLock);
     } else if (!strcmp(name->c_str(), "quic-sessions-check-lock")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicSessionsCheckLock);
+    } else if (!strcmp(name->c_str(), "quic-connect-frame-data")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectFrameData);
+    } else if (!strcmp(name->c_str(), "quic-connect-frame-state-end")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectFrameStateEnd);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {
