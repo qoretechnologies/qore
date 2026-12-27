@@ -5034,6 +5034,7 @@
     - @ref tablemapperintro "TableMapper" module
       - @ref tablemapper_bulk_insert_columns "rows with different columns" can be queued in any order; values of columns
         that the first queued batch did not have were lost (<a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
+      - fixed the \c "mand" key of a column, with which no mapper could be created (see @ref tablemapperv1_10)
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
       - see @ref tablemapperv1_5, @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes

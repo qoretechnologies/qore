@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.18
 
 module TableMapper {
-    version = "1.9";
+    version = "1.10";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -240,6 +240,10 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_10 TableMapper v1.10
+    - fixed the \c "mand" key of a column: a mapper with it raised \c HASHDECL-KEY-ERROR when it was created, or
+      \c MAP-ERROR with the value @ref Qore::False "False" and a nullable column whose type has no equivalent in %Qore
 
     @section tablemapperv1_9 TableMapper v1.9
     - @ref tablemapper_bulk_insert_columns "rows with different columns" can be queued in any order: values of a
@@ -585,13 +589,15 @@ InboundTableMapper mapper(table, DbMapper);
             foreach AbstractColumn column in (table.describe().iterator()) {
                 # set any field options
                 *hash<SqlUtilDataTypeOptionInfo> this_field_opts = field_opts;
-                this_field_opts += mapv{column.name.lwr()}{
-                    "mand",
+                string cname = column.name.lwr();
+                this_field_opts += mapv{cname}{
                     "maxlen",
                     "number_format",
                     "date_format",
                 };
-                string cname = column.name.lwr();
+                if (mapv{cname}.mand) {
+                    this_field_opts.mandatory = True;
+                }
                 *string desc;
                 if (opts.output{cname} instanceof AbstractDataField) {
                     desc = opts.output{cname}.getDescription();

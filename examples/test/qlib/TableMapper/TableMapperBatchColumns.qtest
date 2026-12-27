@@ -52,6 +52,7 @@ public class TableMapperBatchColumnsTest inherits QUnit::Test {
             addTestCase(db + ": iterators, lists and single rows", \rowTest(), (db,));
             addTestCase(db + ": discard", \discardTest(), (db,));
             addTestCase(db + ": many kinds of rows", \manyKindsTest(), (db,));
+            addTestCase(db + ": mandatory columns", \mandatoryTest(), (db,));
         }
         addTestCase("pgsql: an error in the rows that are written first", \errorTest());
         set_return_value(main());
@@ -309,6 +310,30 @@ public class TableMapperBatchColumnsTest inherits QUnit::Test {
         hash<auto!> rv = {"id": (i,)};
         map rv{"c" + $1} = (U1,), xrange(0, 5), i & (1 << $1);
         return rv;
+    }
+
+    #! a column can be marked as mandatory in the mapping
+    mandatoryTest(string db) {
+        AbstractTable t = getTable(db);
+        foreach int block in (1, 100) {
+            InboundTableMapper mapper = getMapper(t, {"id": True, "n": {"mand": True}, "t": {"mand": False}},
+                {"insert_block": block});
+            on_exit mapper.discard();
+            assertEq({"id": db == "pgsql", "n": True, "t": False},
+                map {$1.key: $1.value.isMandatory()}, mapper.getOutputRecord(){("id", "n", "t")}.pairIterator(),
+                "block " + block);
+            assertThrows("TYPE-VALUE-ERROR", "\"n\"", \mapper.insertRow(), ({"id": 1},));
+            assertThrows("TYPE-VALUE-ERROR", "\"n\"", \mapper.insertRow(), ({"id": 1, "n": NULL},));
+            assertThrows("TYPE-VALUE-ERROR", "\"n\"", \mapper.queueData(), ({"id": (1, 2)},));
+            mapper.insertRow({"id": 1, "n": 5});
+            mapper.queueData({"id": (2, 3), "n": (6, 7)});
+            mapper.flush();
+            assertEq(("1: 5/-/3", "2: 6/-/3", "3: 7/-/3"), getRows(t), "block " + block);
+        }
+        # columns whose type is known only by its name in the database
+        assertFalse(getMapper(t, {"id": True, "u": {"mand": False}}).getOutputRecord().u.isMandatory());
+        assertTrue(getMapper(t, {"id": True, "u": {"mand": True}}).getOutputRecord().u.isMandatory());
+        t.del();
     }
 
     errorTest() {

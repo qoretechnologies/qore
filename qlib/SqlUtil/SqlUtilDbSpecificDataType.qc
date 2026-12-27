@@ -68,6 +68,13 @@ public class SqlUtilDbSpecificDataType inherits DataProvider::AbstractDataProvid
         return nullable;
     }
 
+    #! Returns @ref True "True" if the column must have a value
+    /** @since SqlUtil 3.37
+    */
+    bool isMandatory() {
+        return !nullable;
+    }
+
     #! Returns the types of values that are taken without a conversion
     /** @since SqlUtil 3.35
     */

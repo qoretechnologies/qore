@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.36";
+    version = "3.37";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_37 SqlUtil v3.37
+    - the data field of a nullable column whose type has no equivalent in %Qore (ex: \c uuid) is no longer described
+      as mandatory
 
     @section sqlutilv3_36 SqlUtil v3.36
     - a key value given as a string to @ref SqlUtil::AbstractTable::find() "AbstractTable::find()" and to an upsert is
