@@ -555,10 +555,15 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
             list<auto> args = Function::forName("DataStreamUtil::" + name).getVariants()[0].getDefaultArgs();
             assertEq(DataStreamDefaultMaxDecodedSize, args.last(), name);
         }
-        # followed by the maximum of each message, which is not limited by default
-        foreach string name in ("ds_get_recv", "connect_get_recv") {
-            list<auto> args = Function::forName("DataStreamUtil::" + name).getVariants()[0].getDefaultArgs();
-            assertEq((DataStreamDefaultMaxDecodedSize, 0), args[args.size() - 2..], name);
+        # followed by the maximum of each message, which is not limited by default, and by the end record of a Connect
+        # stream, which is not required by default
+        foreach hash<auto> i in (
+            {"name": "ds_get_recv", "rest": ()},
+            {"name": "connect_get_recv", "rest": (False,)},
+        ) {
+            list<auto> args = Function::forName("DataStreamUtil::" + i.name).getVariants()[0].getDefaultArgs();
+            list<auto> expected = (DataStreamDefaultMaxDecodedSize, 0) + i.rest;
+            assertEq(expected, args[args.size() - expected.size()..], i.name);
         }
         assertEq(DefaultMaxDecodedBodySize, DataStreamDefaultMaxDecodedSize);
         foreach auto cls in ((new Class("DefaultClient"), new Class("DefaultClientIo"))) {
