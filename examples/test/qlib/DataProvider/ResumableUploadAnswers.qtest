@@ -11,6 +11,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
+%requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires Logger
 %requires Mime
