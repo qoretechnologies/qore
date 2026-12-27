@@ -81,9 +81,23 @@ class ConcurrentHandler inherits McpServerHandler {
             task_meta, NOTHING);
         user_tools.alice.routed_mine = getTool("routed_mine", "runs in a region", new RoutedInput(),
             \whoTool(), NOTHING, NOTHING, NOTHING);
+        # the first lookup finds a tool that requires the header, every later one another tool, as a list of tools
+        # that changes between two lookups
+        user_tools.alice.swapped_first = getTool("swapped", "runs in a region", new RoutedInput(),
+            \checkedTool(), NOTHING, NOTHING, NOTHING);
+        user_tools.alice.swapped_later = getTool("swapped", "runs anywhere", NOTHING, \otherTool(), NOTHING,
+            NOTHING, NOTHING);
         # its lookup raises the first time, as the lookup of a list of tools that is being loaded
         user_tools.alice.loading_routed = getTool("loading_routed", "runs in a region", new RoutedInput(),
             \loadingTool(), NOTHING, NOTHING, NOTHING);
+    }
+
+    hash<auto> checkedTool(*hash<auto> args) {
+        return {"content": ({"type": "text", "text": "the checked tool"},)};
+    }
+
+    hash<auto> otherTool(*hash<auto> args) {
+        return {"content": ({"type": "text", "text": "another tool"},)};
     }
 
     #! counts its runs
@@ -135,6 +149,9 @@ class ConcurrentHandler inherits McpServerHandler {
         }
         if (name == "starting" || (name == "loading_routed" && lookups{name} == 1)) {
             throw "TEST-TOOLS-STARTING", "the tools are not ready";
+        }
+        if (name == "swapped" && cx.user == "alice") {
+            return lookups{name} == 1 ? user_tools.alice.swapped_first : user_tools.alice.swapped_later;
         }
         return user_tools{cx.user ?? ""}{name} ?? McpServerHandler::findToolForCall(cx, name);
     }
@@ -281,7 +298,8 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         addTestCase("the headers of a call of a tool of the caller", \userToolHeaderTest());
         addTestCase("a tool lookup that raises in the check of the headers", \headerLookupRaisesTest());
         addTestCase("a call whose header check could not find its tool does not run", \headerLookupRaisedOnceTest());
-        addTestCase("the tool of a call is looked up as often as before the header check", \lookupCountTest());
+        addTestCase("the tool whose headers were checked is the one that runs", \checkedToolRunsTest());
+        addTestCase("the tool of a call is looked up once", \lookupCountTest());
         addTestCase("a task that the key lookup refuses is not given to the request", \refusedKeyTest());
         addTestCase("a request handled inside initialize() gets no session of the outer one", \nestedInitTest());
         addTestCase("a task of a session is created with createTask()", \createTaskTest());
@@ -503,6 +521,17 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         assertEq(1, h.lookups.starting, "the call raised the exception of the lookup again");
     }
 
+    #! the tool that runs is the one whose headers were checked, also when a later lookup would find another one
+    checkedToolRunsTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> r = post(to, "tools/call", {"name": "swapped", "arguments": {"region": "us-west1"}}, "alice",
+            NOTHING, {"Mcp-Param-Region": "us-west1"});
+        assertEq(200, r.status, "the call is accepted");
+        assertEq("the checked tool", r.body.result.content[0].text, "the tool whose headers were checked ran");
+        assertEq(1, h.lookups.swapped, "the tool was looked up once");
+    }
+
     #! a call whose tool lookup raised in the check of the headers does not run when a lookup after it would find
     #! the tool: its headers were not checked
     headerLookupRaisedOnceTest() {
@@ -536,8 +565,8 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         hash<auto> r = post(to, "tools/call", {"name": "routed_mine", "arguments": args}, "alice", NOTHING,
             {"Mcp-Param-Region": "us-west1"});
         assertEq("done by alice", r.body.result.content[0].text, "the caller's tool ran");
-        # the first lookup of the call is the one of the header check, and the call that runs looks its tool up
-        assertEq(2, h.lookups.routed_mine, "a call that runs looks its tool up twice, as before");
+        # the lookup of the header check is the only one: the call runs the tool whose headers were checked
+        assertEq(1, h.lookups.routed_mine, "a call that runs looks its tool up once");
     }
 
     #! a request whose lookup of the key gives no task gets a task of its own, also when the task of the key is
