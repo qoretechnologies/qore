@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DeletedProgramDestructorsTest
+
+#! A destructor that the deletion of its Program runs has the options of that Program, not those of the deleting code
+/** Each object is held in one place of the Program only.  Its destructor calls a function of a domain that the Program
+    does not have, once in its own body and once in the default value of a method, and sets an environment variable to
+    the result: the variables show that the destructor has run, and with which options.
+*/
+class DeletedProgramDestructorsTest inherits QUnit::Test {
+    private {
+        const Source = "
+%modern
+
+#! calls a function in the thread information domain, found by name at run time
+string sub probe() {
+    try {
+        call_function(\"gettid\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"allowed\";
+}
+
+class Marker {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        setenv(\"DELETED_PROGRAM_BODY_\" + name, probe());
+        setenv(\"DELETED_PROGRAM_DEFAULT_\" + name, getDefault());
+    }
+
+    string getDefault(string value = probe()) {
+        return value;
+    }
+}
+
+class Holder {
+    public {
+        static *Marker held;
+    }
+}
+
+const Held = new Marker(\"CONSTANT\");
+
+our *Marker global;
+
+sub store() {
+    global = new Marker(\"GLOBAL\");
+    Holder::held = new Marker(\"STATIC\");
+}
+";
+
+        #! the places that hold an object
+        const Places = ("GLOBAL", "STATIC", "CONSTANT");
+    }
+
+    constructor() : QUnit::Test("DeletedProgramDestructors", "1.0") {
+        addTestCase("the Program does not have the domain", \restrictedTest());
+        addTestCase("the Program has the domain", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    #! this code has the domain, and deletes the Program
+    restrictedTest() {
+        assertTrue(gettid() > 0, "the deleting code has the domain");
+        check(new Program(PO_NEW_STYLE | PO_NO_THREAD_INFO), "INVALID-FUNCTION-ACCESS");
+    }
+
+    #! a control: the same destructors, whose call is allowed
+    unrestrictedTest() {
+        check(new Program(PO_NEW_STYLE), "allowed");
+    }
+
+    private check(Program p, string expected) {
+        p.parse(Source, "destructor-program");
+        p.callFunction("store");
+        assertEq(expected, p.callFunction("probe"), "the Program exists");
+        foreach string place in (Places) {
+            assertEq(NOTHING, getenv("DELETED_PROGRAM_BODY_" + place), place + ": the destructor has not run");
+        }
+        delete p;
+        foreach string place in (Places) {
+            assertEq(expected, getenv("DELETED_PROGRAM_BODY_" + place), place + ": the body of the destructor");
+            assertEq(expected, getenv("DELETED_PROGRAM_DEFAULT_" + place), place + ": a default value of a method");
+            unsetenv("DELETED_PROGRAM_BODY_" + place);
+            unsetenv("DELETED_PROGRAM_DEFAULT_" + place);
+        }
+    }
+}
