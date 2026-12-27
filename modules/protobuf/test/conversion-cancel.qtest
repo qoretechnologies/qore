@@ -1,0 +1,175 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The conversion of a message from and to a hash ends when its thread is cancelled (qore#9717).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires protobuf
+
+%exec-class ProtobufConversionCancelTest
+
+class ProtobufConversionCancelTest inherits QUnit::Test {
+    private {
+        #! the exception of a cancelled conversion between hashes and messages, which is checked while it works
+        const Converting = "THREAD-CANCELLED: converting a protobuf message";
+
+        #! M has a field of each kind, and W has many fields
+        ProtobufSchema schema("syntax = \"proto3\";\n"
+            "message M {\n"
+            "    M a = 1;\n"
+            "    M b = 2;\n"
+            "    string s = 3;\n"
+            "    bytes d = 4;\n"
+            "    repeated int32 l = 5;\n"
+            "    repeated string sl = 6;\n"
+            "    repeated M ml = 7;\n"
+            "    map<string, int32> m = 8;\n"
+            "    repeated bytes dl = 9;\n"
+            "    uint64 u = 10;\n"
+            "    double f = 11;\n"
+            "}\n"
+            "message W {\n"
+            + (foldl $1 + $2, (map sprintf("    int32 f%d = %d;\n", $1, $1 + 1), xrange(1000)))
+            + "}\n");
+    }
+
+    private {
+        #! E can have many extension fields
+        ProtobufSchema ext_schema("syntax = \"proto2\";\n"
+            "message E {\n"
+            "    repeated E l = 1;\n"
+            "    extensions 100 to 1099;\n"
+            "}\n"
+            "extend E {\n"
+            + (foldl $1 + $2, (map sprintf("    optional int32 x%d = %d;\n", $1, $1 + 100), xrange(1000)))
+            + "}\n");
+    }
+
+    constructor() : QUnit::Test("ProtobufSchema conversion and cancellation", "1.0", \ARGV) {
+        addTestCase("lists", \testBoth(), ("M", {"l": (map $1, xrange(1000))}));
+        addTestCase("maps", \testBoth(), ("M", {"m": (map {sprintf("k%d", $1): $1}, xrange(1000))}));
+        addTestCase("messages in a list", \testBoth(), ("M", {"ml": (map ("s": "x"), xrange(1000))}));
+        addTestCase("many fields", \testBoth(), ("W", (map {sprintf("f%d", $1): $1}, xrange(1000))));
+        addTestCase("messages without data", \testNoData());
+        addTestCase("long strings and binary values", \testLongValues());
+        addTestCase("a hash that is used several times", \testSharedHash());
+        addTestCase("extension fields", \testExtensions());
+        addTestCase("map keys and numbers in long strings", \testLongText());
+        addTestCase("small messages", \testSmall());
+        set_return_value(main());
+    }
+
+    #! Returns the exception of code that a cancelled thread runs, with the operation given in its description
+    private static string runCancelled(code action) {
+        Queue ready();
+        Queue done();
+        int tid = background sub () {
+            try {
+                ready.push(True);
+                (new Queue()).get(60000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            string err = "completed";
+            try {
+                action();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + ": " + ex.desc.split(": ")[0];
+            }
+            clear_thread_cancel();
+            done.push(err);
+        }();
+        ready.get(60000);
+        cancel_thread(tid, "cancelled by the test");
+        return done.get(60000);
+    }
+
+    private binary checkEncode(string type, hash<auto> data) {
+        assertEq(Converting, runCancelled(sub () { schema.encode(type, data); }), "encode");
+        return schema.encode(type, data);
+    }
+
+    private hash<auto> checkDecode(string type, binary data) {
+        assertEq(Converting, runCancelled(sub () { schema.decode(type, data); }), "decode");
+        return schema.decode(type, data);
+    }
+
+    testBoth(string type, hash<auto> data) {
+        hash<auto> h = checkDecode(type, checkEncode(type, data));
+        if (data.ml) {
+            assertEq(data.ml, (map ("s": $1.s), h.ml));
+        } else {
+            assertEq(data, h{keys data});
+        }
+    }
+
+    testNoData() {
+        assertEq(1000, checkDecode("W", binary()).size());
+    }
+
+    testLongValues() {
+        string str = strmul("x", 1000000);
+        checkEncode("M", {"s": str});
+        binary data = checkEncode("M", {"sl": (map str, xrange(10))});
+        assertEq(10, checkDecode("M", data).sl.size());
+        binary bin = binary(str);
+        assertEq(bin, checkDecode("M", checkEncode("M", {"d": bin})).d);
+        data = checkEncode("M", {"dl": (map bin, xrange(10))});
+        assertEq(10, checkDecode("M", data).dl.size());
+    }
+
+    testSharedHash() {
+        hash<auto> data();
+        data.s = "x";
+        for (int i = 0; i < 10; ++i) {
+            data = {"a": data, "b": data};
+        }
+        hash<auto> h = checkDecode("M", checkEncode("M", data));
+        for (int i = 0; i < 10; ++i) {
+            h = i % 2 ? h.a : h.b;
+        }
+        assertEq("x", h.s);
+
+        # the conversions of JSON use the same code
+        assertEq(Converting, runCancelled(sub () { schema.toJson("M", data); }), "toJson");
+        string json = schema.toJson("M", data);
+        assertEq(Converting, runCancelled(sub () { schema.fromJson("M", json); }), "fromJson");
+    }
+
+    testExtensions() {
+        hash<auto> data = map {sprintf("[x%d]", $1): $1}, xrange(1000);
+        assertEq(Converting, runCancelled(sub () { ext_schema.encode("E", data); }), "encode");
+        binary bin = ext_schema.encode("E", data);
+        assertEq(Converting, runCancelled(sub () { ext_schema.decode("E", bin); }), "decode");
+        assertEq(7, ext_schema.decode("E", bin)."[x7]");
+    }
+
+    testLongText() {
+        # a check is made after 256 steps, and a text counts as one step for each KB
+        string str = strmul("k", 300000);
+        checkDecode("M", checkEncode("M", {"m": {str: 1}}));
+        str = strmul("0", 300000) + "1";
+        assertEq((1,), schema.decode("M", checkEncode("M", {"l": (str,)})).l);
+        assertEq(1, schema.decode("M", checkEncode("M", {"u": str})).u);
+        assertEq(1.0, schema.decode("M", checkEncode("M", {"f": str})).f);
+    }
+
+    #! The conversion of a small message is not checked itself, but the calls check when protobuf's functions return
+    testSmall() {
+        hash<auto> data = {"s": "x"};
+        binary bin = schema.encode("M", data);
+        string json = schema.toJson("M", data);
+        assertEq("THREAD-CANCELLED: serializing a protobuf message",
+            runCancelled(sub () { schema.encode("M", data); }));
+        assertEq("THREAD-CANCELLED: decoding a protobuf message",
+            runCancelled(sub () { schema.decode("M", bin); }));
+        assertEq("THREAD-CANCELLED: writing a protobuf message as JSON",
+            runCancelled(sub () { schema.toJson("M", data); }));
+        assertEq("THREAD-CANCELLED: converting JSON to a protobuf message",
+            runCancelled(sub () { schema.fromJson("M", json); }));
+    }
+}

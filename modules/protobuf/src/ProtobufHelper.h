@@ -72,7 +72,10 @@ public:
     DLLLOCAL static std::string extensionKey(const google::protobuf::FieldDescriptor* field);
 
     //! Returns an extension field that is set in the message or in a message nested in it, if any
-    DLLLOCAL static const google::protobuf::FieldDescriptor* findSetExtension(const google::protobuf::Message& msg);
+    /** An exception is raised if the thread is cancelled; then the return value is not an answer
+    */
+    DLLLOCAL static const google::protobuf::FieldDescriptor* findSetExtension(const google::protobuf::Message& msg,
+        ExceptionSink* xsink);
 
 private:
     //! Returns the extension field of the message type for a hash key (\c "[full.name]" or \c "full.name"), if any
