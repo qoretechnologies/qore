@@ -135,6 +135,7 @@ public class MemcachedClientWireTest inherits QUnit::Test {
         addTestCase("statistic name with a NUL character", \statNameNul());
         addTestCase("statistics group name with a NUL character", \statTypeNul());
         addTestCase("response lengths outside the body", \badResponseLengths());
+        addTestCase("data provider with a URL", \providerUrl());
         set_return_value(main());
     }
 
@@ -161,6 +162,24 @@ public class MemcachedClientWireTest inherits QUnit::Test {
         MemcachedClient client({"host": "127.0.0.1", "port": server.getPort(), "io_timeout": 30s});
         client.connect();
         return client;
+    }
+
+    #! The data provider is created from a URL, with and without the timeout options
+    providerUrl() {
+        foreach hash<auto> opts in ({}, {"connect_timeout": 20000, "io_timeout": 10000}) {
+            ScriptedMemcachedServer server(((MemcachedClientWireTest::response(MemcachedClient::OP_SET),),));
+            {
+                MemcachedDataProvider dp(opts + {"url": "memcached://127.0.0.1:" + server.getPort()});
+                AbstractDataProvider set = dp.getChildProviderEx("storage").getChildProviderEx("set");
+                assertEq("MemcachedSetDataProvider", set.className());
+                set.doRequest({"key": "k", "value": "v"});
+                *hash<MemcachedWireRequest> req = server.getRequest();
+                assertEq(MemcachedClient::OP_SET, req.opcode);
+                assertEq(binary("k"), req.key);
+            }
+            # the client disconnects when the data provider is gone
+            server.join();
+        }
     }
 
     keyLengthInBytes() {
