@@ -33,11 +33,13 @@
 %requires ProducerClose >= 1.2
 %requires(reexport) DataProvider >= 3.3
 %requires Logger >= 1.12
+%requires FileLocationHandler >= 3.0
+%requires HttpClientIo >= 1.6
 
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -90,9 +92,10 @@ module FtpPoller {
                     "required": True,
                 },
             ) + DataProviderActionCatalog::getActionOptionFromFields(
-                # the connection gives the server, the login and the TLS verification (qore#8744)
+                # the connection gives the server, the login, the TLS verification and the CA certificates (qore#8744,
+                # qore#10227)
                 FtpPollerDataProviderBase::ConstructorOptions - ("mask", "url", "username", "password",
-                    "ssl_verify_cert")
+                    "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert")
             ),
         });
     };
@@ -261,6 +264,12 @@ poller.waitStop();
     created, so they keep the contract of the host in which they are created.
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
+
+    @section ftppollerv2_9 Version 2.9
+    - the new \c ssl_ca_file and \c ssl_ca_cert_data options of
+      @ref FtpPoller::FtpPoller::constructor(hash<auto>) "FtpPoller::constructor()" and of the data providers give the
+      CA certificates that an \c ftps server is verified against
+      (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @section ftppollerv2_8 Version 2.8
     - the URL in the log messages of the poller masks a host with a character that a host in a URL cannot have
@@ -535,6 +544,9 @@ public class FtpPoller {
             "start_thread",
         );
 
+        #! the options of the CA certificates that an \c ftps server is verified against (qore#10227)
+        const CaOptions = ("ssl_ca_cert_data", "ssl_ca_file");
+
         #! all keys
         const AllKeys = RequiredKeysWithHost + keys Defaults + OptionalKeys;
 
@@ -787,7 +799,8 @@ public class FtpPoller {
         they are in the remote FTP server, unless they are removed or moved during polling processing. Only one of
         these options may be set at one time; setting both will result in an error
 
-        @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR error with poller options; the \c ssl_verify_cert option is given: the
+        @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR error with poller options; the \c ssl_verify_cert, \c ssl_ca_file or
+        \c ssl_ca_cert_data option is given: the
         TLS verification of the @ref Qore::FtpClient "FtpClient" object applies (see
         @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()"); the exception does not show the
         value of the option
@@ -807,6 +820,14 @@ public class FtpPoller {
             throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "the \"ssl_verify_cert\" option cannot be given with an "
                 "FtpClient object, whose own TLS verification applies; set it on the FtpClient with "
                 "FtpClient::setSslVerifyCert() instead";
+        }
+        # the same for the CA certificates of the client (qore#10227)
+        foreach string opt in (CaOptions) {
+            if (exists nconf{opt}) {
+                throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("the %y option cannot be given with an FtpClient "
+                    "object, whose own CA certificates apply; set them on the FtpClient with "
+                    "FtpClient::setSslTrustStore() instead", opt);
+            }
         }
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
@@ -924,6 +945,11 @@ public class FtpPoller {
         - \c sort_type: the sort of the files of each poll, in which they are given to the event methods:
           @ref FtpPoller::SortNone "SortNone" (the default: the order of the server's listing),
           @ref FtpPoller::SortName "SortName" or @ref FtpPoller::SortDate "SortDate" (by last modification time)
+        - \c ssl_ca_cert_data: (\c "ftps" only) CA certificates in PEM format (string), or one in DER format (binary),
+          that the server is verified against in place of the CA certificates of the process; it turns the verification
+          on unless \c ssl_verify_cert is @ref False "False"
+        - \c ssl_ca_file: (\c "ftps" only) the location of a file with CA certificates in PEM format, used as
+          \c ssl_ca_cert_data is; if both options are given, the certificates of both are used
         - \c ssl_verify_cert: (\c "ftps" only) @ref True "True": verify the certificate chain and the host name of
           the server; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
           mode applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies
@@ -934,7 +960,8 @@ public class FtpPoller {
         - \c user: the username to use for the connection
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
-        @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert or \c binary option is not a boolean, or the
+        @throw FTPPOLLER-CONSTRUCTOR-ERROR \c ssl_ca_file or \c ssl_ca_cert_data holds no valid CA certificates; the
+        \c ssl_verify_cert or \c binary option is not a boolean, or the
         \c encoding option is not a string or specifies an unknown or unsupported character encoding
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
@@ -975,6 +1002,16 @@ public class FtpPoller {
                 nconf.ssl_verify_cert.type());
         }
         *bool ssl_verify_cert = nconf.ssl_verify_cert;
+        if (nconf.ssl_ca_file.typeCode() == NT_STRING && nconf.ssl_ca_file.val()) {
+            # the file is the creator's input, as the local directory is (qore#7806)
+            FileLocationHandler::checkCallerLocation(nconf.ssl_ca_file);
+        }
+        # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
+        *SSLTrustStore ssl_trust_store = http_client_ca_trust_store(nconf{CaOptions},
+            "FTPPOLLER-CONSTRUCTOR-ERROR");
+        if (ssl_trust_store && !exists ssl_verify_cert) {
+            ssl_verify_cert = True;
+        }
 
         if (exists conf.local_dir) {
             # the local directory is the creator's input (qore#7806)
@@ -1039,6 +1076,9 @@ public class FtpPoller {
         ftp = new FtpClient(sprintf("%s://%s:%d", protocol, format_url_host(host), port));
         if (exists ssl_verify_cert) {
             ftp.setSslVerifyCert(ssl_verify_cert);
+        }
+        if (ssl_trust_store) {
+            ftp.setSslTrustStore(ssl_trust_store);
         }
         if (user) {
             ftp.setUserName(user);
@@ -2580,6 +2620,25 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
                 "short_desc": "Field to sort files on",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Either `name` or `date` for the data to use for sorting",
+            },
+
+            "ssl_ca_cert_data": <DataProviderOptionInfo>{
+                "display_name": "CA certificate data",
+                "short_desc": "CA certificate data that the server is verified against",
+                "type": AbstractDataProviderTypeMap."data",
+                "desc": "One or more CA certificates in PEM format (string), or one CA certificate in DER format "
+                    "(binary); if set, the certificate of an `ftps` server is verified against these CA "
+                    "certificates instead of the default CA certificates of the system; with `ssl_ca_file`, "
+                    "against the certificates of both; an empty value counts as not set",
+            },
+
+            "ssl_ca_file": <DataProviderOptionInfo>{
+                "display_name": "CA certificate file",
+                "short_desc": "A file with the CA certificates that the server is verified against",
+                "type": AbstractDataProviderTypeMap."string",
+                "desc": "The location of a file with one or more CA certificates in PEM format; if set, the "
+                    "certificate of an `ftps` server is verified against these CA certificates instead of the "
+                    "default CA certificates of the system; an empty value counts as not set",
             },
 
             "ssl_verify_cert": <DataProviderOptionInfo>{

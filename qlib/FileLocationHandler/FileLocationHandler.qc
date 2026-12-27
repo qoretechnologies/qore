@@ -763,7 +763,7 @@ public class AbstractFileLocationHandler {
         const LocalFileOptions = ("ssl_cert_path", "ssl_key_path", "ssh2_private_key", "ssh2_public_key");
 
         #! the location options of the built-in handlers that give a location that the handler reads for the caller
-        const LocationOptions = ("swagger",);
+        const LocationOptions = ("ssl_ca_file", "swagger");
 
         #! the location options of the built-in handlers that name a host that the handler connects to for the caller
         const NetworkOptions = ("proxy",);

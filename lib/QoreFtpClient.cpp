@@ -42,6 +42,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QoreUriReference.h"
@@ -55,6 +56,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <utility>
 #include <vector>
 #include <cerrno>
 #include <cstdlib>
@@ -638,6 +640,11 @@ struct qore_ftp_private {
     //! The TLS verification mode of the connections; QORE_SSL_VERIFY_MODE_UNSET = the process-wide mode (qore#8721)
     std::atomic<int> ssl_verify_mode{QORE_SSL_VERIFY_MODE_UNSET};
 
+    //! guards ssl_trust_store; a leaf lock, as m is held during a transfer, and the setter must not wait for one
+    mutable QoreThreadLock ssl_trust_lock;
+    //! The trust store that verifies the server; nullptr = the CA certificates of the process; holds a reference
+    QoreSSLTrustStore* ssl_trust_store = nullptr;
+
     bool control_connected = false,
         loggedin = false,
         secure = false,
@@ -725,6 +732,9 @@ struct qore_ftp_private {
     DLLLOCAL ~qore_ftp_private() {
         assert(!ctrl_op_obj);
         freeUrlFields();
+        if (ssl_trust_store) {
+            ssl_trust_store->deref();
+        }
         ExceptionSink xsink;
         clearStoredEventQueue(&xsink);
         clearStoredDataEventQueue(&xsink);
@@ -811,6 +821,11 @@ struct qore_ftp_private {
         qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(*sock)->socket);
         // the socket is not yet used by any other thread
         sp->setSslVerifyMode(ssl_verify_mode.load(std::memory_order_relaxed));
+        {
+            // the socket takes a reference of its own (qore#10227)
+            AutoLocker al(ssl_trust_lock);
+            sp->setSslTrustStore(ssl_trust_store);
+        }
         if (data && host) {
             sp->ssl_verify_host = host;
         }
@@ -3124,6 +3139,20 @@ void qore_ftp_client_ops::setControlEventQueueImpl(QoreFtpClient* b, ExceptionSi
 
 void qore_ftp_client_ops::setDataEventQueueImpl(QoreFtpClient* b, ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
     b->priv->setDataEventQueue(xsink, q, arg, with_data);
+}
+
+void qore_ftp_client_ops::setSslTrustStoreImpl(QoreFtpClient* b, QoreSSLTrustStore* ts) {
+    if (ts) {
+        ts->ref();
+    }
+    {
+        AutoLocker al(b->priv->ssl_trust_lock);
+        std::swap(ts, b->priv->ssl_trust_store);
+    }
+    // the old one is released outside the lock
+    if (ts) {
+        ts->deref();
+    }
 }
 
 void qore_ftp_client_ops::cleanupImpl(QoreFtpClient* b, ExceptionSink* xsink) {

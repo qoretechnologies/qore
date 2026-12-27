@@ -36,6 +36,7 @@
 #include "qore/intern/QC_FtpDataPollOperation.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 
 /** @cond INTERNAL */
@@ -730,11 +731,14 @@ qclass FtpDataPollOperation [
     verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
     @param ssl_verify_host the host name that the certificate of the server is verified for, normally the host of the
     control connection, as the data connection goes to the address given by the server; if not given, \a host
+    @param ssl_trust_store the trust store that the server is verified against, in place of the CA certificates of the
+    process; it does not change the verification setting (<a
+    href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
 */
 FtpDataPollOperation::constructor(string host, int port, bool secure_data = False, *bool ssl_verify_cert,
-        *string ssl_verify_host) [flags=NAMED_ARGS] {
+        *string ssl_verify_host, *SSLTrustStore[QoreSSLTrustStore] ssl_trust_store) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
         || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
@@ -749,6 +753,10 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
         get_param_value(args, 3).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
             : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE),
         ssl_verify_host && !ssl_verify_host->empty() ? ssl_verify_host->c_str() : nullptr);
+    // the trust store of the caller; the socket, which is not yet in use, takes a reference of its own (qore#10227)
+    if (ssl_trust_store) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setSslTrustStore(*ssl_trust_store);
+    }
     QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
     qore_poll_op_set_member(self, "sock", sock_obj, xsink);
     if (*xsink) {
@@ -790,11 +798,15 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
     verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
     @param ssl_verify_host the host name that the certificate of the server is verified for, normally the host of the
     control connection, as the data connection goes to the address given by the server; if not given, \a host
+    @param ssl_trust_store the trust store that the server is verified against, in place of the CA certificates of the
+    process; it does not change the verification setting (<a
+    href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
 */
 FtpDataPollOperation::constructor(string host, int port, binary data, bool secure_data = False,
-        *bool ssl_verify_cert, *string ssl_verify_host) [flags=NAMED_ARGS] {
+        *bool ssl_verify_cert, *string ssl_verify_host,
+        *SSLTrustStore[QoreSSLTrustStore] ssl_trust_store) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
         || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
@@ -809,6 +821,10 @@ FtpDataPollOperation::constructor(string host, int port, binary data, bool secur
         get_param_value(args, 4).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
             : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE),
         ssl_verify_host && !ssl_verify_host->empty() ? ssl_verify_host->c_str() : nullptr);
+    // the trust store of the caller; the socket, which is not yet in use, takes a reference of its own (qore#10227)
+    if (ssl_trust_store) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setSslTrustStore(*ssl_trust_store);
+    }
     QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
     qore_poll_op_set_member(self, "sock", sock_obj, xsink);
     if (*xsink) {

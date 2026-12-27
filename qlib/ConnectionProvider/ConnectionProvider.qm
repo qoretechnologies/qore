@@ -32,7 +32,7 @@
 %requires Logger >= 1.12
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
-%requires FtpClientIo
+%requires FtpClientIo >= 1.1
 %requires HttpClientIo >= 1.6
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.30";
+    version = "3.31";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -429,6 +429,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_31 ConnectionProvider 3.31
+    - @ref ConnectionProvider::FtpConnection "FtpConnection" takes the \c ssl_ca_file and \c ssl_ca_cert_data options:
+      an \c ftps server is verified against these CA certificates in place of those of the process, in clients, file
+      locations and the \c ftppoller data provider
+      (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @section connectionprovider_3_30 ConnectionProvider 3.30
     - Java code can use modules with poll operations that inherit @ref ConnectionProvider::GivenPathsUser
@@ -1487,7 +1493,8 @@ public hashdecl FileLocationRedirect {
         decides where its requests and credentials go, the identity that its client presents, or how the server is
         authenticated: its proxy, its credentials, its client certificate and key, a pinned server certificate, its
         TLS verification and similar options.  @ref ConnectionProvider::FtpConnection "FtpConnection" fixes
-        \c ssl_verify_cert (its credentials are part of \c location, which no location option can change), and
+        \c ssl_ca_cert_data, \c ssl_ca_file and \c ssl_verify_cert (its credentials are part of \c location, which no
+        location option can change), and
         @ref ConnectionProvider::HttpConnection "HttpConnection" fixes the options of
         @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
         "HttpConnection::HttpFileLocationFixedOptions" (\c max_response_body_size, \c proxy, \c ssl_cert_data,
@@ -1509,7 +1516,8 @@ public hashdecl FileLocationRedirect {
 
         @ref ConnectionProvider::HttpConnection "HttpConnection" keeps the options of
         @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
-        "HttpConnection::HttpFileLocationSecretOptions" secret in this way
+        "HttpConnection::HttpFileLocationSecretOptions" secret in this way, and
+        @ref ConnectionProvider::FtpConnection "FtpConnection" its \c ssl_ca_file option
         (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since ConnectionProvider 3.1
