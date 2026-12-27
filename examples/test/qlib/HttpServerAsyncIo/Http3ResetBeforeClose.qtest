@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the datagrams that a QUIC server sends before it closes a connection
+/*  Http3ResetBeforeClose.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    An HTTP/3 server that closes a connection sends the resets of streams that wait to be sent before the close, so that
+    the client learns how its request ended, and not only that the connection is gone.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3ResetBeforeCloseTest
+
+#! no wait of a test ends by itself before this time
+const HangGuard = 60s;
+
+#! Gives the test the stream of a request and holds its handler
+class HoldTarget inherits HttpAsyncTarget {
+    public {
+        HttpAsyncTarget d;
+        #! receives the connection info of each request
+        Queue entered();
+        Counter release(1);
+    }
+
+    constructor(HttpAsyncTarget d) {
+        self.d = d;
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        return d.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        d.cancelPreparedHttpRequest(info);
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        entered.push(info);
+        release.waitForZero(HangGuard);
+        return d.onHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        d.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+}
+
+class HoldServer inherits HttpServer {
+    public {
+        HoldTarget target;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        target = new HoldTarget(asyncTarget);
+        asyncTarget = target;
+        asyncIo.stop();
+        asyncIo = new HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+}
+
+class EmptyHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+class Http3ResetBeforeCloseTest inherits QUnit::Test {
+    constructor() : Test("Http3ResetBeforeCloseTest", "1.0", \ARGV) {
+        addTestCase("resets that wait when the server closes its connections", \resetTest());
+        set_return_value(main());
+    }
+
+    private resetTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to hold the output of the server");
+        }
+        Logger logger("http3-reset-before-close", LoggerLevel::getLevelFatal());
+        HoldServer server(<HttpServerOptionInfo>{"logger": logger});
+        bool stopped = False;
+        on_exit {
+            # a case that failed can have left the handlers waiting
+            if (server.target.release.getCount()) {
+                server.target.release.dec();
+            }
+            if (!stopped) {
+                server.stopImmediate();
+            }
+        }
+        server.setDefaultHandler("empty", new EmptyHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_connections_per_host": 1,
+            "max_streams_per_connection": 0,
+        });
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", port);
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        list<hash<HttpConnectionInfo>> infos = ();
+        for (int i = 0; i < 90; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = mgr.acquireStream(url + "/" + i);
+            s.startStreaming("GET", "/" + i);
+            streams += s;
+            infos += server.target.entered.get(HangGuard);
+        }
+        {
+            # the I/O thread sends nothing from here on
+            # debug-builtin-guard: the case is skipped in a release build
+            call_function("dbg_quic_hold_server_output", True);
+            on_exit call_function("dbg_quic_hold_server_output", False);
+            foreach hash<HttpConnectionInfo> info in (infos) {
+                info.sock.cancelQuicStream(info.header_info.session_id, info.header_info.stream_id);
+            }
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                server.stopImmediate();
+            }();
+            foreach HttpClientIo::HttpClientStreamHandle s in (streams) {
+                assertEq("QUIC-STREAM-RESET", getError(s), "the client learns that its request was reset");
+            }
+            # the handlers return
+            server.target.release.dec();
+            stopped = !done.waitForZero(HangGuard);
+            assertTrue(stopped, "the server stops");
+        }
+    }
+
+    #! Returns the error with which the stream ends, or nothing
+    private *string getError(HttpClientIo::HttpClientStreamHandle s) {
+        try {
+            while (*hash<auto> d = s.readData(HangGuard)) {
+                if (d.error) {
+                    return d.error.err;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

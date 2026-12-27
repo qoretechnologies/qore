@@ -2160,6 +2160,18 @@ public:
     */
     DLLLOCAL bool isDatagramSupported() const;
 
+    //! Writes the packets that wait beside the data of the streams, before the connection is closed
+    /** These are the datagrams that an earlier write left unsent, and the frames that ngtcp2 has queued, such as the
+        RESET_STREAM of a stream that was refused or canceled: a CONNECTION_CLOSE is written without them, and discards
+        them.  No new data of a stream is taken, so no code of the application runs.
+
+        Best effort: ngtcp2 writes only acknowledgements while the congestion window is full, or before the time that
+        its pacing gives after the last packets.  Datagrams of the application (RFC 9221) that wait are not written.
+
+        @param packets gets the packets, to be sent by the caller, which keeps none for later; must be empty
+    */
+    DLLLOCAL void writeQueuedFrames(QuicPacketBatch& packets);
+
     //! Write a CONNECTION_CLOSE packet for graceful shutdown
     /** @param buf output buffer (must be at least 1280 bytes for minimum QUIC packet)
         @param buflen size of the output buffer
@@ -3959,6 +3971,10 @@ DLLLOCAL void qore_quic_test_hold_client_settings(bool hold);
 //! Debug-only: server connections closed from now on send nothing to their peer: no HTTP/3 GOAWAY and no
 //! CONNECTION_CLOSE, as for a server process that is killed (qore#6930)
 DLLLOCAL void qore_quic_test_silent_server_close(bool silent);
+
+//! Debug builds: SocketQuicServerPollOperation::processTimersAndSendAll() does nothing while this is set, so that a
+//! test can close the connections before what waits is sent (see QuicSession::writeQueuedFrames())
+DLLLOCAL void qore_quic_test_hold_server_output(bool hold);
 
 //! Debug-only: the active_connection_id_limit transport parameter of the server connections created from now on
 /** A server connection holds at most this number of the client's connection IDs, so the client provides it fewer

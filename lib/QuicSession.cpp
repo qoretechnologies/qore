@@ -6962,6 +6962,46 @@ void qore_quic_test_silent_server_close(bool silent) {
 }
 #endif
 
+void QuicSession::writeQueuedFrames(QuicPacketBatch& packets) {
+    assert(packets.empty());
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
+        return;
+    }
+#ifdef DEBUG
+    // see writeConnectionClose()
+    if (is_server_ && quic_test_silent_server_close_flag.load(std::memory_order_acquire)) {
+        return;
+    }
+#endif
+    // first, as for processTimerAndWrite()
+    packets.swap(unsent_);
+
+    // each packet holds the resets of many streams: the limit only ends the loop
+    constexpr int MaxPackets = 64;
+    ngtcp2_tstamp ts = nowLocked();
+    ngtcp2_path_storage ps;
+    ngtcp2_path_storage_zero(&ps);
+    ngtcp2_pkt_info pi{};
+    int written = 0;
+    while (written < MaxPackets) {
+        // stream -1: no data of a stream
+        ngtcp2_ssize nwrite = ngtcp2_conn_writev_stream(conn_, &ps.path, &pi, pkt_buf_, sizeof(pkt_buf_), nullptr,
+            NGTCP2_WRITE_STREAM_FLAG_NONE, -1, nullptr, 0, ts);
+        // nothing left, no room in the congestion window, too early for the pacing, or an error: the connection is
+        // closed in any case
+        if (nwrite <= 0) {
+            break;
+        }
+        addWrittenPacketLocked(packets, static_cast<size_t>(nwrite), ps.path);
+        ++written;
+    }
+    if (written) {
+        last_tx_ts_ = ts;
+        ngtcp2_conn_update_pkt_tx_time(conn_, ts);
+    }
+}
+
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {

@@ -4371,8 +4371,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! Stops the HTTP server and releases all resources without waiting for the requests in progress
-    /** Performs the same shutdown as stop() without draining the connections: HTTP/2 and HTTP/3 clients are sent a
-        \c GOAWAY frame, and all connections are closed at once.
+    /** Performs the same shutdown as stop() without draining the connections: HTTP/2 clients are sent a \c GOAWAY
+        frame, and all connections are closed at once.
 
         This method blocks until all connections are closed and handler tasks complete.
 

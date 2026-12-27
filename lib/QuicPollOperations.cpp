@@ -2766,10 +2766,25 @@ QoreValue SocketQuicServerPollOperation::getOutput() const {
     return h.release();
 }
 
+#ifdef DEBUG
+// see qore_quic_test_hold_server_output()
+static std::atomic<bool> quic_test_hold_server_output_flag{false};
+
+void qore_quic_test_hold_server_output(bool hold) {
+    quic_test_hold_server_output_flag.store(hold, std::memory_order_release);
+}
+#endif
+
 int SocketQuicServerPollOperation::processTimersAndSendAll(
     ngtcp2_tstamp& min_expiry, ExceptionSink* xsink) {
     int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
     min_expiry = UINT64_MAX;
+#ifdef DEBUG
+    // a test closes the connections before the I/O thread has sent what waits
+    if (quic_test_hold_server_output_flag.load(std::memory_order_acquire)) {
+        return 0;
+    }
+#endif
     int result = 0;
 
     // an error of one session ends that session only: raised to the caller, it would end the listener's operation, and
@@ -2885,6 +2900,34 @@ int SocketQuicServerPollOperation::processTimersAndSendAll(
     }
 
     return result;
+}
+
+void SocketQuicServerPollOperation::sendQueuedFrames(int fd, QuicSession& session) {
+    // a connection that has ended sends nothing more
+    if (session.isClosed()) {
+        return;
+    }
+    try {
+        QuicPacketBatch packets;
+        session.writeQueuedFrames(packets);
+        if (packets.empty()) {
+            return;
+        }
+        struct sockaddr_storage peer_addr;
+        socklen_t peer_addrlen;
+        session.getRemoteAddrCopy(peer_addr, peer_addrlen);
+        struct sockaddr_storage local_addr;
+        socklen_t local_addrlen;
+        session.getLocalAddrCopy(local_addr, local_addrlen);
+        // not with QuicSession::sendPackets(): that is for the I/O thread, which can send for the session at the same
+        // time, and what the socket does not take now is not sent later
+        QuicSendBackoff backoff;
+        (void)sendQuicPacketsKeepingUnsent(fd, packets, backoff, QuicSession::timestamp(),
+            reinterpret_cast<const struct sockaddr*>(&peer_addr), peer_addrlen,
+            reinterpret_cast<const struct sockaddr*>(&local_addr), local_addrlen);
+    } catch (const std::bad_alloc&) {
+        // the client is only told of the close
+    }
 }
 
 void SocketQuicServerPollOperation::endFailedSession(int fd, QuicSession& session, const char* err,
@@ -3320,8 +3363,8 @@ bool SocketQuicServerPollOperation::drainSessions() {
             open = true;
             continue;
         }
-        // the session has no request left: the final GOAWAY, then CONNECTION_CLOSE (RFC 9000 section 10.2), as
-        // abort() does; best effort, as the peer may be gone
+        // the session has no request left: CONNECTION_CLOSE (RFC 9000 section 10.2), as abort() does; best
+        // effort, as the peer may be gone
         {
             ExceptionSink shutdown_xsink;
             session.submitShutdown(&shutdown_xsink);

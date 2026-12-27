@@ -2936,28 +2936,28 @@ public:
             int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
             // Graceful QUIC shutdown (nginx pattern, see nginx-1.29.4
             // src/event/quic/ngx_event_quic.c:468-620):
-            //   1. Send HTTP/3 GOAWAY on each session so clients stop opening
-            //      new streams (submitShutdown() sends final GOAWAY with the
-            //      highest accepted stream ID).
-            //   2. Send CONNECTION_CLOSE (RFC 9000 §10.2) to notify the peer;
+            //   1. Send the frames that wait on each session, such as the
+            //      resets of streams (see sendQueuedFrames()).
+            //   2. Mark each session as shut down (submitShutdown()).
+            //   3. Send CONNECTION_CLOSE (RFC 9000 §10.2) to notify the peer;
             //      without this clients wait for their own idle timeout.
-            // Both are best-effort — failures are logged but not fatal because
-            // the peer may already be gone.
+            // All are best-effort: failures are not fatal because the peer
+            // may already be gone.
             if (fd >= 0) {
                 uint8_t close_buf[1280];
                 for (auto& [id, session] : sessions_) {
-                    // Step 1: submit HTTP/3 GOAWAY (queues a GOAWAY frame in
-                    // the outbound stream; actual transmission happens below
-                    // when we call writeConnectionClose which drains pending
-                    // packets as part of the close sequence).
+                    // Step 1: send what the I/O thread has not sent yet, above all the resets of streams: a client
+                    // must learn that a request was refused, so that it can send the request again.  The
+                    // CONNECTION_CLOSE is written without the frames that wait, and discards them.
+                    sendQueuedFrames(fd, *session);
+                    // Step 2: no request is accepted any more.  The GOAWAY frame is data of the control stream,
+                    // which is not written any more either; the CONNECTION_CLOSE says as much.
                     {
                         ExceptionSink dummy_xsink;
                         session->submitShutdown(&dummy_xsink);
                         dummy_xsink.clear();
                     }
-                    // Step 2: build CONNECTION_CLOSE packet.  ngtcp2's
-                    // write_connection_close also flushes any pending frames
-                    // queued above (GOAWAY) before the CONNECTION_CLOSE.
+                    // Step 3: build the CONNECTION_CLOSE packet
                     ssize_t close_len = session->writeConnectionClose(
                         close_buf, sizeof(close_buf));
                     if (close_len > 0) {
@@ -3096,6 +3096,14 @@ private:
     //! The receive errors in a row
     int recv_errors_ = 0;
 
+    //! Sends what waits beside the data of the streams, before the session is closed; best effort
+    /** See QuicSession::writeQueuedFrames(); called on any thread, with the lock of the socket held.
+
+        @param fd the socket
+        @param session the session
+    */
+    DLLLOCAL void sendQueuedFrames(int fd, QuicSession& session);
+
     //! Ends a session after an error of its own: tells its client, wakes its waiters, and leaves the other sessions
     /** @param fd the socket, or -1
         @param session the session
@@ -3131,8 +3139,8 @@ private:
     DLLLOCAL void cleanupClosedSessions();
 
     //! Drains the sessions of a server that stops (qore#5899; called on the I/O thread with the socket lock held)
-    /** Sends each session the GOAWAY notice once, and closes (final GOAWAY, then CONNECTION_CLOSE) each session that
-        has no request left
+    /** Sends each session the GOAWAY notice once, and closes (CONNECTION_CLOSE) each session that has no
+        request left
 
         @return true if every session is closed, in which case the operation ends (isDrained())
     */
