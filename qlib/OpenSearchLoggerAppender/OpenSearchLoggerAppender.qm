@@ -254,11 +254,20 @@ module OpenSearchLoggerAppender {
       @ref Qore::stderr "stderr".  If sandboxed code drops the last reference to an appender of the host, the end of
       the appender is still the work of the host, but the time counts for the time limit of that code
 
+    The time of \c close_timeout_ms does not limit the requests of an appender that the host did not make, as they are
+    sent in the thread that ends the appender, nor those of any appender if the system cannot start another thread.
+
     @par Derived Classes
     The methods \c handleBulkResponse() and \c handleError() of a derived class can be called in another thread than
-    the one that logged the events, and for events of several callers.  They are called without the context of any
-    caller and without a lock of the appender; an exception that they raise is reported on @ref Qore::stderr "stderr"
-    and does not stop the other batches.
+    the one that logged the events, and for events of several callers, without a lock of the appender.  The thread of
+    the module calls them without the context of any caller; a caller of the host that sends in its own thread calls
+    them there, also for the events of others, with its thread data.  An exception that they raise is reported on
+    @ref Qore::stderr "stderr" and does not stop the other batches.
+
+    The methods can call \c close(): the batch that they handle counts as sent then, and the events that wait are sent
+    in another thread.  If the destructor ends the appender, the methods of the derived class are not called for the
+    batches that are sent from then on; to have them called for all events, call \c close() before the last reference is
+    released.
 
     @section opensearchloggerappenderrelnotes Release Notes
 
@@ -319,6 +328,16 @@ public namespace OpenSearchLoggerAppender {
 # see ownDocument(): not a member, as a sandboxed caller may not change those of a registered appender
 thread_local *hash<auto> t_own_document;
 
+# the batches whose answers the methods of an appender are handling in the thread; see BulkQueue::endOwnWork()
+thread_local *list<hash<auto>> t_handled;
+
+# the queues for which the thread is making a request, as a client can log in it; see
+# OpenSearchLoggerAppender::sendBatches()
+thread_local *list<auto> t_requests;
+
+# the queue that the thread sends, with the ID of its claim; see BulkQueue::claimSender()
+thread_local *hash<auto> t_sender;
+
 #! The batches of an appender that are to be sent, oldest first
 class BulkQueue {
     public {
@@ -341,8 +360,12 @@ class BulkQueue {
         int lastId = 0;
         # the number of events in the batches that wait or are being sent
         int events = 0;
-        # whether a thread has been started that sends all batches
-        bool senderActive = False;
+        # the claim of the thread that has been started to send all batches, 0 if there is none
+        int sender = 0;
+        # the number of claims
+        int claims = 0;
+        # whether a thread added a batch while it made a request for the queue
+        bool more = False;
         # the number of dropped events by isolation domain
         hash<string, int> dropped = {};
     }
@@ -355,7 +378,7 @@ class BulkQueue {
     #! Adds a batch
     add(list<string> lines) {
         AutoLock al(m);
-        hash<auto> batch = {"id": lastId + 1, "lines": lines};
+        hash<auto> batch = {"id": lastId + 1, "lines": lines, "ended": new Sequence()};
         active.add();
         on_error active.done();
         push batches, batch;
@@ -371,8 +394,12 @@ class BulkQueue {
         }
     }
 
-    #! To be called when the work for a batch that take() returned has ended
+    #! To be called when the work for a batch that take() returned has ended; only the first call counts
     done(hash<auto> batch) {
+        # no lock: also a thread that is cancelled ends its batch
+        if (batch.ended.next()) {
+            return;
+        }
         on_exit active.done();
         AutoLock al(m);
         events -= batch.lines.size();
@@ -390,29 +417,68 @@ class BulkQueue {
         return rv;
     }
 
-    #! Returns True if a thread is to be started that sends the batches: there is one at a time
-    bool claimSender() {
+    #! Claims the work of sending all batches for a thread that is to be started: there is one at a time
+    /** @return the ID of the claim, or 0 if there is another one
+    */
+    int claimSender() {
         AutoLock al(m);
-        if (senderActive) {
-            return False;
-        }
-        return senderActive = True;
+        return sender ? 0 : (sender = ++claims);
     }
 
     #! To be called by the sending thread when it finds no batch; returns False if there is a new one
-    bool releaseSender() {
+    bool releaseSender(int claim) {
         AutoLock al(m);
+        if (sender != claim) {
+            # another thread has the work; see endOwnWork()
+            return True;
+        }
         if (batches) {
             return False;
         }
-        senderActive = False;
+        sender = 0;
         return True;
     }
 
-    #! To be called if no thread sends the batches after claimSender()
-    dropSender() {
+    #! Gives a claim back without a look at the batches
+    dropSender(int claim) {
         AutoLock al(m);
-        senderActive = False;
+        if (sender == claim) {
+            sender = 0;
+        }
+    }
+
+    #! To be called before the thread waits for all batches: it must not wait for work that only it would do
+    /** The methods handleBulkResponse() and handleError() can end the appender, and the thread that sends the batches
+        can release the last reference to it.  The batch that such a method handles has been sent, and the thread gives
+        its claim back, so that another one can send the batches that wait
+    */
+    endOwnWork() {
+        foreach hash<auto> work in (t_handled) {
+            if (work.queue === self) {
+                done(work.batch);
+            }
+        }
+        if (t_sender && t_sender.queue === self) {
+            dropSender(t_sender.claim);
+        }
+    }
+
+    #! Returns True if the calling thread is making a request for the queue: it holds \c sendMutex
+    bool isRequestingHere() {
+        return (select t_requests, $1 === self) ? True : False;
+    }
+
+    #! Tells the thread that sends batches that there is a newer one
+    setMore() {
+        AutoLock al(m);
+        more = True;
+    }
+
+    #! Returns True once after setMore()
+    bool takeMore() {
+        AutoLock al(m);
+        on_exit more = False;
+        return more;
     }
 
     #! Returns the number of batches that wait
@@ -575,7 +641,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         static hash<string, BulkQueue> bulkQueues = {};
 
         #! The queues that the threads just started are to send, one entry for each thread
-        static list<BulkQueue> senderJobs = ();
+        static list<hash<auto>> senderJobs = ();
 
         #! Protects \c bulkQueues and \c senderJobs
         static Mutex senderMutex();
@@ -692,6 +758,9 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         remove flushTimerId;
         timerStopped = True;
         initSending();
+        if (isOpened) {
+            startFlushTimer();
+        }
     }
 
     #! Destructor - ensures cleanup
@@ -916,9 +985,10 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
             AutoLock al(bufferMutex);
             queueBufferLocked(queue);
         }
+        queue.endOwnWork();
         if (queue.size()) {
-            # another thread sends, so that a server that does not answer, or a method of a derived class that does not
-            # return, cannot stop the end of the appender for ever
+            # another thread sends if the host made the appender, so that a server that does not answer, or a method of
+            # a derived class that does not return, cannot stop the end of the appender for ever
             startSending(queue);
         }
         if (queue.active.wait(closeTimeout) < 0) {
@@ -1280,7 +1350,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
                 }
             }
             if (queue.size()) {
-                # not in this thread, which serves other timers as well
+                # not in this thread, which serves other timers as well, if the host made the appender
                 startSending(queue);
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -1367,8 +1437,16 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
             startSending(queue);
             return;
         }
+        if (queue.isRequestingHere()) {
+            # the client logs to the appender for which it sends: the batch is sent after this request
+            queue.setMore();
+            return;
+        }
         int last = queue.getLastId();
         while (OpenSearchLoggerAppender::sendNext(queue, last)) {
+            if (queue.takeMore()) {
+                last = queue.getLastId();
+            }
         }
         reportDropped(queue);
     }
@@ -1413,17 +1491,20 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         }
     }
 
-    #! Has a thread that no sandbox governs send the batches that wait
+    #! Has a thread that no sandbox governs send the batches that wait, if the host made the appender
+    /** Any other appender sends in the thread of the caller, governed by its sandbox
+    */
     private:internal startSending(BulkQueue queue) {
-        if (startSender) {
-            if (!queue.claimSender()) {
+        if (startSender && isHostAppender()) {
+            int claim = queue.claimSender();
+            if (!claim) {
                 # the thread that sends the batches takes the new ones as well
                 return;
             }
             try {
                 {
                     AutoLock al(senderMutex);
-                    push senderJobs, queue;
+                    push senderJobs, {"queue": queue, "claim": claim};
                 }
                 code start = startSender;
                 start();
@@ -1432,9 +1513,14 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
                 # no thread starts once the exit hooks of the process have started, or if there are too many threads
                 {
                     AutoLock al(senderMutex);
-                    senderJobs = select senderJobs, $1 !== queue;
+                    int jobs = senderJobs.size();
+                    senderJobs = select senderJobs, $1.queue !== queue;
+                    if (senderJobs.size() == jobs) {
+                        # the thread of another appender has taken the work, and takes that of its own appender later
+                        return;
+                    }
                 }
-                queue.dropSender();
+                queue.dropSender(claim);
             }
         }
         # the last way to send the events
@@ -1446,22 +1532,32 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         sendBatches(queue, False);
     }
 
-    #! Sends the batches of a queue in a thread that no sandbox governs
+    #! Sends the batches of the queues that wait for a thread, in a thread that no sandbox governs
     private:internal static senderMain() {
-        *BulkQueue queue;
-        {
-            AutoLock al(senderMutex);
-            queue = shift senderJobs;
+        # more than one if a thread could not be started
+        while (True) {
+            *hash<auto> job;
+            {
+                AutoLock al(senderMutex);
+                job = shift senderJobs;
+            }
+            if (!job) {
+                return;
+            }
+            OpenSearchLoggerAppender::sendQueue(job.queue, job.claim);
         }
-        if (!queue) {
-            return;
-        }
+    }
+
+    #! Sends the batches of a queue until there is none, or until another thread has the work
+    private:internal static sendQueue(BulkQueue queue, int claim) {
+        t_sender = {"queue": queue, "claim": claim};
+        on_exit remove t_sender;
         {
-            on_error queue.dropSender();
+            on_error queue.dropSender(claim);
             do {
                 while (OpenSearchLoggerAppender::sendNext(queue)) {
                 }
-            } while (!queue.releaseSender());
+            } while (!queue.releaseSender(claim));
         }
         OpenSearchLoggerAppender::reportDropped(queue);
     }
@@ -1486,36 +1582,63 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
             if (!batch) {
                 return False;
             }
+            *list<auto> requests = t_requests;
+            t_requests = (requests ?? ()) + (queue,);
+            on_exit t_requests = requests;
             try {
                 response = queue.rest.restDoRawRequest("POST", "_bulk", batch.lines.join(""), {
                     "Content-Type": "application/x-ndjson",
                 }).body;
+                if (response.typeCode() != NT_HASH) {
+                    throw "OPENSEARCH-APPENDER-ERROR",
+                        sprintf("the server answered with type %y instead of a hash", response.type());
+                }
             } catch (hash<ExceptionInfo> ex) {
                 error = ex;
             }
         }
         # no lock is held here: a derived class can replace the methods
         int events = batch.lines.size();
-        OpenSearchLoggerAppender appender = queue.appender;
-        try {
-            if (error) {
-                appender.handleError(error, events);
-            } else {
-                appender.handleBulkResponse(response, events);
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            # OBJECT-ALREADY-DELETED: the appender is being destroyed, and waits for this batch
-            if (ex.err != "OBJECT-ALREADY-DELETED") {
-                OpenSearchLoggerAppender::reportFailure("handler of a derived class", ex);
-            }
-            if (error) {
-                OpenSearchLoggerAppender::reportError(error, events);
-            } else if (ex.err == "OBJECT-ALREADY-DELETED") {
-                OpenSearchLoggerAppender::reportBulkErrors(response, events);
+        # nothing if the appender has ended without this batch, after the time of close_timeout_ms
+        *OpenSearchLoggerAppender appender = queue.appender;
+        bool ended = !appender;
+        if (appender) {
+            try {
+                # a method can end the appender, which waits for the batches; see BulkQueue::endOwnWork()
+                *list<hash<auto>> outer = t_handled;
+                t_handled = (outer ?? ()) + ({"queue": queue, "batch": batch},);
+                on_exit t_handled = outer;
+                if (error) {
+                    appender.handleError(error, events);
+                } else {
+                    appender.handleBulkResponse(response, events);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                    # the appender is being destroyed, and waits for this batch
+                    ended = True;
+                } else {
+                    OpenSearchLoggerAppender::reportFailure("handler of a derived class", ex);
+                    if (error) {
+                        OpenSearchLoggerAppender::reportError(error, events);
+                    }
+                }
             }
         }
-        # before the reference to the appender is released: if it is the last one, the destructor runs in this thread
-        # and waits for the batches
+        if (ended) {
+            try {
+                if (error) {
+                    OpenSearchLoggerAppender::reportError(error, events);
+                } else {
+                    OpenSearchLoggerAppender::reportBulkErrors(response, events);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # an answer in an unknown form must not end the thread while batches wait
+                OpenSearchLoggerAppender::reportFailure("answer of the server", ex);
+            }
+        }
+        # before the reference to the appender is released: if it is the last one, the destructor runs in this thread,
+        # and another thread sends the batches that wait; see BulkQueue::endOwnWork()
         queue.done(remove batch);
         remove appender;
         return True;

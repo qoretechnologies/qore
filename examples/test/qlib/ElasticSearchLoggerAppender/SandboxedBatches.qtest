@@ -34,7 +34,7 @@ class GateClient inherits RestClientIo::RestClientIo {
         Queue bodies();
         Queue calls();
         *Queue gate;
-        # "ok", "refused", "exception"
+        # "ok", "refused", "exception", "text" (no hash), "strange" (a hash that is no answer of a server)
         string answer = "ok";
         # how long the server needs for each request
         *date delay;
@@ -64,6 +64,12 @@ class GateClient inherits RestClientIo::RestClientIo {
         bodies.push(body.toString());
         if (answer == "exception") {
             throw "TEST-ERROR", "the request failed";
+        }
+        if (answer == "text" || answer == "strange") {
+            return <RestClient::RestResponseInfo>{
+                "body": answer == "text" ? "busy" : {"errors": True, "items": "none"},
+                "status_code": 200,
+            };
         }
         return <RestClient::RestResponseInfo>{
             "body": answer == "ok"
@@ -125,6 +131,43 @@ class HostAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppe
     }
 }
 
+#! A client that logs an event in its first request
+class LoggingClient inherits GateClient {
+    public {
+        *Logger target;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        if (*Logger l = remove target) {
+            l.info("inner");
+        }
+        return GateClient::restDoRawRequest(method, path, body, hdr);
+    }
+}
+
+#! A derived class that ends the appender in its first call
+class ClosingAppender inherits HostAppender {
+    public {
+        #! gets an entry when close() has returned
+        Queue closed();
+    }
+    private {
+        Sequence count();
+    }
+
+    constructor(string name, LoggerLayout layout, RestClientIo::RestClientIo rest, hash<auto> opts)
+            : HostAppender(name, layout, rest, opts) {
+    }
+
+    private called(string what, auto data) {
+        HostAppender::called(what, data);
+        if (!count.next()) {
+            close();
+            closed.push(True);
+        }
+    }
+}
+
 #! A derived class whose constructor raises an exception
 class FailingAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
     constructor(RestClientIo::RestClientIo rest)
@@ -146,7 +189,12 @@ public class SandboxedBatchesTest inherits QUnit::Test {
         addTestCase("the server is down and comes back", \serverBackTest());
         addTestCase("methods of a derived class of the host", \handlerTest());
         addTestCase("methods of a derived class that fail", \failingHandlerTest());
-        addTestCase("objects of sandboxed code", \sandboxedObjectsTest());
+        foreach string end in ("batch", "close by sandboxed code", "close by the host", "timer") {
+            addTestCase("objects of sandboxed code: " + end, \sandboxedObjectsTest(), end);
+        }
+        foreach string end in ("batch", "close", "timer") {
+            addTestCase("a sandbox without network access: " + end, \networkTest(), end);
+        }
         addTestCase("the batches keep their order", \orderTest());
         addTestCase("limits for events of sandboxed code", \limitTest());
         addTestCase("the timer of an appender that sandboxed code opened", \timerTest());
@@ -154,6 +202,16 @@ public class SandboxedBatchesTest inherits QUnit::Test {
         addTestCase("a flush that is refused", \refusedFlushTest());
         addTestCase("the end of an appender", \endTest());
         addTestCase("the end of an appender waits a limited time", \endLimitTest());
+        foreach string how in ("batches", "buffer", "flush timer", "unknown answers") {
+            addTestCase("the thread that sends ends the appender: " + how, \endInSenderTest(), how);
+        }
+        foreach string who in ("module", "host") {
+            addTestCase("a method of a derived class ends the appender: " + who, \endInMethodTest(), who);
+        }
+        addTestCase("an answer that is no hash", \textAnswerTest());
+        foreach string who in ("module", "host") {
+            addTestCase("a client that logs to its appender: " + who, \loggingClientTest(), who);
+        }
         addTestCase("copies", \copyTest());
         addTestCase("the client of an appender that has ended", \releaseTest());
         addTestCase("reports and the end of the process", \processTest());
@@ -376,17 +434,19 @@ sub drop() { remove kept; }", "sandboxed");
     }
 
     #! An appender or a client of sandboxed code sends in the thread of its caller, governed by the sandbox
-    private sandboxedObjectsTest() {
+    private sandboxedObjectsTest(string end) {
         string code_text = "class Client inherits RestClientIo::RestClientIo {
     public {
         list<bool> governed = ();
         list<int> threads = ();
+        Queue sent();
     }
     constructor() : RestClientIo::RestClientIo({'url': 'http://127.0.0.1:9200', 'data': 'json'}) {
     }
     hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
         governed += SandboxManager::isSandboxed();
         threads += gettid();
+        sent.push(True);
         return <RestClient::RestResponseInfo>{'body': {'errors': False, 'items': ()}, 'status_code': 200};
     }
 }
@@ -395,18 +455,21 @@ class Appender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender
         list<int> threads = ();
     }
     constructor(object rest) : ElasticSearchLoggerAppender::ElasticSearchLoggerAppender('own',
-        new LoggerLayoutPattern('%m'), rest, {'index': 'own-logs', 'batch_size': 1, 'flush_interval_ms': 3600000}) {
+        new LoggerLayoutPattern('%m'), rest, topts) {
     }
     private handleBulkResponse(hash<auto> response, int batchSize) {
         threads += gettid();
     }
 }
+our hash<auto> topts;
+sub set_options(hash<auto> o) { topts = o; }
+sub close_appender(object a) { a.close(); }
 object sub client() { return new Client(); }
 object sub call(code c) { return c(); }
 object sub own_appender(object rest) { return new Appender(rest); }
 object sub appender(object rest) {
     return new ElasticSearchLoggerAppender::ElasticSearchLoggerAppender('module',
-        new LoggerLayoutPattern('%m'), rest, {'index': 'own-logs', 'batch_size': 1, 'flush_interval_ms': 3600000});
+        new LoggerLayoutPattern('%m'), rest, topts);
 }
 sub line(object l, string msg) { l.info(msg); }";
         code get_program = Program sub (*string base) {
@@ -425,15 +488,19 @@ sub line(object l, string msg) { l.info(msg); }";
     public {
         list<int> threads = ();
     }
-    constructor(object rest) : HostAppender('own', new LoggerLayoutPattern('%m'), rest, {'index': 'own-logs',
-        'batch_size': 1, 'flush_interval_ms': 3600000}) {
+    constructor(object rest) : HostAppender('own', new LoggerLayoutPattern('%m'), rest, topts) {
     }
     private handleBulkResponse(hash<auto> response, int batchSize) {
         threads += gettid();
     }
 }
+our hash<auto> topts;
+sub set_options(hash<auto> o) { topts = o; }
+sub close_appender(object a) { a.close(); }
 object sub own_appender(object rest) { return new Appender(rest); }
 sub line(object l, string msg) { l.info(msg); }" : NOTHING);
+            map $1.callFunction("set_options", options(end == "batch" ? 1 : 100,
+                {"flush_interval_ms": end == "timer" ? 20 : Long})), (p, host);
             # the objects of a class of the Program that are created before the sandbox governs it
             *object early = row == "client class" ? p.callFunction("client") : NOTHING;
             object client = early ?? host.callFunction("client");
@@ -451,14 +518,58 @@ sub line(object l, string msg) { l.info(msg); }" : NOTHING);
             }
             Logger logger = loggerFor(cast<LoggerAppender>(appender));
             p.callFunction("line", logger, "event");
-            assertEq(row == "host" ? 0 : 1, row == "host" ? 0 : client.threads.size(), row + ": sent at once");
+            if (end == "batch" && row != "host") {
+                assertEq(1, client.threads.size(), row + ": sent at once");
+            } else if (end == "timer") {
+                assertTrue(client.sent.get(Wait), row + ": sent by the timer");
+            } else if (end == "close by sandboxed code") {
+                p.callFunction("close_appender", appender);
+            }
             appender.close();
-            assertEq((row != "host",), client.governed, row + ": governed");
-            assertEq(row != "host", client.threads[0] == gettid(), row + ": thread");
+            # no sandbox governed the creation of the early appender, nor the host's close()
+            bool governed = row != "host" && !(row == "early appender class" && end == "close by the host");
+            assertEq((governed,), client.governed, row + ": governed");
+            if (end != "timer") {
+                assertEq(row != "host", client.threads[0] == gettid(), row + ": thread");
+            }
             if (row =~ /class/ && row != "client class") {
-                assertEq((gettid(),), appender.threads, row + ": the method of the class");
+                assertEq(client.threads, appender.threads, row + ": the method of the class");
             }
         }
+    }
+
+    #! An appender that sandboxed code made for a client of the host gets no network access from the module
+    private networkTest(string end) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        RestClientIo::RestClientIo client({"url": "http://127.0.0.1:" + listener.getSocketInfo().port, "data": "json",
+            "timeout": 5s, "connect_timeout": 5s, "max_redirects": 0});
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        map p.loadModule($1), ("Logger", "RestClientIo", "ElasticSearchLoggerAppender");
+        p.parse("class Appender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    public { Queue errors(); }
+    constructor(object rest, hash<auto> o) : ElasticSearchLoggerAppender::ElasticSearchLoggerAppender('own',
+        new LoggerLayoutPattern('%m'), rest, o) {
+    }
+    private handleError(hash<ExceptionInfo> ex, int lost) { errors.push(ex.err); }
+}
+object sub appender(object rest, hash<auto> o) { return new Appender(rest, o); }
+sub line(object l, string msg) { l.info(msg); }
+sub close_appender(object a) { a.close(); }", "sandboxed");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        object appender = p.callFunction("appender", client, options(end == "batch" ? 1 : 100,
+            {"flush_interval_ms": end == "timer" ? 20 : Long}));
+        Logger logger = loggerFor(cast<LoggerAppender>(appender));
+        p.callFunction("line", logger, "event");
+        if (end == "close") {
+            p.callFunction("close_appender", appender);
+        }
+        assertEq("NETWORK-ACCESS-DENIED", appender.errors.get(Wait), end);
+        appender.close();
+        assertFalse(listener.isDataAvailable(0), end + ": no connection has reached the listener");
     }
 
     #! A batch of the host cannot overtake an earlier one of sandboxed code, nor the timer's
@@ -733,6 +844,15 @@ sub line(object l, string msg) { l.info(msg); }" : NOTHING);
             copied.processEventImpl(LoggerAppender::EVENT_LOG, {"message": "copy-1"});
         }
         assertEq((("copy-1",),), rest.takeMessages(), "the events of the copy");
+        {
+            # the copy of an open appender has a timer
+            ElasticSearchLoggerAppender::ElasticSearchLoggerAppender timed("timed",
+                new LoggerLayoutPattern("%m"), rest, options(3, {"flush_interval_ms": 20}));
+            loggerFor(timed);
+            ElasticSearchLoggerAppender::ElasticSearchLoggerAppender copied = timed.copy();
+            copied.processEventImpl(LoggerAppender::EVENT_LOG, {"message": "copy-2"});
+            assertEq(("copy-2",), GateClient::messages(rest.bodies.get(Wait)), "the timer of the copy");
+        }
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(new SandboxManager());
         p.parse("sub copied(object a) { a.copy(); }", "sandboxed");
@@ -781,6 +901,103 @@ sub line(object l, string msg) { l.info(msg); }" : NOTHING);
         assertTrue(ended.get(Wait), "the client has ended");
     }
 
+    #! The thread that sends ends the appender while events wait: they are sent, and it does not wait for itself
+    private endInSenderTest(string how) {
+        # the thread has the last reference, and the destructor runs there
+        GateClient rest();
+        if (how == "unknown answers") {
+            rest.answer = "strange";
+        }
+        Queue calls;
+        Queue hold();
+        int events = how == "buffer" ? 3 : 4;
+        {
+            HostAppender appender("last", new LoggerLayoutPattern("%m"), rest, how == "flush timer"
+                ? options(100, {"flush_interval_ms": 20, "close_timeout_ms": 5000})
+                : options(how == "buffer" ? 2 : 1, {"close_timeout_ms": 5000}));
+            appender.hold = hold;
+            calls = appender.calls;
+            Logger logger = loggerFor(appender);
+            Program p = program("trusted");
+            int first = how == "buffer" ? 2 : 1;
+            map p.callFunction("line", logger, string($1)), xrange(first);
+            assertEq("response", calls.get(Wait).what, how);
+            map p.callFunction("line", logger, string($1)), xrange(first, events);
+        }
+        map hold.push(True), xrange(events);
+        list<auto> sent = ();
+        while (sent.size() < events && (*string body = rest.bodies.get(Wait))) {
+            sent += GateClient::messages(body);
+        }
+        assertEq((map string($1), xrange(events)), sent, how);
+    }
+
+    #! A method of a derived class calls close(): its own batch has been sent, and the others are sent
+    private endInMethodTest(string who) {
+        GateClient rest();
+        ClosingAppender appender("closing", new LoggerLayoutPattern("%m"), rest,
+            options(1, {"close_timeout_ms": 40000}));
+        Queue hold();
+        appender.hold = hold;
+        Logger logger = loggerFor(appender);
+        Program p = program("trusted");
+        Counter done(1);
+        Queue errors();
+        background sub () {
+            on_exit done.dec();
+            try {
+                if (who == "host") {
+                    logger.info("0");
+                } else {
+                    p.callFunction("line", logger, "0");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err);
+            }
+        }();
+        appender.calls.get(Wait);
+        map p.callFunction("line", logger, string($1)), xrange(1, 4);
+        map hold.push(True), xrange(4);
+        assertTrue(appender.closed.get(Wait), who + ": close() has returned");
+        assertEq(0, done.waitForZero(Wait), who);
+        assertEq(0, errors.size(), who + ": errors");
+        list<auto> sent = ();
+        map sent += $1, rest.takeMessages();
+        assertEq(("0", "1", "2", "3"), sent, who + ": all events were sent before close() returned");
+    }
+
+    #! An answer that is no hash is an error of the request, with the number of events
+    private textAnswerTest() {
+        GateClient rest();
+        rest.answer = "text";
+        HostAppender appender("text", new LoggerLayoutPattern("%m"), rest, options(2));
+        Logger logger = loggerFor(appender);
+        map logger.info(string($1)), xrange(4);
+        for (int i = 0; i < 2; ++i) {
+            hash<CallInfo> call = appender.calls.get(Wait);
+            assertEq("error", call.what);
+            assertEq({"err": "ELASTICSEARCH-APPENDER-ERROR", "lost": 2}, call.data);
+        }
+        assertEq((("0", "1"), ("2", "3")), rest.takeMessages());
+        appender.close();
+    }
+
+    #! A client logs to the appender for which it sends: the event is sent after the request
+    private loggingClientTest(string who) {
+        LoggingClient rest();
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender("client",
+            new LoggerLayoutPattern("%m"), rest, options(1));
+        Logger logger = loggerFor(appender);
+        rest.target = logger;
+        if (who == "host") {
+            logger.info("outer");
+        } else {
+            program("trusted").callFunction("line", logger, "outer");
+            appender.close();
+        }
+        assertEq((("outer",), ("inner",)), rest.takeMessages());
+    }
+
     #! Runs a script and returns its output
     private string runScript(string text) {
         TmpDir tmp("sandboxed-batches-");
@@ -795,14 +1012,16 @@ sub line(object l, string msg) { l.info(msg); }" : NOTHING);
 %requires ElasticSearchLoggerAppender
 %requires json
 class Rest inherits RestClientIo::RestClientIo {
-    public { *Queue gate; Queue started(); }
+    public { *Queue gate; Queue started(); bool refuse = False; *Queue ended; }
+    destructor() { if (ended) { ended.push(True); } }
     constructor() : RestClientIo::RestClientIo({'url': 'http://127.0.0.1:1', 'data': 'json'}) { }
     hash<RestClient::RestResponseInfo> restDoRawRequest(string m, string p, *data b, *hash<auto> h) {
         started.push(True);
         if (gate) { gate.get(); }
         map stdout.printf(\"sent %s\\n\", parse_json($1).message), b.toString().split(chr(10)), $1 =~ /message/;
         stdout.sync();
-        return <RestClient::RestResponseInfo>{'body': {'errors': False}, 'status_code': 200};
+        return <RestClient::RestResponseInfo>{'body': {'errors': refuse,
+            'items': ({'index': {'error': {'type': 'refused'}}},)}, 'status_code': 200};
     }
 }
 class Failing inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
@@ -879,6 +1098,26 @@ appender.close();
 rest.gate.push(True);
 ");
         assertEq(1, (select out.split("\n"), $1 =~ /5 events have not been sent/).size(), out);
+
+        # the server answers after the appender has ended: its answer is reported in one line
+        out = runScript("Queue gate();
+Queue ended();
+rest.gate = gate;
+rest.ended = ended;
+rest.refuse = True;
+ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender('a', new LoggerLayoutPattern('%m'), rest,
+    opts(1) + {'close_timeout_ms': 50});
+logger.addAppender(appender);
+appender.open();
+tenant('one').callFunction('line', logger, '1');
+rest.started.get();
+delete appender;
+remove rest;
+gate.push(True);
+ended.get(30s);
+");
+        assertEq(("ElasticSearchLoggerAppender: 1 of 1 documents failed to index",),
+            (select out.split("\n"), $1 && $1 !~ /^sent |have not been sent/), out);
 
         # the process ends with events of sandboxed code in the buffer and without close()
         out = runScript("ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender('a',
