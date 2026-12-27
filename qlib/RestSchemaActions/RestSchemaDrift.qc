@@ -71,12 +71,12 @@ public const RSD_OPTION_VALUES_CHANGED = "option-values-changed";
 public const RSD_OPTION_MEMBER_REQUIRED = "option-member-required";
 
 #! An object in an option's value no longer has a member
-/** @since %RestSchemaActions 1.10
+/** @since %RestSchemaActions 1.11
 */
 public const RSD_OPTION_MEMBER_REMOVED = "option-member-removed";
 
 #! A member of an object in an option's value, or the values of a map in it, have another type
-/** @since %RestSchemaActions 1.10
+/** @since %RestSchemaActions 1.11
 */
 public const RSD_OPTION_MEMBER_TYPE_CHANGED = "option-member-type-changed";
 
