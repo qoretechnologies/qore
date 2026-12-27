@@ -481,7 +481,7 @@ pending modules/krb5/src/QC_Krb5Credentials.qpp Krb5Credentials::getServerPrinci
 no-receiver modules/krb5/src/QC_Krb5Principal.qpp Krb5Principal::parseEnterprise 1
 internal modules/logger_bin/src/QC_LoggerAppenderQueue.qpp LoggerAppenderQueue::constructor 2 # the Queue members of the new appender queue
 pending modules/logger_bin/src/QC_LoggerEvent.qpp LoggerEvent::copyWithMessage 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
-pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::logIntern 2 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
+pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::logChain 1 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
 pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::newEventObject 1 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
 internal modules/logger_bin/src/QoreLoggerAppenderFile.cpp QoreLoggerAppenderFile::init 1 # the File that the appender keeps
 pending modules/logger_bin/src/QoreLoggerEvent.cpp QoreLoggerEvent::copyWithMessage 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646

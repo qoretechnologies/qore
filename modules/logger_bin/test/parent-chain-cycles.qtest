@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerParentCycleTest
+
+#! Tests that a parent that would make a cycle of loggers is refused, and that any other parent is accepted
+/** The chain of the new parent is checked: a logger cannot become the parent of a logger in its own chain, nor of
+    itself
+*/
+class LoggerParentCycleTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Logger parent cycles", "1.0") {
+        addTestCase("cycles are refused", \refusedTest());
+        addTestCase("other parents are accepted", \acceptedTest());
+        addTestCase("a deserialized chain", \deserializedTest());
+        addTestCase("two loggers made each other's parent at the same time", \crosswiseTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        Logger a("a", LoggerLevel::getLevelInfo());
+        Logger b("b", LoggerLevel::getLevelInfo());
+        Logger c("c", LoggerLevel::getLevelInfo());
+        b.setParent(a);
+        c.setParent(b);
+
+        # the logger itself, its child and its grandchild: refused, and the chain stays as it was
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \a.setParent(), (a));
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \a.setParent(), (b));
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \a.setParent(), (c));
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \b.setParent(), (c));
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \c.setParent(), (c));
+        assertNothing(a.getParent());
+        assertEq("a", b.getParent().getName());
+        assertEq("b", c.getParent().getName());
+    }
+
+    acceptedTest() {
+        Logger a("a", LoggerLevel::getLevelInfo());
+        Logger b("b", LoggerLevel::getLevelInfo());
+        Logger c("c", LoggerLevel::getLevelInfo());
+        b.setParent(a);
+        c.setParent(b);
+
+        # the grandparent, and the same parent again
+        c.setParent(a);
+        assertEq("a", c.getParent().getName());
+        c.setParent(a);
+        assertEq("a", c.getParent().getName());
+        c.setParent(b);
+        assertEq("b", c.getParent().getName());
+
+        # once a logger has left the chain, the logger that was its parent can become its child
+        c.setParent();
+        a.setParent(c);
+        assertEq("c", a.getParent().getName());
+        # and the chain c <- a <- b refuses c as the parent of b
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \c.setParent(), (b));
+        a.setParent();
+    }
+
+    deserializedTest() {
+        Logger a("a", LoggerLevel::getLevelInfo());
+        Logger b("b", LoggerLevel::getLevelInfo());
+        b.setParent(a);
+        # the copy of b is made with a copy of a as its parent
+        Logger b2 = Serializable::deserialize(b.serialize());
+        Logger a2 = b2.getParent();
+        assertEq("a", a2.getName());
+        assertThrows("LOGGER-ERROR", "Circular logger chain", \a2.setParent(), (b2));
+        assertNothing(a2.getParent());
+        # the copies are not in the chain of the originals
+        a2.setParent(b);
+        assertEq("b", a2.getParent().getName());
+        a2.setParent();
+    }
+
+    crosswiseTest() {
+        Logger a("a", LoggerLevel::getLevelInfo());
+        Logger b("b", LoggerLevel::getLevelInfo());
+        for (int i = 0; i < Rounds; ++i) {
+            # both threads are released together; whatever their order, one change is accepted and the other refused
+            Counter ready(2);
+            Counter go(1);
+            Counter done(2);
+            int accepted = 0;
+            int refused = 0;
+            Mutex m();
+            code change = sub (Logger l, Logger p) {
+                on_exit done.dec();
+                ready.dec();
+                go.waitForZero();
+                try {
+                    l.setParent(p);
+                    m.lock();
+                    on_exit m.unlock();
+                    ++accepted;
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    if (ex.err == "LOGGER-ERROR" && ex.desc == "Circular logger chain") {
+                        ++refused;
+                    }
+                }
+            };
+            background change(a, b);
+            background change(b, a);
+            ready.waitForZero();
+            go.dec();
+            done.waitForZero();
+            if (accepted != 1 || refused != 1) {
+                assertEq((1, 1), (accepted, refused), "round " + i);
+                break;
+            }
+            # exactly one of them has a parent, and its parent has none
+            assertTrue((a.getParent() ? 1 : 0) + (b.getParent() ? 1 : 0) == 1, "round " + i);
+            a.setParent();
+            b.setParent();
+        }
+    }
+
+    const Rounds = 2000;
+}
