@@ -180,8 +180,9 @@ CancellationScope::copy() {
     - module code that runs for a sandboxed caller without the right has it if its module declares the
       \c THREAD_CONTROL domain, also outside a trusted call; then it must see the scope's thread, as for
       @ref Qore::cancel_thread() "cancel_thread()", which returns @ref False for a thread that the code does not see,
-      where this method throws an exception.  For a caller that no sandbox governs, module code has the rights of its
-      own module, with or without the declaration
+      where this method throws an exception.  For a caller that no sandbox governs, and in a trusted build (@ref
+      Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), module code has the
+      rights of its own module, with or without the declaration
 
     A request made with @ref Qore::cancel_thread() "cancel_thread()" by sandboxed code applies only to the code of its
     own @ref Qore::Program "Program"; the request of a scope is not bound to the caller's
