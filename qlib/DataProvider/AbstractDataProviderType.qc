@@ -1887,12 +1887,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.8
     */
     static AbstractDataProviderType getSoftTypeShared(AbstractDataProviderType type) {
-        string uh = get_object_unique_hash(type);
+        AbstractDataProviderType::softTypeScopeEnter();
+        on_exit AbstractDataProviderType::softTypeScopeExit();
+        string uh = Priv::get_described_identity(type);
         if (*hash<SoftTypeMemoInfo> cached = smap{uh}) {
             return cached.soft;
         }
-        AbstractDataProviderType::softTypeScopeEnter();
-        on_exit AbstractDataProviderType::softTypeScopeExit();
         AbstractDataProviderType rv = type.getSoftType();
         # a composite type publishes its own placeholder before converting its fields; keep that object
         if (*hash<SoftTypeMemoInfo> published = smap{uh}) {
@@ -1928,7 +1928,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     static publishSoftType(AbstractDataProviderType src, AbstractDataProviderType soft) {
         if (sdepth) {
-            smap{get_object_unique_hash(src)} = <SoftTypeMemoInfo>{
+            smap{Priv::get_described_identity(src)} = <SoftTypeMemoInfo>{
                 "src": src,
                 "soft": soft,
             };
@@ -1943,6 +1943,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.8
     */
     static softTypeScopeEnter() {
+        if (!sdepth) {
+            Priv::soft_identities = Priv::open_type_identities();
+        }
         ++sdepth;
     }
 
@@ -1954,6 +1957,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     static softTypeScopeExit() {
         if (!--sdepth) {
             remove smap;
+            if (Priv::soft_identities) {
+                remove Priv::type_identities;
+            }
         }
     }
 
@@ -2922,7 +2928,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         if (!fields) {
             return result;
         }
-        string uid = get_object_unique_hash(type);
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
+        string uid = Priv::get_described_identity(type);
         if (visited{uid}) {
             return result;
         }
@@ -3178,8 +3189,8 @@ bool sub open_examples() {
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {
     #! The source type
-    /** The memo is keyed by the engine's identity of this object (get_object_unique_hash()), which is never used again
-        for another object, also after the object has been released
+    /** The memo is keyed by the identity of this type (get_described_identity()), which is never used again for
+        another type during the conversion, also after the object has been released
     */
     AbstractDataProviderType src;
 
@@ -3196,6 +3207,9 @@ thread_local hash<string, hash<SoftTypeMemoInfo>> smap;
 
 #! Tracks the nesting depth of getSoftType() conversions, so that the memo is released by the outermost call
 thread_local int sdepth;
+
+#! If the outermost getSoftType() conversion opened the identities of types and so must remove them
+thread_local bool soft_identities;
 
 #! True while a type or field is frozen for a type that is a shared object, or that the process-wide type cache gets
 /** Then every type and field that it holds must be marked as a shared object (qore#7740); see freeze_for_shared()

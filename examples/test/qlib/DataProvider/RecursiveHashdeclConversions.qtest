@@ -1,0 +1,235 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The soft type of a hashdecl type that refers to itself, directly or through other hashdecls, refers to itself; the
+# names of its fields and its messages are listed once (qore#10286).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class RecursiveHashdeclConversionsTest
+
+hashdecl ConvNode {
+    int count;
+    *hash<ConvNode> next;
+}
+
+hashdecl ConvRequiredNode {
+    int count;
+    hash<ConvRequiredNode> next;
+}
+
+hashdecl ConvOrder {
+    int id;
+    *hash<ConvCustomer> customer;
+}
+
+hashdecl ConvCustomer {
+    string name;
+    *hash<ConvOrder> last_order;
+}
+
+#! no reference to itself
+hashdecl ConvPoint {
+    int x;
+    *int y;
+}
+
+hashdecl ConvLine {
+    hash<ConvPoint> from;
+    hash<ConvPoint> to;
+}
+
+class RecursiveHashdeclConversionsTest inherits QUnit::Test {
+    private {
+        #! A conversion that does not end fails its test case instead of the whole test
+        const Limit = 60s;
+    }
+
+    constructor() : Test("RecursiveHashdeclConversionsTest", "1.0") {
+        addTestCase("soft types", \softTest());
+        addTestCase("types without a reference to themselves", \plainTest());
+        addTestCase("a failed conversion leaves nothing behind", \failureTest());
+        addTestCase("field names", \fieldNamesTest());
+        addTestCase("the messages of an action", \messagesTest());
+        set_return_value(main());
+    }
+
+    #! Returns the result of the code, which must end in the time limit
+    private static auto limited(code c) {
+        Queue q();
+        int tid = background sub () {
+            try {
+                q.push({"value": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        hash<auto> rv;
+        try {
+            rv = q.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            q.get();
+            throw "TEST-ERROR", sprintf("no result in %y", Limit);
+        }
+        if (rv.ex) {
+            throw rv.ex.err, rv.ex.desc;
+        }
+        return rv.value;
+    }
+
+    private static AbstractDataProviderType getType(string name) {
+        return AbstractDataProviderType::get(new Type(name));
+    }
+
+    #! Returns the type of the field at the path
+    private static AbstractDataProviderType follow(AbstractDataProviderType t, string field, int times) {
+        for (int i = 0; i < times; ++i) {
+            t = t.getFields(){field}.getType();
+        }
+        return t;
+    }
+
+    softTest() {
+        foreach string name in (("ConvNode", "ConvRequiredNode")) {
+            AbstractDataProviderType t = getType(sprintf("hash<%s>", name));
+            AbstractDataProviderType soft = cast<AbstractDataProviderType>(limited(auto sub () {
+                return t.getSoftType();
+            }));
+            assertEq(sprintf("hash<%s>", name), soft.getName());
+            assertEq("softint", soft.getFieldType("count").getName());
+            assertEq("softint", follow(soft, "next", 3).getFieldType("count").getName());
+            assertEq(follow(soft, "next", 1).uniqueHash(), follow(soft, "next", 2).uniqueHash());
+            assertEq(1, follow(soft, "next", 3).getFieldType("count").acceptsValue("1"));
+        }
+        AbstractDataProviderType order = cast<AbstractDataProviderType>(limited(auto sub () {
+            return getType("hash<ConvOrder>").getSoftType();
+        }));
+        AbstractDataProviderType customer = order.getFieldType("customer");
+        AbstractDataProviderType last = customer.getFieldType("last_order");
+        assertEq("softint", last.getFieldType("id").getName());
+        assertEq(customer.uniqueHash(), last.getFieldType("customer").uniqueHash());
+        # a list of them converts its elements, and types shared by several conversions
+        list<AbstractDataProviderType> both = cast<list<AbstractDataProviderType>>(limited(auto sub () {
+            return AbstractDataProviderType::getSoftTypesShared((getType("hash<ConvNode>"),
+                getType("hash<ConvNode>")));
+        }));
+        assertEq(both[0].uniqueHash(), both[1].uniqueHash());
+    }
+
+    plainTest() {
+        AbstractDataProviderType t = getType("hash<ConvLine>");
+        AbstractDataProviderType soft = t.getSoftType();
+        foreach string field in (("from", "to")) {
+            assertEq(("x", "y"), keys soft.getFieldType(field).getFields());
+            assertEq("softint", soft.getFieldType(field).getFieldType("x").getName(), field);
+        }
+        assertEq(soft.getFieldType("from").uniqueHash(), soft.getFieldType("to").uniqueHash());
+        # each conversion makes types of its own
+        assertNeq(soft.uniqueHash(), t.getSoftType().uniqueHash());
+        assertNeq(soft.getFieldType("to").uniqueHash(), t.getSoftType().getFieldType("to").uniqueHash());
+    }
+
+    failureTest() {
+        FailingHashdeclType failing(TypedHash::forName("ConvLine"));
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("TEST-FAILURE", sub () { failing.getSoftType(); });
+            plainTest();
+        }
+    }
+
+    fieldNamesTest() {
+        code names = list<string> sub (string name) {
+            return cast<list<string>>(limited(auto sub () {
+                return map $1.value, AbstractDataProviderType::getFieldNamesAsAllowedValues(getType(name));
+            }));
+        };
+        # the fields of the type and of each type below it, but not those of a type below itself
+        assertEq(("count", "next", "next.count", "next.next"), names("hash<ConvNode>"));
+        assertEq(("count", "next"), names("hash<ConvRequiredNode>"));
+        assertEq(("id", "customer", "customer.name", "customer.last_order", "customer.last_order.id",
+            "customer.last_order.customer"), names("hash<ConvOrder>"));
+        assertEq(("from", "from.x", "from.y", "to", "to.x", "to.y"), names("hash<ConvLine>"));
+    }
+
+    messagesTest() {
+        hash<auto> app = {
+            "name": "RecursiveHashdeclApp",
+            "display_name": "Recursive Hashdecl App",
+            "short_desc": "An app",
+            "desc": "An app",
+        };
+        list<hash<auto>> actions = ({
+            "app": app.name,
+            "action": "act",
+            "display_name": "Act",
+            "short_desc": "Acts",
+            "desc": "Acts",
+            "options": {
+                "node": {
+                    "display_name": "Node",
+                    "short_desc": "The node",
+                    "desc": "The node",
+                    "type": getType("hash<ConvNode>"),
+                },
+                "order": {
+                    "display_name": "Order",
+                    "short_desc": "The order",
+                    "desc": "The order",
+                    "type": getType("hash<ConvOrder>"),
+                },
+            },
+        },);
+        hash<auto> catalogs = limited(auto sub () {
+            return DataProviderPresentation::buildSourceCatalogs(app, actions);
+        });
+        list<string> texts = ();
+        collectTexts(catalogs, \texts);
+        foreach string text in (("The node", "The order",
+            "hashdecl \"hash<ConvNode>\" member \"count\"", "hashdecl \"*hash<ConvNode>\" member \"next\"",
+            "hashdecl \"*hash<ConvCustomer>\" member \"name\"", "hashdecl \"*hash<ConvOrder>\" member \"id\"")) {
+            assertTrue(texts.contains(text), text);
+        }
+    }
+
+    private static collectTexts(auto v, reference<list<string>> texts) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+            case NT_LIST:
+                foreach auto e in (v.iterator()) {
+                    collectTexts(e, \texts);
+                }
+                break;
+            case NT_STRING:
+                texts += v;
+                break;
+        }
+    }
+}
+
+#! a hashdecl type whose last field cannot be converted
+class FailingHashdeclType inherits HashDeclDataType {
+    constructor(TypedHash hd) : HashDeclDataType(hd) {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        return HashDeclDataType::getFields() + {"last": new FailingField()};
+    }
+}
+
+class FailingField inherits QoreDataField {
+    constructor() : QoreDataField("last", "last", StringType) {
+    }
+
+    AbstractDataField getSoftType() {
+        throw "TEST-FAILURE", "no soft type";
+    }
+}

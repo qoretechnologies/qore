@@ -2442,6 +2442,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" did not
       end; a hashdecl that more than one member refers to is described once in a type table
       (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
+    - the soft types of such types,
+      @ref DataProvider::AbstractDataProviderType::getFieldNamesAsAllowedValues() "AbstractDataProviderType::getFieldNamesAsAllowedValues()"
+      and the extraction of the messages of actions with such types end as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
 
     @section dataprovider_v3_62 DataProvider v3.62
     - the rollback of a failed module load removes what the module registered for an application and its actions, and
