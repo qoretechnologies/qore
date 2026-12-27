@@ -10871,6 +10871,13 @@ static bool qcc_plan_state(const char* context, const char* graph, const char* b
             || !observe(std::string(bootstrap) + ".publication")) {
         return false;
     }
+    // The snapshot freezes depfile edges only. Any source can add a
+    // reverse edge to this component, even if its contracts did not move.
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        if (!observe(inputs[i]) || !observe(digests[i])) {
+            return false;
+        }
+    }
     std::string dir = dirname_of(bootstrap);
     const uint64_t common = hash;
     // A provider contributes its declaration and (when imported) body
@@ -10892,7 +10899,7 @@ static bool qcc_plan_state(const char* context, const char* graph, const char* b
     };
     auto member = [&](size_t i) {
         const auto& obj = outputs[i];
-        if (!observe(inputs[i]) || !observe(digests[i]) || !observe(obj + ".stamp", false, true)) {
+        if (!observe(obj + ".stamp", false, true)) {
             return false;
         }
         for (const char* suffix : {"", ".d", ".idx.json", ".status.json", ".content.stamp",

@@ -1639,15 +1639,20 @@ When no component is stale, the coordinator can answer the object recipes
 from the same pass. On Linux and macOS it asks qcc to sample the group before
 the pass. The source-order helper returns one row per component with its key,
 member indexes and provider indexes, including providers of imported bodies.
+Before writing rows it hashes each live source once and compares the result
+with the digest the generation check used. A source may already have changed
+between producing that digest and taking the first sample.
 qcc binds each row to the ordered context, frozen graph, bootstrap publication
 and local file identities. A final sample of the whole group must match the
 first. The coordinator publishes the checksummed rows by replacing the plan
 stamp atomically. An empty stamp keeps the usual verification path.
 
-Only a recipe ordered behind the coordinator may use these rows. It checks
-the source and output pair, the component generation record, every member's
-source, digest and artifacts, and the providers' declaration and body
-contracts. A file identity includes its path, device, inode, size, mtime and
+Only a recipe ordered behind the coordinator may use these rows. The
+snapshot freezes depfile edges. A source elsewhere in the group can still
+add a reverse edge and close a cycle. Every lookup therefore checks all
+source and digest file identities, then the requested source and output
+pair, its component generation record and member artifacts, and its
+providers' declaration and body contracts. A file identity includes its path, device, inode, size, mtime and
 ctime. This assumes a local filesystem with reliable change times. A member
 may advance its success stamp during verification, so only its lower bound
 against the bootstrap and context matters. The build tool still tracks
