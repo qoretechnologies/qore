@@ -253,7 +253,7 @@ resp = rc.restGet("/api/data");
 
     @subsection restclientio_v1_26 Version 1.26
     - fixed logging in and refreshing a token at the server given with \c oauth2_alt_token_url with
-      \c oauth2_alt_token_use_basic_auth or \c oauth2_alt_token_only_secret, which raised a \c RUNTIME-TYPE-ERROR
+      \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception
       (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 

@@ -5486,7 +5486,7 @@
       \c HTTP2-ALPN-ERROR, so that the asynchronous automatic protocol selection of
       @ref httpclientiointro "HttpClientIo" falls back to HTTP/1.1 (@ref Qore::Http2ClientPollOperationBase; #10086).
     - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
-      \c oauth2_alt_token_use_basic_auth or \c oauth2_alt_token_only_secret, which raised a \c RUNTIME-TYPE-ERROR
+      \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
       exception (@ref restclientv2_41 "RestClient 2.41"; #10235).
     - Two threads that remove members of objects held in members of each other's objects, or merge an object into such a
       member or a hash in it with <tt>+=</tt>, no longer wait for each other's locks for ever: the lock of the object
