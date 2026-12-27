@@ -1,0 +1,296 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every zoneinfo directory needs a process of its own, run in each execution mode
+# test-platform: macos - time zone regions and the state of the files in the zoneinfo directory
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class TimeZoneUtcWithoutFilesTest
+
+#! Regression test for issue #10334: "UTC", "Etc/UTC" and "GMT" need no zoneinfo files
+/** On a system without time zone data (a small container image, Alpine Linux without tzdata), these regions raised
+    \c TZINFO-ERROR, and modules with such a zone in a constant could not be loaded.
+
+    The child (\c timezone-utc-without-files/probe.qr) makes the runtime read regions from a directory of the test with
+    the debug-build hook \c dbg_tz_set_zoneinfo_root(), so the test is skipped in a release build.  Every value that a
+    zone shows is compared with the expected value and with the value that the system's zoneinfo files give, if it has
+    any.  The local zone of the children is a rule, as the name of the local zone is found without any file.
+*/
+class TimeZoneUtcWithoutFilesTest inherits QUnit::Test {
+    public {
+        #! the regions that need no files and their abbreviations
+        const Regions = {
+            "UTC": "UTC",
+            "Etc/UTC": "UTC",
+            "GMT": "GMT",
+        };
+
+        #! the local time zone of the children
+        const LocalZone = "XST-1";
+    }
+
+    private {
+        #! the test's directory
+        TmpDir tmp("qore-tz-utc-");
+
+        #! an empty zoneinfo directory
+        string empty;
+
+        #! the path of a zoneinfo directory that does not exist
+        string absent;
+    }
+
+    constructor() : QUnit::Test("UTC without zoneinfo files", "1.0", \ARGV) {
+        addTestCase("the zones are the same as with files", \sameZones());
+        addTestCase("restricted code", \restricted());
+        addTestCase("a file that exists is used, and an unusable one is an error", \existingFiles());
+        addTestCase("a file that cannot be read is an error", \unreadableFile());
+        addTestCase("other regions and paths stay unknown", \otherRegions());
+        addTestCase("modules with UTC in a constant", \modules());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        empty = tmp.path + "/empty";
+        mkdir(empty);
+        absent = tmp.path + "/absent";
+    }
+
+    private checkHook() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_tz_set_zoneinfo_root() is only in debug builds of the library");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("the zoneinfo directory hook is not available on Windows");
+        }
+    }
+
+    #! runs the child and returns its results by region and name
+    private hash<string, hash<string, string>> probe(string mode, string action, string dir, softlist<string> args) {
+        string bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(bin);
+        string cmd = sprintf("TZ=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %s %s", quote(LocalZone),
+            quote(libdir), quote(libdir), quote(bin), mode,
+            quote(get_script_dir() + "/timezone-utc-without-files/probe.qr"),
+            (map quote($1), (action, dir) + args).join(" "));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertEq(0, r.rc, sprintf("%s %s %s: status: %s", mode, action, basename(dir), r.stderr));
+        assertEq("", r.stderr, sprintf("%s %s %s: stderr", mode, action, basename(dir)));
+        ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
+        hash<string, hash<string, string>> rv();
+        foreach string line in (r.stdout.split("\n")) {
+            *list<*string> m = (line =~ x/^([^|]+)\|([^|]+)\|(.*)$/);
+            if (m) {
+                if (!rv{m[0]}) {
+                    rv{m[0]} = new hash<string, string>();
+                }
+                rv{m[0]}{m[1]} = m[2];
+            }
+        }
+        return rv;
+    }
+
+    #! returns the text quoted for a shell
+    private static string quote(string text) {
+        return "'" + replace(text, "'", "'\\''") + "'";
+    }
+
+    #! the values that a zone must show, with and without files
+    private static hash<string, string> getExpected(string region, string abbr) {
+        string way = sprintf("%s 0 12:00:00 +%%s, 12:00:00 +00:00 %s", region, abbr);
+        return {
+            "region": region,
+            "offset": "0",
+            "dst": "False",
+            "abbreviation 1800-01-01": abbr,
+            "abbreviation 2026-01-01": abbr,
+            "abbreviation 2026-07-01": abbr,
+            "abbreviation 3000-07-01": abbr,
+            "format 1800-01-01": "1800-01-01 12:00:00.123456 +00:00 " + abbr,
+            "format 2026-07-01": "2026-07-01 12:00:00.123456 +00:00 " + abbr,
+            "format 3000-07-01": "3000-07-01 12:00:00.123456 +00:00 " + abbr,
+            "epoch 1970-01-01": "43200123456",
+            "epoch 2026-07-01": "1782907200123456",
+            "same object": "True",
+            "date equals date in UTC": "True",
+            "date identical to date in UTC": "True",
+            "difference to date in UTC": "0",
+            "date equals date in Etc/UTC": "True",
+            "date equals date in GMT": "True",
+            "date equals date in offset zone": "True",
+            "restored zone": sprintf("[\"%s\", 0, False]", region),
+            "restored date": sprintf("[True, \"%s\", \"%s\"]", region, abbr),
+            # the date literal has the zone in effect when it is parsed
+            "TimeZone::setRegion()": sprintf(way, "01:00 XST"),
+            "Program::setTimeZoneRegion()": sprintf(way, "01:00 XST"),
+            "%set-time-zone": sprintf(way, "00:00 " + abbr),
+        };
+    }
+
+    sameZones() {
+        checkHook();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, hash<string, string>> with_files = probe(mode, "facts", "system", keys Regions);
+            bool files = with_files."-".files == "True";
+            foreach string dir in ((absent, empty)) {
+                hash<string, hash<string, string>> without = probe(mode, "facts", dir, keys Regions);
+                assertEq("False", without."-".files, "no zoneinfo files are found");
+                foreach hash<auto> i in (Regions.pairIterator()) {
+                    string label = sprintf("%s, %s directory, %s: ", mode, basename(dir), i.key);
+                    assertGt(0, without{i.key}.size(), label + "values");
+                    foreach hash<auto> e in (getExpected(i.key, i.value).pairIterator()) {
+                        assertEq(e.value, without{i.key}{e.key}, label + e.key);
+                    }
+                    if (files) {
+                        # each value, also the serialized data, as with the files of the system
+                        assertEq(keys with_files{i.key}, keys without{i.key}, label + "names of the values");
+                        foreach hash<auto> e in (with_files{i.key}.pairIterator()) {
+                            assertEq(e.value, without{i.key}{e.key}, label + e.key + " as with files");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    restricted() {
+        checkHook();
+        # serialized zones and dates to restore
+        hash<string, hash<string, string>> facts = probe("ir", "facts", empty, keys Regions);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string region in (keys Regions) {
+                hash<string, string> r = probe(mode, "restricted", empty, (region, facts{region}."serialized zone",
+                    facts{region}."serialized date")){region};
+                assertEq(region, r.TimeZone, mode + ": TimeZone in restricted code: " + region);
+                assertEq(sprintf("[\"%s\", \"%s\"]", region, region), r.restored,
+                    mode + ": restored in restricted code: " + region);
+            }
+        }
+    }
+
+    #! writes a zoneinfo file with one local time type
+    private static writeZone(string path, string abbr, int offset) {
+        binary block = binary("TZif2") + parse_hex_string(strmul("00", 15 + 4 * 4) + "0000000100000004");
+        block += parse_hex_string(sprintf("%08x0000", offset)) + binary(abbr) + parse_hex_string("00");
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(block + block + binary(sprintf("\n%s%d\n", abbr, -offset / 3600)));
+    }
+
+    #! checks that every way to a region that has no usable file raises the error of an unknown region
+    private assertUnknown(hash<string, hash<string, string>> r, string region, string label) {
+        assertEq(3, r{region}.size(), label + ": results");
+        foreach hash<auto> i in (r{region}.pairIterator()) {
+            assertEq(sprintf("TZINFO-ERROR: unknown time zone region \"%s\"", region), i.value,
+                sprintf("%s: %s: %s", label, region, i.key));
+        }
+    }
+
+    existingFiles() {
+        checkHook();
+        # a zone with other data shows that the file is used
+        string dir = tmp.path + "/valid";
+        mkdir(dir);
+        mkdir(dir + "/Etc");
+        map writeZone(dir + "/" + $1, "XUT", 3600), keys Regions;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, hash<string, string>> r = probe(mode, "regions", dir, keys Regions);
+            map assertEq($1 + " +01:00 XUT", r{$1}.TimeZone, mode + ": the file is used: " + $1), keys Regions;
+        }
+
+        # a file or link that is there but cannot be used is an error, as before
+        hash<string, code> broken = {
+            "invalid": sub (string path) { File f(); f.open2(path, O_CREAT | O_WRONLY, 0644); f.write("no zone"); },
+            "zero-length": sub (string path) { File f(); f.open2(path, O_CREAT | O_WRONLY, 0644); },
+            "directory": sub (string path) { mkdir(path); },
+            "broken-link": sub (string path) { symlink("no-such-file", path); },
+            "link-loop": sub (string path) { symlink(basename(path), path); },
+            "outside-link": sub (string path) { symlink(tmp.path + "/valid/UTC", path); },
+        };
+        foreach hash<auto> i in (broken.pairIterator()) {
+            dir = tmp.path + "/" + i.key;
+            mkdir(dir);
+            mkdir(dir + "/Etc");
+            code make = i.value;
+            map make(dir + "/" + $1), keys Regions;
+            hash<string, hash<string, string>> r = probe("ir", "regions", dir, keys Regions);
+            map assertUnknown(r, $1, i.key), keys Regions;
+        }
+
+        # a file in place of the directory "Etc", and a zoneinfo directory that is a file
+        dir = tmp.path + "/etc-file";
+        mkdir(dir);
+        writeZone(dir + "/Etc", "XUT", 3600);
+        assertUnknown(probe("ir", "regions", dir, "Etc/UTC"), "Etc/UTC", "Etc is a file");
+        hash<string, hash<string, string>> r = probe("ir", "regions", dir + "/Etc", keys Regions);
+        map assertUnknown(r, $1, "the zoneinfo directory is a file"), keys Regions;
+
+        # each file is looked for on its own
+        dir = tmp.path + "/partial";
+        mkdir(dir);
+        mkdir(dir + "/Etc");
+        writeZone(dir + "/GMT", "XUT", 3600);
+        r = probe("ir", "regions", dir, keys Regions);
+        assertEq("UTC +00:00 UTC", r.UTC.TimeZone, "missing file UTC");
+        assertEq("Etc/UTC +00:00 UTC", r."Etc/UTC".TimeZone, "missing file Etc/UTC");
+        assertEq("GMT +01:00 XUT", r.GMT.TimeZone, "file GMT beside missing files");
+    }
+
+    unreadableFile() {
+        checkHook();
+        if (!geteuid()) {
+            testSkip("root can read every file");
+        }
+        string dir = tmp.path + "/unreadable";
+        mkdir(dir);
+        mkdir(dir + "/Etc");
+        foreach string region in (keys Regions) {
+            writeZone(dir + "/" + region, "XUT", 3600);
+            chmod(dir + "/" + region, 0);
+        }
+        hash<string, hash<string, string>> r = probe("ir", "regions", dir, keys Regions);
+        map assertUnknown(r, $1, "unreadable file"), keys Regions;
+
+        # a zoneinfo directory that cannot be searched is not known to have no file
+        dir = tmp.path + "/unsearchable";
+        mkdir(dir);
+        chmod(dir, 0);
+        on_exit chmod(dir, 0700);
+        r = probe("ir", "regions", dir, keys Regions);
+        map assertUnknown(r, $1, "unsearchable directory"), keys Regions;
+    }
+
+    otherRegions() {
+        checkHook();
+        list<string> others = ("Europe/Prague", "Etc/GMT", "Etc/UCT", "UCT", "Zulu", "GMT0", "Greenwich", "utc", "Utc",
+            "etc/utc", "gmt", "Etc", "UTC/UTC", "UTC0", "UT", "posix/UTC");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, hash<string, string>> r = probe(mode, "regions", empty, others);
+            map assertUnknown(r, $1, mode), others;
+        }
+        # a path names a file, never a region
+        string path = empty + "/UTC";
+        hash<string, string> r = probe("ir", "regions", empty, path){path};
+        assertEq(3, r.size());
+        map assertRegex("^FILE-OPEN2-ERROR: .*" + basename(empty) + "/UTC", $1.value, $1.key + " with a path"),
+            r.pairIterator();
+    }
+
+    modules() {
+        checkHook();
+        list<string> mods = ("MewsRestDataProvider", "KlaviyoDataProvider");
+        hash<string, hash<string, string>> r = probe("ir", "modules", empty, mods);
+        foreach string mod in (mods) {
+            assertEq("True", r{mod}.loaded, mod);
+        }
+    }
+}

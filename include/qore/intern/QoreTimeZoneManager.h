@@ -698,7 +698,8 @@ private:
 #ifndef _Q_WINDOWS
     //! finds or loads a region; the lock must not be held
     /** Reads the zoneinfo file of a canonical region name in the zoneinfo directory without the lock and caches the
-        zone under the write lock; see findLoadRegion()
+        zone under the write lock; see findLoadRegion().  If the file does not exist, \c "UTC", \c "Etc/UTC" and
+        \c "GMT" are made from data built into the library (qore#10334)
 
         @param region the region name
         @param xsink an exception is raised here if the region cannot be loaded

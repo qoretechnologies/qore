@@ -117,6 +117,8 @@ qclass TimeZone [arg=TimeZoneData* z; vparent=Serializable; serializer=reinterpr
 //! Creates the TimeZone object based on the region name (ex: \c "America/Chicago")
 /** @param region The region name for the time zone (ex: \c "America/Chicago"); if the zoneinfo file for the region cannot be found or parsed (on UNIX) or if the registry entry cannot be found (on Windows), then an exception is thrown
 
+    @note On UNIX, \c "UTC", \c "Etc/UTC" and \c "GMT" need no zoneinfo file; see @ref time_zones_without_files
+
     @note On UNIX, the name returned by the local zone's region() also works when @ref unix_time_zones "TZ"
     specified a POSIX rule. Other rules cannot be supplied directly to the constructor.
 
