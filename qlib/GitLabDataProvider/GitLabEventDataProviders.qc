@@ -729,16 +729,18 @@ public class GitLabEventsDataProvider inherits DataProvider::AbstractDataProvide
     }
 
     #! Returns the given event provider or @ref nothing if the event is unknown
-    /** The child returned here is a <b>template</b>: it carries the event's option declarations, and the
-        values are supplied when a subscription is created.  That is why the project is not required to
-        construct one - see @ref GitLabDataProvider::GitLabWatchDataProviderBase "GitLabWatchDataProviderBase".
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.  That is why the project is not required to construct one - see
+        @ref GitLabDataProvider::GitLabWatchDataProviderBase "GitLabWatchDataProviderBase".
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = EventMap{name};
         if (!cls) {
             return;
         }
-        return cast<AbstractDataProvider>(cls.newObject(rest));
+        return DataProviderActionCatalog::createEventProvider(cls, rest);
     }
 
     #! Returns data provider static info

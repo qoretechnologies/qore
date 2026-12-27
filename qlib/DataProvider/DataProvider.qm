@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.65";
+    version = "3.67";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2307,6 +2307,47 @@ auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", 
     A path segment in curly brackets, such as <tt>{table}</tt>, is a path variable (\c path_vars): it is replaced with
     the value of the option of that name.
 
+    @subsection dataprovider_event_action_options Options of an Event Action
+
+    An event action (\c DPAT_EVENT) of an app with a scheme names only the path of its event.  A program that starts the
+    event puts the values of the action's options into the data context of the thread
+    (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") and then gets the provider at the
+    path; the parent of the event takes them from there when it creates the provider:
+    @code{.py}
+hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gitlab", "new_issue");
+AbstractDataProvider prov = get_connection("my-gitlab").getDataProvider(action.subtype);
+{
+    DataProviderDataContextHelper dch({"project": "my-group/my-project", "poll_interval": 60});
+    map prov = prov.getChildProviderEx($1), action.path.split("/"), $1.val();
+}
+    @endcode
+
+    The provider of the event is the one place where its options are declared, in \c constructor_options of its
+    \c ProviderInfo constant.  The app gives them to the action with
+    @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+    "DataProviderActionCatalog::getEventActionOptions()", and the parent creates the provider with
+    @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+    "DataProviderActionCatalog::createEventProvider()":
+    @code{.py}
+# when the app registers its actions
+"options": DataProviderActionCatalog::getEventActionOptions(cls, ConnectionOptions),
+
+# in the parent of the events
+private *AbstractDataProvider getChildProviderImpl(string name) {
+    *Class cls = EventMap{name};
+    return cls ? DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions) : NOTHING;
+}
+    @endcode
+
+    - The app names the options that belong to its connection, such as the client or a URL (\c ConnectionOptions in the
+      example).  They are not offered on the action, and a value for one of them in the data context is never handed to
+      the event.
+    - A value in the data context for an option that the event does not declare is ignored.
+    - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
+      default of the provider.
+    - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
+      must therefore accept that a required option is missing; the event raises the error when it is started.
+
     @section dataprovider_apps_writing Writing an App
 
     An app is a module that registers the app and its actions when it is loaded, with
@@ -2432,6 +2473,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_67 DataProvider v3.67
+    - added @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+      "DataProviderActionCatalog::getEventActionOptions()", which gives an event action the options that the data
+      provider of the event declares, and @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()", which creates that provider with the values set on the action;
+      see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"

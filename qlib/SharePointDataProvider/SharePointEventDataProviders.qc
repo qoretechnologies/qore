@@ -759,9 +759,10 @@ public class SharePointEventsDataProvider inherits SharePointDataProviderBase {
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
-    }
 
-    private {
+        #! The data provider classes of the events
+        /** @since %SharePointDataProvider 1.7
+        */
         const ChildMap = {
             EVENT_NEW_FILE: Class::forName("SharePointDataProvider::SharePointNewFileDataProvider"),
             EVENT_FILE_MODIFIED:
@@ -769,6 +770,11 @@ public class SharePointEventsDataProvider inherits SharePointDataProviderBase {
             EVENT_NEW_FOLDER: Class::forName("SharePointDataProvider::SharePointNewFolderDataProvider"),
             EVENT_NEW_ROW: Class::forName("SharePointDataProvider::SharePointNewRowDataProvider"),
         };
+
+        #! The names of the options of the connection, which are not options of an event
+        /** @since %SharePointDataProvider 1.7
+        */
+        const ConnectionOptions = keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions;
     }
 
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
@@ -794,15 +800,10 @@ public class SharePointEventsDataProvider inherits SharePointDataProviderBase {
         if (!cls) {
             return;
         }
-        # an event that is started through the path of its action has the values of the action's options in the data
-        # context; the options of the connection are never taken from there
-        hash<auto> event_options = cls.getConstant("ProviderInfo").getValue().constructor_options
-            - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions);
-        *hash<auto> ctx = DataProviderDataContextHelper::getHash(){keys event_options};
-        return cls.newObject(rest, {
+        return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions, {
             "site_id": default_site_id,
             "drive_id": default_drive_id,
-        } + (map {$1.key: $1.value}, ctx.pairIterator(), exists $1.value));
+        });
     }
 }
 
