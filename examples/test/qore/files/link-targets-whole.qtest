@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the walk of a path by a sandbox policy differs there: firmlinks and the case of names
 
 # The target of a symbolic link is given whole, whatever its length: by readlink(), in the listings of Dir, and to the
 # checks of a sandbox file-system policy, which judge the path that the operating system follows.  A Dir object
@@ -388,7 +389,8 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         assertThrows("SANDBOX-PATH-ERROR", "too long", sandbox.getCallReference("may_create"),
             allowed + "/" + strmul("n", 300));
         # many of them, in a name that the system takes
-        assertTrue(sandbox.callFunction("may_create", allowed + "/" + strmul("m/../", 700) + "new"), "700 times");
+        int count = (max - allowed.size() - 10) / 5;
+        assertTrue(sandbox.callFunction("may_create", allowed + "/" + strmul("m/../", count) + "new"), count + " times");
     }
 
     deepDirectoryTest() {

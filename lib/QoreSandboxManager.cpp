@@ -904,9 +904,31 @@ struct DLLLOCAL qore_fs_security_private {
 #if !defined(__linux__) && !defined(_Q_WINDOWS)
         // a file system can ignore the case of names (ex: macOS): what exists gets the names that the OS gives it, as
         // the rules have them
-        real.reset(realpath(base.c_str(), nullptr));
-        if (!real) {
-            return canonError(path, errno, xsink, failure);
+        unsigned retries = 0;
+        while (true) {
+            real.reset(realpath(base.c_str(), nullptr));
+            if (real) {
+                break;
+            }
+            err = errno;
+            if (err != ENOENT || base == "/") {
+                return canonError(path, err, xsink, failure);
+            }
+            struct stat sb;
+            if (!lstat(base.c_str(), &sb)) {
+                // it is there again; what is a link now is refused
+                if (S_ISLNK(sb.st_mode) || ++retries > qore_sandbox_max_symlinks) {
+                    return canonError(path, err, xsink, failure);
+                }
+                continue;
+            }
+            if (errno != ENOENT) {
+                return canonError(path, errno, xsink, failure);
+            }
+            // the directory was removed after it was entered: it is missing
+            size_t sep = base.rfind('/');
+            missing.insert(missing.begin(), base.substr(sep + 1));
+            base.resize(sep ? sep : 1);
         }
         base = real.get();
 #endif
