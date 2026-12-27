@@ -1633,7 +1633,10 @@ public hashdecl HttpServerOptionInfo {
         response has been sent is asked to stop with \c RST_STREAM(NO_ERROR) (RFC 9113 section 8.1), and an
         HTTP/3 client with \c STOP_SENDING(H3_NO_ERROR) (RFC 9114 section 4.1.2).
 
-        A handler that reads the request body as a stream (see
+        A body read as a stream by a stream request (@ref HttpServer::AbstractStreamRequest "AbstractStreamRequest",
+        such as the stream handlers of REST methods and DataStream handlers) has the same limit for the whole body with
+        every protocol version, but not an interactive HTTP/2 or HTTP/3 stream, of which only the data that the server
+        buffers is limited.  Another handler that reads the request body as a stream (see
         @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()") enforces a limit on
         the total body size itself; for such a handler, this value limits the data that the server buffers for it,
         and a read of a body that exceeded it fails with \c HTTP-BODY-TOO-LARGE after the buffered data.
