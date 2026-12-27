@@ -47,6 +47,9 @@ class TimeZoneUtcWithoutFilesTest inherits QUnit::Test {
 
         #! the path of a zoneinfo directory that does not exist
         string absent;
+
+        #! a zoneinfo directory that is a symbolic link to a missing directory: it does not exist either
+        string dangling;
     }
 
     constructor() : QUnit::Test("UTC without zoneinfo files", "1.0", \ARGV) {
@@ -63,6 +66,8 @@ class TimeZoneUtcWithoutFilesTest inherits QUnit::Test {
         empty = tmp.path + "/empty";
         mkdir(empty);
         absent = tmp.path + "/absent";
+        dangling = tmp.path + "/dangling";
+        symlink(absent, dangling);
     }
 
     private checkHook() {
@@ -141,7 +146,7 @@ class TimeZoneUtcWithoutFilesTest inherits QUnit::Test {
         foreach string mode in (ExecModeHarness::ExecModes) {
             hash<string, hash<string, string>> with_files = probe(mode, "facts", "system", keys Regions);
             bool files = with_files."-".files == "True";
-            foreach string dir in ((absent, empty)) {
+            foreach string dir in ((absent, empty, dangling)) {
                 hash<string, hash<string, string>> without = probe(mode, "facts", dir, keys Regions);
                 assertEq("False", without."-".files, "no zoneinfo files are found");
                 foreach hash<auto> i in (Regions.pairIterator()) {
