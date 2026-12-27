@@ -61,7 +61,13 @@ sub finish() {
         #! a closure with a loop that is hot, which is submitted for compilation in every mode with a JIT
         const HotClosure = "int sub (int n) { int s = 0; for (int i = 0; i < n; ++i) { s += i % 7; } return s; }";
 
-        #! the sum that the closure returns for 100,000 iterations: 14,285 full cycles of 21, and 0 + 1 + 2 + 3 + 4
+        #! 2,000 back edges exceed the default JIT threshold (1,000) once the closure reaches IR.
+        # Keep the 200 evaluations for tier promotion, but bound the work before held() (qore#10224).
+        const HotIterations = 2000;
+        #! 285 full cycles of 21 and 0 + 1 + 2 + 3 + 4
+        const ExpressionSum = 5995;
+
+        #! the sum for the single module initialization loop of 100,000 iterations
         const HotSum = 299995;
     }
 
@@ -92,7 +98,7 @@ Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
 p.setExecMode(em);
 p.parse(\"int sub run(code c, int n) { return c(n); }\", \"p\");
 call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
-Expression e(p, \"run(" + HotClosure + ", 100000)\", \"x\");
+Expression e(p, \"run(" + HotClosure + ", " + HotIterations + ")\", \"x\");
 int sum;
 for (int i = 0; i < 200; ++i) {
     sum = e.eval();
@@ -103,7 +109,7 @@ finish();
 printf(\"sum=%d after=%d\\n\", sum, p.callFunction(\"run\", int sub (int x) { return x; }, 10));
 ", mode);
         assertEq(0, r.rc, r.output);
-        assertRegex("sum=" + HotSum + " after=10", r.output);
+        assertRegex("sum=" + ExpressionSum + " after=10", r.output);
         assertRegex("\\[BG-JIT\\] compiled '<anonymous closure>@", r.output, "the closure's compile completed");
     }
 
@@ -231,7 +237,7 @@ Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
 p.setExecMode(em);
 p.parse(\"int sub run(code c, int n) { return c(n); }\", \"p\");
 call_function(\"dbg_hold_bg_compile\", \"lowering\", \"<anonymous closure>\");
-Expression e(p, \"run(" + HotClosure + ", 100000)\", \"x\");
+Expression e(p, \"run(" + HotClosure + ", " + HotIterations + ")\", \"x\");
 int sum;
 for (int i = 0; i < 200; ++i) {
     sum = e.eval();
@@ -249,7 +255,7 @@ cnt.waitForZero();
 printf(\"sum=%d ended\\n\", sum);
 ", mode);
         assertEq(0, r.rc, r.output);
-        assertRegex("sum=" + HotSum + " ended", r.output);
+        assertRegex("sum=" + ExpressionSum + " ended", r.output);
     }
 
     #! expressions with a closure that is called for each element of a list, each evaluated once and deleted
@@ -299,6 +305,68 @@ printf(\"sums=%y\\n\", keys sums);
         }
     }
 
+%ifndef NoProcess
+    #! Report the timed-out child's threads before terminating it (qore#10224).
+    private static dumpChildStacks(Process child, string dir) {
+        int pid = child.id();
+        printf("Child %d exceeded %y\n", pid, ChildTimeout);
+        list<list<string>> tools;
+        if (PlatformOS == "Darwin") {
+            push tools, ("sample", pid.toString(), "1", "-file", "/dev/stdout");
+        } else {
+            # The CI debugger can attach where a sibling of the child cannot. Use the same one-line
+            # request as run_tests.sh, with a private reply FIFO and a time limit on both opens.
+            if (ENV.QORE_TEST_STACK_CAPTURE_HELPER && ENV.QORE_TEST_PROCESS_MARK) {
+                try {
+                    string reply = dir + "/reply";
+                    if (!mkfifo(reply)) {
+                        string request = sprintf("%d 15 %s gdb %s", pid, ENV.QORE_TEST_PROCESS_MARK, reply);
+                        push tools, ("sh", "-c", 'echo "$2" > "$1" && exec cat "$3"', "sh",
+                            ENV.QORE_TEST_STACK_CAPTURE_HELPER, request, reply);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    printf("Stack helper: %s\n", ex.desc);
+                }
+            }
+            push tools, ("eu-stack", "-p", pid.toString());
+            push tools, ("gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-iex", "set auto-load off",
+                "-p", pid.toString(), "-ex", "thread apply all bt 32");
+        }
+        foreach list<string> args in (tools) {
+            if (!child.running()) {
+                printf("Child %d has already exited\n", pid);
+                return;
+            }
+            try {
+                StringOutputStream out();
+                StringOutputStream err();
+                Process tool(args[0], args[1..], {"stdout": out, "stderr": err});
+                if (!tool.wait(30s)) {
+                    tool.terminate();
+                    tool.wait();
+                }
+                string stacks = out.getData();
+                printf("%s: %s\n%s\n", args[0], err.getData(), stacks);
+                if (stacks =~ /#0\s/ || PlatformOS == "Darwin") {
+                    return;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s: %s\n", args[0], ex.desc);
+            }
+        }
+        # A container or ptrace policy can prevent both tools from attaching.
+        foreach string tid in (glob(sprintf("/proc/%d/task/*", pid))) {
+            try {
+                printf("thread %s: %s waiting in %s\n", basename(tid),
+                    trim(ReadOnlyFile::readTextFile(tid + "/comm")), trim(ReadOnlyFile::readTextFile(tid + "/wchan")));
+            } catch (hash<ExceptionInfo> ex) {
+                # A thread can exit between glob() and either read.
+                printf("thread %s: %s\n", basename(tid), ex.desc);
+            }
+        }
+    }
+%endif
+
     #! runs a child script and returns its exit status and output
     /** @param code the script
         @param mode the execution mode of the child Programs, given to the script as its argument
@@ -332,6 +400,12 @@ printf(\"sums=%y\\n\", keys sums);
         # a hang fails the case instead of stalling the run
         bool done = p.wait(ChildTimeout);
         if (!done) {
+            try {
+                dumpChildStacks(p, tmp.path);
+            } catch (hash<ExceptionInfo> ex) {
+                printf("Could not inspect the timed-out child: %s\n", ex.desc);
+            }
+            flush();
             p.terminate();
             p.wait();
         }
