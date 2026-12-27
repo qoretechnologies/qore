@@ -1486,16 +1486,14 @@ protected:
     //! is pushed (restore_stack), the frame, of Qore code or of a builtin (qore#9135), is the thread's innermost
     //! foreign call reference call frame, whose predecessor old_foreign_call_ref_frame then holds
     bool call_ref_foreign = false;
-    //! true if the frame took the location of a call expression that names the called code (see
-    //! QoreCallerCode::setWritten()); set with loc and call_ref_po
-    bool call_site_taken = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the
     //! functional-domain (dom=...) check, so that a deliberate cross-Program QoreProgram::callFunction() evaluates
     //! the dom check against the CALLER's parse options (the cross-Program privilege model); for everything else
     //! (direct calls, method calls, call references, closures) the switch happens before the dom check, so the
-    //! check runs against the target/creation Program's options
+    //! check runs against the target/creation Program's options; QCEF_WRITTEN_CALL is set with loc and call_ref_po;
+    //! before loc, whose initialization can set a flag
     unsigned call_flags;
     const char* name;
     ExceptionSink* xsink;
@@ -1581,14 +1579,9 @@ protected:
 
     //! returns the code making the call for a check of the called variant's functional domains
     /** The code is marked as making a written call here (see QoreCallerCode::setWritten()), not when it is captured, so
-        that a call without such a check does no work for it; only after the capture
+        that a call without such a check does no work for it; only after the capture; used in Function.cpp only
     */
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const QoreCallerCode* getCallerCode() {
-        if (call_site_taken) {
-            caller_code.setWritten();
-        }
-        return &caller_code;
-    }
+    DLLLOCAL inline const QoreCallerCode* getCallerCode();
 
     //! @param td the current thread's data, or nullptr if the caller does not have it
     DLLLOCAL void init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,

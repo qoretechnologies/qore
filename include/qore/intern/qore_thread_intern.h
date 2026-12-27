@@ -1008,8 +1008,9 @@ DLLLOCAL const QoreProgramLocation* take_runtime_call_location();
 //! as take_runtime_call_location(), with the current thread's data (get_thread_data_for_native_calls()), for code
 //! that makes several of these calls (qore#7336); the same applies to the other functions with \a thread_data_ptr
 DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr);
-//! as take_runtime_call_location(), and sets \a call_site to true if the location is that of a call expression
-DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr, bool& call_site);
+//! as take_runtime_call_location(), and sets QCEF_WRITTEN_CALL in \a call_flags if the location is that of a call
+//! expression
+DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr, unsigned& call_flags);
 //! Returns the runtime location for the frame of code that no call expression calls, and hides the call site
 /** For a destructor, for example (see CodeEvaluationHelper): the call site, if any, is cleared, and the caller
     restores it through \a slot with \a prev when the code has run
