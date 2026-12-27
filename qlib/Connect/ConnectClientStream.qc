@@ -163,7 +163,7 @@ public class ConnectClientStream {
         `while (exists (*auto msg = stream.read()))`) rather than truthiness
 
         @throw CONNECT-STREAM-ERROR if a stream error occurs
-        @throw CONNECT-ERROR the server answered the request with an HTTP error status (\c arg is the
+        @throw CONNECT-ERROR the server answered the request with an HTTP status other than 200 (\c arg is the
         @ref ConnectErrorInfo)
         @throw CONNECT-MESSAGE-SIZE-ERROR a message exceeds a size limit
 
@@ -213,7 +213,8 @@ public class ConnectClientStream {
                 if (exists data.status_code && !m_status_checked) {
                     # the response headers precede the response body
                     m_status_checked = True;
-                    if (data.status_code >= 300) {
+                    # an answer to a streaming call has the status 200, also if the call fails after its start
+                    if (data.status_code != 200) {
                         m_reads_done = True;
                         throwHttpError(data.status_code, timeout_ms, NOTHING, data.end_stream ?? False);
                     }
@@ -245,7 +246,7 @@ public class ConnectClientStream {
                 # the response hash of the stream has the status, whichever item it was returned with
                 m_status_checked = True;
                 *int status = m_stream.getResponse().status_code;
-                if (status >= 300) {
+                if (exists status && status != 200) {
                     m_reads_done = True;
                     throwHttpError(status, timeout_ms, data, False);
                 }
@@ -421,7 +422,7 @@ public class ConnectClientStream {
         m_stream.cancel();
     }
 
-    #! Reads the error body of a response with an HTTP error status and throws it as a Connect error
+    #! Reads the error body of a response with an HTTP status other than 200 and throws it as a Connect error
     /** The server answers a request that it rejects before the stream starts (for example, an unknown method, or a
         request body over its size limit) with an HTTP error status and a JSON Connect error body instead of a
         streaming response.

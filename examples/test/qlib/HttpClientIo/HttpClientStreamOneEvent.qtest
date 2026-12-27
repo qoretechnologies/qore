@@ -43,6 +43,11 @@ class GateHandler inherits AbstractHttpRequestHandler {
         binary b = {"empty": binary(), "sse": binary("data: one\n\n"), "ws": WsTextFrame}{what} ?? binary("hello");
         # bounded, so that the server ends if the test fails before it opens the gate
         gate.get(20s);
+        if (what == "refused") {
+            # the headers end the response
+            s.submitHttp2Response(sid, 401, h);
+            return <HttpResponseInfo>{"code": 401, "reply_sent": True};
+        }
         h3 ? s.submitQuicResponseStreaming(session_id, sid, 200, h)
             : s.submitHttp2StreamingResponseHeaders(sid, 200, h);
         # the headers and the rest are sent apart: see receiveTogether()
@@ -86,6 +91,9 @@ class HttpClientStreamOneEventTest inherits QUnit::Test {
         }
         addTestCase("h3: a refused WebSocket decoder leaves the data and the end that were not read", \frameTest());
         addTestCase("h2: a cancel before the status and the end without data are read", \cancelTest());
+        addTestCase("h2: a cancel before one item with the status and the end is read", \cancelOneItemTest());
+        addTestCase("h2: a reset after the status was read", \resetTest(), False);
+        addTestCase("h2: a status and a reset in one write", \resetTest(), True);
         addTestCase("h2: the whole response in one write", \h2OneWriteTest());
         set_return_value(main());
     }
@@ -329,12 +337,9 @@ class HttpClientStreamOneEventTest inherits QUnit::Test {
         assertTrue(end.typeCode() == NT_HASH && end.end_stream, sprintf("the end: %y", end));
     }
 
-    #! the server sends the headers, the data and the end of an HTTP/2 stream with one write
-    h2OneWriteTest() {
-        RawHttp2Listener srv();
-        on_exit srv.close();
-        HttpClientConnectionManager mgr = manager("h2");
-        on_exit delete mgr;
+    #! starts a streamed request to a raw server and returns the stream and the server's side of its connection
+    private static HttpClientIo::HttpClientStreamHandle startRaw(RawHttp2Listener srv, HttpClientConnectionManager mgr,
+            reference<RawHttp2Connection> conn) {
         # the connection is accepted on this thread while another one waits for its stream
         Queue handoff();
         background sub () {
@@ -344,15 +349,79 @@ class HttpClientStreamOneEventTest inherits QUnit::Test {
                 handoff.push(ex);
             }
         }();
-        RawHttp2Connection conn = srv.accept(HangGuard);
-        on_exit conn.close();
+        conn = srv.accept(HangGuard);
         auto v = handoff.get(HangGuard);
         if (v.fullType() == "hash<ExceptionInfo>") {
             throw v.err, v.desc, v.arg;
         }
         HttpClientIo::HttpClientStreamHandle stream = v;
+        stream.startStreaming("GET", "/raw");
+        return stream;
+    }
+
+    #! the headers have ended the response, and the item is read after a cancel: it has the status and the end
+    cancelOneItemTest() {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager("h2");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, "GET", "refused");
+        {
+            call_function("dbg_http_client_hold_outputs", True);
+            on_exit call_function("dbg_http_client_hold_outputs", False);
+            mgr.requestAsync(url, "GET", "/");
+            waitHeld(1, "the response to the other request");
+            handler.gate.push(True);
+            waitHeld(2, "the whole response");
+        }
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection goes on");
+        stream.cancel();
+        list<auto> items = readItems(stream);
+        assertEq(1, items.size(), sprintf("one item: %y", items));
+        assertEq(401, items[0].status_code);
+        assertEq("y", items[0].headers."x-test");
+        assertTrue(items[0].end_stream);
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), 0, "a read after the end");
+        assertEq(401, stream.getResponse().status_code);
+    }
+
+    #! the server resets the stream after the headers: the status comes first and once, then the error
+    resetTest(bool one_write) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = manager("h2");
+        on_exit delete mgr;
+        RawHttp2Connection conn;
+        HttpClientIo::HttpClientStreamHandle stream = startRaw(srv, mgr, \conn);
+        on_exit conn.close();
         on_exit stream.cancel();
-        stream.startStreaming("GET", "/one-write");
+        int sid = conn.readRequest(HangGuard);
+        # ":status: 200" (static entry 8) and "x-test: y" (a literal with a new name)
+        binary headers = RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+            parse_hex_string("880006") + binary("x-test") + parse_hex_string("01") + binary("y"));
+        # INTERNAL_ERROR
+        binary reset = RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, parse_hex_string("00000002"));
+        conn.sendFrames(one_write ? (headers, reset) : (headers,));
+        checkStatusItem(stream.readData(HangGuard));
+        if (!one_write) {
+            conn.sendFrames((reset,));
+        }
+        auto item = stream.readData(HangGuard);
+        assertTrue(item.typeCode() == NT_HASH && item.error, sprintf("the error: %y", item));
+        assertNothing(item.status_code, "the status is returned once");
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), 0, "a read after the error");
+        assertEq(200, stream.getResponse().status_code);
+    }
+
+    #! the server sends the headers, the data and the end of an HTTP/2 stream with one write
+    h2OneWriteTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = manager("h2");
+        on_exit delete mgr;
+        RawHttp2Connection conn;
+        HttpClientIo::HttpClientStreamHandle stream = startRaw(srv, mgr, \conn);
+        on_exit conn.close();
+        on_exit stream.cancel();
         int sid = conn.readRequest(HangGuard);
         # ":status: 200" (static entry 8) and "x-test: y" (a literal with a new name)
         conn.sendFrames((

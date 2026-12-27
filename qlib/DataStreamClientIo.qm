@@ -2485,34 +2485,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         info = cur;
     }
 
-    #! Internal: read response headers from a stream, returning any initial body data
-    /** @param stream the stream handle
-        @param timeout_ms read timeout
-        @param initial_data output reference for any body data received with/instead of headers
-        @return response headers hash, or empty hash if headers not received separately
-    */
-    private hash<auto> readStreamHeaders(HttpClientIo::HttpClientStreamHandle stream,
-            timeout timeout_ms, *reference<*binary> initial_data) {
-        auto rd = stream.readData(timeout_ms);
-        if (!exists rd) {
-            return {};
-        }
-        if (rd.typeCode() == NT_HASH) {
-            if (rd.headers) {
-                hash<auto> rhdr = rd.headers;
-                if (rd.status_code) {
-                    rhdr.status_code = rd.status_code;
-                }
-                return rhdr;
-            }
-            # end_stream or error without headers
-            return {};
-        }
-        # Body data arrived first (no separate headers) — save for caller
-        initial_data = rd.typeCode() == NT_BINARY ? rd : binary(rd);
-        return {};
-    }
-
     #! Resolves the per-read inactivity timeout for streaming reads
     /** Uses \a timeout_ms if positive, otherwise @ref getTimeout() (which honors @ref setTimeout() and the
         connection manager's request timeout), falling back to \c 30s if that is 0 so a blocking read never passes
@@ -2544,14 +2516,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     }
 
     #! Internal: extract response headers after stream completion
-    /** HTTP/2 and HTTP/3 streams commonly deliver headers and body bytes
-        inline together; the channel-based @ref HttpClientIo::HttpClientStreamHandle::readData() returns body
-        bytes in those cases and does not surface a standalone headers
-        event. This helper pulls headers out of the stream handle's
-        accumulated response state — which is populated synchronously by
-        @ref HttpClientIo::HttpClientStreamHandle::readData() as soon as headers are available — and returns
-        them in the shape produced by @ref readStreamHeaders() (status_code
-        folded into the headers hash).
+    /** Takes the headers from the response that the stream handle keeps, which
+        @ref HttpClientIo::HttpClientStreamHandle::readData() sets when it returns them, and adds the status as
+        \c status_code to the headers hash.
 
         Meant to be called once the stream has reached a terminal state
         (end_stream or error).
