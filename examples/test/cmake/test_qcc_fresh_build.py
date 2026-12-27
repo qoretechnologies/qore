@@ -76,6 +76,108 @@ class QccFreshBuildTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_group_edits(self):
+        """Four of the first twenty edits are in one cycle. The rest are separate components."""
+        generator = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
+        source = self.root / "source"
+        build = self.root / "build"
+        source.mkdir()
+        paths = [source / f"part{i:03}.qc" for i in range(224)]
+        for i, path in enumerate(paths):
+            # A ring of eight mutual dependencies with a wide fan-out.
+            peer = (i + 1) % 8 if i < 8 else 0
+            include = "%include part001.qc\n" if i == 0 else ""
+            path.write_text(f"{include}class Part{i} {{\n"
+                            f"    int use(Part{peer} x) {{ return x.result(); }}\n"
+                            f"    int result() {{ return {i}; }}\n}}\n")
+        helpers = "\n".join(f'set(QORE_QCC_{helper.upper().replace("-", "_")}_HELPER '
+                            f'"{(ROOT / "tools" / ("qore-qo-" + helper)).as_posix()}")' for helper in HELPERS)
+        (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(QccGroupEdit NONE)
+include("{(ROOT / "cmake" / "QoreMacros.cmake").as_posix()}")
+set(QORE_QCC_EXECUTABLE "{self.qcc.as_posix()}")
+set(QORE_EXECUTABLE "{self.qore.as_posix()}")
+{helpers}
+file(GLOB parts "${{CMAKE_SOURCE_DIR}}/*.qc")
+QORE_QCC_COMPILE_OBJECTS(objects GROUP Probe OUTPUT_DIR ${{CMAKE_BINARY_DIR}}/qo
+    SCRIPT_DIR ${{CMAKE_BINARY_DIR}}/scripts SOURCES ${{parts}} PARSE_OPTIONS PO_MODERN
+    BOOTSTRAP_AGGREGATE_OUTPUT ${{CMAKE_BINARY_DIR}}/group.qo BOOTSTRAP_AGGREGATE_SYMBOL probe
+    BOOTSTRAP_AGGREGATE_NATIVE_REGISTERS)
+add_custom_target(objects ALL)
+add_dependencies(objects qore_qcc_Probe_incremental_plan)
+''')
+        env = dict(self.env, QORE_QCC_SUBSET_PARSE="0")
+
+        def rebuild():
+            for args in (["-S", str(source), "-B", str(build), "-G", generator],
+                         ["--build", str(build), "--parallel", "3"]):
+                result = subprocess.run([CMAKE, *args], env=env, text=True, timeout=300,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(0, result.returncode, result.stdout[-3000:])
+            return result.stdout
+
+        def snapshot():
+            return {p.name: (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest())
+                    for p in (build / "qo").glob("*.qo")}
+
+        def products():
+            return {str(p.relative_to(build)): hashlib.sha256(p.read_bytes()).digest()
+                    for pattern in ("*.qo", "*.qo.d", "*.qo.idx.json", "*.qo.*-contract.stamp")
+                    for p in build.rglob(pattern)}
+
+        def check_clean(label):
+            expected = products()
+            build.rename(self.root / label)
+            rebuild()
+            self.assertEqual(expected, products())
+            # Continue the next edit from the incremental tree.
+            build.rename(self.root / f"{label}-clean")
+            (self.root / label).rename(build)
+
+        rebuild()
+        before = snapshot()
+        self.assertEqual(len(paths), len(before))
+        selected = paths[:4] + paths[8:]
+        for path in selected[:20]:
+            path.touch()
+        rebuild()
+        self.assertEqual(before, snapshot())
+        for count in (20, 200):
+            aggregate = build / "group.qo"
+            original = aggregate.read_bytes()
+            contracts = {p: p.read_bytes() for p in (build / "qo").glob("*.qo.*-contract.stamp")}
+            self.assertEqual(len(paths) * 4, len(contracts))
+            for path in selected[:count]:
+                with path.open("a") as f:
+                    f.write(f"\n# edit {count}\n")
+            log = rebuild()
+            self.assertNotIn("compiling the group in one shared parse", log)
+            self.assertNotIn("script-context .qo", log)
+            self.assertIn(f"refreshed source metadata for {count} of {len(paths)} objects", log)
+            self.assertNotEqual(original, aggregate.read_bytes())
+            self.assertEqual(contracts, {p: p.read_bytes() for p in contracts})
+            after = snapshot()
+            edited = {source_id(str(p.resolve())) + ".qo" for p in selected[:count]}
+            self.assertEqual(edited, {name for name in after if after[name][1] != before[name][1]})
+            self.assertEqual(edited, {name for name in after if after[name][0] != before[name][0]})
+            check_clean(f"comments-{count}")
+            before = snapshot()
+
+        # A declaration edit in the ring must reach consumers. A missing edge
+        # record cannot prove that the old lowering is reusable either.
+        consumer = source_id(str(paths[-1].resolve())) + ".qo"
+        previous = snapshot()[consumer]
+        paths[0].write_text(paths[0].read_text().replace("int result()", "int result(int n = 0)")
+                            .replace("return 0;", "return n;"))
+        self.assertIn("compiling the group in one shared parse", rebuild())
+        self.assertNotEqual(previous[1], snapshot()[consumer][1])
+        check_clean("declaration")
+        (build / "qo" / (source_id(str(paths[0].resolve())) + ".qo.d")).unlink()
+        with paths[0].open("a") as f:
+            f.write("\n# another edit\n")
+        self.assertIn("compiling the group in one shared parse", rebuild())
+        check_clean("missing-depfile")
+
     def write_project(self, source, conflicting=True):
         """Writes the project of a group of two sources, which with @p conflicting cannot compile together."""
         source.mkdir(parents=True)

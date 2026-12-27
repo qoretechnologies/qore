@@ -424,6 +424,7 @@ escalate_to_group_batch() {
 compiled_total=0
 previous_signature=
 phase=1
+tab=$(printf '\t')
 while :; do
     freeze_graph || exit 1
     write_stale_plan
@@ -431,6 +432,36 @@ while :; do
         record_external_inputs || exit 1
         touch "$plan_stamp"
         exit 0
+    fi
+
+    # Losing a member depfile can split a cycle into apparent singletons.
+    # Do not let a standalone compile adopt that incomplete graph.
+    if [ "$phase" -eq 1 ] && [ -f "$bootstrap_stamp.d.inputs" ]; then
+        while IFS="$tab" read -r index key count source output; do
+            if [ -n "$output" ] && [ ! -s "$output.d" ]; then
+                escalate_to_group_batch
+            fi
+        done < "$stale_file"
+
+        # Ask the compiler under the group lock whether the previous full
+        # parse still describes every declaration and body. A successful
+        # refresh leaves no contract delta, even inside a large cycle.
+        # An unproved edit returns 79 without publishing anything.
+        refresh_rc=0
+        QORE_QCC_GRAPH_SNAPSHOT= QORE_QCC_REFRESH_PLAN="$stale_file" \
+            QORE_QCC_QORE_EXECUTABLE="${QORE_QCC_QORE_EXECUTABLE:-}" \
+            "$batch_bootstrap_tool" "$context" "$bootstrap_stamp" \
+                "$batch_script" "$source_order_tool" || refresh_rc=$?
+        case "$refresh_rc" in
+            0|76)
+                # Recheck the published contracts, including the case where
+                # another builder changed the graph during publication.
+                phase=$((phase + 1))
+                continue
+                ;;
+            79) ;;
+            *) exit "$refresh_rc" ;;
+        esac
     fi
 
     # The batch decision is made from the rebuild CLOSURE, never from the stale
@@ -566,7 +597,6 @@ while :; do
             "this group has no partial parse to compile them together" \
             "(QORE_QCC_SUBSET_PARSE is off)"
     fi
-    tab=$(printf '\t')
     # Each row was resolved from the graph as it stood before this loop began,
     # and every compile in the loop rewrites a depfile that contributes required
     # edges.  The component key survives that -- it names a member set -- while
