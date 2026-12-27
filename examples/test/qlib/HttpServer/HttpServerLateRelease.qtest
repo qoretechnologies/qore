@@ -1,0 +1,44 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An HttpServer that is released only when the program ends, after the static variables of its modules, is stopped
+# without an error and without a wait for a drain that cannot end then.  The program is a child process, as an error is
+# only reported on stderr and in the exit code then.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../LoaderWarnings.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerLateReleaseTest
+
+class HttpServerLateReleaseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerLateRelease", "1.0") {
+        map addTestCase("a running server is released at the end of the program " + $1.value, \lateReleaseTest(),
+            $1.key), {
+                "idle": "without a connection",
+                "connection": "with an open connection",
+            }.pairIterator();
+        set_return_value(main());
+    }
+
+    lateReleaseTest(string state) {
+        int rc;
+        string out = LoaderWarnings::strip_loader_warnings(backquote(sprintf(
+            "'%s' %s '%s/server-late-release-child.q' %s 2>&1", TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), get_script_dir(), state), \rc));
+        int end = out.find("end of the program\n");
+        assertTrue(end >= 0, "the program ran to its end: " + out.substr(0, 4000));
+        out = out.substr(end);
+        # what the stop logs: the controller and the listener are stopped, and no step fails
+        assertRegex(sprintf("Async HTTP controller stopping: closing %d connection", state == "idle" ? 0 : 1), out);
+        assertRegex("stopped listener", out);
+        assertEq((), (map $1, out.split("\n"), $1 =~ /unhandled|error|exception|failed|did not finish/i));
+        assertEq(0, rc);
+    }
+}

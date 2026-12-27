@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.29";
+    version = "1.32";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -411,7 +411,8 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref HttpServer::HttpServer::stop() "stop()" does, without waiting for the request that runs it: its drain sends
     the responses that are queued, the last request's too (with a \c drain_timeout of zero or less, which means no
     drain, they can be lost).  A request that releases the last reference itself destroys the server in the same way
-    when it ends.
+    when it ends.  There is no drain if the server is released only when the program ends, after the static variables of
+    the modules: a response that is still being sent then is cut off.
 
     As long as requests keep arriving before the requests in progress have ended, the server is held: a server under
     sustained load is destroyed only when there is a moment without requests in progress.  To stop a server at once,
@@ -541,6 +542,13 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_32 HttpServer 1.32
+    - a running server that is released only when the program ends, after the module's static variables, is stopped
+      without a drain and without an error; before, its destructor raised exceptions, did not stop the listeners and
+      waited the drain timeout for open connections.  A WebSocket connection that is still open keeps the program from
+      ending, so a program closes such connections, or stops the server, before it ends; a response that is still being
+      sent when such a server is released is cut off, as before
 
     @section http1_29 HttpServer 1.29
     - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed after
@@ -2144,6 +2152,12 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! The global async I/O controller, kept for the stop
+        /** A server that is released only when the program ends, after the variables of the modules (when a module that
+            is released later holds it, for example), stops then, too, and cannot get the controller any more
+        */
+        AsyncSocketIo::AsyncSocketIoController global_io;
+
         #! the ID of the restricted %Program that created the server, if restricted code created it (qore#9583)
         /** Set once when the server is created; see @ref httpserverutil_own_program_credentials
         */
@@ -4536,8 +4550,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
         # A drain starts first: the server accepts no new connection and takes no new long-lived stream, so that
         # nothing new starts while the long-lived connections are closed below; a drain timeout of zero or less
-        # means no drain
-        bool do_drain = drain && asyncIo && drain_timeout > 0;
+        # means no drain.  There is none either after the static variables of this class were released when the
+        # program ends: the async I/O controller calls no more callbacks for the module then, so that no connection
+        # would end in the drain
+        bool do_drain = drain && asyncIo && drain_timeout > 0 && controller_logger_lck;
         int drain_start_us = clock_get_monotonic_us();
         if (do_drain) {
             asyncIo.startDrain();
@@ -4576,7 +4592,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # Handler tasks waiting in execAsyncPollOperation() (done.waitForZero())
         # will only unblock once their operations are cancelled and the onComplete
         # callback decrements the counter.
-        AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        AsyncSocketIo::AsyncSocketIoController ctrl = global_io;
         string ownerId = get_object_unique_hash(self);
         @debug {
             logIntern("stop: calling cancelByOwner(%s)", ownerId);
@@ -7067,6 +7083,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         http_fields_at_top_level = opts.http_fields_at_top_level ?? True;
         # Initialize async I/O
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        global_io = ctrl;
         # the global controller logs through the server's logger while the server runs; a server created without a
         # logger does not set its own, which has no appender, there: it would discard the controller's messages, such
         # as the exception of a callback, which then go to the controller's logger otherwise or to stderr (qore#7698)
@@ -7139,12 +7156,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** Does nothing if the server did not set its logger on the controller or has already restored it.
     */
     private:internal restoreControllerLogger() {
+        # there is nothing to restore if the server is stopped after the static variables of this class were released
+        # when the program ends
+        *Mutex lck_pin = controller_logger_lck;
+        if (!lck_pin) {
+            return;
+        }
         string owner = get_object_unique_hash(self);
         # holds the entry removed until after the lock has been released, so that a logger released here is
         # destroyed without the lock held: its destructor can run code that creates or stops a server
         *hash<Priv::ControllerLoggerInfo> info;
         {
-            AutoLock al(controller_logger_lck);
+            AutoLock al(lck_pin);
             *int i;
             foreach hash<Priv::ControllerLoggerInfo> entry in (controller_loggers) {
                 if (entry.owner == owner) {
@@ -21324,7 +21347,8 @@ class RequestLog {
 /** A reservation is ended by the server (HttpServer::listenerStopped(), HttpServer::endListenerStopReservation()), or
     by the listener when the server refuses its notification (HttpListener::endStopReservation(), qore#7509); both
     can end the same reservation, which is ended once: its Counter is decremented only if it is above zero, with one
-    lock for all reservations, so that the check and the decrement are atomic
+    lock for all reservations, so that the check and the decrement are atomic.  A server can be stopped after the lock
+    was released when the program ends; the Counter then refuses a second decrement
 */
 class StopReservation {
     private {
@@ -21333,7 +21357,18 @@ class StopReservation {
 
     #! Ends the reservation unless it has been ended
     static end(Counter reservation) {
-        AutoLock al(lck);
+        *Mutex lck_pin = lck;
+        if (!lck_pin) {
+            try {
+                reservation.dec();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "COUNTER-ERROR") {
+                    rethrow;
+                }
+            }
+            return;
+        }
+        AutoLock al(lck_pin);
         if (reservation.getCount() > 0) {
             reservation.dec();
         }
