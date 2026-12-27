@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.9";
+    version = "1.10";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,11 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_10 McpClient v1.10
+    - propagated \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE directly from streamable HTTP requests when
+      \c max_response_body_size is exceeded on JSON or buffered event-stream responses
+      (<a href="https://github.com/qoretechnologies/qore/issues/10294">issue 10294</a>)
 
     @subsection McpClient_1_9 McpClient v1.9
     - sandboxed code registers callbacks only with a client that its sandbox created
