@@ -274,7 +274,11 @@ poller.waitStop();
     - with the \c "local_dir" option, a file is written to the local directory only if its name, and that of its
       temporary file, is a plain file name; any other file is skipped as an error of the entry and stays on the server,
       and if a server answers \c NLST with paths, the last part of a path is the name (see @ref ftppollerentries and
-      @ref FtpPoller::FtpPoller::isPlainFileName() "FtpPoller::isPlainFileName()")
+      @ref FtpPoller::FtpPoller::isPlainFileName() "FtpPoller::isPlainFileName()"); so a \c "tempfile_template" option
+      with a directory cannot be used with \c "atomic_transfer"
+    - with the \c "local_dir" option, a name that is not valid in its encoding is such an error too and does not end the
+      poll, also with a file mask
+    - a line of the answer to \c LIST that is not valid in its encoding gives no type and does not end the poll
     - with the \c "local_dir" option, a file that the server gives a size of 0 for is transferred as any other file; an
       empty local file was made without a transfer
 
@@ -1373,7 +1377,9 @@ public class FtpPoller {
         }
 
         if (mask) {
-            fl = (map $1, fl, regex($1, mask, reopts)) ?? ();
+            # a name that is not valid in its encoding cannot be matched; with a local directory, it is an error of the
+            # entry below, and the other files are polled
+            fl = (map $1, fl, (local_dir && !$1.isEncodingValid()) || regex($1, mask, reopts)) ?? ();
         }
 
         if (!machine_listing && fl) {
@@ -1498,11 +1504,14 @@ public class FtpPoller {
 
         @return a hash with the keys \c "name" (the name of the entry) and \c "type" (@ref EntryFile,
         @ref EntryDirectory, @ref EntryLink or @ref EntryOther), or @ref nothing if the format of the line is not
-        recognized (ex: the \c "total" line of a Unix listing)
+        recognized (ex: the \c "total" line of a Unix listing) or the line is not valid in its encoding
 
         @since FtpPoller 2.2
     */
     static *hash<string, string> parseListLine(string line) {
+        if (!line.isEncodingValid()) {
+            return NOTHING;
+        }
         line =~ s/\r$//;
         # type and permissions, links, owner and group (any number of fields), size (or the device numbers of a
         # device), the date (month, day, and time or year), the name
@@ -1577,12 +1586,14 @@ public class FtpPoller {
 
     #! Returns the names of the entries of the polled directory from the answer to \c NLST
     /** A server can answer with paths (RFC 959): the last part of a path is the name of the entry.  Each name is given
-        once.  An entry without a name, such as \c "/", is given as it is.
+        once.  An entry without a name, such as \c "/", and an entry that is not valid in its encoding are given as they
+        are.
     */
     private:internal static list<string> getEntryNames(list<string> entries) {
         hash<string, bool> names = {};
         foreach string entry in (entries) {
-            *string name = (entry =~ x/([^\/]+)\/*$/)[0];
+            # an entry that is not valid in its encoding cannot be matched
+            *string name = entry.isEncodingValid() ? (entry =~ x/([^\/]+)\/*$/)[0] : NOTHING;
             names{name ?? entry} = True;
         }
         return keys names;
@@ -1594,9 +1605,14 @@ public class FtpPoller {
         plain file name (see isPlainFileName())
     */
     private:internal bool acceptLocalName(string name) {
-        if (FtpPoller::isPlainFileName(name)
-            && (!atomic_transfer || FtpPoller::isPlainFileName(sprintf(tempfile_template, name)))) {
-            return True;
+        if (FtpPoller::isPlainFileName(name)) {
+            if (!atomic_transfer || FtpPoller::isPlainFileName(sprintf(tempfile_template, name))) {
+                return True;
+            }
+            entryError(name, "FTPPOLLER-FILE-NAME-ERROR", sprintf("the name of the temporary file from the "
+                "\"tempfile_template\" option %y is not a plain file name; the file is skipped and stays on the server",
+                tempfile_template));
+            return False;
         }
         # always the directory and its parent, which a listing can have
         if (name == "." || name == "..") {
@@ -1609,8 +1625,8 @@ public class FtpPoller {
     }
 
     #! Returns @ref True if the argument is a plain file name
-    /** A plain file name is not empty, is not \c "." or \c "..", and contains no \c "/" and no NUL character; on
-        Windows, it also contains no \c "\\" and no \c ":".
+    /** A plain file name is valid in its encoding, is not empty, is not \c "." or \c "..", and contains no \c "/"
+        and no NUL character; on Windows, it also contains no \c "\\" and no \c ":".
 
         @param name the name to check
 
@@ -1619,6 +1635,9 @@ public class FtpPoller {
         @since FtpPoller 2.10
     */
     static bool isPlainFileName(string name) {
+        if (!name.isEncodingValid()) {
+            return False;
+        }
         if (name == "" || name == "." || name == ".." || name =~ /[\/\x00]/) {
             return False;
         }

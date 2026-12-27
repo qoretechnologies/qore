@@ -15,6 +15,9 @@
 
 %exec-class FtpPollerLocalNamesTest
 
+#! A name that is not valid in its encoding (UTF-8)
+const InvalidName = "b\xff.txt";
+
 #! A poller that collects its events
 class CollectFtpPoller inherits FtpPoller {
     public {
@@ -70,6 +73,7 @@ class FtpPollerLocalNamesTest inherits QUnit::Test {
         addTestCase("the name of the temporary file must be a plain file name", \templateTest());
         addTestCase("the files that a subclass gives are checked too", \subclassTest());
         addTestCase("the last part of a path in the answer to NLST is the name", \nlstPathTest());
+        addTestCase("a name that is not valid in its encoding does not end the poll", \encodingTest());
         addTestCase("without a local directory, names are used as they are listed", \noLocalDirTest());
         addTestCase("a file is transferred whatever size the server gives", \statedSizeTest());
         set_return_value(main());
@@ -117,6 +121,8 @@ class FtpPollerLocalNamesTest inherits QUnit::Test {
             "%s", "\xc3\xa9");
         map assertFalse(FtpPoller::isPlainFileName($1), sprintf("%y", $1)), ("", ".", "..", "/", "a/b", "a/", "/a",
             "../a", sprintf("a%sb", chr(0)));
+        # not valid in its encoding
+        assertFalse(FtpPoller::isPlainFileName(InvalidName));
         # separators on Windows only
         map assertEq(PlatformOS != "Windows", FtpPoller::isPlainFileName($1), $1), ("a\\b", "a:b");
     }
@@ -186,6 +192,8 @@ class FtpPollerLocalNamesTest inherits QUnit::Test {
         assertEq(("a.txt",), FtpPollerLocalNamesTest::listDir(dir));
         assertEq("FTPPOLLER-FILE-NAME-ERROR", poller.getLastError().err);
         assertEq("a.txt", poller.getLastError().name);
+        # the error names the option
+        assertRegex("tempfile_template.*\\.\\./%s\\.part", poller.getLastError().desc);
 
         # the template is not used without an atomic transfer
         CollectFtpPoller direct(getClient(), opts);
@@ -256,6 +264,70 @@ class FtpPollerLocalNamesTest inherits QUnit::Test {
         assertEq(("a.txt",), (map $1.name, poller.files));
         assertEq("/", poller.getLastError().name);
         assertEq("FTPPOLLER-FILE-NAME-ERROR", poller.getLastError().err);
+    }
+
+    private encodingTest() {
+        assertFalse(InvalidName.isEncodingValid());
+        TmpDir tmp();
+        on_exit {
+            serv.setMachineListings(False);
+            serv.setListedNames(());
+            serv.setListFormat("unix");
+        }
+        # the name is listed before the files
+        serv.setListedNames((InvalidName,), True);
+        int i = 0;
+        # the names from MLSD, and from NLST with the types from LIST and without them
+        foreach string listing in ("mlsd", "unix", "refused") {
+            serv.setMachineListings(listing == "mlsd");
+            serv.setListFormat(listing == "mlsd" ? "unix" : listing);
+            foreach *string mask in ((NOTHING, "*.txt")) {
+                foreach bool atomic in ((False, True)) {
+                    string label = sprintf("%s %y atomic: %y", listing, mask, atomic);
+                    string dir = newRemoteDir(tmp, "remote" + ++i, ("a.txt", "z.txt"));
+                    string local_dir = tmp.path + DirSep + "local" + i;
+                    mkdir(local_dir);
+                    hash<auto> opts = {
+                        "path": dir,
+                        "local_dir": local_dir,
+                        "atomic_transfer": atomic,
+                    };
+                    if (mask) {
+                        opts.mask = mask;
+                    }
+                    CollectFtpPoller poller(getClient(), opts);
+                    assertTrue(poller.runOnce(), label);
+                    assertEq(("a.txt", "z.txt"), (map $1.name, poller.files), label);
+                    assertEq(("a.txt", "z.txt"), FtpPollerLocalNamesTest::listDir(local_dir), label);
+                    *hash<FtpPollerErrorInfo> err = poller.getLastError();
+                    assertEq("FTPPOLLER-FILE-NAME-ERROR", err.err, label);
+                    assertEq(FtpPoller::ErrorEntry, err.type, label);
+                    assertTrue(InvalidName === err.name, label);
+                    assertEq(1, err.count, label);
+                }
+            }
+        }
+
+        # the files that a subclass gives
+        serv.setListedNames(());
+        foreach bool atomic in ((False, True)) {
+            string dir = newRemoteDir(tmp, "remote" + ++i, ("a.txt",));
+            string local_dir = tmp.path + DirSep + "local" + i;
+            mkdir(local_dir);
+            OwnFilesFtpPoller poller(getClient(), {
+                "path": dir,
+                "local_dir": local_dir,
+                "atomic_transfer": atomic,
+            }, (InvalidName, "a.txt"));
+            assertTrue(poller.runOnce());
+            assertEq(("a.txt",), (map $1.name, poller.files));
+            assertEq(("a.txt",), FtpPollerLocalNamesTest::listDir(local_dir));
+            assertEq("FTPPOLLER-FILE-NAME-ERROR", poller.getLastError().err);
+            assertEq(1, poller.getLastError().count);
+        }
+
+        # a line of the long listing
+        assertNothing(FtpPoller::parseListLine("-rw-r--r-- 1 0 0 1 Jul 08 2016 " + InvalidName));
     }
 
     private noLocalDirTest() {
