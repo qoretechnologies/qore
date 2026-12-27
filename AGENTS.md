@@ -81,7 +81,13 @@
   - Always add a module release-note entry; add a language release-notes entry only when released
     behaviour changes.
   - No automated checker enforces this rule (enforced in code review).
-- Never write a backslash before a double quote (`\\"`) in doxygen text: it breaks the markup that follows.
+- Never end a quoted string with a backslash in doxygen text (`\c "\\"`, `"C:\\"`), and never escape only one of two
+  quotes (`\"text"`): doxygen does not end a string at a quote after a backslash, also when the backslash is escaped,
+  and shows the markup after it as text or drops it (anchors, sections, tables).  Write `<tt>\\</tt>` for a backslash,
+  without quotes, and `\c "text"` for quoted text; a pair of escaped quotes (`\"text\"`, `\c "\"text\""`) is fine.
+  A quote without a partner (`5" disk`) does the same: write `&quot;`; and do not put commands or tags in quotes.
+  `doxygen/check-rendered-refs.py --sources` (in the `check-module-release-notes` CI job) reports every quoted string
+  that takes in markup; the checker of the language release notes refuses every `\\"`.
 - `python3 -I doxygen/check-release-notes.py` checks the structure (CI and the `docs-lang*` targets run it); check the
   rendered page with `cmake --build build --target docs-lang-final-fast`.
 

@@ -367,8 +367,10 @@ more than one "type" of content — split it into topical subpages.
   blocks literally, leaving raw commands in the page without a warning. Keep
   quoted reference labels on one physical line for Doxygen 1.9 compatibility.
   For literal backslashes, use `<tt>\\</tt>` (for example `<tt>\\F\\</tt>`)
-  instead of a quoted `\c` argument ending in a backslash, which can consume
-  subsequent documentation commands.
+  instead of a quoted `\c` argument ending in a backslash, which consumes
+  the documentation commands up to a later quote; `check-rendered-refs.py --sources`
+  reports such places. A quoted `\c` argument is shown as it is written: write
+  `\c "#"` and `\c "@"`, as `\c "\#"` is shown with its backslash.
   Paragraph titles (`@par ...`) are also plain text: put references in the body
   below the title.
 - Reuse the primary companion `*DataProvider` SVG application icon as the binary

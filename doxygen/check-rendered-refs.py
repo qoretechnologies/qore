@@ -7,7 +7,10 @@ that the Doxyfile has as input is in the rendered documentation, whose directory
 Doxygen run (Doxygen leaves the pages of earlier runs there).  With --sources, checks that no documentation comment
 of the given sources has an unpaired backtick: Doxygen takes a backtick for the start of a code span, also with
 MARKDOWN_SUPPORT = NO, reads over the end of the comment looking for its end, and silently drops the class or the
-method that the comment documents.
+method that the comment documents.  It also checks that no quoted string takes in markup: Doxygen
+shows commands and tags in a string as text, or drops them (anchors, sections, tables).  Mostly a quote before the
+string has no partner: Doxygen does not end a string at a quote after a backslash, also when the backslash is escaped,
+but at the next quote without one, or at the last quote of the comment.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -46,6 +49,18 @@ ENUM_LINK = re.compile(r'>enum(?:&#160;|\s)+(?:class\s+)?(?:<[^>]*>)*([\w:]+)')
 DOC_COMMENT = re.compile(r"^[ \t]*/\*\*.*?\*/|(?:^[ \t]*(?:#|//)![^\n]*(?:\n|\Z))+", re.DOTALL | re.MULTILINE)
 CODE_SPAN = re.compile(r"\\`|[@\\](code|verbatim|htmlonly)\b.*?[@\\]end\1\b|(?<!`)(`{1,2})(?!`)", re.DOTALL)
 
+# what Doxygen reads as one token when it looks for quoted strings in a comment: a literal block, a reference with its
+# label, an HTML tag with its attributes, a quote in single quotes, an escaped character, or a string, which ends at the
+# first quote that is not after a backslash, or at the last quote if there is none
+QUOTE_TOKEN = re.compile(
+    r"""[@\\](code|verbatim|htmlonly|dot|msc)\b.*?[@\\]end\1\b"""
+    r"""|[@\\](?:ref|subpage)\s+[^\s"]+[ \t]+"(?:\\.|[^"\\])*\\*\""""
+    r"""|</?[A-Za-z](?:[^<>"]|"[^"]*")*>|'\\?"'|\\.|(?P<string>"(?:[^"]|(?<=\\)")*")""", re.DOTALL)
+# the markup that a string can take in: Doxygen shows it as text there, or drops it
+MARKUP_IN_STRING = re.compile(
+    r"\\[\\@]|(?P<command>[@\\](?:[abcep]|anchor|code|copydoc|deprecated|em|endcode|htmlonly|image|li|link|note|page"
+    r"|par|param|ref|return|returns|section|see|since|subpage|subsection|subsubsection|throw|throws|verbatim|warning)"
+    r"(?=\s|\{|$))|(?P<tag></?(?:tt|b|i|em|strong|code|pre|a|table|tr|td|th|ul|ol|li|p)\b[^<>]*(?:>|\Z))")
 
 class ReferenceChecker(HTMLParser):
     def __init__(self):
@@ -160,6 +175,33 @@ def unpaired_backticks(text):
     return lines
 
 
+def swallowed_markup(string, literal):
+    r"""Returns the first markup in a quoted string that Doxygen does not process there, or None.
+
+    A tag in a literal string, the argument of a \c command, is meant as it is written (\c "<code>: <text>"), but not
+    after a quote with a backslash, which can be the one that was meant as the end of the string.
+    """
+    for match in MARKUP_IN_STRING.finditer(string):
+        if match.group("command") or (match.group("tag") and
+                                      (not literal or '\\"' in string[:match.start()])):
+            return match.group()
+    return None
+
+
+def shifted_quotes(text):
+    """Returns the (line number, markup) of the quoted strings in documentation comments that take in markup."""
+    found = []
+    for comment in DOC_COMMENT.finditer(text):
+        body = comment.group()
+        for token in QUOTE_TOKEN.finditer(body):
+            literal = body[:token.start()].rstrip().endswith(("\\c", "@c"))
+            if token.group("string") and (markup := swallowed_markup(token.group(), literal)):
+                # the strings after the first one of a comment are shifted, too
+                found.append((text.count("\n", 0, comment.start() + token.start()) + 1, markup))
+                break
+    return found
+
+
 def doxyfile_inputs(text):
     """Returns the *.dox.h files that the last INPUT line of a Doxyfile names."""
     lines = re.findall(r"^INPUT[ \t]*=(.*)$", text.replace("\\\n", " "), re.MULTILINE)
@@ -214,11 +256,18 @@ def missing_documentation(inputs, roots):
 def check_sources(paths):
     failures = 0
     for path in paths:
-        for line in unpaired_backticks(path.read_text(encoding="utf-8", errors="replace")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for line, markup in shifted_quotes(text):
+            print(f'{path}:{line}: Doxygen reads the markup {" ".join(markup.split())} as part of a quoted string that '
+                  'starts in this line of a documentation comment: it does not end a string at a double quote after a '
+                  r'backslash; write <tt>\\</tt> for a backslash, without quotes, &quot; for a double quote without a '
+                  'partner, and no markup in quotes', file=sys.stderr)
+            failures += 1
+        for line in unpaired_backticks(text):
             print(f"{path}:{line}: unpaired backtick in a documentation comment: Doxygen drops the documented "
                   "declaration; name the character in words", file=sys.stderr)
             failures += 1
-    print(f"Checked {len(paths)} source files; {failures} unpaired backticks in documentation comments")
+    print(f"Checked {len(paths)} source files; {failures} faults in documentation comments")
     return 1 if failures else 0
 
 

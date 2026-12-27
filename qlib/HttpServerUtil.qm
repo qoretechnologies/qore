@@ -3595,10 +3595,10 @@ string sub http_mask_host_header_value(string val) {
 /** The user information of a URL starts after the \c "//" of its authority and ends at the last \c "@" before the
     end of the authority.  In free text, such as the value of a header that is not a URL header, the end of a URL is not
     known, and a password can hold white space, quotes, angle brackets, \c "?", \c "#" and \c "@", so the text after
-    each \c "//" (also \c "\\\\", \c "/\\" and \c "\\/", which some clients take for \c "//") up to the last \c "@" before
-    the next \c "/", \c "\\", carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
+    each \c "//" (also <tt>\\\\</tt>, <tt>/\\</tt> and <tt>\\/</tt>, which some clients take for \c "//") up to the last \c "@" before
+    the next \c "/", <tt>\\</tt>, carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
     number of slashes or backslashes (also none) after a special scheme (\c http, \c https, \c ws, \c wss, \c ftp)
-    for the start of the authority, the text after such a scheme and one or no \c "/" or \c "\\" is masked in the same
+    for the start of the authority, the text after such a scheme and one or no \c "/" or <tt>\\</tt> is masked in the same
     way (\c "http:user:password@host", \c "http:/user:password@host").  Text between a \c "//" and a later \c "@" on
     the same line is masked too when it is not a URL: a value is masked rather than given when it cannot be told from
     user information.

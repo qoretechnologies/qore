@@ -231,7 +231,7 @@ public namespace YamlRpcHandler {
             @param get_prefix prefix to add to derived methods with GET requests if no "." characters are in the path
             @param log an optional closure or call reference to be called when logging
 
-            @throw YAML-RPC-CONSTRUCTOR-ERROR missing \c "name", \c "function", or \"text" key in method hash, \c "function" key not assigned to a callable value
+            @throw YAML-RPC-CONSTRUCTOR-ERROR missing \c "name", \c "function", or \c "text" key in method hash, \c "function" key not assigned to a callable value
             @throw REGEX-COMPILATION-ERROR the \c "name" of a method is not a valid regular expression
          */
         constructor(HttpServer::AbstractAuthenticator auth, list<auto> methods, *code get_log_msg, bool dbg = False,

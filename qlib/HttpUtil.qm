@@ -1306,7 +1306,7 @@ public class HttpRedirectFollower {
     /** The port is included only if it is not the default port of the scheme
 
         @throw HTTP-CLIENT-URL-ERROR the host is not the path of a UNIX domain socket and has a character that a host
-        in a URL cannot have (\c "/", \c "\\", \c "@", \c "?", \c "#", white space or an ASCII control character);
+        in a URL cannot have (\c "/", <tt>\\</tt>, \c "@", \c "?", \c "#", white space or an ASCII control character);
         the message gives no text of the host (since %HttpUtil 1.3)
     */
     static string getOriginUrl(hash<UrlInfo> info) {

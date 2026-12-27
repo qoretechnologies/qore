@@ -702,7 +702,7 @@ hashdecl UrlParseWarningInfo {
     //! the description: the message of the strict reading: a fixed text of %Qore, which gives no text of the URL
     string desc;
 
-    //! the scheme, the host and the port of the URL as the compatibility reading reads it, without user information, path, query or fragment; \c "<masked>" stands for a part that can hold user information, such as a host with an \c "\@", or with a \c ":" outside an IPv6 address (ex: \c "user:password" from \c "http://user:password:3128"); the host is given up to a \c "\#" or a \c "?" that the compatibility reading takes into it (a fragment or a query, which can hold a token), with no port then; in the whole origin each control character and line separator is given as \c \\xNN or \c \\uNNNN, each \c "\\" is doubled, and it is cut after at most 256 bytes, followed by \c "..."
+    //! the scheme, the host and the port of the URL as the compatibility reading reads it, without user information, path, query or fragment; \c "<masked>" stands for a part that can hold user information, such as a host with an \c "@", or with a \c ":" outside an IPv6 address (ex: \c "user:password" from \c "http://user:password:3128"); the host is given up to a \c "#" or a \c "?" that the compatibility reading takes into it (a fragment or a query, which can hold a token), with no port then; in the whole origin each control character and line separator is given as \c \\xNN or \c \\uNNNN, each <tt>\\</tt> is doubled, and it is cut after at most 256 bytes, followed by \c "..."
     string origin;
 }
 
