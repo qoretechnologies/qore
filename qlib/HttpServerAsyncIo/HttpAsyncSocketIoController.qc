@@ -8232,10 +8232,12 @@ public class HttpAsyncSocketIoController {
         Raises no exception
     */
     private:internal static *hash<HttpReleasedSubmissionsInfo> releaseThreadSubmissions() {
-        *list<Counter> held = remove Priv::submitting_conn_counts;
-        if (!held) {
+        # read first: a thread variable cannot be changed any more when the module's variables have been released; a
+        # controller can outlive them when the program ends
+        if (!Priv::submitting_conn_counts) {
             return;
         }
+        list<Counter> held = remove Priv::submitting_conn_counts;
         # a submission that resumes after the release checks the controller again (see submitCountedConnectionOp())
         Priv::submission_releases = (Priv::submission_releases ?? 0) + 1;
         hash<HttpReleasedSubmissionsInfo> rv({"held": held});
@@ -14103,8 +14105,15 @@ class HttpTargetRegistry {
     }
 
     #! Removes a controller's registration
+    /** A controller can be destroyed when the program ends, after the static variables of this class (when a module
+        that is released later holds it, for example): the registrations are gone then, and the controller still stops
+    */
     static del(string key) {
-        AutoLock al(lck);
+        *Mutex m = lck;
+        if (!m) {
+            return;
+        }
+        AutoLock al(m);
         remove callbacks{key};
     }
 

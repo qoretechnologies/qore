@@ -1,0 +1,67 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of ControllerLateRelease.qtest: a value stored here is released with this module, which is after the modules
+# that the program loads later; also a logger that still works then
+
+%modern
+
+%requires Logger
+
+module LateReleaseStore {
+    version = "1.0";
+    desc = "holds a value until the module is released";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public class LateReleaseStore {
+    private:internal {
+        static auto value;
+    }
+
+    static set(auto v) {
+        value = v;
+    }
+}
+
+#! Prints what is logged; it is defined here, as a logger of the program or of a module loaded later is gone by then
+public class LateReleaseLogger inherits LoggerInterface {
+    bool isDebugEnabled() { return False; }
+    bool isEnabledFor(int level) { return True; }
+    bool isEnabledFor(LoggerLevel level) { return True; }
+    bool isEnabledFor(string level) { return True; }
+    bool isErrorEnabled() { return True; }
+    bool isFatalEnabled() { return True; }
+    bool isInfoEnabled() { return True; }
+    bool isTraceEnabled() { return False; }
+    bool isWarnEnabled() { return True; }
+    nothing assertLog(bool assertion, string message, ...) {}
+    nothing debug(string message, ...) {}
+    nothing debugVar(string var_name, auto value) {}
+    nothing trace(string message, ...) {}
+    nothing traceVar(string var_name, auto value) {}
+    nothing logEvent(LoggerEvent event) {}
+    nothing setLevel(*LoggerLevel level) {}
+    nothing setLevel(int level) {}
+    nothing setLevel(string level) {}
+    *LoggerLevel decLevel() {}
+    *LoggerLevel incLevel() {}
+    *LoggerLevel getLevel(bool effective = True) {}
+    nothing error(string message, ...) { write(message, argv); }
+    nothing fatal(string message, ...) { write(message, argv); }
+    nothing info(string message, ...) { write(message, argv); }
+    nothing warn(string message, ...) { write(message, argv); }
+    nothing log(int level, string message, ...) { write(message, argv); }
+    nothing log(LoggerLevel level, string message, ...) { write(message, argv); }
+    nothing log(string level, string message, ...) { write(message, argv); }
+    nothing logArgs(int level, string message, *softlist<auto> args) { write(message, args); }
+    nothing logArgs(LoggerLevel level, string message, *softlist<auto> args) { write(message, args); }
+    nothing logArgs(string level, string message, *softlist<auto> args) { write(message, args); }
+
+    private:internal write(string message, *softlist<auto> args) {
+        print(vsprintf(message, args) + "\n");
+    }
+}
