@@ -648,6 +648,9 @@ auto v = t.getDefaultValue();
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
+            if (Priv::type_comparison.own_identities) {
+                remove Priv::type_identities;
+            }
             remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
@@ -1195,14 +1198,20 @@ hashdecl TypeComparison {
     #! The accepted pairs and the pairs in progress in the order in which they were added
     list<string> accepted = ();
 
-    #! The compared hashdecls by path; hashdecls of different Program objects can have the same path
-    hash<string, list<TypedHash>> hashdecls = {};
-
-    #! The class HashDeclDataType, once a type of a hashdecl is compared
-    *Class hashdecl_class;
-
     #! The number of alternatives of unions that a type was compared with
     int alternatives = 0;
+
+    #! If the comparison opened the identities of types and so must remove them
+    bool own_identities = False;
+}
+
+#! What identifies the types of hashdecls while types are compared or described; see get_type_identity()
+hashdecl TypeIdentities {
+    #! The hashdecls seen by path; hashdecls of different Program objects can have the same path
+    hash<string, list<TypedHash>> hashdecls = {};
+
+    #! The class HashDeclDataType, once a type of a hashdecl is seen
+    *Class hashdecl_class;
 }
 
 #! The most alternatives of unions that types are compared with in one comparison
@@ -1214,6 +1223,24 @@ const int MaxComparedAlternatives = 16384;
 #! The comparison of types that is running in this thread, if any
 thread_local *hash<TypeComparison> type_comparison;
 
+#! The identities of the types of hashdecls in this thread, if any types are compared or described
+/** The state belongs to the outermost call that opened it, which removes it on every way out; a
+    DataTypeGraphBuilder keeps its own, as the types that it adds share one table
+*/
+thread_local *hash<TypeIdentities> type_identities;
+
+#! Opens the identities of types if there are none in this thread
+/** @return @ref True if the caller must remove the state when it ends, without a call, as a call can fail at the stack
+    limit
+*/
+bool sub open_type_identities() {
+    if (type_identities) {
+        return False;
+    }
+    type_identities = <TypeIdentities>{};
+    return True;
+}
+
 #! Opens a comparison of types if none is running in this thread
 /** @return @ref True if the caller has the outermost call and must remove the state when it ends
 */
@@ -1221,7 +1248,9 @@ bool sub open_type_comparison() {
     if (type_comparison) {
         return False;
     }
-    type_comparison = <TypeComparison>{};
+    type_comparison = <TypeComparison>{
+        "own_identities": open_type_identities(),
+    };
     return True;
 }
 
@@ -1239,7 +1268,20 @@ string sub get_type_pair(AbstractDataProviderType target, object source) {
     return get_type_identity(target) + ">" + get_type_identity(source);
 }
 
-#! Returns a string that identifies a type as long as the comparison runs
+#! Returns a string that identifies a type that is described or converted as long as the identities are open
+/** The type of a hashdecl member is a new object each time that it is read, so a hashdecl that refers to itself has no
+    end of type objects; the types that only the declaration of a hashdecl makes are the same type.  A type that was
+    given anything else, such as options, tags or constraints, is described differently and is only the same as itself
+
+    @param type the type to identify
+*/
+string sub get_described_identity(AbstractDataProviderType type) {
+    return type instanceof HashDeclDataType && cast<HashDeclDataType>(type).isAsDeclared()
+        ? get_type_identity(type)
+        : get_object_unique_hash(type);
+}
+
+#! Returns a string that identifies a type as long as the identities are open; see open_type_identities()
 /** @param type an @ref AbstractDataProviderType or a @ref Qore::Reflection::Type "Type"
 */
 string sub get_type_identity(object type) {
@@ -1249,7 +1291,7 @@ string sub get_type_identity(object type) {
         HashDeclDataType hashdecl_type = cast<HashDeclDataType>(type);
         TypedHash hd = hashdecl_type.getTypedHash();
         string path = hd.getPathName();
-        list<TypedHash> known = type_comparison.hashdecls{path} ?? ();
+        list<TypedHash> known = type_identities.hashdecls{path} ?? ();
         int i = 0;
         while (i < known.size()) {
             # a variable that always has a type; see assign_type_value()
@@ -1261,7 +1303,7 @@ string sub get_type_identity(object type) {
         }
         if (i == known.size()) {
             known += hd;
-            type_comparison.hashdecls{path} = known;
+            type_identities.hashdecls{path} = known;
         }
         return sprintf("%s#%d#%s", path, i, hashdecl_type.getName());
     }
@@ -1273,12 +1315,12 @@ string sub get_type_identity(object type) {
 /** @param cls the class; classes of different Program objects can have the same path, so the class itself is compared
 */
 bool sub is_hashdecl_class(Class cls) {
-    if (!type_comparison.hashdecl_class) {
+    if (!type_identities.hashdecl_class) {
         # an object made here has the class of this module
-        type_comparison.hashdecl_class = Class::getClass(new HashDeclDataType(Type::getType(<TypeComparison>{})));
+        type_identities.hashdecl_class = Class::getClass(new HashDeclDataType(Type::getType(<TypeComparison>{})));
     }
     # a variable that always has a type; see assign_type_value()
-    Class own = type_comparison.hashdecl_class;
+    Class own = type_identities.hashdecl_class;
     return cls.isEqual(own);
 }
 

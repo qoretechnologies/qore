@@ -29,6 +29,8 @@ public class HashDeclDataType inherits QoreDataType {
     private {
         #! the typed hash; shared with the type when it is frozen (see shareHeldValues())
         TypedHash hd;
+        #! @ref True if nothing but the hashdecl was given when the type was created
+        transient bool declared_only = False;
     }
 
     #! Marks the typed hash and the Qore type that the type holds as shared; see
@@ -45,12 +47,14 @@ public class HashDeclDataType inherits QoreDataType {
     constructor(TypedHash hd, *hash<auto> options, *hash<auto> tags, *hash<auto> default_value,
             *hash<NameDescInfo> attr) : QoreDataType(hd.getType(), options, tags, default_value, attr) {
         self.hd = hd;
+        declared_only = !options && !tags && !default_value && !attr;
     }
 
     #! creates the object from a TypedHash Type
     constructor(Type type, *hash<auto> options, *hash<auto> tags, *hash<auto> default_value,
             *hash<NameDescInfo> attr) : QoreDataType(type, options, tags, default_value, attr) {
         hd = type.getTypedHash();
+        declared_only = !options && !tags && !default_value && !attr;
     }
 
     #! Returns the value if the value can be assigned to the type
@@ -134,6 +138,9 @@ public class HashDeclDataType inherits QoreDataType {
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
+            if (Priv::type_comparison.own_identities) {
+                remove Priv::type_identities;
+            }
             remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
@@ -207,6 +214,17 @@ public class HashDeclDataType inherits QoreDataType {
         }
         TypedHashMember member = info;
         return new QoreDataField(name, NOTHING, member.getType(), member.getDefaultValue());
+    }
+
+    #! Returns @ref True if the hashdecl alone describes the type
+    /** @return @ref True if the type has only what its hashdecl declares, so that any other type made from the same
+        hashdecl alone is described in the same way; @ref False if it was given options, tags, a default value, texts,
+        constraints, a path or a schema identity of its own, or was deserialized
+
+        @since DataProvider 3.63
+    */
+    bool isAsDeclared() {
+        return declared_only && !own_class && !options && !tags && !constraints && !path && !schema_identity;
     }
 
     #! Returns the TypedHash backing the type

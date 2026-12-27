@@ -296,6 +296,9 @@ public hashdecl DataTypeInfo {
     string unique_key;
 
     #! Recursive flag
+    /** If @ref True, the type is below a description of itself, which has the same \c unique_key, and the fields and the
+        element type are not described again
+    */
     bool recursive;
 
     #! Any tags set on the type
@@ -892,17 +895,24 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (first_example) {
             remove Priv::exmade;
         }
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         # to catch recursive fields
-        string uh = get_object_unique_hash(self);
+        string uh = Priv::get_described_identity(self);
         # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
         bool toplevel = !rimap;
         on_exit if (toplevel) {
             remove imap;
             remove itrunc;
         }
-        bool recursive = rimap{uh} ?? False;
+        # a truncated description has the key of the description that it stands for, so that it is restored as that type
+        *string unique_key = rimap{uh};
+        bool recursive = exists unique_key;
         if (!recursive) {
-            rimap{uh} = True;
+            unique_key = rimap{uh} = get_object_unique_hash(self);
         }
         on_exit if (!recursive) {
             remove rimap{uh};
@@ -912,7 +922,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             "types_returned": keys getReturnTypeHash(simple),
             "fields": !recursive ? getFieldInfo() : NOTHING,
             "recursive": recursive,
-            "unique_key": uh,
+            "unique_key": unique_key,
             "base_type": getBaseTypeName(),
         };
     }
@@ -922,9 +932,17 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return a description of the type
 
-        @note A type whose example needs too many values is described without an example; see getExampleValue()
+        @note
+        - A type whose example needs too many values is described without an example; see getExampleValue()
+        - A type that refers to itself, directly or through other types, is described with its fields once on each path;
+          below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
+          stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
+          \c hash<Node> and \c *hash<Node> are described once each if \c Node has a member of the type \c *hash<Node>
+
+        @see getInfoGraph() for a description in which each type is described once
 
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.63 a type of a hashdecl that refers to itself can be described
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
         # the examples of all fields in the description have one count
@@ -932,8 +950,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (first_example) {
             remove Priv::exmade;
         }
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         # to catch recursive fields
-        string uh = get_object_unique_hash(self);
+        string uh = Priv::get_described_identity(self);
 
         # while a type graph is described (see DataTypeGraphBuilder), a type with fields or a union type below the
         # type being described is a reference to its description in the graph
@@ -959,9 +982,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             return cached;
         }
 
-        bool recursive = rimap{uh} ?? False;
+        # a truncated description has the key of the description that it stands for, so that it is restored as that type
+        *string unique_key = rimap{uh};
+        bool recursive = exists unique_key;
         if (!recursive) {
-            rimap{uh} = True;
+            unique_key = rimap{uh} = get_object_unique_hash(self);
         }
         on_exit if (!recursive) {
             remove rimap{uh};
@@ -992,7 +1017,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             "fields": !recursive ? getFieldInfo() : NOTHING,
             "recursive": recursive,
             # in a type graph description, a type is identified by its key; a type described in place has none
-            "unique_key": tgraph ? tgraph.key_map{uh} ?? "" : uh,
+            "unique_key": tgraph ? tgraph.key_map{uh} ?? "" : unique_key,
             "tags": tags,
             "constraints": constraints,
         };
@@ -1970,7 +1995,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.49 the number of values made for examples has a limit
     */
     auto getExampleValue(*hash<string, bool> emap, *string fname) {
-        string u = get_object_unique_hash(self);
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
+        string u = Priv::get_described_identity(self);
 
         # "emap" is passed by value, so it only tracks types on the current path; a type object shared by more than
         # one parent (i.e. any shared subtype in a type DAG) therefore has its example value rebuilt at every
@@ -3017,8 +3047,8 @@ bool sub write_unshared_cache(object obj, code write) {
     }
 }
 
-#! Recursive info map: unique key -> True
-thread_local hash<string, bool> rimap;
+#! Recursive info map: the identity of the type (see get_described_identity()) -> the unique key of its description
+thread_local hash<string, string> rimap;
 
 #! Memoizes type info for the duration of a single getInfo() traversal, keyed by type object identity
 /** Without this, a type object shared by multiple parents in a type DAG is re-expanded once per path, which is
@@ -3049,7 +3079,7 @@ const BaseTypeCodeNames = {
 hashdecl TypeGraphItem {
     #! The key of the type in the graph
     string key;
-    #! The unique hash of the type
+    #! The identity of the type
     string uh;
     #! The type
     AbstractDataProviderType type;
@@ -3057,11 +3087,11 @@ hashdecl TypeGraphItem {
 
 #! The state of the description of a type graph; see DataTypeGraphBuilder
 hashdecl TypeGraphState {
-    #! The key of each type in the graph, by unique hash
+    #! The key of each type in the graph, by identity; see get_described_identity()
     hash<string, string> key_map = {};
     #! The types referred to whose descriptions are pending
     list<hash<TypeGraphItem>> queue = ();
-    #! The unique hash of the type being described, whose own description is not a reference
+    #! The identity of the type being described, whose own description is not a reference
     *string build;
 }
 

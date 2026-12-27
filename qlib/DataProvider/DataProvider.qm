@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.62";
+    version = "3.63";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_63 DataProvider v3.63
+    - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:
+      @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()",
+      @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" and
+      @ref DataProvider::AbstractDataProviderType::getExampleValue() "AbstractDataProviderType::getExampleValue()"
+      ended with \c STACK-LIMIT-EXCEEDED, and
+      @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" did not
+      end; a hashdecl that more than one member refers to is described once in a type table
+      (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
 
     @section dataprovider_v3_62 DataProvider v3.62
     - the rollback of a failed module load removes what the module registered for an application and its actions, and

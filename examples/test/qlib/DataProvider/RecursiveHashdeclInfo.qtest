@@ -1,0 +1,514 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The descriptions of a hashdecl type that refers to itself, directly, through lists or through other hashdecls, end:
+# the type of a hashdecl member is a new object each time that it is read, so a hashdecl is recognized by its
+# declaration (qore#10286).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class RecursiveHashdeclInfoTest
+
+#! an optional member of the same hashdecl
+hashdecl InfoNode {
+    string name;
+    *hash<InfoNode> next;
+}
+
+#! a member that is not optional
+hashdecl InfoRequiredNode {
+    string name;
+    hash<InfoRequiredNode> next;
+}
+
+#! a reference through a list, and through a hash with any keys
+hashdecl InfoTree {
+    string name;
+    list<hash<InfoTree>> children;
+    *hash<string, hash<InfoTree>> by_name;
+}
+
+#! two hashdecls that refer to each other
+hashdecl InfoOrder {
+    int id;
+    *hash<InfoCustomer> customer;
+}
+
+hashdecl InfoCustomer {
+    string name;
+    *list<hash<InfoOrder>> orders;
+}
+
+#! a hashdecl that inherits another and refers to both
+hashdecl InfoChildNode inherits InfoNode {
+    int level;
+    *hash<InfoChildNode> peer;
+    *hash<InfoNode> top;
+}
+
+#! no reference to itself, but the same hashdecl twice
+hashdecl InfoPoint {
+    float x;
+    float y;
+}
+
+hashdecl InfoLine {
+    hash<InfoPoint> from;
+    hash<InfoPoint> to;
+}
+
+namespace One {
+    hashdecl InfoSame {
+        int a;
+        *hash<InfoSame> next;
+    }
+}
+
+namespace Two {
+    hashdecl InfoSame {
+        string b;
+        *hash<InfoSame> next;
+    }
+}
+
+class RecursiveHashdeclInfoTest inherits QUnit::Test {
+    private {
+        #! A description that does not end fails its test case instead of the whole test
+        const Limit = 60s;
+    }
+
+    constructor() : Test("RecursiveHashdeclInfoTest", "1.0") {
+        addTestCase("an optional member", \optionalTest());
+        addTestCase("a required member", \requiredTest());
+        addTestCase("members in lists and hashes", \listTest());
+        addTestCase("two hashdecls that refer to each other", \mutualTest());
+        addTestCase("a hashdecl that inherits another", \inheritedTest());
+        addTestCase("a hashdecl used twice is described once", \sharedTest());
+        addTestCase("hashdecls with the same name", \sameNameTest());
+        addTestCase("a hashdecl of another Program", \otherProgramTest());
+        addTestCase("types with a description of their own", \ownDescriptionTest());
+        addTestCase("a hashdecl in other types", \nestedTest());
+        addTestCase("one table for several types", \builderTest());
+        addTestCase("a failed description leaves nothing behind", \failureTest());
+        addTestCase("indexed data provider info", \indexedInfoTest());
+        set_return_value(main());
+    }
+
+    #! Returns the result of the code, which must end in the time limit
+    private static auto limited(code c) {
+        Queue q();
+        int tid = background sub () {
+            try {
+                q.push({"value": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        hash<auto> rv;
+        try {
+            rv = q.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            q.get();
+            throw "TEST-ERROR", sprintf("no result in %y", Limit);
+        }
+        if (rv.ex) {
+            throw rv.ex.err, rv.ex.desc;
+        }
+        return rv.value;
+    }
+
+    private static AbstractDataProviderType getType(string name) {
+        return AbstractDataProviderType::get(new Type(name));
+    }
+
+    private static hash<DataTypeInfo> info(AbstractDataProviderType t) {
+        return cast<hash<DataTypeInfo>>(limited(hash<DataTypeInfo> sub () { return t.getInfo(); }));
+    }
+
+    private static hash<DataTypeGraphInfo> graph(AbstractDataProviderType t) {
+        return cast<hash<DataTypeGraphInfo>>(limited(hash<DataTypeGraphInfo> sub () { return t.getInfoGraph(); }));
+    }
+
+    #! Checks that every truncated description has the key of a description on its path, and returns their number
+    private int countTruncated(hash<DataTypeInfo> i, *hash<string, string> path) {
+        if (i.recursive) {
+            assertEq(i.name, path{i.unique_key});
+            assertEq(NOTHING, i.fields);
+            assertEq(NOTHING, i.element_type);
+            return 1;
+        }
+        path{i.unique_key} = i.name;
+        int rv = 0;
+        foreach hash<DataFieldInfo> field in (i.fields.iterator()) {
+            rv += countTruncated(field.type, path);
+        }
+        if (i.element_type) {
+            rv += countTruncated(i.element_type, path);
+        }
+        return rv;
+    }
+
+    #! The names in a type table, in the order of their keys
+    private static list<string> tableNames(hash<DataTypeGraphInfo> g) {
+        return map $1.name, g.types.iterator();
+    }
+
+    optionalTest() {
+        AbstractDataProviderType t = getType("hash<InfoNode>");
+        hash<DataTypeInfo> i = info(t);
+        assertEq(("name", "next"), keys i.fields);
+        # the optional type is another type than the type itself, and refers to itself
+        hash<DataTypeInfo> next = i.fields.next.type;
+        assertEq("*hash<InfoNode>", next.name);
+        assertFalse(next.recursive);
+        assertTrue(next.fields.next.type.recursive);
+        assertEq(next.unique_key, next.fields.next.type.unique_key);
+        assertEq(1, countTruncated(i));
+
+        # the restored type refers to itself
+        AbstractDataProviderType r = AbstractDataProviderType::get(i);
+        hash<auto> v = {"name": "a", "next": {"name": "b", "next": {"name": "c", "next": {"name": "d"}}}};
+        hash<auto> bad = {"name": "a", "next": {"name": "b", "next": {"name": "c", "next": {"name": {"x": 1}}}}};
+        assertEq(v, r.acceptsValue(v));
+        assertThrows("TYPE-VALUE-ERROR", sub () { r.acceptsValue(bad); });
+        AbstractDataProviderType rnext = r.getFieldType("next");
+        assertEq(rnext.uniqueHash(), rnext.getFieldType("next").uniqueHash());
+
+        # each of the two types is described once
+        hash<DataTypeGraphInfo> g = graph(t);
+        assertEq(("hash<InfoNode>", "*hash<InfoNode>"), tableNames(g));
+        assertEq(g.type.type_ref, "1");
+        assertEq("2", g.types."1".fields.next.type.type_ref);
+        assertEq("2", g.types."2".fields.next.type.type_ref);
+        AbstractDataProviderType gr = AbstractDataProviderType::getFromGraph(g);
+        assertThrows("TYPE-VALUE-ERROR", sub () { gr.acceptsValue(bad); });
+        assertEq(v, gr.acceptsValue(v));
+        # also after it was stored
+        g = cast<hash<DataTypeGraphInfo>>(Serializable::deserialize(Serializable::serialize(g)));
+        gr = AbstractDataProviderType::getFromGraph(g);
+        assertEq(v, gr.acceptsValue(v));
+        rnext = gr.getFieldType("next");
+        assertEq(rnext.uniqueHash(), rnext.getFieldType("next").uniqueHash());
+
+        # as an input type
+        i = cast<hash<DataTypeInfo>>(limited(hash<DataTypeInfo> sub () { return t.getInputInfo(); }));
+        assertEq(1, countTruncated(i));
+    }
+
+    requiredTest() {
+        AbstractDataProviderType t = getType("hash<InfoRequiredNode>");
+        hash<DataTypeInfo> i = info(t);
+        assertTrue(i.fields.next.type.recursive);
+        assertEq(i.unique_key, i.fields.next.type.unique_key);
+        assertEq(1, countTruncated(i));
+        # there is no finite example
+        assertEq(NOTHING, limited(auto sub () { return t.getExampleValue(); }));
+        hash<DataTypeGraphInfo> g = graph(t);
+        assertEq(("hash<InfoRequiredNode>",), tableNames(g));
+        assertEq("1", g.types."1".fields.next.type.type_ref);
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(g);
+        assertEq(r.uniqueHash(), r.getFieldType("next").uniqueHash());
+    }
+
+    listTest() {
+        AbstractDataProviderType t = getType("hash<InfoTree>");
+        hash<DataTypeInfo> i = info(t);
+        assertEq("list<hash<InfoTree>>", i.fields.children.type.name);
+        assertTrue(i.fields.children.type.element_type.recursive);
+        assertEq(i.unique_key, i.fields.children.type.element_type.unique_key);
+        assertEq(i.unique_key, i.fields.by_name.type.element_type.unique_key);
+        assertEq(2, countTruncated(i));
+
+        # the type of the list
+        assertEq(2, countTruncated(info(getType("list<hash<InfoTree>>"))));
+
+        hash<DataTypeGraphInfo> g = graph(t);
+        assertEq(("hash<InfoTree>",), tableNames(g));
+        assertEq("1", g.types."1".fields.children.type.element_type.type_ref);
+        assertEq("1", g.types."1".fields.by_name.type.element_type.type_ref);
+
+        hash<auto> v = {"name": "a", "children": ({"name": "b", "children": ({"name": "c", "children": ()},)},)};
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(g);
+        assertEq(v, r.acceptsValue(v));
+        assertEq(v, AbstractDataProviderType::get(i).acceptsValue(v));
+        hash<auto> bad = {"name": "a", "children": ({"name": {"x": 1}, "children": ()},)};
+        assertThrows("TYPE-VALUE-ERROR", sub () { r.acceptsValue(bad); });
+    }
+
+    mutualTest() {
+        AbstractDataProviderType t = getType("hash<InfoOrder>");
+        assertEq(1, countTruncated(info(t)));
+        hash<DataTypeGraphInfo> g = graph(t);
+        assertEq(("hash<InfoOrder>", "*hash<InfoCustomer>"), tableNames(g));
+        assertEq("2", g.types."1".fields.customer.type.type_ref);
+        assertEq("1", g.types."2".fields.orders.type.element_type.type_ref);
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(g);
+        hash<auto> v = {"id": 1, "customer": {"name": "a", "orders": ({"id": 2, "customer": {"name": "b"}},)}};
+        assertEq(v, r.acceptsValue(v));
+    }
+
+    inheritedTest() {
+        AbstractDataProviderType t = getType("hash<InfoChildNode>");
+        hash<DataTypeInfo> i = info(t);
+        assertTrue(i.fields.peer.type.fields.peer.type.recursive);
+        assertTrue(i.fields.top.type.fields.next.type.recursive);
+        hash<DataTypeGraphInfo> g = graph(t);
+        hash<string, string> key = map {$1.value.name: $1.key}, g.types.pairIterator();
+        assertEq(("*hash<InfoChildNode>", "*hash<InfoNode>", "hash<InfoChildNode>"), sort(keys key));
+        hash<DataTypeInfo> peer = g.types{key."*hash<InfoChildNode>"};
+        assertEq(key."*hash<InfoChildNode>", peer.fields.peer.type.type_ref);
+        assertEq(key."*hash<InfoNode>", peer.fields.top.type.type_ref);
+        assertEq(key."*hash<InfoNode>", g.types{key."*hash<InfoNode>"}.fields.next.type.type_ref);
+    }
+
+    sharedTest() {
+        AbstractDataProviderType t = getType("hash<InfoLine>");
+        hash<DataTypeInfo> i = info(t);
+        assertEq(0, countTruncated(i));
+        assertEq(("x", "y"), keys i.fields.from.type.fields);
+        assertEq(i.fields.from.type, i.fields.to.type);
+        hash<DataTypeGraphInfo> g = graph(t);
+        assertEq(("hash<InfoLine>", "hash<InfoPoint>"), tableNames(g));
+        hash<auto> v = {"from": {"x": 1.0, "y": 2.0}, "to": {"x": 3.0, "y": 4.0}};
+        assertEq(v, AbstractDataProviderType::getFromGraph(g).acceptsValue(v));
+        assertEq(v, AbstractDataProviderType::get(i).acceptsValue(v));
+        assertEq({"x": 3.1415927, "y": 3.1415927}, i.fields.from.example_value);
+    }
+
+    sameNameTest() {
+        HashDataType both("InfoBoth");
+        both.addField(new QoreDataField("one", "one", getType("hash<One::InfoSame>")));
+        both.addField(new QoreDataField("two", "two", getType("hash<Two::InfoSame>")));
+        hash<DataTypeInfo> i = info(both);
+        assertEq(("a", "next"), keys i.fields.one.type.fields);
+        assertEq(("b", "next"), keys i.fields.two.type.fields);
+        assertEq(("a", "next"), keys i.fields.one.type.fields.next.type.fields);
+        assertEq(("b", "next"), keys i.fields.two.type.fields.next.type.fields);
+        hash<DataTypeGraphInfo> g = graph(both);
+        assertEq(5, g.types.size());
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(g);
+        hash<auto> v = {"one": {"a": 1, "next": {"a": 2}}, "two": {"b": "x", "next": {"b": "y"}}};
+        assertEq(v, r.acceptsValue(v));
+        assertThrows("TYPE-VALUE-ERROR", sub () { r.acceptsValue({"one": {"b": "x"}, "two": {"b": "x"}}); });
+    }
+
+    otherProgramTest() {
+        # the same path in each Program, with other members
+        const string Source = "hashdecl InfoSamePath { %s; *hash<InfoSamePath> next; }";
+        Program p1(PO_NEW_STYLE);
+        p1.parse(sprintf(Source, "int a"), "p1");
+        Program p2(PO_NEW_STYLE);
+        p2.parse(sprintf(Source, "string b"), "p2");
+        HashDataType both("InfoBoth");
+        both.addField(new QoreDataField("one", "one", new HashDeclDataType(TypedHash::forName(p1, "InfoSamePath"))));
+        both.addField(new QoreDataField("two", "two", new HashDeclDataType(TypedHash::forName(p2, "InfoSamePath"))));
+        hash<DataTypeInfo> i = info(both);
+        assertEq(("a", "next"), keys i.fields.one.type.fields.next.type.fields);
+        assertEq(("b", "next"), keys i.fields.two.type.fields.next.type.fields);
+        assertEq(2, countTruncated(i));
+        assertEq(5, graph(both).types.size());
+    }
+
+    ownDescriptionTest() {
+        TypedHash hd = TypedHash::forName("InfoPoint");
+        assertTrue((new HashDeclDataType(hd)).isAsDeclared());
+        HashDeclDataType tagged(hd, NOTHING, {"unit": "mm"});
+        HashDeclDataType titled(hd, NOTHING, NOTHING, NOTHING, <NameDescInfo>{"display_name": "A Point"});
+        HashDeclDataType with_default(hd, NOTHING, NOTHING, {"x": 1.0, "y": 2.0});
+        HashDeclDataType identified(hd);
+        identified.setSchemaIdentity("point");
+        AbstractDataProviderType limited_type = (new HashDeclDataType(hd)).copyWithConstraints(
+            <DataTypeConstraintInfo>{"max_properties": 2});
+        hash<string, AbstractDataProviderType> types = {
+            "plain": new HashDeclDataType(hd),
+            "again": new HashDeclDataType(hd),
+            "tagged": tagged,
+            "titled": titled,
+            "default": with_default,
+            "identified": identified,
+            "limited": limited_type,
+        };
+        HashDataType all("InfoAll");
+        map all.addField(new QoreDataField($1.key, $1.key, $1.value)), types.pairIterator();
+        foreach hash<auto> t in (types.pairIterator()) {
+            assertEq(t.key == "plain" || t.key == "again", cast<HashDeclDataType>(t.value).isAsDeclared(), t.key);
+        }
+        # a deserialized type can have been given more, and is described as well
+        HashDeclDataType stored = Serializable::deserialize((new HashDeclDataType(TypedHash::forName(
+            "InfoRequiredNode"))).serialize());
+        assertFalse(stored.isAsDeclared());
+        assertEq(1, countTruncated(info(stored)));
+        assertEq(2, graph(stored).types.size());
+
+        foreach bool as_graph in ((False, True)) {
+            hash<string, hash<DataTypeInfo>> d;
+            if (as_graph) {
+                hash<DataTypeGraphInfo> g = graph(all);
+                d = map {$1.key: g.types{$1.value.type.type_ref}}, g.types."1".fields.pairIterator();
+                # the type of all, and one for the two that are the same
+                assertEq(types.size(), g.types.size());
+            } else {
+                d = map {$1.key: $1.value.type}, info(all).fields.pairIterator();
+            }
+            assertEq(d.plain, d.again);
+            assertEq(NOTHING, d.plain.tags);
+            assertEq({"unit": "mm"}, d.tagged.tags);
+            assertEq("A Point", d.titled.display_name);
+            assertEq({"x": 1.0, "y": 2.0}, d."default".default_value);
+            assertEq(NOTHING, d.plain.default_value);
+            assertEq(2, d.limited.constraints.max_properties);
+            assertEq(NOTHING, d.plain.constraints);
+        }
+    }
+
+    nestedTest() {
+        AbstractDataProviderType node = getType("hash<InfoNode>");
+        HashDataType holder("InfoHolder");
+        holder.addField(new QoreDataField("node", "node", node));
+        holder.addField(new QoreDataField("either", "either", new QoreUnionDataType((node, getType("int")))));
+        HashDataType others("InfoOthers");
+        others.setDefaultOtherFieldType(node);
+        holder.addField(new QoreDataField("others", "others", others));
+        hash<DataTypeInfo> i = info(holder);
+        assertEq("hash<InfoNode>", i.fields.either.type.union_types[0].name);
+        assertEq("hash<InfoNode>", i.fields.others.type.default_field_type_info.name);
+        hash<DataTypeGraphInfo> g = graph(holder);
+        # the holder, the node, the union and the optional node
+        assertEq(4, g.types.size());
+        string key = g.types."1".fields.node.type.type_ref;
+        assertEq(key, g.types{g.types."1".fields.either.type.type_ref}.union_types[0].type_ref);
+        assertEq(key, g.types."1".fields.others.type.default_field_type_info.type_ref);
+        hash<auto> v = {
+            "node": {"name": "a", "next": {"name": "b"}},
+            "either": {"name": "c"},
+            "others": {"x": {"name": "d", "next": {"name": "e"}}},
+        };
+        assertEq(v, AbstractDataProviderType::getFromGraph(g).acceptsValue(v));
+        assertEq(v, AbstractDataProviderType::get(i).acceptsValue(v));
+    }
+
+    builderTest() {
+        DataTypeGraphBuilder builder();
+        code add = hash<DataTypeInfo> sub (string name) {
+            return cast<hash<DataTypeInfo>>(limited(hash<DataTypeInfo> sub () {
+                return builder.add(getType(name));
+            }));
+        };
+        hash<DataTypeInfo> one = add("hash<One::InfoSame>");
+        hash<DataTypeInfo> two = add("hash<Two::InfoSame>");
+        assertEq("1", one.type_ref);
+        assertEq("3", two.type_ref);
+        assertEq(4, builder.getTypes().size());
+        # another type object of the same hashdecl is in the table already, also after other types were added
+        assertEq("1", add("hash<One::InfoSame>").type_ref);
+        assertEq("3", add("hash<Two::InfoSame>").type_ref);
+        assertEq("2", add("*hash<One::InfoSame>").type_ref);
+        assertEq(4, builder.getTypes().size());
+        assertEq(("a", "next"), keys builder.getTypes()."2".fields);
+        assertEq(("b", "next"), keys builder.getTypes()."4".fields);
+
+        # hashdecls with the same path in different Programs stay apart in all calls
+        const string Source = "hashdecl InfoSamePath { %s; *hash<InfoSamePath> next; }";
+        list<TypedHash> hashdecls = ();
+        list<Program> programs = ();
+        foreach string member in (("int a", "string b")) {
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf(Source, member), member);
+            hashdecls += TypedHash::forName(p, "InfoSamePath");
+            programs += p;
+        }
+        DataTypeGraphBuilder other();
+        assertEq(("1", "3", "1", "3"), (map other.add(new HashDeclDataType(hashdecls[$1])).type_ref, (0, 1, 0, 1)));
+        assertEq(2 * programs.size(), other.getTypes().size());
+        assertEq(("a", "next"), keys other.getTypes()."1".fields);
+        assertEq(("b", "next"), keys other.getTypes()."3".fields);
+    }
+
+    failureTest() {
+        AbstractDataProviderType good = getType("hash<InfoNode>");
+        string expected = getForm(info(good));
+        FailingType failing();
+        HashDataType bad("InfoBad");
+        bad.addField(new QoreDataField("node", "node", good));
+        bad.addField(new QoreDataField("bad", "bad", failing));
+        DataTypeGraphBuilder builder();
+        for (int n = 0; n < 2; ++n) {
+            assertThrows("TEST-FAILURE", sub () { bad.getInfo(); });
+            assertThrows("TEST-FAILURE", sub () { bad.getInfoGraph(); });
+            assertThrows("TEST-FAILURE", sub () { builder.add(bad); });
+            assertEq({}, builder.getTypes());
+            assertEq(expected, getForm(good.getInfo()));
+        }
+        assertEq("1", builder.add(good).type_ref);
+        assertEq(2, builder.getTypes().size());
+    }
+
+    indexedInfoTest() {
+        hash<DataProviderInfo> dpi = <DataProviderInfo>{
+            "name": "test",
+            "type": "InfoTestDataProvider",
+            "create_options": map {$1: <DataProviderOptionInfo>{
+                "display_name": $1,
+                "short_desc": $1,
+                "desc": $1,
+                "type": getType(sprintf("hash<%s>", $1)),
+            }}, ("InfoNode", "InfoTree", "InfoOrder", "InfoRequiredNode"),
+        };
+        foreach bool tables in ((False, True)) {
+            hash<IndexedDataProviderInfo> indexed = cast<hash<IndexedDataProviderInfo>>(limited(auto sub () {
+                return DataProvider::getIndexedInfo(dpi, tables);
+            }));
+            hash<DataProviderInfo> restored = DataProvider::restoreIndexedInfo(indexed);
+            foreach string name in (keys dpi.create_options) {
+                AbstractDataProviderType original = getOne(dpi.create_options{name}.type);
+                AbstractDataProviderType r = getOne(restored.create_options{name}.type);
+                assertEq(sprintf("hash<%s>", name), r.getName());
+                hash<auto> type_info = getOne(indexed.create_options{name}.type_info);
+                assertEq(tables, exists type_info.type_graph, name);
+                assertEq(tables, exists type_info.type_ref, name);
+                assertEq(graph(original).types.size(), graph(r).types.size(), name);
+                assertEq(tableNames(graph(original)), tableNames(graph(r)), name);
+            }
+        }
+    }
+
+    #! Returns the only element of a list, or the value itself
+    private static auto getOne(auto v) {
+        return v.typeCode() == NT_LIST ? v[0] : v;
+    }
+
+    #! Returns a text for a description without what only identifies its objects
+    private static string getForm(auto v) {
+        return sprintf("%y", withoutIdentity(v));
+    }
+
+    private static auto withoutIdentity(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: withoutIdentity($1.value)}, v.pairIterator(),
+                    $1.key != "unique_key" && $1.key != "supported_options" && exists $1.value;
+            case NT_LIST:
+                return map withoutIdentity($1), v;
+        }
+        return v;
+    }
+}
+
+#! a type whose fields cannot be read
+class FailingType inherits HashDataType {
+    constructor() : HashDataType("InfoFailing") {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        throw "TEST-FAILURE", "no fields";
+    }
+}
