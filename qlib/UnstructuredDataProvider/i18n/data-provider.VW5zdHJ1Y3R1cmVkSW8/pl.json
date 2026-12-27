@@ -3213,7 +3213,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są potrzebne."
+          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są akceptowane."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlcg.display_name": {
           "source": "User",
@@ -4057,7 +4057,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są potrzebne."
+          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są akceptowane."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlcg.display_name": {
           "source": "User",
@@ -5165,7 +5165,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są potrzebne."
+          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są akceptowane."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlcg.display_name": {
           "source": "User",
@@ -5933,7 +5933,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są potrzebne."
+          "message": "Zaloguj się do bazy danych jako zalogowany użytkownik Unstructured, korzystając z jego tokenu od dostawcy tożsamości. Inne poświadczenia nie są akceptowane."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlcg.display_name": {
           "source": "User",
@@ -6285,7 +6285,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.desc": {
           "source": "The secret Unstructured signs webhook payloads with, 24 to 75 bytes.",
-          "message": "Tajny klucz do podpisywania ładunków webhook Unstructured"
+          "message": "Sekret, którym Unstructured podpisuje dane webhooka, od 24 do 75 bajtów."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLW5vdGlmaWNhdGlvbi1jaGFubmVs.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.dXJs.display_name": {
           "source": "URL",
@@ -6945,7 +6945,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93LWNoYW5uZWw.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.c2VjcmV0.desc": {
           "source": "The secret Unstructured signs webhook payloads with, 24 to 75 bytes.",
-          "message": "Tajny klucz do podpisywania ładunków webhook Unstructured"
+          "message": "Sekret, którym Unstructured podpisuje dane webhooka, od 24 do 75 bajtów."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXdvcmtmbG93LWNoYW5uZWw.option.Ym9keQ.union.Q3JlYXRlV2ViaG9va0NoYW5uZWxSZXF1ZXN0IzAxMmRjN2ExNWNjNTk2MTBmYTE1M2YzOGZiMjIwOWY4MzFiYmE5NTA0YWY4NWFmNWE4MTlkYTllNWM4MjE0OTM.field.dXJs.display_name": {
           "source": "URL",

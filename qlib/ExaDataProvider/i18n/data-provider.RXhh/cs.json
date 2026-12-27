@@ -1213,7 +1213,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.ZGVjaXNpb25Qcm9tcHQ.desc": {
           "source": "Guidance applied to every question, such as which company the questions are about or which sources count as evidence. At most 5,000 characters.",
-          "message": "Pokyny pro všechny otázky, například které společnosti se otázky týkají nebo které zdroje lze použít jako důkaz. Nejvýše 5,000 znaků."
+          "message": "Pokyny pro všechny otázky, například které společnosti se otázky týkají nebo které zdroje lze použít jako důkaz. Nejvýše 5000 znaků."
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.display_name": {
           "source": "Questions",
@@ -1225,7 +1225,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.desc": {
           "source": "1 to 100 named questions. Each answer is returned under the question's name. Names are 1 to 64 letters, digits, underscores or hyphens. A question's name, instructions and criteria together are at most 5,000 characters, and all questions' together at most 15,000.",
-          "message": "1 až 100 pojmenovaných otázek. Každá odpověď se vrátí pod názvem příslušné otázky. Název může mít 1 až 64 znaků z písmen, číslic, podtržítek a spojovníků. Název, pokyny a kritéria mohou mít u jedné otázky dohromady až 5,000 znaků a u všech otázek dohromady až 15,000 znaků."
+          "message": "1 až 100 pojmenovaných otázek. Každá odpověď se vrátí pod názvem příslušné otázky. Název může mít 1 až 64 znaků z písmen, číslic, podtržítek a spojovníků. Název, pokyny a kritéria mohou mít u jedné otázky dohromady až 5000 znaků a u všech otázek dohromady až 15 000 znaků."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RyZWFt.display_name": {
           "source": "Stream",
@@ -1577,7 +1577,7 @@
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.bWF4Q2hhcmFjdGVycw.desc": {
           "source": "Maximum character limit for the full page text. Useful for controlling response size and API costs. Defaults to 5,000,000.",
-          "message": "Maximální počet znaků úplného textu stránky. Umožňuje řídit velikost odpovědi a náklady na API. Výchozí hodnota je 5,000,000."
+          "message": "Maximální počet znaků úplného textu stránky. Umožňuje řídit velikost odpovědi a náklady na API. Výchozí hodnota je 5 000 000."
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.dmVyYm9zaXR5.display_name": {
           "source": "Verbosity",
@@ -2781,7 +2781,7 @@
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.YnVkZ2V0.field.bWF4RHVyYXRpb25TZWNvbmRz.desc": {
           "source": "Soft wall-clock ceiling for the run in seconds. Accepts 300–10,800 (5 minutes to 3 hours) and applies only to `ultra`. As the run approaches the limit, the agent stops starting new work and returns what it has found with `stopReason: \"time_limit_reached\"`.",
-          "message": "Orientační limit skutečné doby běhu v sekundách. Přijímá 300–10,800 (5 minut až 3 hodiny) a vztahuje se pouze na `ultra`. Jakmile se běh přiblíží k limitu, agent přestane zahajovat další práci a vrátí dosavadní zjištění s hodnotou `stopReason: \"time_limit_reached\"`."
+          "message": "Orientační limit skutečné doby běhu v sekundách. Přijímá 300–10 800 (5 minut až 3 hodiny) a vztahuje se pouze na `ultra`. Jakmile se běh přiblíží k limitu, agent přestane zahajovat další práci a vrátí dosavadní zjištění s hodnotou `stopReason: \"time_limit_reached\"`."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.dXNlcklkZW50aWZpZXI.display_name": {
           "source": "User identifier",

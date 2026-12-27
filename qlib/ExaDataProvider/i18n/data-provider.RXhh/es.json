@@ -1213,7 +1213,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.ZGVjaXNpb25Qcm9tcHQ.desc": {
           "source": "Guidance applied to every question, such as which company the questions are about or which sources count as evidence. At most 5,000 characters.",
-          "message": "Indicaciones aplicables a todas las preguntas, por ejemplo, a qué empresa se refieren o qué fuentes se aceptan como prueba. Hasta 5,000 caracteres."
+          "message": "Indicaciones aplicables a todas las preguntas, por ejemplo, a qué empresa se refieren o qué fuentes se aceptan como prueba. Hasta 5000 caracteres."
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.display_name": {
           "source": "Questions",
@@ -1225,7 +1225,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.desc": {
           "source": "1 to 100 named questions. Each answer is returned under the question's name. Names are 1 to 64 letters, digits, underscores or hyphens. A question's name, instructions and criteria together are at most 5,000 characters, and all questions' together at most 15,000.",
-          "message": "De 1 a 100 preguntas con nombre. Cada respuesta se devuelve bajo el nombre de su pregunta. Los nombres admiten de 1 a 64 letras, dígitos, guiones bajos o guiones. El nombre, las instrucciones y los criterios de una pregunta suman como máximo 5,000 caracteres. El total para todas las preguntas es de 15,000 caracteres."
+          "message": "De 1 a 100 preguntas con nombre. Cada respuesta se devuelve bajo el nombre de su pregunta. Los nombres admiten de 1 a 64 letras, dígitos, guiones bajos o guiones. El nombre, las instrucciones y los criterios de una pregunta suman como máximo 5000 caracteres. El total para todas las preguntas es de 15 000 caracteres."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RyZWFt.display_name": {
           "source": "Stream",
@@ -1577,7 +1577,7 @@
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.bWF4Q2hhcmFjdGVycw.desc": {
           "source": "Maximum character limit for the full page text. Useful for controlling response size and API costs. Defaults to 5,000,000.",
-          "message": "Número máximo de caracteres del texto completo de la página. Permite controlar el tamaño de la respuesta y los costes de la API. El valor predeterminado es 5,000,000."
+          "message": "Número máximo de caracteres del texto completo de la página. Permite controlar el tamaño de la respuesta y los costes de la API. El valor predeterminado es 5 000 000."
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.dmVyYm9zaXR5.display_name": {
           "source": "Verbosity",
@@ -2781,7 +2781,7 @@
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.YnVkZ2V0.field.bWF4RHVyYXRpb25TZWNvbmRz.desc": {
           "source": "Soft wall-clock ceiling for the run in seconds. Accepts 300–10,800 (5 minutes to 3 hours) and applies only to `ultra`. As the run approaches the limit, the agent stops starting new work and returns what it has found with `stopReason: \"time_limit_reached\"`.",
-          "message": "Límite aproximado de tiempo real de ejecución, en segundos. Admite 300–10,800 (de 5 minutos a 3 horas) y solo se aplica a `ultra`. Cuando se acerca al límite, el agente deja de iniciar tareas y devuelve los hallazgos con `stopReason: \"time_limit_reached\"`."
+          "message": "Límite aproximado de tiempo real de ejecución, en segundos. Admite 300–10 800 (de 5 minutos a 3 horas) y solo se aplica a `ultra`. Cuando se acerca al límite, el agente deja de iniciar tareas y devuelve los hallazgos con `stopReason: \"time_limit_reached\"`."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.dXNlcklkZW50aWZpZXI.display_name": {
           "source": "User identifier",

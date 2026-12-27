@@ -601,11 +601,11 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlQ29uZmlndXJhdGlvbkVudHJ5IzQ2ZmU2ZmUwNDcxYjQ0YjIzODYzZGFlY2FlYWE0MmE5MDQ2ODk1MGNkNjkyZjE0ZmY5NTFjYTk0ODZkM2JhZjU.field.aW1hZ2VfaW5fcGFnZQ.short_desc": {
           "source": "Trigger if page contains non-screenshot images",
-          "message": "Déclencher si la page contient des images non provenant d'un capture d'écran"
+          "message": "Déclencher si la page contient des images qui ne proviennent pas d’une capture d’écran"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlQ29uZmlndXJhdGlvbkVudHJ5IzQ2ZmU2ZmUwNDcxYjQ0YjIzODYzZGFlY2FlYWE0MmE5MDQ2ODk1MGNkNjkyZjE0ZmY5NTFjYTk0ODZkM2JhZjU.field.aW1hZ2VfaW5fcGFnZQ.desc": {
           "source": "Trigger if page contains non-screenshot images",
-          "message": "Déclencher si la page contient des images non provenant d'un capture d'écran"
+          "message": "Déclencher si la page contient des images qui ne proviennent pas d’une capture d’écran"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlQ29uZmlndXJhdGlvbkVudHJ5IzQ2ZmU2ZmUwNDcxYjQ0YjIzODYzZGFlY2FlYWE0MmE5MDQ2ODk1MGNkNjkyZjE0ZmY5NTFjYTk0ODZkM2JhZjU.field.bGF5b3V0X2VsZW1lbnRfaW5fcGFnZQ.display_name": {
           "source": "Layout element in page",
@@ -2105,7 +2105,7 @@
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.b3V0cHV0X29wdGlvbnM.field.c3BhdGlhbF90ZXh0.desc": {
           "source": "Spatial text output options for preserving document layout.\n\nSpatial text maintains the visual positioning of text elements, useful for\ndocuments where layout conveys meaning (forms, tables, multi-column layouts).",
-          "message": "Le texte spatial conserve la position visuelle des éléments de texte, utile pour\nles documents où la mise en page transmet un sens (formulaire, tableaux, mises en page à plusieurs colonnes)."
+          "message": "Options de sortie du texte avec conservation de la mise en page du document.\n\nLa sortie conserve la position visuelle des éléments de texte, ce qui est utile pour les\ndocuments dont la mise en page est porteuse de sens (formulaires, tableaux, mises en page à plusieurs colonnes)."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROipMbGFtYVBhcnNlU3BhdGlhbFRleHRPcHRpb25zIzE2OWVkM2MxN2IzNmYxMDJiZGNhNmZjYjNkMTQ4ZWJjOWQ0MWQ2Zjc5YjU5NWMxYjFiYWRjMDg5OGI4MTEyNGM.field.ZG9fbm90X3Vucm9sbF9jb2x1bW5z.display_name": {
           "source": "Do not unroll columns",
@@ -4705,7 +4705,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmMzQnNhWFF0Wkc5amRXMWxiblE6KlNwbGl0U3RyYXRlZ3kjNjhhYzQ0Yjc0OGI3MjQxMzYzODIyNTM1OTBjMGZjNjRiNmE0ZjdmMTgyYjM1ZGFlZDhiMWNhOGNiODVmZWU2Yw.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Contrôle le traitement des pages qui ne correspondent à aucune catégorie. 'include' : les pages peuvent être regroupées comme 'non catégorisées' et incluses dans les résultats. 'forbid' : toutes les pages doivent être attribuées à une catégorie définie. 'omit' : les pages peuvent être classées comme 'non catégorisées' mais sont exclues des résultats."
+          "message": "Contrôle le traitement des pages qui ne correspondent à aucune catégorie. 'include' : les pages peuvent être regroupées comme 'uncategorized' et incluses dans les résultats. 'forbid' : toutes les pages doivent être attribuées à une catégorie définie. 'omit' : les pages peuvent être classées comme 'uncategorized' mais sont exclues des résultats."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmMzQnNhWFF0Wkc5amRXMWxiblE6KlNwbGl0U3RyYXRlZ3kjNjhhYzQ0Yjc0OGI3MjQxMzYzODIyNTM1OTBjMGZjNjRiNmE0ZjdmMTgyYjM1ZGFlZDhiMWNhOGNiODVmZWU2Yw.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -5701,7 +5701,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Contrôle le traitement des pages qui ne correspondent à aucune catégorie. 'include' : les pages peuvent être regroupées comme 'non catégorisées' et incluses dans les résultats. 'forbid' : toutes les pages doivent être attribuées à une catégorie définie. 'omit' : les pages peuvent être classées comme 'non catégorisées' mais sont exclues des résultats."
+          "message": "Contrôle le traitement des pages qui ne correspondent à aucune catégorie. 'include' : les pages peuvent être regroupées comme 'uncategorized' et incluses dans les résultats. 'forbid' : toutes les pages doivent être attribuées à une catégorie définie. 'omit' : les pages peuvent être classées comme 'uncategorized' mais sont exclues des résultats."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -6733,7 +6733,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZU91dHB1dE9wdGlvbnMjNjE2NTEyMDVmYjYzMTE0ZDkxNzk3NDQ3OWJiM2JkNjBiODkxZDU1MDRjYjZmMTllZWIzYWYxMWQ0MmIxMjVhNw.field.c3BhdGlhbF90ZXh0.desc": {
           "source": "Spatial text output options for preserving document layout.\n\nSpatial text maintains the visual positioning of text elements, useful for\ndocuments where layout conveys meaning (forms, tables, multi-column layouts).",
-          "message": "Le texte spatial conserve la position visuelle des éléments de texte, utile pour\nles documents où la mise en page transmet un sens (formulaire, tableaux, mises en page à plusieurs colonnes)."
+          "message": "Options de sortie du texte avec conservation de la mise en page du document.\n\nLa sortie conserve la position visuelle des éléments de texte, ce qui est utile pour les\ndocuments dont la mise en page est porteuse de sens (formulaires, tableaux, mises en page à plusieurs colonnes)."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZVNwYXRpYWxUZXh0T3B0aW9ucyMxNjllZDNjMTdiMzZmMTAyYmRjYTZmY2IzZDE0OGViYzlkNDFkNmY3OWI1OTVjMWIxYmFkYzA4OThiODExMjRj.field.ZG9fbm90X3Vucm9sbF9jb2x1bW5z.display_name": {
           "source": "Do not unroll columns",
@@ -7125,11 +7125,11 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.aW1hZ2VfaW5fcGFnZQ.short_desc": {
           "source": "Trigger if page contains non-screenshot images",
-          "message": "Déclencher si la page contient des images non provenant d'un capture d'écran"
+          "message": "Déclencher si la page contient des images qui ne proviennent pas d’une capture d’écran"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.aW1hZ2VfaW5fcGFnZQ.desc": {
           "source": "Trigger if page contains non-screenshot images",
-          "message": "Déclencher si la page contient des images non provenant d'un capture d'écran"
+          "message": "Déclencher si la page contient des images qui ne proviennent pas d’une capture d’écran"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.bGF5b3V0X2VsZW1lbnRfaW5fcGFnZQ.display_name": {
           "source": "Layout element in page",
@@ -8461,7 +8461,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Contrôle le traitement des pages qui ne correspondent à aucune catégorie. 'include' : les pages peuvent être regroupées comme 'non catégorisées' et incluses dans les résultats. 'forbid' : toutes les pages doivent être attribuées à une catégorie définie. 'omit' : les pages peuvent être classées comme 'non catégorisées' mais sont exclues des résultats."
+          "message": "Contrôle le traitement des pages qui ne correspondent à aucune catégorie. 'include' : les pages peuvent être regroupées comme 'uncategorized' et incluses dans les résultats. 'forbid' : toutes les pages doivent être attribuées à une catégorie définie. 'omit' : les pages peuvent être classées comme 'uncategorized' mais sont exclues des résultats."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -9493,7 +9493,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZU91dHB1dE9wdGlvbnMjNjE2NTEyMDVmYjYzMTE0ZDkxNzk3NDQ3OWJiM2JkNjBiODkxZDU1MDRjYjZmMTllZWIzYWYxMWQ0MmIxMjVhNw.field.c3BhdGlhbF90ZXh0.desc": {
           "source": "Spatial text output options for preserving document layout.\n\nSpatial text maintains the visual positioning of text elements, useful for\ndocuments where layout conveys meaning (forms, tables, multi-column layouts).",
-          "message": "Le texte spatial conserve la position visuelle des éléments de texte, utile pour\nles documents où la mise en page transmet un sens (formulaire, tableaux, mises en page à plusieurs colonnes)."
+          "message": "Options de sortie du texte avec conservation de la mise en page du document.\n\nLa sortie conserve la position visuelle des éléments de texte, ce qui est utile pour les\ndocuments dont la mise en page est porteuse de sens (formulaires, tableaux, mises en page à plusieurs colonnes)."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZVNwYXRpYWxUZXh0T3B0aW9ucyMxNjllZDNjMTdiMzZmMTAyYmRjYTZmY2IzZDE0OGViYzlkNDFkNmY3OWI1OTVjMWIxYmFkYzA4OThiODExMjRj.field.ZG9fbm90X3Vucm9sbF9jb2x1bW5z.display_name": {
           "source": "Do not unroll columns",
@@ -9885,11 +9885,11 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.aW1hZ2VfaW5fcGFnZQ.short_desc": {
           "source": "Trigger if page contains non-screenshot images",
-          "message": "Déclencher si la page contient des images non provenant d'un capture d'écran"
+          "message": "Déclencher si la page contient des images qui ne proviennent pas d’une capture d’écran"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.aW1hZ2VfaW5fcGFnZQ.desc": {
           "source": "Trigger if page contains non-screenshot images",
-          "message": "Déclencher si la page contient des images non provenant d'un capture d'écran"
+          "message": "Déclencher si la page contient des images qui ne proviennent pas d’une capture d’écran"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.bGF5b3V0X2VsZW1lbnRfaW5fcGFnZQ.display_name": {
           "source": "Layout element in page",

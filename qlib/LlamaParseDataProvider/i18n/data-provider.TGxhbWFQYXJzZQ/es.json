@@ -913,11 +913,11 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlQ29uZmlndXJhdGlvbkVudHJ5IzQ2ZmU2ZmUwNDcxYjQ0YjIzODYzZGFlY2FlYWE0MmE5MDQ2ODk1MGNkNjkyZjE0ZmY5NTFjYTk0ODZkM2JhZjU.field.cGFyc2luZ19jb25m.short_desc": {
           "source": "Parsing configuration applied when auto mode triggers match",
-          "message": "Configuración de análisis aplicada cuando se activa el modo automático"
+          "message": "Configuración de análisis que se aplica cuando se cumplen las condiciones del modo automático"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlQ29uZmlndXJhdGlvbkVudHJ5IzQ2ZmU2ZmUwNDcxYjQ0YjIzODYzZGFlY2FlYWE0MmE5MDQ2ODk1MGNkNjkyZjE0ZmY5NTFjYTk0ODZkM2JhZjU.field.cGFyc2luZ19jb25m.desc": {
           "source": "Parsing configuration applied when auto mode triggers match.\n\nThese settings override the base configuration for pages where trigger conditions\nare satisfied. Only specify fields you want to override - unset fields inherit\nfrom the base configuration.",
-          "message": "Configuración de análisis aplicada cuando se activa el modo automático.\n\nEstas configuraciones anulan la configuración base para páginas donde se cumplen las condiciones de activación. Solo especifique los campos que desea anular; los campos no especificados heredan de la configuración base."
+          "message": "Configuración de análisis que se aplica cuando se cumplen las condiciones del modo automático.\n\nEstos ajustes sustituyen la configuración base en las páginas donde se cumplen\nlas condiciones de activación. Indique solo los campos que quiera sustituir.\nLos campos que se omitan conservan los valores de la configuración base."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlUGFyc2luZ0NvbmYjMmIyZTk5OTc3ODJmNGVjMmZkYTc1Yzc4ZmY2NjE3NWIzZGZmOTgzNzYzZDhjZjY2MTYyMzMxM2Y2NDcyZTM2OQ.field.YWRhcHRpdmVfbG9uZ190YWJsZQ.display_name": {
           "source": "Adaptive long table",
@@ -4705,7 +4705,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmMzQnNhWFF0Wkc5amRXMWxiblE6KlNwbGl0U3RyYXRlZ3kjNjhhYzQ0Yjc0OGI3MjQxMzYzODIyNTM1OTBjMGZjNjRiNmE0ZjdmMTgyYjM1ZGFlZDhiMWNhOGNiODVmZWU2Yw.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Controla el manejo de páginas que no coinciden con ninguna categoría. 'include': las páginas pueden agruparse como 'sin categorizar' e incluirse en los resultados. 'forbid': todas las páginas deben asignarse a una categoría definida. 'omit': las páginas pueden clasificarse como 'sin categorizar' pero se excluyen de los resultados."
+          "message": "Controla el manejo de páginas que no coinciden con ninguna categoría. 'include': las páginas pueden agruparse como 'uncategorized' e incluirse en los resultados. 'forbid': todas las páginas deben asignarse a una categoría definida. 'omit': las páginas pueden clasificarse como 'uncategorized' pero se excluyen de los resultados."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmMzQnNhWFF0Wkc5amRXMWxiblE6KlNwbGl0U3RyYXRlZ3kjNjhhYzQ0Yjc0OGI3MjQxMzYzODIyNTM1OTBjMGZjNjRiNmE0ZjdmMTgyYjM1ZGFlZDhiMWNhOGNiODVmZWU2Yw.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -5701,7 +5701,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Controla el manejo de páginas que no coinciden con ninguna categoría. 'include': las páginas pueden agruparse como 'sin categorizar' e incluirse en los resultados. 'forbid': todas las páginas deben asignarse a una categoría definida. 'omit': las páginas pueden clasificarse como 'sin categorizar' pero se excluyen de los resultados."
+          "message": "Controla el manejo de páginas que no coinciden con ninguna categoría. 'include': las páginas pueden agruparse como 'uncategorized' e incluirse en los resultados. 'forbid': todas las páginas deben asignarse a una categoría definida. 'omit': las páginas pueden clasificarse como 'uncategorized' pero se excluyen de los resultados."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -7437,11 +7437,11 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.cGFyc2luZ19jb25m.short_desc": {
           "source": "Parsing configuration applied when auto mode triggers match",
-          "message": "Configuración de análisis aplicada cuando se activa el modo automático"
+          "message": "Configuración de análisis que se aplica cuando se cumplen las condiciones del modo automático"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.cGFyc2luZ19jb25m.desc": {
           "source": "Parsing configuration applied when auto mode triggers match.\n\nThese settings override the base configuration for pages where trigger conditions\nare satisfied. Only specify fields you want to override - unset fields inherit\nfrom the base configuration.",
-          "message": "Configuración de análisis aplicada cuando se activa el modo automático.\n\nEstas configuraciones anulan la configuración base para páginas donde se cumplen las condiciones de activación. Solo especifique los campos que desea anular; los campos no especificados heredan de la configuración base."
+          "message": "Configuración de análisis que se aplica cuando se cumplen las condiciones del modo automático.\n\nEstos ajustes sustituyen la configuración base en las páginas donde se cumplen\nlas condiciones de activación. Indique solo los campos que quiera sustituir.\nLos campos que se omitan conservan los valores de la configuración base."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZVBhcnNpbmdDb25mIzJiMmU5OTk3NzgyZjRlYzJmZGE3NWM3OGZmNjYxNzViM2RmZjk4Mzc2M2Q4Y2Y2NjE2MjMzMTNmNjQ3MmUzNjk.field.YWRhcHRpdmVfbG9uZ190YWJsZQ.display_name": {
           "source": "Adaptive long table",
@@ -8461,7 +8461,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Controla el manejo de páginas que no coinciden con ninguna categoría. 'include': las páginas pueden agruparse como 'sin categorizar' e incluirse en los resultados. 'forbid': todas las páginas deben asignarse a una categoría definida. 'omit': las páginas pueden clasificarse como 'sin categorizar' pero se excluyen de los resultados."
+          "message": "Controla el manejo de páginas que no coinciden con ninguna categoría. 'include': las páginas pueden agruparse como 'uncategorized' e incluirse en los resultados. 'forbid': todas las páginas deben asignarse a una categoría definida. 'omit': las páginas pueden clasificarse como 'uncategorized' pero se excluyen de los resultados."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -10197,11 +10197,11 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.cGFyc2luZ19jb25m.short_desc": {
           "source": "Parsing configuration applied when auto mode triggers match",
-          "message": "Configuración de análisis aplicada cuando se activa el modo automático"
+          "message": "Configuración de análisis que se aplica cuando se cumplen las condiciones del modo automático"
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.cGFyc2luZ19jb25m.desc": {
           "source": "Parsing configuration applied when auto mode triggers match.\n\nThese settings override the base configuration for pages where trigger conditions\nare satisfied. Only specify fields you want to override - unset fields inherit\nfrom the base configuration.",
-          "message": "Configuración de análisis aplicada cuando se activa el modo automático.\n\nEstas configuraciones anulan la configuración base para páginas donde se cumplen las condiciones de activación. Solo especifique los campos que desea anular; los campos no especificados heredan de la configuración base."
+          "message": "Configuración de análisis que se aplica cuando se cumplen las condiciones del modo automático.\n\nEstos ajustes sustituyen la configuración base en las páginas donde se cumplen\nlas condiciones de activación. Indique solo los campos que quiera sustituir.\nLos campos que se omitan conservan los valores de la configuración base."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZVBhcnNpbmdDb25mIzJiMmU5OTk3NzgyZjRlYzJmZGE3NWM3OGZmNjYxNzViM2RmZjk4Mzc2M2Q4Y2Y2NjE2MjMzMTNmNjQ3MmUzNjk.field.YWRhcHRpdmVfbG9uZ190YWJsZQ.display_name": {
           "source": "Adaptive long table",
@@ -13329,11 +13329,11 @@
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjYWQxNmM5MDU0ZjgwMzEyZDUxYmNlMzRiODZiZTk4MDVmMTZiMWY2NTFlOTI2YjdjODE3MGQ3ZWM3MjUzODkwNw.field.dGllcg.short_desc": {
           "source": "Parsing tier: 'fast' (rule-based, cheapest), 'cost_effective' (balanced),…",
-          "message": "Nivel de análisis: 'rápido' (basado en reglas, más económico), 'coste-efectivo' (equilibrado),…"
+          "message": "Nivel de análisis: 'fast' (basado en reglas, más económico), 'cost_effective' (equilibrado),…"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjYWQxNmM5MDU0ZjgwMzEyZDUxYmNlMzRiODZiZTk4MDVmMTZiMWY2NTFlOTI2YjdjODE3MGQ3ZWM3MjUzODkwNw.field.dGllcg.desc": {
           "source": "Parsing tier: 'fast' (rule-based, cheapest), 'cost_effective' (balanced), 'agentic' (AI-powered with custom prompts), or 'agentic_plus' (premium AI with highest accuracy)",
-          "message": "Nivel de análisis: 'rápido' (basado en reglas, más económico), 'coste-efectivo' (equilibrado), 'agente' (con IA y prompts personalizados), o 'agente_plus' (IA premium con mayor precisión)"
+          "message": "Nivel de análisis: 'fast' (basado en reglas, más económico), 'cost_effective' (equilibrado), 'agentic' (con IA y prompts personalizados), o 'agentic_plus' (IA premium con mayor precisión)"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.UGFyc2VWMlBhcmFtZXRlcnMjYWQxNmM5MDU0ZjgwMzEyZDUxYmNlMzRiODZiZTk4MDVmMTZiMWY2NTFlOTI2YjdjODE3MGQ3ZWM3MjUzODkwNw.field.dGllcg.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
           "source": "fast",
@@ -13529,11 +13529,11 @@
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzdiY2YwZGJhYTYwODY0NmEwYzFkZDU4NDgwNjg3NTgyMzhhNmJjYmVkODMyYWUyMjQzMWY1YWU5ZjEyOTE1Y2Q.field.dGllcg.short_desc": {
           "source": "Parsing tier: 'fast' (rule-based, cheapest), 'cost_effective' (balanced),…",
-          "message": "Nivel de análisis: 'rápido' (basado en reglas, más económico), 'coste-efectivo' (equilibrado),…"
+          "message": "Nivel de análisis: 'fast' (basado en reglas, más económico), 'cost_effective' (equilibrado),…"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzdiY2YwZGJhYTYwODY0NmEwYzFkZDU4NDgwNjg3NTgyMzhhNmJjYmVkODMyYWUyMjQzMWY1YWU5ZjEyOTE1Y2Q.field.dGllcg.desc": {
           "source": "Parsing tier: 'fast' (rule-based, cheapest), 'cost_effective' (balanced), 'agentic' (AI-powered with custom prompts), or 'agentic_plus' (premium AI with highest accuracy)",
-          "message": "Nivel de análisis: 'rápido' (basado en reglas, más económico), 'coste-efectivo' (equilibrado), 'agente' (con IA y prompts personalizados), o 'agente_plus' (IA premium con mayor precisión)"
+          "message": "Nivel de análisis: 'fast' (basado en reglas, más económico), 'cost_effective' (equilibrado), 'agentic' (con IA y prompts personalizados), o 'agentic_plus' (IA premium con mayor precisión)"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KlBhcnNlVjJQYXJhbWV0ZXJzIzdiY2YwZGJhYTYwODY0NmEwYzFkZDU4NDgwNjg3NTgyMzhhNmJjYmVkODMyYWUyMjQzMWY1YWU5ZjEyOTE1Y2Q.field.dGllcg.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
           "source": "fast",
