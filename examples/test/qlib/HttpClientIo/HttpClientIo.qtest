@@ -1058,13 +1058,22 @@ class HttpClientIoTest inherits QUnit::Test {
             {"status_code": 200, "headers": {}, "body": "text-frame"}, True);
         assertEq("text-frame", sbody, "coalesced response defers a string body unchanged");
 
-        # A fully-coalesced final response (headers+body+end_stream) must NOT be
-        # split — the original body-then-end_stream order is required so
-        # streaming consumers see the body before the completion signal
-        # (regression: splitting here lost the body for bidi/echo responses).
-        assertNothing(HttpClientIo::HttpClientStreamHandle::getCoalescedDeferredBody(
+        # A fully-coalesced final response (headers+body+end_stream) defers the
+        # body as well: readData() returns the status before any body data (see
+        # its documentation), then the body, then the end of the stream; the
+        # order of the calls is tested in HttpClientStreamOneEvent.qtest.
+        assertEq(binary("x"), HttpClientIo::HttpClientStreamHandle::getCoalescedDeferredBody(
             {"status_code": 200, "headers": {}, "body": binary("x"), "end_stream": True}, True),
-            "coalesced response WITH end_stream is not split");
+            "coalesced response WITH end_stream defers the binary body");
+        assertEq("x", HttpClientIo::HttpClientStreamHandle::getCoalescedDeferredBody(
+            {"status_code": 200, "headers": {}, "body": "x", "end_stream": True}, True),
+            "coalesced response WITH end_stream defers a string body unchanged");
+        assertNothing(HttpClientIo::HttpClientStreamHandle::getCoalescedDeferredBody(
+            {"status_code": 200, "headers": {}, "body": binary(), "end_stream": True}, True),
+            "a response WITH end_stream and an empty body defers nothing");
+        assertNothing(HttpClientIo::HttpClientStreamHandle::getCoalescedDeferredBody(
+            {"status_code": 200, "headers": {}, "body": binary("x"), "end_stream": True}, False),
+            "a later event with the last body data and the end defers nothing");
 
         # A mid-stream body chunk carries a persisted status_code but is not the
         # first response event — it must be returned normally, not deferred

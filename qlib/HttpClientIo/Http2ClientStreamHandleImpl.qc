@@ -454,18 +454,21 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                         }
                     }
                 }
-                # Coalesced response metadata + first body chunk WITHOUT
-                # end_stream (the WebSocket extended-CONNECT case): deliver the
-                # response hash as a standalone event so the handshake can
-                # validate the status code, and defer the body to the next
-                # readData() call.  See getCoalescedDeferredBody() for the gating.
+                # Coalesced response metadata + first body chunk (the WebSocket
+                # extended-CONNECT case): deliver the response hash as a
+                # standalone event so the handshake can validate the status
+                # code, and defer the body to the next readData() call.  The
+                # end of the stream is an event of its own here (see
+                # deliverResponse() in the client poll operation); an event
+                # with a body and the end is handled above and here only as a
+                # safeguard.
                 *data coalesced_body = getCoalescedDeferredBody(rv, first_response);
                 if (exists coalesced_body) {
                     {
                         AutoLock al(lock);
                         pending_body = coalesced_body;
                     }
-                    return rv - "body";
+                    return rv - ("body", "end_stream");
                 }
                 # Return body data extracted from the hash
                 if (rv.body) {

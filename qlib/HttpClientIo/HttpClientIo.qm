@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.36";
+    version = "1.37";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,14 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_37 Version 1.37
+    - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
+      the headers of a streamed HTTP/3 response before its data also when the headers, the data and the end of the
+      stream arrive together, as with HTTP/2; before, the data was returned first, and the status only by
+      @ref HttpClientIo::HttpClientStreamHandle::getResponse() "HttpClientStreamHandle::getResponse()"; code that
+      takes every item for data failed before only if the headers and the data arrived apart, and now always fails with
+      HTTP/3
 
     @subsection httpclientio_v1_36 Version 1.36
     - a request with an automatic protocol and without HTTP/3 (through a proxy or with \c enable_http3 disabled) no
