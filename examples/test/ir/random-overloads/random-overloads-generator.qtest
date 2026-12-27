@@ -1,0 +1,67 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%include ./OverloadGenerator.qc
+
+%exec-class RandomOverloadsGeneratorTest
+
+#! The generator and the output checks of random-overloads.qtest (qore#9756)
+/** Every call of a hierarchy has a label of its own, and the output check refuses a label given twice, so that no
+    call can hide the result of another one.
+*/
+class RandomOverloadsGeneratorTest inherits QUnit::Test {
+    public {
+        #! the seeds of random-overloads.qtest and others
+        const Seeds = (74, 276, 321, 40, 104, 151, 4, 42, 161, 393) + (map 1000 + $1, xrange(40));
+        #! the calls of each hierarchy: 4 rounds of 8 forms inside, 4 rounds of 4 static forms, 6 rounds of 4 outside
+        const Calls = 4 * 8 + 4 * 4 + 6 * 4;
+    }
+
+    constructor() : QUnit::Test("RandomOverloadsGenerator", "1.0", \ARGV) {
+        addTestCase("the same code for a seed", \seedTest());
+        addTestCase("a label of its own for each call", \labelTest());
+        addTestCase("the output check", \outputTest());
+        set_return_value(main());
+    }
+
+    seedTest() {
+        assertEq((new OverloadGenerator(5)).generate("a"), (new OverloadGenerator(5)).generate("a"));
+        assertNeq((new OverloadGenerator(5)).generate("a"), (new OverloadGenerator(6)).generate("a"));
+    }
+
+    labelTest() {
+        foreach int seed in (Seeds) {
+            list<string> labels = getLabels(seed);
+            hash<string, int> count;
+            map count{$1}++, labels;
+            assertEq(Calls, labels.size(), "seed " + seed);
+            assertEq((), (select keys count, count{$1} > 1), "seed " + seed);
+        }
+    }
+
+    #! A changed result of the first of two calls of the same form is found, and a label given twice is refused
+    outputTest() {
+        list<string> labels = getLabels(5);
+        string first = "s5 in-own-0";
+        string last = "s5 in-own-3";
+        assertTrue(labels.contains(first));
+        assertTrue(labels.contains(last));
+        string expected = (map sprintf("%s 1\n", $1), labels).join("");
+        string got = (map sprintf("%s %d\n", $1, $1 == first ? 2 : 1), labels).join("");
+        assertEq((first,), OverloadOutput::diff(OverloadOutput::parse(expected), OverloadOutput::parse(got)));
+        # two calls with one label, as the generator gave the rounds of a form before: the first result is not lost
+        assertThrows("OVERLOAD-OUTPUT-ERROR", \OverloadOutput::parse(), "s5 in-own0 2\ns5 in-own0 1\n");
+    }
+
+    private static list<string> getLabels(int seed) {
+        return map ($1 =~ x/printf\("(\S+ \S+) %y/)[0], (new OverloadGenerator(seed)).generate("s" + seed),
+            $1 =~ /^    try/;
+    }
+}
