@@ -1,0 +1,435 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires MailMessage
+%requires DataProvider
+%requires ConnectionProvider
+%requires SmtpClient
+%requires ../../TestCertificates.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class SmtpClientDataProviderTlsTest
+
+#! A mail server with TLS on 127.0.0.1, which records the commands of its clients
+class TlsMailServer {
+    public {
+        #! the port of the server
+        int port;
+    }
+
+    private {
+        Socket listener();
+        string cert;
+        string key;
+        #! TLS from the start; otherwise after STARTTLS
+        bool implicit;
+        Counter done(1);
+        Mutex m();
+        list<string> commands = ();
+        bool stopping = False;
+    }
+
+    constructor(string cert, string key, bool implicit) {
+        self.cert = cert;
+        self.key = key;
+        self.implicit = implicit;
+        listener.bind("127.0.0.1:0");
+        listener.listen(5);
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    #! Ends the server; returns the commands that it got
+    list<string> stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        # wakes the accept
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server has ended
+        }
+        done.waitForZero();
+        return commands;
+    }
+
+    private bool isStopping() {
+        AutoLock al(m);
+        return stopping;
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (True) {
+            Socket client = listener.accept();
+            if (isStopping()) {
+                return;
+            }
+            try {
+                serve(client);
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that refuses the certificate ends the connection
+            }
+        }
+    }
+
+    private startTls(Socket client) {
+        client.setCertificate(cert);
+        client.setPrivateKey(key);
+        client.upgradeServerToSSL(15s);
+    }
+
+    #! Returns the next line without its end
+    private static string readLine(Socket client) {
+        string line;
+        while (line !~ /\n$/) {
+            line += client.recv(1, 15s);
+        }
+        return trim(line);
+    }
+
+    private serve(Socket client) {
+        if (implicit) {
+            startTls(client);
+        }
+        client.send("220 mail.test ESMTP\r\n");
+        while (True) {
+            string line = readLine(client);
+            commands += line;
+            string command = (line =~ x/^(\S+)/)[0].upr();
+            switch (command) {
+                case "EHLO":
+                    client.send("250-mail.test\r\n250 8BITMIME\r\n");
+                    break;
+                case "STARTTLS":
+                    client.send("220 ready\r\n");
+                    startTls(client);
+                    break;
+                case "DATA":
+                    client.send("354 go on\r\n");
+                    while (readLine(client) != ".") {
+                    }
+                    client.send("250 accepted\r\n");
+                    break;
+                case "QUIT":
+                    client.send("221 bye\r\n");
+                    return;
+                default:
+                    client.send("250 OK\r\n");
+                    break;
+            }
+        }
+    }
+}
+
+#! The TLS options of the SMTP data provider that is created from a URL (qore#9970)
+class SmtpClientDataProviderTlsTest inherits QUnit::Test {
+    private {
+        *string unavailable = ServiceTlsPki::unavailable();
+        *TmpDir dir;
+        *TmpDir other_dir;
+        *ServiceTlsPki pki;
+        *ServiceTlsPki other_pki;
+
+        #! The message of the tests
+        const Request = {
+            "sender": "sender@test.invalid",
+            "to": "receiver@test.invalid",
+            "subject": "subject",
+            "body": "body",
+        };
+
+        #! The code of a sandboxed Program, which creates the provider in the given way
+        const TenantSrc = "%requires DataProvider
+%requires SmtpClient
+bool sub verifies(string way, string file) {
+    hash<auto> opts = {\"url\": \"smtp://127.0.0.1:1\", \"ssl_ca_file\": file};
+    AbstractDataProvider prov;
+    switch (way) {
+        case \"factory\":
+            prov = DataProvider::getFactoryEx(\"smtpclient\").create(opts).getChildProviderEx(\"send-email\");
+            break;
+        case \"string\":
+            prov = DataProvider::getFactoryObjectFromStringUseEnv(
+                \"smtpclient{url=smtp://127.0.0.1:1,ssl_ca_file=\" + file + \"}/send-email\");
+            break;
+        case \"parent\":
+            prov = new SmtpClientDataProvider(opts).getChildProviderEx(\"send-email\");
+            break;
+        default:
+            prov = new SmtpClientSendEmailDataProvider(opts);
+            break;
+    }
+    return cast<SmtpClientSendEmailDataProvider>(prov).smtp.getInfo().ssl_verify_cert;
+}
+";
+
+        #! The ways to get the provider that sends
+        const Ways = ("factory", "string", "parent", "direct");
+    }
+
+    constructor() : Test("SmtpClientDataProviderTls", "1.0") {
+        addTestCase("the options reach the client", \optionsTest());
+        addTestCase("wrong options are refused", \wrongOptionsTest());
+        addTestCase("a client or a connection has its own TLS options", \ownOptionsTest());
+        addTestCase("a server with a certificate of an own authority", \ownAuthorityTest());
+        addTestCase("a server with a self-signed certificate", \selfSignedTest());
+        addTestCase("a server with a certificate for another host", \otherHostTest());
+        addTestCase("a sandboxed Program names a certificate file", \sandboxTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!unavailable) {
+            dir = new TmpDir();
+            pki = new ServiceTlsPki(dir.path);
+            other_dir = new TmpDir();
+            other_pki = new ServiceTlsPki(other_dir.path);
+        }
+    }
+
+    optionsTest() {
+        foreach string way in (Ways) {
+            assertNothing(getSender(way, {"url": "smtp://127.0.0.1:1"}).smtp.getInfo().ssl_verify_cert);
+            foreach *bool verify in ((True, False, NOTHING)) {
+                hash<auto> opts = {"url": "smtp://127.0.0.1:1", "ssl_verify_cert": verify};
+                assertEq(verify, getSender(way, opts).smtp.getInfo().ssl_verify_cert);
+            }
+            # an empty value counts as not set
+            assertNothing(getSender(way, {
+                "url": "smtp://127.0.0.1:1",
+                "ssl_ca_file": "",
+                "ssl_ca_cert_data": "",
+            }).smtp.getInfo().ssl_verify_cert);
+        }
+        # the options are described where a user looks for them
+        hash<auto> desc = SmtpClientDataProvider::ProviderInfo.constructor_options;
+        assertEq(("ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert", "url"), sort(keys desc));
+        assertEq(("url",), map $1.key, desc.pairIterator(), $1.value.required);
+        assertEq(desc, SmtpClientSendEmailDataProvider::ProviderInfo.constructor_options);
+        if (unavailable) {
+            testSkip(unavailable);
+        }
+        # the certificates of an own authority turn the check on
+        foreach hash<auto> opts in ({"ssl_ca_file": pki.ca_file}, {"ssl_ca_cert_data": pki.ca_pem}) {
+            foreach string way in (Ways) {
+                opts.url = "smtp://127.0.0.1:1";
+                assertTrue(getSender(way, opts).smtp.getInfo().ssl_verify_cert);
+                assertFalse(getSender(way, opts + {"ssl_verify_cert": False}).smtp.getInfo().ssl_verify_cert);
+            }
+        }
+    }
+
+    wrongOptionsTest() {
+        string url = "smtp://127.0.0.1:1";
+        foreach string way in (("parent", "direct")) {
+            assertThrows("CONSTRUCTOR-ERROR", "ssl_ca_path", \getSender(), (way, {"url": url, "ssl_ca_path": "/"}));
+            assertThrows("CONSTRUCTOR-ERROR", "url", \getSender(), (way, {"ssl_verify_cert": True}));
+            assertThrows("OPTION-VALUE-ERROR", "ssl_verify_cert", \getSender(),
+                (way, {"url": url, "ssl_verify_cert": {"a": 1}}));
+            assertThrows("SMTPCLIENT-OPTION-ERROR", "ssl_ca_cert_data", \getSender(),
+                (way, {"url": url, "ssl_ca_cert_data": "junk"}));
+            assertThrows("FILE-OPEN2-ERROR", "ssl_ca_file", \getSender(),
+                (way, {"url": url, "ssl_ca_file": get_script_dir() + "/no-such-file.pem"}));
+        }
+    }
+
+    ownOptionsTest() {
+        # there is no option for a connection beside the URL
+        assertThrows("CONSTRUCTOR-ERROR", "connection", sub () {
+            new SmtpClientDataProvider({"connection": "mail", "ssl_verify_cert": False});
+        });
+        SmtpClient client("smtp://127.0.0.1:1", {"ssl_verify_cert": True});
+        SmtpConnection conn("mail", "mail", "smtp://127.0.0.1:1", {}, {"ssl_verify_cert": True});
+        hash<auto> tls = {"ssl_verify_cert": False, "ssl_ca_file": "/x", "ssl_ca_cert_data": "x"};
+        foreach hash<auto> i in (tls.pairIterator()) {
+            hash<auto> opts{i.key} = i.value;
+            foreach string cls in (("SmtpClientDataProvider", "SmtpClientSendEmailDataProvider")) {
+                assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+                    create_object("SmtpClient::" + cls, client, opts);
+                });
+            }
+            assertThrows("CONSTRUCTOR-ERROR", i.key, sub () { conn.getDataProvider(opts); });
+            assertThrows("CONSTRUCTOR-ERROR", i.key, sub () { conn.getDataProvider("smtp", opts); });
+        }
+        # without them, the options of the connection apply
+        TlsMailServer server(TestCertificates::CertPem, TestCertificates::KeyPem, True);
+        on_exit server.stop();
+        string url = "smtps://127.0.0.1:" + server.port;
+        SmtpClientSendEmailDataProvider prov = cast<SmtpClientSendEmailDataProvider>(
+            (new SmtpConnection("mail", "mail", url, {}, {"ssl_verify_cert": False})).getDataProvider()
+                .getChildProviderEx("send-email"));
+        prov.doRequest(Request);
+        assertFalse(prov.smtp.getInfo().ssl_verify_cert);
+        assertThrows("SOCKET-SSL-ERROR", sub () {
+            (new SmtpConnection("mail", "mail", url, {}, {"ssl_verify_cert": True})).getDataProvider();
+        });
+    }
+
+    ownAuthorityTest() {
+        if (unavailable) {
+            testSkip(unavailable);
+        }
+        # refused with the trust of the system, and with the certificates of another authority
+        check(pki.localhost_cert, pki.localhost_key, {}, False);
+        check(pki.localhost_cert, pki.localhost_key, {"ssl_verify_cert": True}, False);
+        check(pki.localhost_cert, pki.localhost_key, {"ssl_ca_file": other_pki.ca_file}, False);
+        # accepted with those of the own one
+        check(pki.localhost_cert, pki.localhost_key, {"ssl_ca_file": pki.ca_file}, True);
+        check(pki.localhost_cert, pki.localhost_key, {"ssl_ca_cert_data": pki.ca_pem}, True);
+        check(pki.localhost_cert, pki.localhost_key, {
+            "ssl_ca_file": other_pki.ca_file,
+            "ssl_ca_cert_data": pki.ca_pem,
+            "ssl_verify_cert": True,
+        }, True);
+        check(pki.localhost_cert, pki.localhost_key, {"ssl_verify_cert": False}, True);
+    }
+
+    selfSignedTest() {
+        check(TestCertificates::CertPem, TestCertificates::KeyPem, {}, False);
+        check(TestCertificates::CertPem, TestCertificates::KeyPem, {"ssl_verify_cert": True}, False);
+        check(TestCertificates::CertPem, TestCertificates::KeyPem, {"ssl_verify_cert": False}, True);
+        if (!unavailable) {
+            check(TestCertificates::CertPem, TestCertificates::KeyPem, {"ssl_ca_file": pki.ca_file}, False);
+        }
+    }
+
+    otherHostTest() {
+        if (unavailable) {
+            testSkip(unavailable);
+        }
+        check(pki.other_cert, pki.other_key, {"ssl_ca_file": pki.ca_file}, False);
+        check(pki.other_cert, pki.other_key, {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": False}, True);
+    }
+
+    #! A sandboxed Program reads a certificate file only from the directories that its sandbox allows, however it names
+    #! the file and creates the provider
+    sandboxTest() {
+        TmpDir allowed();
+        TmpDir outside();
+        string inner = allowed.path + "/ca.pem";
+        string outer = outside.path + "/ca.pem";
+        foreach string path in ((inner, outer)) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(TestCertificates::CertPem);
+        }
+        symlink(outer, allowed.path + "/link.pem");
+
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantSrc, "tenant");
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(allowed.path, QSEC_READ);
+        tenant.setSandboxManager(sm);
+
+        hash<string, string> refused = {
+            "path": outer,
+            "URL": "file://" + outer,
+            "parent directory": allowed.path + "/../" + basename(outside.path) + "/ca.pem",
+            "link": allowed.path + "/link.pem",
+        };
+        foreach string way in (("factory", "string", "parent", "direct")) {
+            foreach string file in ((inner, "file://" + inner)) {
+                assertTrue(tenant.callFunction("verifies", way, file), way + " " + file);
+            }
+            foreach hash<auto> i in (refused.pairIterator()) {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { tenant.callFunction("verifies", way, i.value); },
+                    (), way + " " + i.key);
+            }
+        }
+        # the same files are read without the sandbox
+        foreach string file in (refused.iterator()) {
+            assertTrue(getSender("direct", {"url": "smtp://127.0.0.1:1", "ssl_ca_file": file})
+                .smtp.getInfo().ssl_verify_cert, file);
+        }
+    }
+
+    #! Sends a message in each way, synchronously and without blocking, with TLS from the start and after STARTTLS
+    private check(string cert, string key, hash<auto> opts, bool accepted) {
+        foreach bool implicit in ((True, False)) {
+            foreach string way in (Ways) {
+                foreach bool nonblocking in ((False, True)) {
+                    string label = sprintf("%s %s %s %y", implicit ? "smtps" : "smtptls", way,
+                        nonblocking ? "non-blocking" : "synchronous", keys opts);
+                    TlsMailServer server(cert, key, implicit);
+                    *string err;
+                    try {
+                        send(getSender(way, opts + {
+                            "url": sprintf("%s://127.0.0.1:%d", implicit ? "smtps" : "smtptls", server.port),
+                        }), nonblocking);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    list<string> mail = select server.stop(), $1 =~ /^(MAIL|RCPT|DATA)/;
+                    if (accepted) {
+                        assertNothing(err, label);
+                        assertEq(3, mail.size(), label);
+                    } else {
+                        assertRegex("^SOCKET-SSL-ERROR$", err ?? "none", label);
+                        assertEq((), mail, label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! Sends the message of the tests with the provider
+    private static send(SmtpClientSendEmailDataProvider prov, bool nonblocking) {
+        if (!nonblocking) {
+            prov.doRequest(Request);
+            return;
+        }
+        Message msg(Request.sender, Request.subject);
+        msg.addTO(Request.to);
+        msg.setBody(Request.body);
+        SmtpSendPollOperation op(prov.smtp, msg);
+        *hash<SocketPollInfo> info = op.continuePoll();
+        if (info) {
+            hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+                "sock": info.socket,
+                "spop": op,
+                "owner": "smtp-provider-tls-test",
+                "to": 30s,
+            });
+            if (result.ex) {
+                throw result.ex.err, result.ex.desc;
+            }
+        }
+        if (!op.goalReached()) {
+            throw "SEND-ERROR", op.getState();
+        }
+    }
+
+    #! Returns the provider that sends, created from the options in the given way
+    private static SmtpClientSendEmailDataProvider getSender(string way, hash<auto> opts) {
+        switch (way) {
+            case "factory":
+                return cast<SmtpClientSendEmailDataProvider>(
+                    DataProvider::getFactoryEx("smtpclient").create(opts).getChildProviderEx("send-email"));
+            case "string":
+                # as in a command line: qdp 'smtpclient{url=...,ssl_ca_file=...}/send-email'
+                if (opts.ssl_ca_cert_data.val()) {
+                    break;
+                }
+                return cast<SmtpClientSendEmailDataProvider>(DataProvider::getFactoryObjectFromStringUseEnv(
+                    sprintf("smtpclient{%s}/send-email", foldl $1 + "," + $2,
+                        (map sprintf("%s=%s", $1.key, $1.value.typeCode() == NT_BOOLEAN ? ($1.value ? "true" : "false")
+                            : $1.value), opts.pairIterator(), exists $1.value && $1.value !== ""))));
+            case "parent":
+                return cast<SmtpClientSendEmailDataProvider>(
+                    (new SmtpClientDataProvider(opts)).getChildProviderEx("send-email"));
+        }
+        return new SmtpClientSendEmailDataProvider(opts);
+    }
+}

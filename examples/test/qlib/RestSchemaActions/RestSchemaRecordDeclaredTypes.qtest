@@ -578,6 +578,27 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
             checkRefused((row[0],), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,)), row[3], True);
         }
 
+        # a field for a date compared with a boolean value in the condition: the documentation says that an update and a
+        # delete are refused, and does not say what a search finds, so that this is not checked here
+        foreach list<auto> row in ((
+            (DP_SEARCH_OP_EQ, (created, True)),
+            (DP_SEARCH_OP_NE, (created, False)),
+            (DP_SEARCH_OP_GT, (created, True)),
+            (DP_SEARCH_OP_LT, (True, created)),
+            (DP_SEARCH_OP_BETWEEN, (created, False, True)),
+            (DP_SEARCH_OP_IN, (created, (True,))),
+            (DP_SEARCH_OP_IN, (created, Noon, True)),
+            (DP_OP_NOT_IN, (created, (False,))),
+        )) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[0], row[1]);
+            # a date, and a date as text
+            foreach auto value in ((Noon, "2026-03-01T12:00:00Z")) {
+                checkRefused((base + {"created": value},), cond, "created", True);
+                checkRefused((base + {"created": value},),
+                    RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,)), "created", True);
+            }
+        }
+
         # all records are read before the first change: the first one fits, and the third one is refused
         list<auto> all = (base + {"created": Noon, "changed": Noon}, dates + {"id": "b", "name": "b"},
             numbers + {"id": "c", "name": "c"});

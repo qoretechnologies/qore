@@ -562,11 +562,16 @@ code sub make_inner_reader(string a) {
         {
             on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(NOTHING);
             # getActions(outer_app, False) triggers the lazy worker -> inner_reader() -> start() failure;
-            # doInit() catches and records the failure without hanging
+            # inner_reader() gets the error as any reader whose job cannot run does, and doInit() records it as the
+            # error of the outer registration, whose callback did not handle it
             sb.callFunction("read_app", outer_app);
             assertEq(1, start_calls, "overridden start() was invoked once");
-            # inner_app failed to initialize (no actions registered) and job map is empty
-            assertEq((), DataProviderActionCatalog::getActions(inner_app, False) ?? ());
+            hash<string, string> failures = map {$1.app: $1.error},
+                DataProviderActionCatalog::getInitializationFailures();
+            assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", failures{outer_app});
+            # the inner registration did not run, so it did not fail: the next reader runs it (qore#8970)
+            assertEq(NOTHING, failures{inner_app});
+            assertEq(("inner-act",), map $1.action, DataProviderActionCatalog::getActions(inner_app, False));
             assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
                 "no stale N2 jobs left after start() failure");
         }

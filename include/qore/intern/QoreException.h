@@ -348,9 +348,14 @@ public:
     DLLLOCAL QoreHashNode* makeExceptionObjectWithoutChainForReceiver(const QoreReceiverLocationView& rv) const;
     //! Returns a hash<ExceptionInfo> of this exception, for code restricted from external information or not
     /** @param view the view of the receiving code if it is restricted (qore#9255), or nullptr for every location
+        @param rv for code restricted from external information: the view of the receiving code, which decides
+        whether it gets the text of trusted code unscrubbed (QoreReceiverLocationView::library) and which paths in it
+        are its own (QoreReceiverLocationView::own_tmp and QoreReceiverLocationView::policy), or nullptr if the code
+        running on the thread receives the exception (qore#9181)
     */
     template <bool no_external_info>
-    DLLLOCAL QoreHashNode* makeExceptionObjectImpl(int level, QoreCallStackLocationView* view) const;
+    DLLLOCAL QoreHashNode* makeExceptionObjectImpl(int level, QoreCallStackLocationView* view,
+            const QoreReceiverLocationView* rv = nullptr) const;
     //! Returns a hash<ExceptionInfo> of this exception without the exceptions chained to it
     DLLLOCAL QoreHashNode* makeExceptionObjectWithoutChain() const;
 

@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every load runs in a process of its own with an execution mode of its own
+# test-platform: macos - canonical paths and links of module directories
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ModulePathSpellingOptionsTest
+
+#! Verifies that a library module is parsed with its own options in whatever spelling its directory was added (qore#10198)
+/** A library module that the module search finds in a directory of the process-wide module path is parsed with its own
+    options, whatever loads it first.  A Program without restrictions can add the same directory to its module path in
+    another spelling: with \c ".." components, through a link or relative to its script.  The module found there is the
+    same library code, so it must not take the restrictions of a restricted Program that loads it first either.
+
+    A directory that the restricted code itself adds is its choice in every spelling, and a directory below a module
+    directory is not that directory: these rows are controls, whose results the spelling does not change.
+
+    Each load runs in a process of its own, because a module is loaded once in a process.
+*/
+class ModulePathSpellingOptionsTest inherits QUnit::Test {
+    public {
+        #! a library module that reports whether it was parsed with the restriction of the Program that loads it
+        const LibraryModule = "%modern
+module @NAME@ {
+    version = \"1.0\";
+    desc = \"reports its own parse options\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace @NAME@ {
+public string sub options() {
+    return inlist(\"no-network\", Program::getFullParseOptions().toStringList()) ? \"the loader's\" : \"its own\";
+}
+}
+";
+
+        #! a module outside the module directories that requires the library module
+        const ReaderModule = "%modern
+%requires @NAME@
+
+module Reads@NAME@ {
+    version = \"1.0\";
+    desc = \"requires a library module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public string sub read_options() {
+    return @NAME@::options();
+}
+";
+
+        #! the restricted Program loads the reader module by its path, and with it the library module
+        const Script = "%modern
+%no-child-restrictions
+@HOST@
+Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+try {
+    p.parse(\"@CHILD@%requires @D@/other/Reads@NAME@.qm\\nstring sub get() { return read_options(); }\\n\", \"child\");
+    printf(\"%s\\n\", p.callFunction(\"get\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s\\n\", ex.err);
+}
+";
+
+        #! the loads: label -> (directive of the host, directive of the restricted code, module, expected)
+        const Loads = (
+            ("no directory added", "", "", "Lib", "its own"),
+            ("prepended, same spelling", "%prepend-module-path \"@D@/mods\"", "", "Lib", "its own"),
+            ("prepended with ..", "%prepend-module-path \"@D@/other/../mods\"", "", "Lib", "its own"),
+            ("prepended through a link", "%prepend-module-path \"@D@/modslink\"", "", "Lib", "its own"),
+            ("prepended relative to the script", "%prepend-module-path \"${SCRIPT_DIR}/../mods\"", "", "Lib",
+                "its own"),
+            ("appended with ..", "%append-module-path \"@D@/other/../mods\"", "", "Lib", "its own"),
+            # the restricted code's own choice, refused under the name of a library module (qore#7908)
+            ("control: prepended with .. by the restricted code", "",
+                "%prepend-module-path \\\"@D@/other/../mods\\\"\\n", "Lib", "LOAD-MODULE-ERROR"),
+            # a directory below a module directory: found only there
+            ("control: a directory below, prepended", "%prepend-module-path \"@D@/mods/below\"", "", "Below",
+                "the loader's"),
+        );
+    }
+
+    private {
+        string dir;
+        TmpDir tmp("module-path-spelling-");
+    }
+
+    constructor() : QUnit::Test("ModulePathSpellingOptionsTest", "1.0", \ARGV) {
+        dir = realpath(tmp.path);
+        foreach string d in (("mods/below", "other", "scripts")) {
+            mkdir(dir + "/" + d, 0700, True);
+        }
+        symlink(dir + "/mods", dir + "/modslink");
+        writeFile("mods/Lib.qm", replace(LibraryModule, "@NAME@", "Lib"));
+        writeFile("mods/below/Below.qm", replace(LibraryModule, "@NAME@", "Below"));
+        writeFile("other/ReadsLib.qm", replace(ReaderModule, "@NAME@", "Lib"));
+        writeFile("other/ReadsBelow.qm", replace(ReaderModule, "@NAME@", "Below"));
+        foreach list<auto> l in (Loads) {
+            string s = replace(replace(replace(Script, "@HOST@", l[1]), "@CHILD@", l[2]), "@NAME@", l[3]);
+            writeFile(sprintf("scripts/s%d.q", $#), replace(s, "@D@", dir));
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("execution mode " + mode, \checkMode(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    #! runs every load; all results are compared at once, so that a failure shows each load that fails
+    private checkMode(string mode) {
+        string libqore_dir = dirname(TestInterpreter::qore_interpreter());
+        hash<string, string> expected;
+        hash<string, string> actual;
+        foreach list<auto> l in (Loads) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s --exec-mode=%s %s",
+                shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(dir + "/mods"),
+                shellQuote(TestInterpreter::qore_interpreter()), mode, shellQuote(sprintf("%s/scripts/s%d.q", dir, $#))));
+            expected{l[0]} = l[4];
+            actual{l[0]} = trim(r.out);
+        }
+        assertEq(expected, actual);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private writeFile(string path, string text) {
+        File f();
+        f.open2(dir + "/" + path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+}

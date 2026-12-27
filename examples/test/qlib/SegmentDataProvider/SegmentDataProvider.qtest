@@ -28,6 +28,7 @@
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires DataProvider
 %requires ConnectionProvider
@@ -39,8 +40,34 @@
 
 %requires SegmentRestClient
 %requires SegmentDataProvider
+%requires HttpServerUtil
+%requires HttpServer
 
 %exec-class SegmentDataProviderTest
+
+#! A local Segment API server that records requests
+class FakeSegmentHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {
+            "method": hdr.method,
+            "path": hdr.path,
+            "body": parse_json(body.toString()),
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"data": {"destination": {"id": "dest1"}, "warehouse": {"id": "wh1"}}}),
+        };
+    }
+}
 
 public class SegmentDataProviderTest inherits QUnit::Test {
     private {
@@ -75,6 +102,8 @@ public class SegmentDataProviderTest inherits QUnit::Test {
         addTestCase("child provider tests", \childProviderTests());
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("create a destination", \createDestinationTest());
+        addTestCase("update a warehouse", \updateWarehouseTest());
 
         # Integration tests (require credentials)
         addTestCase("integration: list sources", \integrationListSourcesTests());
@@ -278,6 +307,56 @@ public class SegmentDataProviderTest inherits QUnit::Test {
         assertEq(True, fields.hasKey("default"));
         assertEq(True, fields.hasKey("mark"));
         assertEq(True, fields.hasKey("alt"));
+    }
+
+    #! The request body has strings, the settings, a hash, and a boolean (qore#10172)
+    createDestinationTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeSegmentHandler handler();
+        server.setDefaultHandler("segment", handler);
+
+        SegmentDataProvider::SegmentCreateDestinationDataProvider create(
+            new SegmentRestClient::SegmentRestClientIo({
+                "url": "http://127.0.0.1:" + port,
+                "apikey": "test-key",
+            }));
+        hash<auto> req = {
+            "sourceId": "src1",
+            "metadataId": "meta1",
+            "name": "My destination",
+            "settings": {"trackingId": "UA-1"},
+            "enabled": False,
+        };
+        assertEq("dest1", create.doRequest(req).id);
+        assertEq(({"method": "POST", "path": "destinations", "body": req},), handler.requests);
+    }
+
+    #! The request has a map of settings, a flag, and a name (qore#10172)
+    updateWarehouseTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeSegmentHandler handler();
+        server.setDefaultHandler("segment", handler);
+
+        SegmentDataProvider::SegmentUpdateWarehouseDataProvider update(
+            new SegmentRestClient::SegmentRestClientIo({
+                "url": "http://127.0.0.1:" + port,
+                "apikey": "test-key",
+            }));
+        hash<auto> body = {
+            "settings": {"host": "db.example.com"},
+            "enabled": False,
+            "name": "My warehouse",
+        };
+        assertEq("wh1", update.doRequest({"warehouseId": "wh1"} + body).id);
+        assertEq(({"method": "PATCH", "path": "warehouses/wh1", "body": body},), handler.requests);
     }
 
     connectionTests() {

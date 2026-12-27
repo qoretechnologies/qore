@@ -2058,7 +2058,23 @@ ArrayList l();
       paths of other URLs are kept.  The exceptions that the code raises itself, also in the builtins
       that it calls (ex: the denial of its own access to a path that it gives), keep their text, as do the errors of a
       module that the code loads from its own files, which is its code; trusted module code that runs for this code gets
-      every exception with its full text in its own catch blocks.  An exception keeps its origin when it is raised
+      every exception with its full text in its own catch blocks.  The exception of the result of an operation
+      submitted to the @ref Qore::AsyncIoController "AsyncIoController" is given to the result queue (also the one of
+      @ref Qore::AsyncIoController::exec() "exec()") as the code that submitted the operation receives it, wherever its
+      step runs: trusted module code that submits an operation for this code gets it with its full text in its own
+      result queue, and an exception that it raises again from it in its own code is raised by trusted code, so that
+      this code's catch block gets its paths of the host by their file names.  The \c onComplete() method of the
+      operation's object gets the exception as that object's code sees it, in the %Program of that code, as the
+      operation's steps run (since %Qore 3.0, the \c onComplete() of an operation of the host submitted by this code
+      is the host's code, which this restriction does not restrict: it gets the exception with its full text and, if
+      this code has no sandbox, every location, as the host's own catch blocks do; the sandbox of the submitter applies
+      to it, and the locations of the host's code are then not given, see
+      @ref sandboxing); the errors that the C++ code of the library
+      raises for the operation on the I/O thread of the controller keep their text, also if trusted code created the
+      operation, or the object that it uses, and gave it to this code: a path that trusted code gave to such an object
+      (ex: that of the UNIX socket of a connection) is then in the text, as it is when this code calls the object's
+      methods itself.  Those of a C++ operation of the host whose steps run on a callback worker are raised there in
+      the %Program of the operation's object, and are scrubbed as the host's.  An exception keeps its origin when it is raised
       again: by \c Future::get() for an asynchronous call or a \c Promise that trusted code rejected, by the parallel
       functions (ex:
       @ref Qore::parallel_map() "parallel_map()"), by @ref Qore::Thread::Queue "Queue" methods for an error that trusted

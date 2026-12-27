@@ -73,7 +73,7 @@ public class Cin7CoreUpdateStockAdjustmentDataProvider inherits Cin7CoreDataProv
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.TaskID.val(), "TaskID is required");
 
-        hash<auto> body = {
+        hash<auto!> body = {
             "TaskID": req.TaskID,
         };
 

@@ -135,6 +135,19 @@ public class SalesforceRestClientNarrowedCallerHashTest inherits QUnit::Test {
         rest.bulkJobAddBatch("j1", "a,b\n1,2\n", "CSV", NOTHING, {"x-omit": NOTHING});
         assertFalse(rest.calls[1].hdr.hasKey("X-Omit"));
         assertEq("yes", rest.calls[1].hdr."X-Keep");
+        rest.bulkJobAddBatch("j1", "a,b\n1,2\n", "CSV", NOTHING, {
+            "x-keep": "replacement", "content-type": "text/plain", "authorization": NOTHING,
+        });
+        assertFalse(rest.calls[2].hdr.hasKey("content-type"));
+        assertFalse(rest.calls[2].hdr.hasKey("authorization"));
+        assertEq("text/csv", rest.calls[2].hdr."Content-Type");
+        assertFalse(rest.calls[2].hdr.hasKey("X-Keep"));
+        assertEq("replacement", rest.calls[2].hdr."x-keep");
+
+        rest.bulkGet("job/j1", NOTHING, NOTHING, {"authorization": NOTHING, "x-sfdc-session": NOTHING});
+        assertFalse(rest.calls[3].hdr.hasKey("authorization"));
+        assertFalse(rest.calls[3].hdr.hasKey("x-sfdc-session"));
+        assertTrue(rest.calls[3].hdr.hasKey("X-SFDC-Session"));
     }
 
     tableauDoRequestTest() {

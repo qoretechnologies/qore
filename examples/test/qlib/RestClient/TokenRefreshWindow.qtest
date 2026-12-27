@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - OAuth2 refresh over loopback HTTP
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -125,7 +126,15 @@ class TokenRefreshWindowTest inherits QUnit::Test {
         runWithServer(handler, sub (string url) {
             RestClient rest(getOpts(url) + {"token": "old-token", "oauth2_token_expiry": now_us() - 1m});
             assertTrue(rest.requiresRefresh());
-            rest.get("api");
+            # Observe only the number of fields after refresh, before HTTPClient can combine them.
+            int fields;
+            code signer = string sub (hash<auto> info) {
+                fields = (select keys info.hdr, $1.lwr() == "authorization").size();
+                return "signed";
+            };
+            rest.doSignedRequest("X-Test-Signature", signer, "GET", "api", NOTHING, NOTHING, True,
+                {"authorization": get_random_bytes(8).toHex()});
+            assertEq(1, fields);
             rest.get("api");
             assertFalse(rest.requiresRefresh());
         });

@@ -1,0 +1,347 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
+%requires DataProvider
+%requires RestClientDataProvider
+%requires AftershipDataProvider
+%requires LinkedInDataProvider
+%requires LinkedInRestClient
+%requires json
+%requires reflection
+%requires FsUtil
+
+%exec-class GenericApiCallLentProviderTest
+
+#! Records the requests with the login that they had
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        Queue requests();
+        #! ends the requests with the path "slow"
+        Counter release(1);
+        #! where the path "redirect" leads to
+        *string location;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.push(sprintf("%s %s %s", hdr.method, hdr.path, hdr.authorization ?? "no login"));
+        if (hdr.path == "redirect") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(302, "", {"Location": location}));
+        }
+        if (hdr.path == "slow") {
+            release.waitForZero(30s);
+        }
+        return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json("OK"),
+            {"Content-Type": "application/json"}));
+    }
+
+    #! Returns the requests received since the last call
+    list<string> take() {
+        list<string> rv = ();
+        while (!requests.empty()) {
+            push rv, requests.get();
+        }
+        return rv;
+    }
+}
+
+#! Tests the generic API call child of data providers that the host lends to restricted code (qore#9939)
+class GenericApiCallLentProviderTest inherits QUnit::Test {
+    public {
+        #! The options of a tenant
+        const TenantOptions = PO_MODERN | (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK
+            | PO_NO_DATABASE)) | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_THREAD_CONTROL
+            | PO_NO_PROCESS_CONTROL | PO_NO_REFLECTION | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS
+            | PO_NO_INHERIT_GLOBAL_VARS | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+        const TenantModules = ("ConnectionProvider", "DataProvider", "RestClient", "RestClientIo",
+            "RestClientDataProvider", "AftershipDataProvider");
+
+        const TenantCode = '
+# what the caller gets for a generic call: the body, or the error
+string sub call(AbstractDataProvider dp, string path) {
+    try {
+        return dp.getChildProviderEx("__call__").doRequest({"method": "GET", "path": path}).body;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub has_name(AbstractDataProvider dp) {
+    return inlist("__call__", dp.getChildProviderNames());
+}
+
+# the names of the providers in the tree that give their client
+list<string> sub find_clients(AbstractDataProvider dp) {
+    list<string> rv = ();
+    if (exists dp.getRestClientForGenericCall()) {
+        push rv, "root";
+    }
+    foreach string name in (dp.getChildProviderNames()) {
+        if (exists dp.getChildProviderEx(name).getRestClientForGenericCall()) {
+            push rv, name;
+        }
+    }
+    return rv;
+}
+
+# a class of the tenant that inherits the base class cannot call its private method for the object of the host
+class Peek inherits AbstractDataProvider {
+    string getName() {
+        return "peek";
+    }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "peek", "desc": "peek", "type": "Peek", "constructor_options": {}};
+    }
+    auto peek(object dp) {
+        return dp.getRestClientForGenericCallImpl();
+    }
+    auto read(object dp) {
+        return dp.getGenericApiCallMember("rest");
+    }
+}
+auto sub peek(object dp) {
+    return (new Peek()).peek(dp);
+}
+auto sub read(object dp) {
+    return (new Peek()).read(dp);
+}
+
+# a provider class of the tenant
+class TenantProvider inherits Peek {
+    private {
+        object rest;
+    }
+    constructor(object rest) {
+        self.rest = rest;
+    }
+}
+
+# the tenant own client and provider
+list<auto> sub own(string url) {
+    AftershipDataProvider dp(new RestClientIo({"url": url, "token": "tenant"}));
+    return (has_name(dp), exists dp.getRestClientForGenericCall(), call(dp, "own"));
+}
+
+AbstractDataProvider sub make(string url) {
+    return new AftershipDataProvider(new RestClientIo({"url": url, "token": "tenant"}));
+}
+
+auto sub run(code c) {
+    return c();
+}
+';
+
+        #! A provider that has only a connection
+        const ConnectionModule = "%modern
+%requires DataProvider
+module LentConnectionProvider {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace LentConnectionProvider {
+public class LentConnectionProvider inherits DataProvider::AbstractDataProvider {
+    private {
+        object conn;
+    }
+    constructor(object conn) {
+        self.conn = conn;
+    }
+    string getName() {
+        return \"conn\";
+    }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{\"name\": \"conn\", \"desc\": \"conn\", \"type\": \"C\", \"constructor_options\": {}};
+    }
+}
+}
+";
+    }
+
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        string url;
+        #! another server, which the tenants may not connect to
+        HttpServer other_server;
+        RecordingHandler other();
+        string other_url;
+        Program tenant;
+        #! the providers of the host, with the way that the client is found as the key
+        hash<string, AbstractDataProvider> providers;
+        TmpDir tmp("generic-call-lent-");
+    }
+
+    constructor() : Test("GenericApiCallLentProvider", "1.0") {
+        addTestCase("the child of a lent provider", \childTest());
+        addTestCase("the client is not given away", \clientTest());
+        addTestCase("the policy and the limits of the caller", \policyTest());
+        addTestCase("other targets", \targetTest());
+        addTestCase("providers of tenants", \tenantTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("default", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        other_server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        other_server.setDefaultHandler("default", other);
+        other_url = sprintf("http://127.0.0.2:%d", other_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.2",
+            "service": 0,
+        }).port);
+        tenant = makeTenant("127.0.0.1/32");
+
+        File f();
+        f.open2(tmp.path + "/LentConnectionProvider.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ConnectionModule);
+        f.close();
+        load_module(tmp.path + "/LentConnectionProvider.qm");
+        hash<auto> opts = {"url": url, "token": "host"};
+        RestConnection conn({
+            "name": "test",
+            "desc": "test",
+            "url": replace(url, "http://", "rest://"),
+            "opts": {"token": "host"},
+        });
+        providers = {
+            "async client": new AftershipDataProvider(new RestClientIo(opts)),
+            "derived client": new LinkedInDataProvider(new LinkedInRestClientIo(opts)),
+            "connection": create_object("LentConnectionProvider", conn),
+        };
+    }
+
+    globalTearDown() {
+        handler.release.dec();
+        server.stop();
+        other_server.stop();
+    }
+
+    #! Returns a tenant with an isolation domain of its own that can connect to the given range only
+    private Program makeTenant(*string range, *int wall_time_limit) {
+        Program p(TenantOptions | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(get_random_string(20));
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        if (range) {
+            sm.addNetworkAllowedIPRange(range);
+        }
+        if (wall_time_limit) {
+            sm.setWallTimeLimit(wall_time_limit);
+        }
+        p.setSandboxManager(sm);
+        map p.loadModule($1), TenantModules;
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TenantCode, "tenant");
+        return p;
+    }
+
+    childTest() {
+        foreach hash<auto> i in (providers.pairIterator()) {
+            AbstractDataProvider dp = i.value;
+            assertTrue(tenant.callFunction("has_name", dp), i.key);
+            assertEq("OK", tenant.callFunction("call", dp, "tenant"), i.key);
+            assertEq(("GET tenant Bearer host",), handler.take(), i.key);
+            # the use of the host is unchanged
+            assertEq("OK", dp.getChildProviderEx("__call__").doRequest({"method": "GET", "path": "host"}).body, i.key);
+            assertEq(("GET host Bearer host",), handler.take(), i.key);
+        }
+    }
+
+    clientTest() {
+        foreach hash<auto> i in (providers.pairIterator()) {
+            object dp = i.value;
+            assertTrue(exists dp.getRestClientForGenericCall(), i.key);
+            assertEq((), tenant.callFunction("find_clients", dp), i.key);
+            # code of the host that a tenant calls acts for the tenant
+            assertNothing(tenant.callFunction("run", auto sub () { return dp.getRestClientForGenericCall(); }), i.key);
+            assertThrows("METHOD-IS-PRIVATE", \tenant.callFunction(), ("peek", dp), i.key);
+            assertThrows("METHOD-DOES-NOT-EXIST", \tenant.callFunction(), ("read", dp), i.key);
+        }
+        assertEq((), handler.take());
+    }
+
+    policyTest() {
+        Program deny = makeTenant();
+        Program quick = makeTenant("127.0.0.1/32", 1500);
+        foreach hash<auto> i in (providers.pairIterator()) {
+            assertEq("NETWORK-ACCESS-DENIED", deny.callFunction("call", i.value, "deny"), i.key);
+            assertEq((), handler.take(), i.key);
+            string err;
+            try {
+                err = quick.callFunction("call", i.value, "slow");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("SANDBOX-TIMEOUT", err, i.key);
+            assertEq(("GET slow Bearer host",), handler.take(), i.key);
+            # the client of the host can be used afterwards
+            assertEq("OK", tenant.callFunction("call", i.value, "after"), i.key);
+            assertEq(("GET after Bearer host",), handler.take(), i.key);
+        }
+    }
+
+    targetTest() {
+        handler.location = other_url + "/target";
+        Program both = makeTenant("127.0.0.0/8");
+        foreach hash<auto> i in (providers.pairIterator()) {
+            # the path of a generic call cannot name another server
+            assertEq("REST-REQUEST-TARGET-ERROR", tenant.callFunction("call", i.value, other_url + "/abs"), i.key);
+            assertEq((), handler.take(), i.key);
+            assertEq((), other.take(), i.key);
+            # nor does a redirect lead a tenant to a server that its policy forbids
+            assertRegex("^(PERMISSION-DENIED|NETWORK-ACCESS-DENIED)$", tenant.callFunction("call", i.value, "redirect"),
+                i.key);
+            assertEq(("GET redirect Bearer host",), handler.take(), i.key);
+            assertEq((), other.take(), i.key);
+            # for the host it does, without the login
+            assertEq("OK", i.value.getChildProviderEx("__call__").doRequest({
+                "method": "GET",
+                "path": "redirect",
+            }).body, i.key);
+            assertEq(("GET redirect Bearer host",), handler.take(), i.key);
+            assertEq(("GET target no login",), other.take(), i.key);
+            # and so for a tenant that may connect to both servers, if the client follows the redirect at all
+            both.callFunction("call", i.value, "redirect");
+            assertEq(("GET redirect Bearer host",), handler.take(), i.key);
+            assertEq((), (select other.take(), $1 != "GET target no login"), i.key);
+        }
+    }
+
+    tenantTest() {
+        # a tenant gets the client of its own provider, as before
+        assertEq((True, True, "OK"), tenant.callFunction("own", url));
+        assertEq(("GET own Bearer tenant",), handler.take());
+        # the provider of another tenant is not a provider of the host
+        Program second = makeTenant("127.0.0.1/32");
+        AbstractDataProvider dp = tenant.callFunction("make", url);
+        assertNeq("OK", second.callFunction("call", dp, "second"));
+        assertEq((), handler.take());
+        # nor is an object of a class of a tenant, also if the host creates it
+        dp = Class::forName(tenant, "TenantProvider").newObject(new RestClientIo({"url": url, "token": "host"}));
+        assertNeq("OK", second.callFunction("call", dp, "second"));
+        assertEq((), handler.take());
+    }
+}

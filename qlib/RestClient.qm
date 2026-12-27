@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.42";
+    version = "2.44";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_44 RestClient v2.44
+    - a request header replaces all default headers of the same name regardless of letter case; previously,
+      different spellings could send both values
+      (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
+    - after a 401 response and an OAuth2 refresh, a synchronous request replaces the caller's \c Authorization header with
+      the refreshed value regardless of its spelling, as @ref restclientiointro "RestClientIo" already does
 
     @section restclientv2_42 RestClient v2.42
     - OAuth2 token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
@@ -5275,17 +5282,23 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Replaces default headers
     abstract replaceDefaultHeaders(*hash<auto> hdr);
 
-    #! A request header set to NOTHING suppresses every spelling of the default (qore#10209)
-    private static hash<auto> mergeRequestHeaders(hash<auto> defaults, *hash<auto> hdr) {
-        # Start with {} to keep the result a hash<auto>. Keep the request's own keys, including NOTHING.
+    #! Combines a client's default headers with the headers of one request
+    /** @param defaults the client's default headers
+        @param hdr the request headers, including any set to \c NOTHING to omit a default
+
+        @return the request headers and those defaults whose names do not occur in the request, compared without
+        regard to letter case. The request keeps its own spelling, values and \c NOTHING markers.
+
+        @since RestClient 2.44
+    */
+    static hash<auto> mergeRequestHeaders(hash<auto> defaults, *hash<auto> hdr) {
+        # Start with {} to keep the result a hash<auto>. A hash merge replaces exact matches only.
         hash<auto> merged = {} + defaults + hdr;
         if (hdr) {
-            *hash<string, bool> omitted = map {$1.lwr(): True}, keys hdr, !exists hdr{$1};
-            if (omitted) {
-                foreach string name in (keys merged) {
-                    if (omitted{name.lwr()} && !hdr.hasKey(name)) {
-                        remove merged{name};
-                    }
+            hash<string, bool> supplied = map {$1.lwr(): True}, keys hdr;
+            foreach string name in (keys defaults) {
+                if (!hdr.hasKey(name) && supplied{name.lwr()}) {
+                    remove merged{name};
                 }
             }
         }
@@ -7355,8 +7368,10 @@ rest.addDefaultHeaders({"Accept-Encoding": "compress"});
 
         @note default headers can also be set in the constructor
 
-        A request can override a default header by using the same spelling of its name. Setting a request header to
-        \c NOTHING omits the corresponding default header regardless of letter case (since %RestClient 2.40).
+        A request header replaces all defaults of that name regardless of letter case (since %RestClient 2.44).
+        For example, with a default of \c X-Keep set to \c a, a request setting \c x-keep to \c b sends only \c b.
+        Setting a request header to \c NOTHING omits the corresponding default regardless of letter case
+        (since %RestClient 2.40). The defaults of later requests are unchanged.
 
         @par Limits
         If the client repeats a request after refreshing a token, it adds \c Authorization again even if omitted.
@@ -10292,9 +10307,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return hdr && (exists hdr.Authorization || exists hdr.authorization);
     }
 
-    #! Removes Authorization headers using common casings
+    #! Removes Authorization headers regardless of case
     private removeAuthorizationHeader(reference<hash<auto>> hdr) {
-        hdr -= ("Authorization", "authorization");
+        hdr -= (select keys hdr, $1.lwr() == "authorization");
     }
 
     #! Returns the target service name and optional GSS options for Negotiate auth
@@ -11845,7 +11860,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # the headers whose values are redacted; each masking reads them itself, so that a failure to read them
             # fails it (see MaskingLoggerWrapper::maskHandledException(); qore#9668)
             code req_headers = *hash<auto> sub () {
-                *hash<auto> req_hdrs = getEchoRequestHeaders(AbstractRestClient::mergeRequestHeaders(headers, hdr));
+                # with the cancellation of the thread deferred: the loop of the merge would raise a requested one, and
+                # then nothing of the exception could be given (qore#9668)
+                *hash<auto> req_hdrs = defer_thread_cancel(*hash<auto> sub () {
+                    return getEchoRequestHeaders(AbstractRestClient::mergeRequestHeaders(headers, hdr));
+                });
                 if (exists signature) {
                     # the send path adds it to the headers; the server can return it with a body that cannot be used
                     req_hdrs{as.alt_token_signer_header} = signature;
@@ -12042,6 +12061,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         if (exists body) {
             body = req.body;
+            # Use the caller's spelling instead of adding a second Content-Type after the merge.
+            ct = RestClient::resolveHeaderKey(hdr, ct);
             if (!hdr{ct}) {
                 hdr{ct} = req.content;
             }
@@ -12058,6 +12079,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 body = seh.func(body);
             }
         }
+    }
+
+    #! Uses the spelling supplied for a header when preparing the body
+    private static string resolveHeaderKey(hash<auto> hdr, string name) {
+        return hdr.hasKey(name) ? name : ((select keys hdr, $1.lwr() == name.lwr())[0] ?? name);
     }
 
     #! Returns @ref True if the headers have a \c Content-Encoding header with a value, in any letter case
@@ -12264,7 +12290,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # only retry once
                 retry = False;
                 detail("RestClient got a new token");
-                hdr.Authorization = headers.Authorization;
+                hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
                 continue;
             }
             try {
@@ -12272,16 +12298,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (signer && shdr.val()) {
                     # the signature authenticates the request to its origin
                     HTTPClient::addSensitiveHeaders(shdr);
+                    hdr -= (select keys hdr, $1.lwr() == shdr.lwr());
                     *string signature = signer({
                         "path": send_path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,
-                        "hdr": hdr - shdr,
+                        "hdr": hdr,
                     });
                     if (exists signature) {
                         hdr{shdr} = signature;
-                    } else {
-                        # not signed: also no signature of a request made before in this loop
-                        remove hdr{shdr};
                     }
                     if (isDebugEnabled()) {
                         debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path),
@@ -12351,7 +12375,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     # only retry once
                     retry = False;
                     detail("RestClient retrying with new token");
-                    hdr.Authorization = headers.Authorization;
+                    hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
                     continue;
                 }
                 # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
@@ -12374,7 +12398,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 detail("RestClient: authorization response; trying to acquire a new token");
                 getNewTokenIntern();
                 retry = False;
-                hdr.Authorization = headers.Authorization;
+                hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
                 continue;
             }
 
@@ -12393,7 +12417,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # only retry once
                 retry = False;
                 detail("RestClient retrying with new token");
-                hdr.Authorization = headers.Authorization;
+                hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
                 continue;
             }
             break;
@@ -16222,7 +16246,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                         resp."code", resp.info."response-uri");
                 }
                 # update authorization header from new token
-                hdr.Authorization = rc.getDefaultHeaders().Authorization;
+                hdr = AbstractRestClient::mergeRequestHeaders(hdr,
+                    {"Authorization": rc.getDefaultHeaders().Authorization});
                 doStartSendRequest();
                 continue;
             }

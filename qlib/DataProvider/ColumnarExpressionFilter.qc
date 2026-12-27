@@ -111,7 +111,7 @@ public class ColumnarExpressionFilter {
             return;
         }
 
-        return Class::getClass(df).newObject(records.filter(mask).toColumnHash());
+        return AbstractDataProcessor::getDataFrameClass().newObject(records.filter(mask).toColumnHash());
     }
 
     #! Builds a vectorized DataFrame row mask, if the expression is supported
@@ -2435,7 +2435,7 @@ public class ColumnarExpressionFilter {
         if (!filtered) {
             return df.head(0);
         }
-        return Class::getClass(df).newObject(filtered);
+        return AbstractDataProcessor::getDataFrameClass().newObject(filtered);
     }
 }
 }

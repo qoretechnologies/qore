@@ -1,0 +1,362 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the temporary directories and file-system sandbox roots of the Programs that receive errors
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class AioReceiverOwnPathsTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Tests that the paths that are a receiver's own in the text of trusted code are decided by the receiver, not by the
+#! Program whose code converts the exception later (qore#9181)
+/** An error of the host's code that an AsyncIoController operation (its result queue, AsyncIoController::exec()) or
+    the thread events of a Program give to code restricted from external information names the paths of the host by
+    their file names only, except the paths that are the receiver's own: those in its temporary directory
+    (Program::setTempDir()) and under the file-system policy that governs it, as when it catches the error itself.
+    The exception is converted on a thread that runs the host's code, whose temporary directory and sandbox are not
+    the receiver's: they must not make the host's paths the receiver's own, nor the receiver's own paths the host's.
+    Two receivers that differ only in their own paths get the error each as it sees it.
+*/
+class AioReceiverOwnPathsTest inherits QUnit::Test {
+    public {
+        #! the code of the host's Programs: an operation and a thread that raise an error naming the path given
+        const HostSource = "%new-style
+%require-types
+%strict-args
+
+class HostOp inherits AbstractPollOperation<auto> {
+    private {
+        string path;
+        EventNotifier notifier;
+    }
+    constructor(string path, EventNotifier notifier) {
+        self.path = path;
+        self.notifier = notifier;
+    }
+    string getGoal() { return \"fail\"; }
+    string getState() { return \"failing\"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        throw \"HOST-AIO-ERROR\", \"cannot open \" + path, path;
+    }
+}
+
+object sub make_op(string path, EventNotifier n) {
+    return new HostOp(path, n);
+}
+
+nothing sub fail(string path) {
+    throw \"HOST-THREAD-ERROR\", \"cannot open \" + path, path;
+}
+
+nothing sub start(string path) {
+    background fail(path);
+}
+";
+
+        #! the code of the restricted Programs
+        const RestrictedSource = "%new-style
+%require-types
+%strict-args
+
+# submits the operation with a result queue of its own, and returns the exception of the result received there
+*hash<auto> sub submit_queue(object op, EventNotifier n, string key) {
+    Queue<hash<SocketPollResultInfo>> rq();
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": op, \"key\": key, \"owner\": key,
+        \"resultQueue\": rq});
+    hash<auto> result = rq.get(60s);
+    return result.ex;
+}
+
+# runs the operation synchronously, and returns the exception of its result
+*hash<auto> sub exec_op(object op, EventNotifier n, string key) {
+    hash<auto> result = AsyncIoController::exec(<SocketPollOperationInfo>{\"sock\": n, \"spop\": op,
+        \"key\": key, \"owner\": key});
+    return result.ex;
+}
+
+# calls the step of the operation itself and returns the exception that it catches (the synchronous route)
+*hash<auto> sub call_step(object op) {
+    try {
+        op.continuePoll();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+nothing sub subscribe(Program p, Queue q) {
+    p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{\"events\": PTE_FINISHED});
+}
+";
+
+        #! the label of the restricted code
+        const RestrictedLabel = "/aio-own-9181/src/aio-own-restricted.q";
+    }
+
+    private {
+        #! the directory of the test's directories
+        TmpDir tmp("qore-aio-own-paths-");
+        #! the temporary directory of the host
+        string host_tmp;
+        #! the root of the host's sandbox
+        string host_root;
+        #! the root of the sandbox of a restricted receiver
+        string own_root;
+        #! the temporary directory of the first restricted receiver
+        string own_tmp;
+        #! the temporary directory of the second restricted receiver
+        string other_tmp;
+        #! makes the keys of the operations unique
+        int key_seq = 0;
+    }
+
+    constructor() : QUnit::Test("AioReceiverOwnPathsTest", "1.0") {
+        host_tmp = makeDir("host-tmp");
+        host_root = makeDir("host-root");
+        own_root = makeDir("own-root");
+        own_tmp = makeDir("own-tmp");
+        other_tmp = makeDir("other-tmp");
+
+        addTestCase("the temporary directory of the host", \hostTempDirTest());
+        addTestCase("the temporary directory of the receiver", \ownTempDirTest());
+        addTestCase("the sandbox root of the host", \hostSandboxRootTest());
+        addTestCase("the sandbox root of the receiver", \ownSandboxRootTest());
+        addTestCase("receivers that differ in their own paths", \twoReceiversTest());
+        addTestCase("one Program under two sandboxes", \replacedSandboxTest());
+        set_return_value(main());
+    }
+
+    #! a path in the host's temporary directory is the host's: the receiver gets its file name only, by every route,
+    #! as when it catches the error itself
+    hostTempDirTest() {
+        Program h = newHost();
+        h.setTempDir(host_tmp);
+        Program p = newRestricted(own_tmp);
+        string path = host_tmp + "/vault/secret.pem";
+        foreach string route in (Routes) {
+            checkScrubbed(getError(route, h, p, path), "secret.pem", "host temporary directory: " + route);
+        }
+    }
+
+    #! a path in the receiver's own temporary directory is its own: it gets the path as it was raised, by every
+    #! route, as when it catches the error itself
+    ownTempDirTest() {
+        Program h = newHost();
+        h.setTempDir(host_tmp);
+        Program p = newRestricted(own_tmp);
+        string path = own_tmp + "/own/data.txt";
+        foreach string route in (Routes) {
+            checkKept(getError(route, h, p, path), path, "receiver temporary directory: " + route);
+        }
+    }
+
+    #! a path under the root of the host's sandbox is the host's: a receiver restricted from external information
+    #! whose own sandbox has no root gets its file name only, by every route, as when it catches the error itself
+    hostSandboxRootTest() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemSandboxRoot(host_root);
+        Program h = newHost(sm);
+        Program p = newRestricted();
+        string path = host_root + "/private/admin.key";
+        foreach string route in (Routes) {
+            checkScrubbed(getError(route, h, p, path), "admin.key", "host sandbox root: " + route);
+        }
+    }
+
+    #! a path under the root of the receiver's own sandbox is its own: it gets the path as it was raised, by every
+    #! route, as when it catches the error itself; a receiver of the same thread event whose sandbox has another root
+    #! gets its file name only
+    ownSandboxRootTest() {
+        Program h = newHost();
+        Program p = newRestricted(NOTHING, own_root);
+        string path = own_root + "/own/data.txt";
+        foreach string route in (Routes) {
+            checkKept(getError(route, h, p, path), path, "receiver sandbox root: " + route);
+        }
+        Program p2 = newRestricted(NOTHING, host_root);
+        Queue q1();
+        Queue q2();
+        p.callFunction("subscribe", h, q1);
+        p2.callFunction("subscribe", h, q2);
+        h.callFunction("start", path);
+        checkKept(finishedError(q1), path, "the receiver whose sandbox root it is");
+        checkScrubbed(finishedError(q2), "data.txt", "the receiver with another sandbox root");
+    }
+
+    #! two subscriptions of the same Program, made before and after the host gave it another sandbox of the same
+    #! isolation domain, differ only in the file-system policy that governed them: the error is converted for each
+    #! one, not shared, in both orders
+    replacedSandboxTest() {
+        foreach bool own_first in (True, False) {
+            Program h = newHost();
+            Program p = newRestricted();
+            p.setSandboxManager(newSandbox(own_first ? own_root : host_root, "aio-own-paths-9181"));
+            Queue q1();
+            Queue q2();
+            p.callFunction("subscribe", h, q1);
+            p.setSandboxManager(newSandbox(own_first ? host_root : own_root, "aio-own-paths-9181"));
+            p.callFunction("subscribe", h, q2);
+            string path = own_root + "/own/data.txt";
+            h.callFunction("start", path);
+            string label = own_first ? "root of the path first" : "root of the path second";
+            checkKept(finishedError(own_first ? q1 : q2), path, label + ": the subscription under that root");
+            checkScrubbed(finishedError(own_first ? q2 : q1), "data.txt", label + ": the other subscription");
+        }
+    }
+
+    #! two receivers of the same thread event that differ only in their temporary directories each get the error as
+    #! they see it: the error is converted for each one, not shared; also two subscriptions of the same Program, made
+    #! before and after its temporary directory changed, whose views differ only in their own paths
+    twoReceiversTest() {
+        foreach bool first_old in (True, False) {
+            Program h = newHost();
+            Program p = newRestricted(own_tmp);
+            string path = own_tmp + "/own/data.txt";
+            Queue q_old();
+            Queue q_new();
+            if (first_old) {
+                p.callFunction("subscribe", h, q_old);
+                p.setTempDir(other_tmp);
+                p.callFunction("subscribe", h, q_new);
+            } else {
+                p.setTempDir(other_tmp);
+                p.callFunction("subscribe", h, q_new);
+                p.setTempDir(own_tmp);
+                p.callFunction("subscribe", h, q_old);
+            }
+            h.callFunction("start", path);
+            string label = first_old ? "same Program, old directory subscribed first"
+                : "same Program, new directory subscribed first";
+            checkKept(finishedError(q_old), path, label + ": the subscription of the directory of the path");
+            checkScrubbed(finishedError(q_new), "data.txt", label + ": the subscription of the other directory");
+        }
+        Program h = newHost();
+        Program p1 = newRestricted(own_tmp);
+        Program p2 = newRestricted(other_tmp);
+        string path = own_tmp + "/own/data.txt";
+        Queue q1();
+        Queue q2();
+        p1.callFunction("subscribe", h, q1);
+        p2.callFunction("subscribe", h, q2);
+        h.callFunction("start", path);
+        checkKept(finishedError(q1), path, "the receiver whose path it is");
+        checkScrubbed(finishedError(q2), "data.txt", "the other receiver");
+        # and in the other order of the subscriptions
+        h = newHost();
+        q1 = new Queue();
+        q2 = new Queue();
+        p2.callFunction("subscribe", h, q2);
+        p1.callFunction("subscribe", h, q1);
+        h.callFunction("start", path);
+        checkScrubbed(finishedError(q2), "data.txt", "the other receiver, subscribed first");
+        checkKept(finishedError(q1), path, "the receiver whose path it is, subscribed second");
+    }
+
+    #! the routes by which the receiver gets the error of the host's code
+    const Routes = ("caught", "result queue", "exec()", "thread event");
+
+    #! returns the error of the host's code naming \a path that the restricted Program \a p gets by \a route
+    private hash<auto> getError(string route, Program h, Program p, string path) {
+        switch (route) {
+            case "caught": {
+                EventNotifier n();
+                return p.callFunction("call_step", h.callFunction("make_op", path, n));
+            }
+            case "result queue": {
+                EventNotifier n();
+                return p.callFunction("submit_queue", h.callFunction("make_op", path, n), n, nextKey("queue"));
+            }
+            case "exec()": {
+                EventNotifier n();
+                return p.callFunction("exec_op", h.callFunction("make_op", path, n), n, nextKey("exec"));
+            }
+            case "thread event": {
+                Queue q();
+                p.callFunction("subscribe", h, q);
+                h.callFunction("start", path);
+                return finishedError(q);
+            }
+        }
+        throw "TEST-ERROR", sprintf("unknown route %y", route);
+    }
+
+    #! the receiver gets the file name of the path only, in the description and in the argument
+    private checkScrubbed(*hash<auto> ex, string name, string label) {
+        assertRegex("^HOST-(AIO|THREAD)-ERROR$", ex.err, label + ": the exception");
+        assertEq("cannot open " + name, ex.desc, label + ": the path in the description is its file name");
+        assertEq(name, ex.arg, label + ": the path in the argument is its file name");
+    }
+
+    #! the receiver gets the path as it was raised, in the description and in the argument
+    private checkKept(*hash<auto> ex, string path, string label) {
+        assertRegex("^HOST-(AIO|THREAD)-ERROR$", ex.err, label + ": the exception");
+        assertEq("cannot open " + path, ex.desc, label + ": the path in the description is kept");
+        assertEq(path, ex.arg, label + ": the path in the argument is kept");
+    }
+
+    #! returns the error of the first FINISHED event in the queue
+    private hash<auto> finishedError(Queue q) {
+        while (True) {
+            hash<auto> e = q.get(HangGuard);
+            if (e.event == "FINISHED") {
+                assertEq("EXCEPTION", e.outcome, "the thread ended with an exception");
+                return e.error;
+            }
+        }
+    }
+
+    #! returns a new Program of the host, governed by \a sm if given
+    private Program newHost(*SandboxManager sm) {
+        Program h(PO_NEW_STYLE);
+        if (sm) {
+            h.setSandboxManager(sm);
+        }
+        h.parse(HostSource, "host-own-paths");
+        return h;
+    }
+
+    #! returns a new sandboxed Program restricted from external information, with the temporary directory \a dir and
+    #! the sandbox root \a root if given
+    private Program newRestricted(*string dir, *string root) {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        if (dir) {
+            p.setTempDir(dir);
+        }
+        p.parse(RestrictedSource, RestrictedLabel);
+        p.setSandboxManager(newSandbox(root));
+        return p;
+    }
+
+    #! returns a new sandbox, with the root \a root and the isolation domain \a domain if given
+    private SandboxManager newSandbox(*string root, *string domain) {
+        SandboxManager rsm();
+        if (domain) {
+            rsm.setIsolationDomain(domain);
+        }
+        if (root) {
+            rsm.setUncontrolledApiPolicy(True);
+            rsm.setFilesystemSandboxRoot(root);
+        }
+        return rsm;
+    }
+
+    #! creates the directory \a name in the test's directory and returns its path
+    private string makeDir(string name) {
+        string path = tmp.path + DirSep + name;
+        mkdir(path, 0700);
+        return path;
+    }
+
+    private string nextKey(string prefix) {
+        return sprintf("%s-%d", prefix, ++key_seq);
+    }
+}

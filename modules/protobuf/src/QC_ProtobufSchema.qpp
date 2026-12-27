@@ -380,6 +380,7 @@ hash<auto> ProtobufSchema::defaultMessage(string type) {
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
     @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
+    @throw THREAD-CANCELLED if the thread is cancelled during the conversion (see @ref protobufnesting)
     @throw ENCODING-CONVERSION-ERROR if a string for a \c string field or a string map key cannot be converted to
     UTF-8
 
@@ -414,6 +415,7 @@ binary ProtobufSchema::encode(string type, hash<auto> data) {
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
     @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
+    @throw THREAD-CANCELLED if the thread is cancelled during the conversion (see @ref protobufnesting)
 
     @note the strings of the hash returned are tagged UTF-8; string map keys are converted to the default encoding
     (the encoding of hash keys), as parse_json() converts its keys
@@ -443,6 +445,7 @@ hash<auto> ProtobufSchema::decode(string type, binary data) {
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields or \c google.protobuf.Any values nested more than
     100 levels deep (see @ref protobufnesting)
     @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
+    @throw THREAD-CANCELLED if the thread is cancelled during the conversion (see @ref protobufnesting)
     @throw ENCODING-CONVERSION-ERROR if a string for a \c string field or a string map key cannot be converted to
     UTF-8
 
@@ -472,6 +475,7 @@ string ProtobufSchema::toJson(string type, hash<auto> data) {
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
     @throw STACK-LIMIT-EXCEEDED if the thread's stack has no room for the conversion
+    @throw THREAD-CANCELLED if the thread is cancelled during the conversion (see @ref protobufnesting)
     @throw PROTOBUF-DECODE-ERROR if a string map key in the message contains a NUL character, which a hash key cannot
     hold, so the message cannot be decoded to a hash
     @throw INVALID-ENCODING if \a json is not valid text in its encoding

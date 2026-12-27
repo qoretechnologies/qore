@@ -46,7 +46,7 @@ module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.13";
+    version = "1.13.1";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -481,6 +481,10 @@ module OpenAiDataProvider {
     - @subpage openaidataprovider_relnotes "Release Notes": the changes in each version
 */
 /** @page openaidataprovider_relnotes Release Notes
+
+    @section openaidataprovider_v1_13_1 OpenAiDataProvider v1.13.1
+    - the conversation of a streamed response with metadata is saved again
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @section openaidataprovider_v1_13 OpenAiDataProvider v1.13
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

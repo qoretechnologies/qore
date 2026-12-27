@@ -136,6 +136,7 @@ public class MemcachedClientWireTest inherits QUnit::Test {
         addTestCase("statistics group name with a NUL character", \statTypeNul());
         addTestCase("response lengths outside the body", \badResponseLengths());
         addTestCase("data provider with a URL", \providerUrl());
+        addTestCase("client from the provider options with timeouts", \providerOptionTimeouts());
         set_return_value(main());
     }
 
@@ -215,6 +216,25 @@ public class MemcachedClientWireTest inherits QUnit::Test {
         assertEq(MemcachedClient::OP_GET, req.opcode);
         assertEq(8, req.key_len, "get key length in bytes");
         assertEq(binary(key), req.key, "get key");
+    }
+
+    #! The client options have the URL, a string, and the timeouts (qore#10172)
+    providerOptionTimeouts() {
+        ScriptedMemcachedServer server((
+            (MemcachedClientWireTest::response(MemcachedClient::OP_GET, 0, NOTHING, <00000000>, binary("v")),),
+        ));
+        MemcachedClient client = MemcachedDataProvider::getMemcachedClient({
+            "url": "memcached://127.0.0.1:" + server.getPort(),
+            "connect_timeout": 30s,
+            "io_timeout": 20s,
+        });
+        on_exit {
+            client.disconnect();
+            server.join();
+        }
+        assertTrue(client.isConnected());
+        assertEq(server.getPort(), client.getPort());
+        assertEq("v", client.get("key").value.toString());
     }
 
     keyLimitInBytes() {

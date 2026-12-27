@@ -26,11 +26,11 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.11
+%requires DataStreamUtil >= 1.12
 %requires HttpUtil
-%requires RestClientIo >= 1.15
+%requires RestClientIo >= 1.28
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.40
+%requires RestClient >= 2.44
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.17";
+    version = "1.18";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -158,6 +158,10 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_18 DataStreamClientIo v1.18
+    - a streamed request replaces default headers regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
 
     @subsection datastreamclientiov1_17 DataStreamClientIo v1.17
     - JSON error bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -972,7 +976,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Accept header would throw
         *hash<auto!> req_hdr = hdr;
-        if (!req_hdr.Accept && !req_hdr.accept) {
+        if (!(select keys req_hdr, $1.lwr() == "accept")) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
         }
         # Prepare headers
@@ -1111,7 +1115,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         *hash<auto!> req_hdr = hdr;
         if (exists body) {
             serialized_body = binary(make_yaml(body));
-            req_hdr."Content-Type" = DataStreamMimeTypeYaml;
+            req_hdr = AbstractRestClient::mergeRequestHeaders(req_hdr ?? {}, {"Content-Type": DataStreamMimeTypeYaml});
         }
 
         # Prepare headers
@@ -1421,12 +1425,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     #! Set Connect streaming headers for HTTP/2 (no Transfer-Encoding: chunked)
     private setConnectStreamingHeaders(reference<hash<auto>> hdr) {
-        hdr."content-type" = ConnectStreamMimeTypeYaml;
-        hdr{ConnectProtocolVersionHdr} = ConnectProtocolVersionVal;
-        *string se = getSendEncoding();
-        if (se) {
-            hdr{ConnectContentEncodingHdr} = se;
-        }
+        # Connect frames always carry YAML, regardless of the client's default or the caller's media type.
+        hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"content-type": ConnectStreamMimeTypeYaml});
+        connect_set_chunked_headers(\hdr, getSendEncoding(), True);
+        hdr -= (select keys hdr, $1.lwr() == "transfer-encoding");
     }
 
     #! Get the effective protocol for this call
@@ -1610,7 +1612,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } else {
             ds_set_chunked_headers(\merged_hdr, getSendEncoding(), True);
             # the client frames the streamed body itself on every protocol (qore#9020)
-            remove merged_hdr."Transfer-Encoding";
+            merged_hdr -= (select keys merged_hdr, $1.lwr() == "transfer-encoding");
         }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
@@ -1735,7 +1737,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         } else {
             ds_set_chunked_headers(\merged_hdr, getSendEncoding(), True);
             # the client frames the streamed body itself on every protocol (qore#9020)
-            remove merged_hdr."Transfer-Encoding";
+            merged_hdr -= (select keys merged_hdr, $1.lwr() == "transfer-encoding");
         }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(

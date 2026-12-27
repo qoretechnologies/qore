@@ -830,7 +830,11 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     }
 
     #! Returns the DataFrame class, loading the module into this program if needed
-    /** @since %DataProvider 3.5
+    /** Use it also to make a DataFrame like another one: the class is final, and the class that reflection returns for
+        an object that the host lent to restricted code is that of the host's %Program, which code that works for the
+        restricted code may not create objects with.
+
+        @since %DataProvider 3.5
     */
     static auto getDataFrameClass() {
         load_module("dataframe");
@@ -1434,7 +1438,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
                 if (!bulk) {
                     return;
                 }
-                return Class::getClass(records).newObject(bulk);
+                return AbstractDataProcessor::getDataFrameClass().newObject(bulk);
             }
         }
         throw "PROCESSOR-SHAPE-ERROR", sprintf("%s cannot process unsupported data shape %s",

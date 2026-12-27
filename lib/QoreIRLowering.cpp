@@ -17362,6 +17362,10 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
             || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
         return true;
     }
+    // foldl or foldr over an empty list
+    if (auto* fold = dynamic_cast<const QoreFoldlOperatorNode*>(node)) {
+        return fold->mayGiveNothing();
+    }
     // the value of the ?: operator is the value of one of its two operands (qore#9961)
     if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
         // the check stops at the stack reserve as below

@@ -174,7 +174,7 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
             if (isStopping()) {
                 break;
             }
-            hash<auto> pagination = {"per_page": per_page};
+            hash<auto!> pagination = {"per_page": per_page};
             if (starting_after.val()) {
                 pagination.starting_after = starting_after;
             }

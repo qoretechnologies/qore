@@ -1,0 +1,66 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a library module for aio-receiver-host-path-scrub.qtest: an operation of the library whose step raises an error
+#! naming a path, and submissions of operations made by the library's own code (qore#9181)
+module AioScrubLib {
+    version = "1.0";
+    desc = "test library module whose poll operation raises an error naming a path, and which submits operations";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AioScrubLib {
+#! an operation of the library without onComplete(): its step raises an error naming the path that it holds; its
+#! result goes to the result queue of its submitter
+public class LibScrubOp inherits AbstractPollOperation<auto> {
+    private {
+        string path;
+        EventNotifier notifier;
+    }
+
+    constructor(string path, EventNotifier notifier) {
+        self.path = path;
+        self.notifier = notifier;
+    }
+
+    string getGoal() {
+        return "fail";
+    }
+
+    string getState() {
+        return "failing";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        throw "LIB-AIO-ERROR", "cannot open " + path, path;
+    }
+}
+
+#! returns an operation that the library's own code creates
+public LibScrubOp sub make_op(string path, EventNotifier notifier) {
+    return new LibScrubOp(path, notifier);
+}
+
+#! submits the operation as the library's own code; its result goes to the operation's onComplete()
+public sub submit(object op, EventNotifier notifier, string key) {
+    AsyncIoController::submit(<SocketPollOperationInfo>{"sock": notifier, "spop": op, "key": key, "owner": key});
+}
+
+#! submits the operation as the library's own code with a result queue of its own, and returns the exception of the
+#! result that the library receives there
+public *hash<auto> sub submit_wait(object op, EventNotifier notifier, string key, timeout hang_guard) {
+    Queue<hash<SocketPollResultInfo>> q();
+    AsyncIoController::submit(<SocketPollOperationInfo>{"sock": notifier, "spop": op, "key": key, "owner": key,
+        "resultQueue": q});
+    hash<auto> result = q.get(hang_guard);
+    return result.ex;
+}
+}

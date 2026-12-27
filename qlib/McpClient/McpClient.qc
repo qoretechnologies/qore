@@ -3046,7 +3046,7 @@ public class McpClient {
             sendNotificationHttpSse(method, params);
             return;
         }
-        hash<auto> request = {
+        hash<auto!> request = {
             "jsonrpc": JsonRpcVersion,
             "method": method,
         };

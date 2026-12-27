@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.7";
+    version = "2.8";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,13 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_8 SmtpClient 2.8
+    - the SMTP data provider takes the TLS options \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data
+      together with \c url, so that a provider that is created from a URL can name the CA certificates that its server
+      is verified against (see @ref SmtpClient::SmtpClientDataProvider "SmtpClientDataProvider");
+      @ref SmtpClient::SmtpConnection::getDataProvider() "SmtpConnection::getDataProvider()" refuses them, as the
+      connection has its own (<a href="https://github.com/qoretechnologies/qore/issues/9970">issue 9970</a>)
 
     @subsection smtpclient_v2_7 SmtpClient 2.7
     - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -2439,9 +2446,12 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
     }
 
     #! returns an SmtpClientDataProvider object for this connection
-    /** @param constructor_options any additional constructor options for the data provider
+    /** @param constructor_options any additional constructor options for the data provider; the TLS options of
+        @ref SmtpClientDataProvider are refused, as the TLS options of the connection apply
 
         @return an SmtpClientDataProvider object for this connection
+
+        @throw CONSTRUCTOR-ERROR a TLS option is given (since %SmtpClient 2.8)
 
         @see hasDataProvider()
     */
@@ -2450,6 +2460,10 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         # that was lent the connection, from its creator's members, and with options that cannot change the target
         # (qore#7327)
         getLentDataProviderSource(constructor_options);
+        if (*list<string> tls = keys constructor_options.(keys SmtpClientDataProvider::TlsOptions)) {
+            throw "CONSTRUCTOR-ERROR", sprintf("invalid options: %y; a data provider of a connection uses the TLS "
+                "options of the connection", tls);
+        }
         return new SmtpClientDataProvider(get());
     }
 
@@ -2600,8 +2614,24 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
     }
 }
 
+# creates the client of a data provider from the provider's checked constructor options
+SmtpClient sub create_provider_client(hash<auto> copts, code log_info, code log_debug) {
+    return new SmtpClient(copts.url, copts.(keys SmtpClientDataProvider::TlsOptions) + {
+        "log": log_info,
+        "dbglog": log_debug,
+    });
+}
+
 #! Data provider implementing an API for sending email messages
-/**
+/** The provider is created from a URL, with the TLS options \c ssl_verify_cert, \c ssl_ca_file and
+    \c ssl_ca_cert_data of @ref SmtpClient (since %SmtpClient 2.8), or from an @ref SmtpClient or an
+    @ref SmtpConnection, which have TLS options of their own.
+
+    @par Example: a mail server with a certificate of an own certificate authority
+    @code{.py}
+AbstractDataProvider prov = DataProvider::getFactoryObjectFromStringUseEnv("smtpclient{url=smtptls://mail.example.com,"
+    "ssl_ca_file=/etc/ssl/example-ca.pem}/send-email");
+    @endcode
 */
 public class SmtpClientDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -2615,8 +2645,42 @@ public class SmtpClientDataProvider inherits DataProvider::AbstractDataProvider 
             "children_can_support_observers": False,
         };
 
+        #! TLS options of a provider that is created from a URL, passed on to the @ref SmtpClient
+        /** @since %SmtpClient 2.8
+        */
+        const TlsOptions = {
+            "ssl_ca_cert_data": <DataProviderOptionInfo>{
+                "display_name": "CA certificate data",
+                "short_desc": "CA certificate data that the server is verified against",
+                "type": AbstractDataProviderTypeMap."data",
+                "desc": "One or more CA certificates in PEM format (string), or one CA certificate in DER format "
+                    "(binary); if set, the server's certificate is verified against these CA certificates instead "
+                    "of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of "
+                    "both; an empty value counts as not set",
+            },
+            "ssl_ca_file": <DataProviderOptionInfo>{
+                "display_name": "CA certificate file",
+                "short_desc": "A file with the CA certificates that the server is verified against",
+                "type": AbstractDataProviderTypeMap."string",
+                "desc": "The location of a file with one or more CA certificates in PEM format; if set, the "
+                    "server's certificate is verified against these CA certificates instead of the default CA "
+                    "certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or "
+                    "any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not "
+                    "set",
+            },
+            "ssl_verify_cert": <DataProviderOptionInfo>{
+                "display_name": "SSL verify certificate",
+                "short_desc": "If true then the server certificate will be verified",
+                "type": AbstractDataProviderTypeMap."bool",
+                "desc": "If `True`, the certificate chain and the host name of the server are verified; if `False`, "
+                    "the server is not verified; if not set, the server is verified if `ssl_ca_file` or "
+                    "`ssl_ca_cert_data` is set, and otherwise the process-wide TLS verification mode applies, which "
+                    "verifies the server by default",
+            },
+        };
+
         #! Constructor options
-        const ConstructorOptions = {
+        const ConstructorOptions = TlsOptions + {
             "url": <DataProviderOptionInfo>{
                 "display_name": "URL",
                 "short_desc": "The SMTP URL to connect to",
@@ -2656,7 +2720,7 @@ public class SmtpClientDataProvider inherits DataProvider::AbstractDataProvider 
             }
         };
 
-        smtp = new SmtpClient(copts.url, log_info, log_debug);
+        smtp = create_provider_client(copts, log_info, log_debug);
     }
 
     #! Creates the object from an SmtpClient object
@@ -2733,7 +2797,7 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
-        checkOptions("CONSTRUCTOR-ERROR", SmtpClientDataProvider::ConstructorOptions, options);
+        hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", SmtpClientDataProvider::ConstructorOptions, options);
         code log_info = sub (string msg) {
             if (logger) {
                 logger.info("%s", msg);
@@ -2745,7 +2809,7 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
             }
         };
 
-        smtp = new SmtpClient(options.url, log_info, log_debug);
+        smtp = create_provider_client(copts, log_info, log_debug);
     }
 
     #! Creates the object from an SMTP connection

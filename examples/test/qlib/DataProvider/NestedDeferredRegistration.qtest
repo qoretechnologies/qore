@@ -1,0 +1,837 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires DataProvider
+
+%exec-class NestedDeferredRegistrationTest
+
+#! An object that a registration creates, and that trusted code uses afterwards
+class NestedProbe {
+    private {
+        Mutex m();
+    }
+
+    #! Takes a lock, which an interrupted sandbox refuses
+    string work() {
+        AutoLock al(m);
+        return "worked";
+    }
+}
+
+#! What the inner registrations of the test saw
+class NestedRuns {
+    public {
+        #! the runs of each registration, by app
+        static hash<string, int> runs = {};
+
+        #! if a sandbox governed the last run, by app
+        static hash<string, bool> governed = {};
+
+        #! the error of the read of a file by the last run, by app; empty: none
+        static hash<string, string> file_error = {};
+
+        #! the object that the last run created, by app
+        static hash<string, NestedProbe> probe = {};
+
+        #! what a test collects, by app
+        static hash<string, auto> seen = {};
+    }
+}
+
+#! Queues the threads that deliver the changes of the catalog
+class NestedListener inherits DataProviderCatalogChangeListener {
+    public {
+        Queue calls();
+    }
+
+    catalogChanged(int revision) {
+        calls.push(gettid());
+    }
+}
+
+#! A deferred registration that trusted code made runs without a sandbox wherever it is reached (qore#8970)
+/** The initialization of an app, or a trusted build, can call sandboxed code, which reads another app with a pending
+    registration that the host made.  This inner registration is the host's: it runs once, with the host's rights, what
+    it creates belongs to no sandbox, and an error in it is the error of the registration for every reader.  The same
+    holds for the deferred output types and dynamic options of an action (qore#8407), whose callbacks sandboxed code
+    never gets itself.
+*/
+public class NestedDeferredRegistrationTest inherits QUnit::Test {
+    private {
+        #! the kinds of deferred registrations
+        const Kinds = ("lazy", "action", "app");
+
+        #! how sandboxed code has the callback of an action called -> the callback
+        const Callbacks = {
+            "options": "get_dynamic_options",
+            "options_callback": "get_dynamic_options",
+            "output": "get_output_type",
+        };
+    }
+
+    constructor() : Test("DataProvider nested deferred registrations", "1.0") {
+        foreach string kind in (Kinds) {
+            addTestCase("sandboxed reader, whose worker calls sandboxed code: " + kind, \workerTest(), kind);
+            addTestCase("trusted reader, whose registration calls sandboxed code: " + kind, \trustedReaderTest(), kind);
+            addTestCase("trusted build that sandboxed code calls: " + kind, \trustedBuildTest(), kind);
+            addTestCase("trusted build that calls sandboxed code: " + kind, \buildCallsSandboxTest(), kind);
+            addTestCase("an error in the inner registration: " + kind, \failureTest(), kind);
+            addTestCase("a stop of the outer reader: " + kind, \interruptTest(), kind);
+        }
+        foreach string how in (keys Callbacks) {
+            addTestCase("the callback of an action, called through " + how, \callbackTest(), how);
+            addTestCase("a callback that fails, called through " + how, \callbackFailureTest(), how);
+        }
+        addTestCase("dynamic options that need themselves", \ownCallbackTest(), "options");
+        addTestCase("an output type that needs itself", \ownCallbackTest(), "output");
+        addTestCase("code that only parse options restrict on a worker", \parseOptionsTest());
+        addTestCase("a read of an app whose worker starts a host thread", \startingThreadTest());
+        addTestCase("a cycle through a host thread whose reader was stopped", \abandonedThreadTest());
+        addTestCase("an inner registration that reads its own app", \ownAppTest());
+        addTestCase("an inner registration that reads the outer app", \outerAppTest());
+        addTestCase("three registrations deep, back to the first", \deepTest());
+        addTestCase("a stop of the sandbox while the inner registration runs", \runningInterruptTest());
+        addTestCase("static initializers that sandboxed code has run", \staticInitTest(), True);
+        addTestCase("static initializers that code with parse options has run", \staticInitTest(), False);
+        addTestCase("a registration that static initializers reach", \staticInitReadTest());
+        addTestCase("restricted code is refused the static initializers without a worker", \restrictedReaderTest());
+        addTestCase("sandboxed code makes no deferred registration", \governedRegistrationTest());
+        addTestCase("a worker whose sandbox cannot be determined delivers changes", \undeterminedDeliveryTest());
+        set_return_value(main());
+    }
+
+    #! The reader is sandboxed, so the worker runs the outer registration; the sandboxed code that it calls reads inner
+    workerTest(string kind) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerInner(kind);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerOuter(tenant, inner);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        check(inner, sm);
+    }
+
+    #! The reader is the host, so its own thread runs the outer registration
+    trustedReaderTest(string kind) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerInner(kind);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerOuter(tenant, inner);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        assertEq(("outer",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+        check(inner, sm);
+    }
+
+    #! Sandboxed code calls a trusted build of the host, which reads inner itself
+    trustedBuildTest(string kind) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerInner(kind);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        code build = SandboxManager::createTrustedBuildCall(auto sub (string app) {
+            return map $1.action, DataProviderActionCatalog::getActions(app, False);
+        });
+
+        assertEq(("inner",), tenant.callFunction("call", build, inner));
+        check(inner, sm);
+    }
+
+    #! Sandboxed code calls a trusted build of the host, which calls sandboxed code, which reads inner
+    buildCallsSandboxTest(string kind) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerInner(kind);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        code build = SandboxManager::createTrustedBuildCall(auto sub (string app) {
+            return tenant.callFunction("read", app);
+        });
+
+        assertEq(("inner",), tenant.callFunction("call", build, inner));
+        check(inner, sm);
+    }
+
+    #! An error in the inner registration is not the error of the reader's sandbox, and is the same for every reader
+    failureTest(string kind) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerInner(kind, True);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerOuter(tenant, inner);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        getReader(getSandbox()).callFunction("read", outer);
+        assertEq(1, NestedRuns::runs{inner});
+        assertEq("", NestedRuns::file_error{inner}, "the host's rights");
+        list<auto> failures = DataProviderActionCatalog::getInitializationFailures((inner,));
+        assertEq(1, failures.size());
+        assertEq("NESTED-ERROR", failures[0].error);
+        # the outer app is not affected, and later readers don't run the registration again
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((outer,)));
+        assertEq(("outer",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+        DataProviderActionCatalog::getActions(inner, False);
+        assertEq(1, NestedRuns::runs{inner});
+    }
+
+    #! The sandboxed code is stopped before it reaches inner: inner stays as it is
+    interruptTest(string kind) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerInner(kind);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerOuter(tenant, inner);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        {
+            sm.requestInterrupt();
+            on_exit sm.clearInterrupt();
+            assertThrows("PROGRAM-INTERRUPTED", \getReader(getSandbox()).callFunction(), ("read", outer));
+        }
+        assertEq(NOTHING, NestedRuns::runs{inner});
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((inner,)));
+        # a reader that is not stopped gets both apps as they are
+        assertEq(("outer",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+        check(inner, sm);
+    }
+
+    #! The callback of an action runs without the sandbox of the code that needs it, once, and is published
+    callbackTest(string how) {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        string inner = registerCallback(how);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerOuter(tenant, inner, how);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        assertEq("built", NestedRuns::seen{outer});
+        assertEq(1, NestedRuns::runs{inner}, "runs once");
+        assertFalse(NestedRuns::governed{inner}, "no sandbox");
+        assertEq("", NestedRuns::file_error{inner}, "the host's rights");
+        # the other readers get what was built
+        assertEq("built", getReader(getSandbox()).callFunction(how.split("_")[0], inner));
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(inner, "inner");
+        assertEq("built", Callbacks{how} == "get_dynamic_options" ? action.desc : action.output_type.getName());
+        assertEq(1, NestedRuns::runs{inner}, "runs once");
+        # what the callback created belongs to no sandbox
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        assertEq("worked", NestedRuns::probe{inner}.work());
+    }
+
+    #! An error of the callback is its own, and is the same for the other sandboxed readers, which don't call it again
+    callbackFailureTest(string how) {
+        Program tenant = getReader(getSandbox());
+        string inner = registerCallback(how, True);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerOuter(tenant, inner, how);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        string error = Callbacks{how} == "get_dynamic_options" ? "NESTED-ERROR" : "ACTION-OUTPUT-TYPE-ERROR";
+        assertEq(error, NestedRuns::seen{outer});
+        assertEq("", NestedRuns::file_error{inner}, "the host's rights");
+        assertEq(error, getReader(getSandbox()).callFunction(how.split("_")[0], inner));
+        assertEq(1, NestedRuns::runs{inner}, "runs once");
+    }
+
+    #! A callback whose sandboxed code needs its own result gets an error, and does not wait for itself
+    ownCallbackTest(string how) {
+        Program tenant = getReader(getSandbox());
+        string app = registerApp("NestedOwnCallback");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        code run = sub () {
+            NestedRuns::runs{app} = (NestedRuns::runs{app} ?? 0) + 1;
+            NestedRuns::seen{app} = tenant.callFunction(how, app);
+        };
+        if (how == "options") {
+            registerAction(app, "inner", sub (reference<hash<DataProviderActionInfo>> info) {
+                run();
+                info.desc = "built";
+            });
+        } else {
+            registerAction(app, "inner", NOTHING, *AbstractDataProviderType sub () {
+                run();
+                return new HashDataType("built");
+            });
+        }
+        assertEq("built", getReader(getSandbox()).callFunction(how, app));
+        assertEq("SHARED-INIT-CYCLE", NestedRuns::seen{app});
+        assertEq(1, NestedRuns::runs{app});
+    }
+
+    #! Code that a worker calls and that only parse options restrict is a reader as well: the host's code runs for it
+    #! without its restrictions, and what the callbacks build is kept for every reader
+    parseOptionsTest() {
+        Program restricted = getReader(NOTHING, PO_NO_FILESYSTEM);
+        string lazy = registerInner("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(lazy);
+        string options = registerCallback("options");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(options);
+        string output = registerCallback("output");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(output);
+        string outer = registerApp("NestedParseOptions");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            NestedRuns::seen{outer} = (
+                restricted.callFunction("read", lazy),
+                restricted.callFunction("options", options),
+                restricted.callFunction("options", options),
+                restricted.callFunction("output", output),
+                restricted.callFunction("output", output),
+            );
+            NestedDeferredRegistrationTest::registerAction(outer, "outer");
+        });
+
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        assertEq((("inner",), "built", "built", "built", "built"), NestedRuns::seen{outer});
+        foreach string app in (lazy, options, output) {
+            assertEq(1, NestedRuns::runs{app}, "runs once");
+            assertEq("", NestedRuns::file_error{app}, "the host's rights");
+        }
+    }
+
+    #! While a worker starts a host thread, another worker that reads the app that it initializes waits for the app, as
+    #! nothing waits for that other worker
+    startingThreadTest() {
+%ifdef QoreDebug
+        Program tenant = getReader(getSandbox());
+        string inner = registerInner("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string first = registerApp("NestedStarting");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(first);
+        string second = registerApp("NestedOther");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(second);
+
+        Queue other_tid();
+        Counter starting(1);
+        DataProviderActionCatalog::registerLazyAppActions(first, sub () {
+            NestedDeferredRegistrationTest::registerAction(first, "first");
+            NestedRuns::seen{first} = tenant.callFunction("check_read", inner);
+            NestedDeferredRegistrationTest::registerAction(first, "second");
+        });
+        DataProviderActionCatalog::registerLazyAppActions(second, sub () {
+            other_tid.push(gettid());
+            starting.waitForZero(30s);
+            NestedRuns::seen{second} = map $1.action, DataProviderActionCatalog::getActions(first, False);
+            NestedDeferredRegistrationTest::registerAction(second, "other");
+        });
+
+        # the first worker is held in the start of its host thread until the second one waits for its app; no thread
+        # is started then, which ends the read of the inner app with an error
+        Counter held(1);
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(int sub () {
+            starting.dec();
+            held.waitForZero(60s);
+            throw "THREAD-CREATION-ERROR", "no thread";
+        });
+        on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(NOTHING);
+
+        # the start holds the lock of the workers' queue, so the second worker must have its job before
+        Queue results();
+        code read_app = sub (string app) {
+            Program p = NestedDeferredRegistrationTest::getReader(NestedDeferredRegistrationTest::getSandbox());
+            results.push({app: p.callFunction("read", app)});
+        };
+        background read_app(second);
+        int tid = other_tid.get(60s);
+        background read_app(first);
+        bool waits = DataProviderActionCatalog::waitForInitWait(tid, first, 30s);
+        held.dec();
+        assertEq({first: ("first", "second"), second: ("other",)}, results.get(60s) + results.get(60s));
+        assertTrue(waits, "the other worker waited for the app");
+        assertEq(("first", "second"), NestedRuns::seen{second});
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", NestedRuns::seen{first});
+        # the registration did not run, and stays for the next reader
+        DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(NOTHING);
+        assertEq(("inner",), getReader(getSandbox()).callFunction("read", inner));
+        assertEq(1, NestedRuns::runs{inner});
+%else
+        testSkip("needs a debug build (dbgSetTrustedDeferredHostStart())");
+%endif
+    }
+
+    #! A host thread goes on when the worker that it was started for is stopped; a thread that it waits for finds it
+    #! when it needs the result of its job, and gets an error instead of waiting forever
+    abandonedThreadTest() {
+%ifdef QoreDebug
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        Program other = getReader(getSandbox());
+        string key = registerApp("NestedKey");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(key);
+        string outer = registerApp("NestedAbandoned");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        string app = registerApp("NestedCycle");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Queue host_tid();
+        Counter go(1);
+        registerAction(key, "inner", NOTHING, *AbstractDataProviderType sub () {
+            host_tid.push(gettid());
+            go.waitForZero(60s);
+            NestedRuns::seen{key} = map $1.action, DataProviderActionCatalog::getActions(app, False);
+            return new HashDataType("built");
+        });
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            # the code of the sandbox can catch the stop itself
+            try {
+                NestedRuns::seen{outer} = tenant.callFunction("output", key);
+            } catch (hash<ExceptionInfo> ex) {
+                NestedRuns::seen{outer} = ex.err;
+            }
+            sm.clearInterrupt();
+            NestedDeferredRegistrationTest::registerAction(outer, "outer");
+        });
+
+        # the sandbox is interrupted when the callback runs on the host thread
+        Queue tid();
+        background sub () {
+            int t = host_tid.get(60s);
+            sm.requestInterrupt();
+            tid.push(t);
+        }();
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        assertEq("PROGRAM-INTERRUPTED", NestedRuns::seen{outer});
+
+        int htid = tid.get(60s);
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            NestedDeferredRegistrationTest::registerAction(app, "first");
+            go.dec();
+            NestedRuns::seen{app} = (
+                DataProviderActionCatalog::waitForInitWait(htid, app, 30s),
+                other.callFunction("output", key),
+            );
+            NestedDeferredRegistrationTest::registerAction(app, "second");
+        });
+        assertEq(("first", "second"), map $1.action, DataProviderActionCatalog::getActions(app, False));
+        assertEq((True, "SHARED-INIT-CYCLE"), NestedRuns::seen{app});
+        # the callback ends then, and its result is there for every reader
+        assertEq("built", getReader(getSandbox()).callFunction("output", key));
+        assertEq(("first", "second"), NestedRuns::seen{key});
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! A registration that reads its own app gets what it registered so far, also when it is reached nested
+    ownAppTest() {
+        Program tenant = getReader(getSandbox());
+        string inner = registerApp("NestedOwn");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            NestedDeferredRegistrationTest::registerAction(inner, "first");
+            NestedRuns::seen{inner} = (
+                (map $1.action, DataProviderActionCatalog::getActions(inner, False)),
+                tenant.callFunction("read", inner),
+            );
+            NestedDeferredRegistrationTest::registerAction(inner, "second");
+        });
+        string outer = registerOuter(tenant, inner);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        assertEq((("first",), ("first",)), NestedRuns::seen{inner});
+        assertEq(("first", "second"), NestedRuns::seen{outer});
+    }
+
+    #! A nested registration that reads the app whose registration waits for it gets what that one registered so far
+    outerAppTest() {
+        Program tenant = getReader(getSandbox());
+        string inner = registerApp("NestedInner");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerApp("NestedOuter");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            NestedRuns::seen{inner} = (
+                (map $1.action, DataProviderActionCatalog::getActions(outer, False)),
+                tenant.callFunction("read", outer),
+            );
+            NestedDeferredRegistrationTest::registerAction(inner, "inner");
+        });
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            NestedDeferredRegistrationTest::registerAction(outer, "first");
+            NestedRuns::seen{outer} = tenant.callFunction("read", inner);
+            NestedDeferredRegistrationTest::registerAction(outer, "second");
+        });
+
+        assertEq(("first", "second"), getReader(getSandbox()).callFunction("read", outer));
+        assertEq((("first",), ("first",)), NestedRuns::seen{inner});
+        assertEq(("inner",), NestedRuns::seen{outer});
+    }
+
+    #! Each registration calls sandboxed code that reads the next app, and the last one the first app
+    deepTest() {
+        Program tenant = getReader(getSandbox());
+        list<string> apps = map registerApp("NestedDeep" + $1), xrange(4);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), apps;
+        for (int i = 0; i < 4; ++i) {
+            string app = apps[i];
+            string next = apps[(i + 1) % 4];
+            DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                NestedRuns::runs{app} = (NestedRuns::runs{app} ?? 0) + 1;
+                NestedRuns::governed{app} = SandboxManager::isSandboxed();
+                NestedDeferredRegistrationTest::registerAction(app, "first");
+                NestedRuns::seen{app} = tenant.callFunction("read", next);
+                NestedDeferredRegistrationTest::registerAction(app, "second");
+            });
+        }
+        assertEq(("first", "second"), getReader(getSandbox()).callFunction("read", apps[0]));
+        for (int i = 0; i < 4; ++i) {
+            assertEq(i == 3 ? ("first",) : ("first", "second"), NestedRuns::seen{apps[i]}, "app " + i);
+            assertEq(1, NestedRuns::runs{apps[i]});
+            assertFalse(NestedRuns::governed{apps[i]});
+        }
+    }
+
+    #! A stop of the sandbox ends only the wait of its code: the inner registration, the host's, runs to its end
+    runningInterruptTest() {
+        SandboxManager sm = getSandbox();
+        Program tenant = getReader(sm);
+        Counter released(1);
+        string inner = registerApp("NestedInner");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            NestedRuns::runs{inner} = (NestedRuns::runs{inner} ?? 0) + 1;
+            sm.requestInterrupt();
+            # the sandboxed code no longer waits for this registration
+            released.waitForZero();
+            NestedDeferredRegistrationTest::registerAction(inner, "inner");
+        });
+        string outer = registerApp("NestedOuter");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            try {
+                tenant.callFunction("read", inner);
+            } catch (hash<ExceptionInfo> ex) {
+                NestedRuns::seen{outer} = ex.err;
+            }
+            sm.clearInterrupt();
+            released.dec();
+            NestedDeferredRegistrationTest::registerAction(outer, "outer");
+        });
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        assertEq("PROGRAM-INTERRUPTED", NestedRuns::seen{outer});
+        assertEq(("inner",), getReader(getSandbox()).callFunction("read", inner));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((inner,)));
+        assertEq(1, NestedRuns::runs{inner});
+    }
+
+    #! Static initializers registered meanwhile don't run with the sandbox of the code that has them run
+    staticInitTest(bool sandboxed) {
+        Program tenant = sandboxed ? getReader(getSandbox()) : getReader(NOTHING, PO_NO_FILESYSTEM);
+        string outer = registerApp("NestedStatic");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                NestedRuns::runs{outer} = (NestedRuns::runs{outer} ?? 0) + 1;
+                NestedRuns::governed{outer} = SandboxManager::isSandboxed();
+                NestedRuns::seen{outer + "-init"} = gettid();
+            });
+            NestedRuns::seen{outer + "-reg"} = gettid();
+            tenant.callFunction("static_init");
+            NestedDeferredRegistrationTest::registerAction(outer, "outer");
+        });
+        assertEq(("outer",), getReader(getSandbox()).callFunction("read", outer));
+        assertEq(1, NestedRuns::runs{outer});
+        assertFalse(NestedRuns::governed{outer});
+        # on a thread of its own, not on the worker below the calls of the restricted code
+        assertTrue(NestedRuns::seen{outer + "-init"} > 0);
+        assertNeq(NestedRuns::seen{outer + "-reg"}, NestedRuns::seen{outer + "-init"});
+    }
+
+    #! Without a catalog worker, restricted code that needs the static initializers is refused, and they don't run
+    /** In a child process, as this one has initializers and a worker of its own
+    */
+    restrictedReaderTest() {
+        string dir = make_tmp_dir("nested-deferred-");
+        on_exit remove_tree(dir);
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        File f();
+        f.open2(dir + "/restricted.q", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+%%no-child-restrictions
+%%prepend-module-path %s
+%%requires reflection
+%%requires DataProvider
+our int runs = 0;
+DataProvider::checkStaticInit();
+# the process has no worker, as when code that may not create its capability loaded the module first
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+starter.setValue();
+DataProvider::registerStaticInitializer(sub () { ++runs; });
+Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+p.parse(\"%%requires DataProvider
+string sub test() {
+    try {
+        DataProvider::checkStaticInit();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'no error';
+}
+\", \"restricted\");
+printf(\"%%s %%d\\n\", p.callFunction(\"test\"), runs);
+DataProvider::checkStaticInit();
+printf(\"host: %%d\\n\", runs);
+", qlib));
+        f.close();
+        # stderr can have warnings of the module loader
+        int rc = system(sprintf("'%s' '%s' > '%s' 2> '%s'", TestInterpreter::qore_interpreter(),
+            dir + "/restricted.q", dir + "/out", dir + "/err"));
+        assertEq(0, rc, ReadOnlyFile::readTextFile(dir + "/err"));
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR 0\nhost: 1", trim(ReadOnlyFile::readTextFile(dir + "/out")));
+    }
+
+    #! A registration that an initializer reaches through sandboxed code runs on a host thread, while the thread that it
+    #! was started for runs the initializers: it leaves those registered meanwhile to the next check, as that thread
+    #! does
+    staticInitReadTest() {
+        Program tenant = getReader(getSandbox());
+        string inner = registerApp("NestedStaticInner");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            DataProvider::checkStaticInit();
+            NestedRuns::seen{inner} = NestedRuns::runs{inner} ?? 0;
+            NestedDeferredRegistrationTest::registerAction(inner, "inner");
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                NestedRuns::runs{inner} = (NestedRuns::runs{inner} ?? 0) + 1;
+            });
+            NestedRuns::seen.actions = tenant.callFunction("read", inner);
+        });
+        getReader(getSandbox()).callFunction("static_init");
+        assertEq(("inner",), NestedRuns::seen.actions);
+        assertEq(0, NestedRuns::seen{inner}, "not run by the host thread");
+        DataProvider::checkStaticInit();
+        assertEq(1, NestedRuns::runs{inner}, "run by the next check");
+    }
+
+    #! There is no governed registration that could reach another one: sandboxed code cannot make one
+    governedRegistrationTest() {
+        string app = registerApp("NestedGoverned");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Program tenant = getReader(getSandbox());
+        foreach string how in (("lazy", "action", "app")) {
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \tenant.callFunction(), ("reg_" + how, app));
+        }
+        assertFalse(DataProviderActionCatalog::hasLazyAppActions(app));
+        assertEq((), DataProviderActionCatalog::getActions(app, False) ?? ());
+    }
+
+    #! While no sandbox can be determined, the thread that made a change leaves its delivery to a worker, for which the
+    #! same holds: it delivers the change all the same, and does not queue the delivery again
+    undeterminedDeliveryTest() {
+%ifdef QoreDebug
+        NestedListener l();
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        string app;
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        # counts the requests for a delivery; a worker that requested another one would do it again and again, so the
+        # second request ends the forced failures, and the count is what tells
+        Sequence requests(0);
+        DataProviderActionCatalog::setDeliveryTestHook(sub () {
+            if (requests.next()) {
+                dbg_sandbox_fail_next_resolutions(0);
+            }
+        });
+        on_exit DataProviderActionCatalog::setDeliveryTestHook();
+        *int tid;
+        {
+            on_exit dbg_sandbox_fail_next_resolutions(0);
+            # the change is delivered when the catalog lock is released, when the sandbox cannot be determined any more
+            DataProviderActionCatalog::runWithCatalogLock(sub () {
+                app = registerApp("NestedUndetermined");
+                dbg_sandbox_fail_next_resolutions(1000000);
+            });
+            tid = l.calls.get(1m);
+        }
+        assertTrue(exists tid, "the change is delivered while the sandbox cannot be determined");
+        assertNeq(gettid(), tid, "a worker delivered the change");
+        assertEq(1, requests.getCurrent(), "the worker did not request the delivery again");
+%else
+        testSkip("the test needs the forced failures of debug builds");
+%endif
+    }
+
+    #! Checks what the inner registration saw and left
+    private check(string inner, SandboxManager sm) {
+        assertEq(("inner",), map $1.action, DataProviderActionCatalog::getActions(inner, False));
+        assertEq(("inner",), getReader(getSandbox()).callFunction("read", inner));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((inner,)));
+        assertEq(1, NestedRuns::runs{inner}, "runs once");
+        assertFalse(NestedRuns::governed{inner}, "no sandbox");
+        assertEq("", NestedRuns::file_error{inner}, "the host's rights");
+        # what the registration created belongs to no sandbox
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        assertEq("worked", NestedRuns::probe{inner}.work());
+    }
+
+    #! Registers an app whose lazy registration calls sandboxed code, which reads another app
+    /** @param tenant the sandboxed code
+        @param inner the other app
+        @param func the function of the sandboxed code to call; its result is stored in NestedRuns::seen
+    */
+    private static string registerOuter(Program tenant, string inner, string func = "read") {
+        string outer = registerApp("NestedOuter");
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            NestedRuns::seen{outer} = tenant.callFunction(func, inner);
+            NestedDeferredRegistrationTest::registerAction(outer, "outer");
+        });
+        return outer;
+    }
+
+    #! Makes a deferred registration of the host of the given kind; returns the app
+    private static string registerInner(string kind, bool fail = False) {
+        string app = "NestedInner_" + get_random_string(8);
+        string script = get_script_path();
+        code init = sub () {
+            NestedDeferredRegistrationTest::recordRun(app, script, fail);
+            if (kind == "app") {
+                NestedDeferredRegistrationTest::registerAppIntern(app);
+            }
+            NestedDeferredRegistrationTest::registerAction(app, "inner");
+        };
+        switch (kind) {
+            case "lazy":
+                registerAppIntern(app);
+                DataProviderActionCatalog::registerLazyAppActions(app, init);
+                break;
+            case "action":
+                registerAppIntern(app);
+                DataProviderActionCatalog::registerPendingAppAction(app, "inner", init);
+                break;
+            case "app":
+                DataProviderActionCatalog::registerPendingApp(app, init);
+                break;
+        }
+        return app;
+    }
+
+    #! Registers an app with an action with a deferred callback; returns the app
+    private static string registerCallback(string how, bool fail = False) {
+        string app = registerApp("NestedCallback");
+        string script = get_script_path();
+        if (Callbacks{how} == "get_dynamic_options") {
+            registerAction(app, "inner", sub (reference<hash<DataProviderActionInfo>> info) {
+                NestedDeferredRegistrationTest::recordRun(app, script, fail);
+                info.desc = "built";
+            });
+        } else {
+            registerAction(app, "inner", NOTHING, *AbstractDataProviderType sub () {
+                NestedDeferredRegistrationTest::recordRun(app, script, fail);
+                return new HashDataType("built");
+            });
+        }
+        return app;
+    }
+
+    #! Records what a registration or a callback of the host sees
+    static recordRun(string app, string script, bool fail) {
+        NestedRuns::runs{app} = (NestedRuns::runs{app} ?? 0) + 1;
+        NestedRuns::governed{app} = SandboxManager::isSandboxed();
+        NestedRuns::file_error{app} = "";
+        try {
+            ReadOnlyFile::readTextFile(script);
+        } catch (hash<ExceptionInfo> ex) {
+            NestedRuns::file_error{app} = ex.err;
+        }
+        NestedRuns::probe{app} = new NestedProbe();
+        if (fail) {
+            throw "NESTED-ERROR", "the registration failed";
+        }
+    }
+
+    #! Returns a sandbox that denies files
+    static SandboxManager getSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        return sm;
+    }
+
+    #! Returns a Program that reads the catalog, sandboxed or with the given parse options
+    static Program getReader(*SandboxManager sm, int po = 0) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
+        p.parse("%requires DataProvider
+auto sub read(string app) { return map $1.action, DataProviderActionCatalog::getActions(app, False); }
+auto sub call(code c, string app) { return c(app); }
+auto sub check_read(string app) { return check(auto sub () { return read(app); }); }
+auto sub check(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub options(string app) {
+    return check(auto sub () { return DataProviderActionCatalog::checkAppActionOptions(app, 'inner').desc; });
+}
+auto sub options_callback(string app) {
+    hash<DataProviderActionInfo> a = DataProviderActionCatalog::getActions(app, False)[0];
+    return check(auto sub () { a.get_dynamic_options(\\a); return a.desc; });
+}
+auto sub output(string app) {
+    return check(auto sub () { return DataProviderActionCatalog::getAppActionEx(app, 'inner').output_type.getName(); });
+}
+sub static_init() { DataProvider::checkStaticInit(); }
+sub reg_lazy(string app) { DataProviderActionCatalog::registerLazyAppActions(app, sub () {}); }
+sub reg_action(string app) { DataProviderActionCatalog::registerPendingAppAction(app, 'a', sub () {}); }
+sub reg_app(string app) { DataProviderActionCatalog::registerPendingApp(app + '_2', sub () {}); }
+", "nested-reader");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! Registers an app with a random name
+    private static string registerApp(string prefix) {
+        string app = prefix + "_" + get_random_string(8);
+        registerAppIntern(app);
+        return app;
+    }
+
+    #! Registers an app
+    static registerAppIntern(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "nested deferred registration test",
+            "desc": "nested deferred registration test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+    }
+
+    #! Registers an action of an app
+    static registerAction(string app, string action, *code get_dynamic_options, *code get_output_type) {
+        hash<DataProviderActionInfo> info = <DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": "nested deferred registration test action",
+            "desc": "nested deferred registration test action",
+            "action_code": DPAT_API,
+        };
+        if (get_dynamic_options) {
+            info.get_dynamic_options = get_dynamic_options;
+        }
+        if (get_output_type) {
+            info.get_output_type = get_output_type;
+        }
+        DataProviderActionCatalog::registerAction(info);
+    }
+}

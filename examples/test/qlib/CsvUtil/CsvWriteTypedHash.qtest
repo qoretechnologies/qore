@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# A record that is a typed hash (hashdecl) is written like a plain hash with the same values (qore#10245): the writers
+# looked for the members "type" and "record" of the form with several record types, and a typed hash that does not
+# declare them raised INVALID-MEMBER.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+
+%exec-class CsvWriteTypedHashTest
+
+#! a record without the members of the form with several types
+hashdecl PlainRecord {
+    string sku;
+    int qty;
+}
+
+#! a record with a field "type"
+hashdecl TypeRecord {
+    string type;
+    int qty;
+}
+
+#! a record with a field "record"
+hashdecl RecordRecord {
+    int record;
+    int qty;
+}
+
+#! a record with fields without a value
+hashdecl OptionalRecord {
+    string sku;
+    *string note;
+    *string type;
+    *hash<auto> record;
+}
+
+#! the form with several types
+hashdecl TypedLine {
+    string type;
+    hash<auto> record;
+}
+
+#! an iterator that returns typed hashes
+class RecordIterator inherits AbstractIterator<hash<PlainRecord>> {
+    private {
+        int pos = 0;
+        int max;
+    }
+
+    constructor(int max) {
+        self.max = max;
+    }
+
+    bool next() {
+        if (pos == max) {
+            pos = 0;
+            return False;
+        }
+        ++pos;
+        return True;
+    }
+
+    bool valid() {
+        return pos > 0;
+    }
+
+    hash<PlainRecord> getValue() {
+        return <PlainRecord>{"sku": "A-" + pos, "qty": pos};
+    }
+}
+
+public class CsvWriteTypedHashTest inherits QUnit::Test {
+    public {
+        const Opts = {"eol": "\n"};
+
+        #! the descriptions of two record types
+        const MultiSpec = {
+            "item": {
+                "sku": {"type": "string"},
+                "qty": {"type": "int"},
+            },
+            "total": {
+                "sum": {"type": "int"},
+            },
+        };
+    }
+
+    constructor() : Test("CsvWriteTypedHashTest", "1.0") {
+        addTestCase("a typed hash", \plainTest());
+        addTestCase("typed hashes in a list and from an iterator", \writeTest());
+        addTestCase("a typed hash with \"type\" or \"record\" only", \oneMemberTest());
+        addTestCase("members without a value", \noValueTest());
+        addTestCase("the form with several types", \multiTypeTest());
+        addTestCase("fields that the output has", \headersTest());
+        addTestCase("the record given is not changed", \unchangedTest());
+        addTestCase("the CSV data provider", \providerTest());
+        addTestCase("the bulk API of the CSV data provider", \providerBulkTest());
+        set_return_value(main());
+    }
+
+    #! Returns the output for the records with writeLine()
+    private static string output(*hash<auto> opts, list<auto> records) {
+        CsvStringWriter w(Opts + opts);
+        map w.writeLine($1), records;
+        return w.getContent();
+    }
+
+    plainTest() {
+        string expected = "sku,qty\nA-1,5\n\"B,2\",7\n";
+        assertEq(expected, output(NOTHING, (
+            <PlainRecord>{"sku": "A-1", "qty": 5},
+            <PlainRecord>{"sku": "B,2", "qty": 7},
+        )));
+        # as a plain hash, also mixed
+        assertEq(expected, output(NOTHING, (
+            {"sku": "A-1", "qty": 5},
+            <PlainRecord>{"sku": "B,2", "qty": 7},
+        )));
+    }
+
+    writeTest() {
+        string expected = "sku,qty\nA-1,1\nA-2,2\n";
+        CsvStringWriter w(Opts);
+        w.write(new RecordIterator(2));
+        assertEq(expected, w.getContent());
+
+        list<hash<PlainRecord>> l = map $1, new RecordIterator(2);
+        CsvStringWriter w2(Opts);
+        w2.write(l);
+        assertEq(expected, w2.getContent());
+
+        # the writer to a stream
+        StringOutputStream s();
+        CsvWriter w3(s, Opts);
+        w3.write(l);
+        assertEq(expected, s.getData());
+    }
+
+    oneMemberTest() {
+        # an ordinary field, as in a plain hash
+        assertEq("type,qty\nbox,3\n", output(NOTHING, (<TypeRecord>{"type": "box", "qty": 3},)));
+        assertEq("type,qty\nbox,3\n", output(NOTHING, ({"type": "box", "qty": 3},)));
+        assertEq("record,qty\n12,3\n", output(NOTHING, (<RecordRecord>{"record": 12, "qty": 3},)));
+        assertEq("record,qty\n12,3\n", output(NOTHING, ({"record": 12, "qty": 3},)));
+    }
+
+    noValueTest() {
+        hash<auto> opts = {"headers": ("sku", "note", "type")};
+        # "type" and "record" are declared but have no value: a record of a single type
+        assertEq("sku,note,type\nA-1,,\n", output(opts, (<OptionalRecord>{"sku": "A-1"},)));
+        assertEq("sku,note,type\nA-1,new,\n", output(opts, (<OptionalRecord>{"sku": "A-1", "note": "new"},)));
+        assertEq("sku,note,type\nA-1,,box\n", output(opts, (<OptionalRecord>{"sku": "A-1", "type": "box"},)));
+    }
+
+    multiTypeTest() {
+        code output = string sub (list<auto> records) {
+            CsvStringWriter w(MultiSpec, Opts + {"write_headers": False});
+            map w.writeLine($1), records;
+            return w.getContent();
+        };
+        string expected = "A-1,5\n5\n";
+        assertEq(expected, output((
+            {"type": "item", "record": {"sku": "A-1", "qty": 5}},
+            {"type": "total", "record": {"sum": 5}},
+        )));
+        assertEq(expected, output((
+            <TypedLine>{"type": "item", "record": {"sku": "A-1", "qty": 5}},
+            <TypedLine>{"type": "total", "record": {"sum": 5}},
+        )));
+        # a typed hash as the record of a type
+        assertEq("A-1,5\n", output((
+            <TypedLine>{"type": "item", "record": <PlainRecord>{"sku": "A-1", "qty": 5}},
+        )));
+        CsvStringWriter w(MultiSpec, Opts + {"write_headers": False});
+        w.writeLine("item", <PlainRecord>{"sku": "A-1", "qty": 5});
+        assertEq("A-1,5\n", w.getContent());
+    }
+
+    headersTest() {
+        # a field that the typed hash does not declare is empty, and other fields are left out
+        hash<auto> opts = {
+            "headers": ("qty", "place"),
+            "fields": {"qty": "int", "place": "*string"},
+        };
+        assertEq("qty,place\n5,\n", output(opts, (<PlainRecord>{"sku": "A-1", "qty": 5},)));
+        assertEq(output(opts, ({"sku": "A-1", "qty": 5},)),
+            output(opts, (<PlainRecord>{"sku": "A-1", "qty": 5},)));
+        # a value of the wrong type is still an error of the writer
+        assertThrows("CSVSTRINGWRITER-ERROR", "does not contain an integer", \CsvWriteTypedHashTest::output(),
+            ({"headers": ("sku",), "fields": {"sku": "int"}}, (<PlainRecord>{"sku": "A-1", "qty": 5},)));
+    }
+
+    unchangedTest() {
+        hash<PlainRecord> rec = <PlainRecord>{"sku": "A-1", "qty": 5};
+        output(NOTHING, (rec,));
+        assertEq("hash<PlainRecord>", rec.fullType());
+        assertEq({"sku": "A-1", "qty": 5}, {} + rec);
+        hash<string, int> narrow = {"qty": 5};
+        assertEq("qty\n5\n", output(NOTHING, (narrow,)));
+        assertEq("hash<string, int>", narrow.fullType());
+    }
+
+    providerTest() {
+        StringOutputStream s();
+        CsvWriteDataProvider prov({"stream": s, "eol": "\n"});
+        prov.createRecord(<PlainRecord>{"sku": "A-1", "qty": 5});
+        prov.createRecord({"sku": "B-2", "qty": 7});
+        prov.finishCreate();
+        assertEq("sku,qty\nA-1,5\nB-2,7\n", s.getData());
+
+        # a record with a field "type"
+        StringOutputStream s2();
+        CsvWriteDataProvider prov2({"stream": s2, "eol": "\n"});
+        prov2.createRecord(<TypeRecord>{"type": "box", "qty": 3});
+        prov2.finishCreate();
+        assertEq("type,qty\nbox,3\n", s2.getData());
+    }
+
+    providerBulkTest() {
+        string expected = "sku,qty\nA-1,1\nA-2,2\n";
+        list<hash<PlainRecord>> l = map $1, new RecordIterator(2);
+        {
+            StringOutputStream s();
+            CsvWriteDataProvider prov({"stream": s, "eol": "\n"});
+            AbstractDataProviderBulkOperation op = prov.getBulkInserter();
+            on_error op.discard();
+            map op.queueData($1), l;
+            op.flush();
+            prov.finishCreate();
+            assertEq(expected, s.getData());
+        }
+        {
+            StringOutputStream s();
+            CsvWriteDataProvider prov({"stream": s, "eol": "\n"});
+            AbstractDataProviderBulkOperation op = prov.getBulkInserter();
+            on_error op.discard();
+            op.queueData(l);
+            op.flush();
+            prov.finishCreate();
+            assertEq(expected, s.getData());
+        }
+    }
+}

@@ -2375,6 +2375,8 @@ class ThreadData;
 */
 //! true once any Program had a restriction (see SyncParseOptions.h)
 DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
+//! true once any Program had options with PO_NO_EXTERNAL_INFO (see SyncParseOptions.h; qore#7507)
+DLLLOCAL extern std::atomic<bool> qore_no_external_info_used;
 //! true once any Program may not hold the DEBUGGER domain (see SyncParseOptions.h; qore#8782)
 DLLLOCAL extern std::atomic<bool> qore_program_debugger_lack_seen;
 
@@ -3936,6 +3938,33 @@ DLLLOCAL bool runtime_no_external_info();
     Future, a Queue) can reach restricted code that is created later
 */
 DLLLOCAL bool qore_running_code_is_trusted();
+
+//! Marks the C++ code of the library that runs on an async I/O thread, while the object exists (qore#9181)
+/** The async I/O thread runs no Qore code of its own: the C++ steps of the operations, the refusals of their
+    submissions and the controller's other errors are raised there for the code that submitted the operation, with
+    text that is that code's own (its host names, paths and keys), as the errors that the C++ code of the library gives
+    to a Promise are (QorePromise::setError()).  While the scope is active and no Program is current on the thread,
+    qore_running_code_is_trusted() is false, so the exceptions raised there are not the host's
+    (QoreException::host_origin) and their text is not scrubbed for a receiver restricted from external information;
+    an exception raised again from the error of a store (a Queue that trusted code errored, for example) keeps the
+    origin that the store recorded.  Each exception of a chain keeps its own origin.
+
+    The steps of a C++ operation that runs them on a callback worker (SocketPollOperationBase::needsWorkerDispatch())
+    are not covered: their errors are raised in the Program of the operation's object, and are the host's for an
+    object of the host, so they are scrubbed for a receiver restricted from external information (more than needed,
+    never less).
+*/
+class QoreAsyncIoLibraryTextScope {
+public:
+    DLLLOCAL QoreAsyncIoLibraryTextScope();
+    DLLLOCAL ~QoreAsyncIoLibraryTextScope();
+
+    QoreAsyncIoLibraryTextScope(const QoreAsyncIoLibraryTextScope&) = delete;
+    QoreAsyncIoLibraryTextScope& operator=(const QoreAsyncIoLibraryTextScope&) = delete;
+
+private:
+    bool previous;
+};
 
 //! Returns true if the code running on the current thread is the code of a module whose code is trusted (qore#9181)
 /** Where the receiving code is restricted from external information (runtime_no_external_info()), library code that

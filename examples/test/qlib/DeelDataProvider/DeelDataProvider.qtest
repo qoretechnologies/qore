@@ -80,6 +80,15 @@ class FakeDeelHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"errors": ({"message": "contract not found"},)}),
             };
         }
+        if (hdr.path =~ /time_offs\?/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(hdr.path =~ /next=page-2/
+                    ? {"data": ({"id": "t2"},), "has_next_page": False}
+                    : {"data": ({"id": "t1"},), "has_next_page": True, "next": "page-2"}),
+            };
+        }
         if (hdr.method == "PATCH") {
             return <HttpResponseInfo>{
                 "code": 200,
@@ -92,6 +101,39 @@ class FakeDeelHandler inherits AbstractHttpRequestHandler {
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json({"data": {"id": "c1", "title": "Engineer"}}),
         };
+    }
+}
+
+#! Gives access to the paging of the watch for created time-off requests
+class TimeOffCreatedFetch inherits DeelDataProvider::DeelWatchTimeOffCreatedDataProvider {
+    constructor(DeelRestClient::DeelRestClientIo rest)
+            : DeelDataProvider::DeelWatchTimeOffCreatedDataProvider(rest) {
+    }
+
+    list<hash<auto>> fetch(date since) {
+        return fetchRecords(since);
+    }
+}
+
+#! Gives access to the paging of the watch for reviewed time-off requests
+class TimeOffReviewedFetch inherits DeelDataProvider::DeelWatchTimeOffReviewedDataProvider {
+    constructor(DeelRestClient::DeelRestClientIo rest)
+            : DeelDataProvider::DeelWatchTimeOffReviewedDataProvider(rest) {
+    }
+
+    list<hash<auto>> fetch(date since) {
+        return fetchRecords(since);
+    }
+}
+
+#! Gives access to the paging of the watch for updated time-off requests
+class TimeOffUpdatedFetch inherits DeelDataProvider::DeelWatchTimeOffUpdatedDataProvider {
+    constructor(DeelRestClient::DeelRestClientIo rest)
+            : DeelDataProvider::DeelWatchTimeOffUpdatedDataProvider(rest) {
+    }
+
+    list<hash<auto>> fetch(date since) {
+        return fetchRecords(since);
     }
 }
 
@@ -128,6 +170,9 @@ public class DeelDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("action catalog tests", \actionCatalogTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("time-off-created watch paging", \timeOffCreatedPagingTest());
+        addTestCase("time-off-reviewed watch paging", \timeOffReviewedPagingTest());
+        addTestCase("time-off-updated watch paging", \timeOffUpdatedPagingTest());
 
         # Integration tests (require DEEL_API_TOKEN)
         addTestCase("integration tests", \integrationTests());
@@ -502,6 +547,50 @@ public class DeelDataProviderTest inherits QUnit::Test {
             assertEq(404, ex.arg.status_code);
             assertEq("contract not found", ex.arg.body.errors[0].message);
         }
+    }
+
+    #! Fetches the time-off requests of a watch in two pages from a local server
+    /** The second page is requested with the page size, a number, and the cursor, a string (qore#10172)
+
+        @param fetch fetches the records with the given client
+    */
+    private checkTimeOffPaging(code<list<hash<auto>>(DeelRestClient::DeelRestClientIo)> fetch) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeDeelHandler handler();
+        server.setDefaultHandler("deel", handler);
+
+        DeelRestClient::DeelRestClientIo rest({
+            "url": "http://127.0.0.1:" + port + "/rest/v2",
+            "apikey": "test-token",
+        });
+        assertEq(("t1", "t2"), (map $1.id, fetch(rest)));
+        string first = "rest/v2/time_offs?pageSize=" + DeelDataProvider::DefaultPageSize;
+        assertEq((first, first + "&next=page-2"), (map $1.path, handler.requests));
+    }
+
+    timeOffCreatedPagingTest() {
+        checkTimeOffPaging(list<hash<auto>> sub (DeelRestClient::DeelRestClientIo rest) {
+            TimeOffCreatedFetch watch(rest);
+            return watch.fetch(2026-01-01Z);
+        });
+    }
+
+    timeOffReviewedPagingTest() {
+        checkTimeOffPaging(list<hash<auto>> sub (DeelRestClient::DeelRestClientIo rest) {
+            TimeOffReviewedFetch watch(rest);
+            return watch.fetch(2026-01-01Z);
+        });
+    }
+
+    timeOffUpdatedPagingTest() {
+        checkTimeOffPaging(list<hash<auto>> sub (DeelRestClient::DeelRestClientIo rest) {
+            TimeOffUpdatedFetch watch(rest);
+            return watch.fetch(2026-01-01Z);
+        });
     }
 
     #! Connection tests - verify connection scheme registration

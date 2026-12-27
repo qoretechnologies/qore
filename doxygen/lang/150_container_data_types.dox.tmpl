@@ -705,6 +705,13 @@ hash<string, int> h(("key1": 2, "key2": 3));
     This type is supported at parse-time and at runtime; to convert such values to an untyped hash, assign it
     to a @ref hash_type "hash" lvalue, use @ref cast "cast<hash>(...)" on the value, or call the @ref Qore::hash() "hash()" function on the value.  Each of these options can be used to convert a type-safe hash to an untyped hash.
 
+    @anchor hash_complex_types_literals
+    The value type of a hash literal is the common type of its values.  As @ref foldl "foldl" and @ref foldr "foldr"
+    give no value for an empty list, a literal with such a value has an "or nothing" value type: with \c l of type
+    <tt>list&lt;int&gt;</tt>, the literal <tt>{"sum": (foldl $1 + $2, l)}</tt> has the type
+    <tt>hash&lt;string, *int&gt;</tt>, and a call with it selects a variant with a parameter of that type before one
+    with a <tt>hash&lt;string, int&gt;</tt> parameter (see @ref overloading).
+
     @see @ref hash_complex_type
 
     @par Pseudo Class for Type Hash:
