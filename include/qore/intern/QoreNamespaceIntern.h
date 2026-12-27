@@ -441,6 +441,9 @@ public:
     }
 
     //! Releases and deletes what is left, if the rollback ends with a C++ exception
+    /** releaseValues() can run here and can allocate memory: if that fails, the process ends, as an exception cannot
+        leave the destructor
+    */
     DLLLOCAL ~QoreRollbackRemoval() {
         releaseValues();
         deleteEntries();

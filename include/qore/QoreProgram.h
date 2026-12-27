@@ -1090,6 +1090,9 @@ public:
     /** A failure to copy the parent's external data is raised in \a xsink (issue #6786): the Program then has none
         of the parent's external data, and the caller must delete it without using it; with \a xsink nullptr, the
         exception is reported as unhandled
+
+        The constructor does not check whether the parent has code that is not committed or is rolling it back at that
+        moment: the caller must make sure that it does not (as Program::constructor() does).
     */
     DLLLOCAL QoreProgram(QoreProgram* pgm, const QoreParseOptions& po, bool ec = false, const char* ecn = nullptr,
             const QoreParseOptions* parent_po = nullptr, ExceptionSink* xsink = nullptr);
