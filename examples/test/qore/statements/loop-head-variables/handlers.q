@@ -187,3 +187,16 @@ run("on_exit, while, object, closure, raises, twice", \h66());
 run("function, for, int, closure, raises, twice", \h67());
 run("function, foreach, int, closure, raises, twice", \h68());
 run("function, while, object, closure, raises, twice", \h69());
+
+# in a thread of its own, whose stacks start empty
+sub run_thread(string name, code c) {
+    Queue q();
+    background sub () { q.push(result(c)); q.push(deep(70, c)); }();
+    string first = q.get();
+    string second = q.get();
+    printf("%s: %s\n", name, second == first ? first : first + " THEN " + second);
+}
+run_thread("thread, on_exit, while, object, call raises in catch, try", \h1());
+run_thread("thread, on_exit, late, object, raises", \h53());
+run_thread("thread, on_exit, for, int, closure, raises, twice", \h64());
+run_thread("thread, on_exit, foreach, int, closure, raises, twice", \h65());
