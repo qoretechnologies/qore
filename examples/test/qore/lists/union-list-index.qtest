@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class UnionListIndexTest
+
+# The first indexed write creates the list and must check its element type (qore#9993).
+typedef IntListOrString = union<list<int>, string>;
+
+class ListMember {
+    public {
+        union<list<int>, string> items;
+    }
+
+    write(auto value) {
+        items[0] = value;
+    }
+}
+
+class UnionListIndexTest inherits QUnit::Test {
+    constructor() : Test("UnionListIndex", "1.0") {
+        addTestCase("list first in union", \listFirstTest());
+        addTestCase("list last in optional union", \listLastTest());
+        addTestCase("dynamic index and object member", \pathTest());
+        addTestCase("nested union", \alternativesTest());
+        addTestCase("replacing another alternative", \replaceTest());
+        set_return_value(main());
+    }
+
+    listFirstTest() {
+        union<list<int>, string> l;
+        try {
+            l[0] = "bad";
+            fail("accepted a string in a list of integers");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, l);
+        l[0] = 4;
+        assertEq("list<int>", l.fullType());
+        assertEq((4,), l);
+    }
+
+    listLastTest() {
+        *union<int, list<string>> l;
+        try {
+            l[0] = 7;
+            fail("accepted an integer in a list of strings");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, l);
+        l[0] = "ok";
+        assertEq("list<string>", l.fullType());
+        assertEq(("ok",), l);
+    }
+
+    pathTest() {
+        union<list<int>, string> l;
+        int i = 0;
+        try {
+            l[i] = "bad";
+            fail("accepted a string through a dynamic index");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, l);
+        l[i] = 9;
+        assertEq((9,), l);
+        ListMember obj();
+        assertThrows("RUNTIME-TYPE-ERROR", \obj.write(), "bad");
+        assertEq(NOTHING, obj.items);
+        obj.write(5);
+        assertEq((5,), obj.items);
+    }
+
+    alternativesTest() {
+        union<IntListOrString, float> nested;
+        try {
+            nested[0] = "bad";
+            fail("lost the element type of a nested union");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, nested);
+        nested[0] = 7;
+        assertEq((7,), nested);
+    }
+
+    replaceTest() {
+        foreach auto old in ("", "abc", 42) {
+            union<list<int>, string, int> l = old;
+            try {
+                l[0] = "bad";
+                fail("no exception on a rejected write with a constant index");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("RUNTIME-TYPE-ERROR", ex.err);
+            }
+            assertEq(old, l);
+            l[0] = 4;
+            assertEq((4,), l);
+            union<string, int, list<int>> other = old;
+            int i = 0;
+            try {
+                other[i] = "bad";
+                fail("no exception on a rejected write with a dynamic index");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("RUNTIME-TYPE-ERROR", ex.err);
+            }
+            assertEq(old, other);
+            other[i] = 8;
+            assertEq((8,), other);
+        }
+        ListMember obj();
+        obj.items = "before";
+        assertThrows("RUNTIME-TYPE-ERROR", \obj.write(), "bad");
+        assertEq("before", obj.items);
+    }
+}

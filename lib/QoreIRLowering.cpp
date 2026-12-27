@@ -9154,6 +9154,11 @@ static bool isConstIndexListSubscript(const std::unordered_set<const LocalVar*>&
     }
     if (vr->ref.id) {
         const QoreTypeInfo* container_ti = reinterpret_cast<const LocalVar*>(vr->ref.id)->getTypeInfo();
+        // A union can hold a non-list alternative. Use the same lvalue path as a dynamic index so that
+        // the write creates a typed list and restores the old value on failure (qore#9993).
+        if (qore_union_list_member(container_ti)) {
+            return false;
+        }
         if (QoreTypeInfo::isType(container_ti, NT_BUFFER)
                 || QoreTypeInfo::getReturnComplexBufferOrNothing(container_ti)) {
             return false;
