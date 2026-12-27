@@ -315,9 +315,9 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     @par Header Field Names
     A header field name given to a send method (also sendHttp2Connect() and sendHttp3Connect()), with the
     \c headers option of the constructor or with addDefaultHeaders() is an ASCII HTTP token (RFC 9110 section 5.6.2:
-    not empty, with only ASCII letters, digits and <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another
-    separator or a character that is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read
-    by a server as another field: a name that is not one is refused before anything is sent, with
+    not empty, with only ASCII letters, digits, the backtick and <tt>!#$%&'*+-.^_|~</tt>, so without white space,
+    \c ":", another separator or a character that is not ASCII), as a name such as <tt>"Host "</tt> or one with
+    \c ":" would be read by a server as another field: a name that is not one is refused before anything is sent, with
     \c HTTP-CLIENT-HEADER-ERROR for a request and with \c HTTP-CLIENT-OPTION-ERROR for a default header, whatever its
     value, and the error gives no character of the name, only its length and the offset of its first byte that is not
     allowed (or that it is empty), as a field given as <tt>"name: value"</tt> would give its value (since %Qore 3.0;
