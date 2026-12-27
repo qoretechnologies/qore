@@ -1650,14 +1650,16 @@ public class SharePointDataProviderTest inherits QUnit::Test {
 
         hash<auto> new_file = {"id": "1", "file": {"mimeType": "text/plain"},
             "createdDateTime": "2026-01-01T00:00:00Z", "lastModifiedDateTime": "2026-01-01T00:00:00Z",
-            "parentReference": {"path": "/drive/root:"}};
+            "parentReference": {"driveId": TestDrive, "id": "root-id"}};
         hash<auto> mod_file = new_file + {"lastModifiedDateTime": "2026-01-02T00:00:00Z"};
         hash<auto> new_dir = {"id": "2", "folder": {"childCount": 0},
             "createdDateTime": "2026-01-01T00:00:00Z", "lastModifiedDateTime": "2026-01-01T00:00:00Z",
-            "parentReference": {"path": "/drive/root:"}};
+            "parentReference": {"driveId": TestDrive, "id": "root-id"}};
         hash<auto> deleted = new_file + {"deleted": {"state": "deleted"}};
-        # the library root itself appears in the first page of a fresh delta feed
-        hash<auto> drive_root = {"id": "root", "folder": {"childCount": 3},
+        # the library root itself appears in the delta feed; only its "root" facet tells it from other folders, as Graph
+        # gives no "parentReference.path" for any item of the feed
+        hash<auto> drive_root = {"id": "root-id", "folder": {"childCount": 3}, "root": {},
+            "parentReference": {"driveId": TestDrive},
             "createdDateTime": "2026-01-01T00:00:00Z", "lastModifiedDateTime": "2026-01-01T00:00:00Z"};
 
         assertTrue(nf.check(new_file), "a newly created file is a new file");

@@ -332,11 +332,12 @@ public class SharePointNewFolderDataProvider inherits SharePointWatchDataProvide
     private string getDeltaPath() { return getDriveBasePath(NOTHING) + "/root"; }
 
     #! Accepts folders that have just appeared
-    /** The library's own root folder appears in the first delta page of a fresh feed and is not a
-        newly created folder, so it is excluded by its missing parent reference path.
+    /** The library's own root folder appears in the delta feed whenever something below it changes and is not a
+        newly created folder, so it is excluded by its \c root facet.  Its parent reference cannot be used for that:
+        Microsoft Graph gives no \c parentReference.path for any item of a delta feed.
     */
     private bool acceptChange(hash<auto> change) {
-        return !exists change.deleted && exists change.folder && exists change.parentReference.path
+        return !exists change.deleted && exists change.folder && !exists change.root
             && change.createdDateTime == change.lastModifiedDateTime;
     }
 
@@ -528,7 +529,7 @@ public class SharePointEventExamples {
             },
             "parentReference": {
                 "driveId": "b!abcdef0123456789",
-                "path": "/drive/root:",
+                "id": "01SOISHHV6Y2GOVW7725BZO354PWSELRRZ",
             },
         };
     }
@@ -548,7 +549,7 @@ public class SharePointEventExamples {
             },
             "parentReference": {
                 "driveId": "b!abcdef0123456789",
-                "path": "/drive/root:",
+                "id": "01SOISHHV6Y2GOVW7725BZO354PWSELRRZ",
             },
         };
     }
