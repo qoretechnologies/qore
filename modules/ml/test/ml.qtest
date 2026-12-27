@@ -228,6 +228,7 @@ public class MlTest inherits QUnit::Test {
         addTestCase("OnnxModel session config", \onnxSessionConfigTest());
         addTestCase("OnnxModel provider introspection", \onnxProviderIntrospectionTest());
         addTestCase("OnnxModel invalid provider", \onnxInvalidProviderTest());
+        addTestCase("OnnxModel provider names", \onnxProviderNamesTest());
         addTestCase("OnnxModel invalid config", \onnxInvalidConfigTest());
         addTestCase("OnnxModel backward compat", \onnxBackwardCompatTest());
         addTestCase("OnnxModel empty providers", \onnxEmptyProvidersTest());
@@ -6139,6 +6140,73 @@ Future sub submit(object pool, hash<auto> inputs, *softlist<auto> outputs) {
             });
         });
 
+    }
+
+    #! Each short and canonical provider name is known, whatever its capitalization (qore#10264)
+    onnxProviderNamesTest() {
+        if (skipOnnx()) {
+            return;
+        }
+
+        hash<string, list<string>> names = {
+            "CPUExecutionProvider": ("CPU",),
+            "CUDAExecutionProvider": ("CUDA",),
+            "TensorrtExecutionProvider": ("TensorRT",),
+            "CoreMLExecutionProvider": ("CoreML",),
+            "OpenVINOExecutionProvider": ("OpenVINO",),
+            "DmlExecutionProvider": ("DML", "DirectML"),
+            "ROCMExecutionProvider": ("ROCm",),
+            "WebGpuExecutionProvider": ("WebGPU",),
+        };
+        hash<auto> options = ML::ml_get_onnx_provider_options();
+        list<string> available = ML::ml_get_onnx_providers();
+        foreach hash<auto> i in (names.pairIterator()) {
+            assertTrue(options.hasKey(i.key), i.key);
+            assertEq(available.contains(i.key), options{i.key}.available, i.key);
+            foreach string alias in (i.value + i.key) {
+                assertTrue(options{i.key}.aliases.contains(alias)
+                    || options{i.key}.aliases.contains(alias.upr()), alias);
+                foreach string name in ((alias, alias.lwr(), alias.upr())) {
+                    checkProviderName(i.key, name, available);
+                }
+            }
+        }
+        # the other providers of the runtime are known by the names that the runtime gives, too
+        foreach string provider in (available) {
+            string name = provider;
+            name =~ s/ExecutionProvider$//;
+            map checkProviderName(provider, $1, available), (provider, provider.lwr(), name, name.upr());
+        }
+        # a name is not matched by its start
+        foreach string name in (("WebG",) + (map $1.substr(0, 2), available)) {
+            assertThrows("ML-ONNX-PROVIDER-ERROR", "'" + name + "'", sub () {
+                ML::OnnxModel model(getTestModelPath(), <ML::OnnxSessionConfig>{
+                    "providers": (<ML::OnnxProviderConfig>{"name": name},)});
+            });
+        }
+    }
+
+    #! Checks that a provider name stands for the given provider, also if the runtime does not have it
+    checkProviderName(string provider, string name, list<string> available) {
+        foreach hash<ML::OnnxSessionConfig> config in ((
+            <ML::OnnxSessionConfig>{"providers": (<ML::OnnxProviderConfig>{"name": name},)},
+            <ML::OnnxSessionConfig>{"required_providers": (name,)},
+        )) {
+            try {
+                ML::OnnxModel model(getTestModelPath(), config);
+                assertTrue(available.contains(provider), sprintf("%y is available", name));
+                if (config.providers) {
+                    assertEq((provider,), model.getModelInfo().requested_providers, name);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ML-ONNX-PROVIDER-ERROR", ex.err, name);
+                # a provider of the runtime can fail to start without its device; the errors of CUDA and TensorRT then
+                # have the short name
+                if (!available.contains(provider) || provider !~ /^(CUDA|Tensorrt)/) {
+                    assertTrue(ex.desc.find("'" + provider + "'") >= 0, sprintf("%y: %s", name, ex.desc));
+                }
+            }
+        }
     }
 
     onnxInvalidConfigTest() {

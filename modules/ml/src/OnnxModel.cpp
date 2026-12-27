@@ -686,6 +686,8 @@ QoreHashNode* getOnnxProviderOptionsMetadata(ExceptionSink* xsink) {
             {"device_id", "ROCm device ordinal to use"},
             {"gpu_mem_limit", "maximum GPU memory in bytes"},
         }, available, xsink), xsink);
+    rv->setKeyValue("WebGpuExecutionProvider", makeProviderOptionInfo("WebGpuExecutionProvider",
+        {"WebGPU", "WebGpuExecutionProvider"}, {}, available, xsink), xsink);
 
     return rv.release();
 }
@@ -1705,6 +1707,18 @@ std::string QoreOnnxModel::normalizeProviderName(const std::string& name) {
     }
     if (lname == "rocm" || lname == "rocmexecutionprovider") {
         return "ROCMExecutionProvider";
+    }
+    if (lname == "webgpu" || lname == "webgpuexecutionprovider") {
+        return "WebGpuExecutionProvider";
+    }
+    // any other provider of the runtime, such as "XNNPACK" for "XnnpackExecutionProvider"
+    for (const auto& provider : getAvailableOnnxProviders()) {
+        std::string lprovider = provider;
+        std::transform(lprovider.begin(), lprovider.end(), lprovider.begin(),
+            [](unsigned char c) { return qore_tolower(c); });
+        if (lname == lprovider || lname + "executionprovider" == lprovider) {
+            return provider;
+        }
     }
     return name;
 }

@@ -402,7 +402,7 @@ hash<OnnxProviderConfig> cuda_cfg = <OnnxProviderConfig>{
 
 */
 hashdecl Qore::ML::OnnxProviderConfig {
-    //! provider name (e.g. "CUDA", "TensorRT", "OpenVINO", "CoreML", "DirectML", "CPU")
+    //! provider name (e.g. "CUDA", "TensorRT", "OpenVINO", "CoreML", "DirectML", "WebGPU", "CPU"); not case-sensitive, and with or without "ExecutionProvider" at the end
     string name;
     //! provider-specific key-value config (e.g. @code{"device_id": "0"}@endcode)
     *hash<string, string> options;
