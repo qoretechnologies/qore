@@ -1,0 +1,416 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class CatalogOwnerRollbackTest
+
+#! the rollback of a failed module load removes from the catalog what the module contributed, and nothing else
+/** An app and its actions can be registered by more than one module.  Each module of the test is a file of its own in a
+    temporary directory, whose initialization runs the code that the test case gives (see
+    CatalogOwnerRollbackFixture), and is loaded in a savepoint, as DataProvider loads modules.
+*/
+class CatalogOwnerRollbackTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+    }
+
+    constructor() : Test("CatalogOwnerRollback", "1.0") {
+        addTestCase("an app that only the failed module registered is removed", \onlyOwnerTest());
+        addTestCase("an app stays with the actions of the module that is left", \firstOwnerFailsTest());
+        addTestCase("a failed module that repeats a registration leaves the app as it was", \secondOwnerFailsTest());
+        addTestCase("the action that a failed module adds to the app of another one is removed", \actionOnlyTest());
+        addTestCase("an app stays for a module that only adds an action", \actionOnlyLeftTest());
+        addTestCase("a registration that belongs to no module stays", \unownedTest());
+        addTestCase("registrations for later are removed with their module only", \lazyTest());
+        addTestCase("a scheme and a capability follow the actions that are left", \schemeTest());
+        addTestCase("another module can register the app of a failed module", \registerAfterFailureTest());
+        addTestCase("the external I/O of an app counts for the modules that are left", \externalIoTest());
+        addTestCase("the action of the module that is left works, and the app can be registered again",
+            \survivingActionTest());
+        addTestCase("the generic API action stays unless the failed module switched it off", \genericActionTest());
+        addTestCase("a dynamic app is not rolled back", \dynamicTest());
+        set_return_value(main());
+    }
+
+    onlyOwnerTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "one");
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertFalse(exists DataProviderActionCatalog::getModulePathsForApp(app));
+    }
+
+    firstOwnerFailsTest() {
+        string app = newName("App");
+        *string second_err = "not loaded";
+        string second = makeModule(sub () {
+            regApp(app);
+            regAction(app, "shared");
+            regAction(app, "second");
+        });
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "shared");
+            regAction(app, "first");
+            second_err = loadModule(second);
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertNothing(second_err, "the second module was loaded");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(("second", "shared"), actions(app));
+        assertEq((second,), owners(app));
+        assertEq((), contributions(first));
+        assertEq(("second", "shared"), contributions(second));
+        # the catalog can still be changed for the app
+        regAction(app, "later");
+        assertEq(("later", "second", "shared"), actions(app));
+    }
+
+    secondOwnerFailsTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "shared");
+            regAction(app, "first");
+        });
+        assertNothing(loadModule(first));
+        string second = makeModule(sub () {
+            regApp(app);
+            regAction(app, "shared");
+            DataProviderActionCatalog::registerActions((getAction(app, "second"), getAction(app, "third")));
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertEq(("first", "shared"), actions(app));
+        assertEq((first,), owners(app));
+        assertEq((), contributions(second));
+        assertEq(("first", "shared"), contributions(first));
+    }
+
+    actionOnlyTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "first");
+        });
+        assertNothing(loadModule(first));
+        string second = makeModule(sub () {
+            regAction(app, "second");
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertEq(("first",), actions(app));
+        assertEq((first,), owners(app));
+    }
+
+    actionOnlyLeftTest() {
+        string app = newName("App");
+        *string second_err = "not loaded";
+        string second = makeModule(sub () {
+            regAction(app, "second");
+        });
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "first");
+            second_err = loadModule(second);
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertNothing(second_err, "the second module was loaded");
+        assertEq(("second",), actions(app));
+        assertEq((), owners(app));
+        assertEq(("second",), contributions(second));
+    }
+
+    unownedTest() {
+        string app = newName("App");
+        regApp(app);
+        regAction(app, "own");
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "own");
+            regAction(app, "first");
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(("own",), actions(app));
+        assertEq((), owners(app));
+    }
+
+    lazyTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app);
+            DataProviderActionCatalog::registerLazyAppActions(app, sub () { regAction(app, "first-lazy"); });
+        });
+        assertNothing(loadModule(first));
+        int runs = 0;
+        string second = makeModule(sub () {
+            DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                ++runs;
+                regAction(app, "second-lazy");
+            });
+            DataProviderActionCatalog::registerPendingAppAction(app, "second-pending", sub () {
+                ++runs;
+                regAction(app, "second-pending");
+            });
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertEq(("first-lazy",), actions(app));
+        assertEq(0, runs, "no code of the failed module ran later");
+    }
+
+    schemeTest() {
+        string app = newName("App");
+        string scheme = app.lwr();
+        string first = makeModule(sub () {
+            regApp(app, {"scheme": scheme});
+            regAction(app, "first");
+        });
+        assertNothing(loadModule(first));
+        assertFalse(DataProviderActionCatalog::getApp(app).supports_messages ?? False);
+        string second = makeModule(sub () {
+            regApp(app, {"scheme": scheme});
+            regAction(app, "second", DPAT_SEND_MESSAGE);
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertEq(("first",), actions(app));
+        assertFalse(DataProviderActionCatalog::getApp(app).supports_messages ?? False);
+        assertTrue(DataProviderActionCatalog::getApp(app).supports_apis);
+    }
+
+    registerAfterFailureTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "first");
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        string second = makeModule(sub () {
+            regApp(app);
+            regAction(app, "second");
+        });
+        assertNothing(loadModule(second));
+        assertEq(("second",), actions(app));
+        assertEq((second,), owners(app));
+        # a module that fails after that leaves the new registration
+        string third = makeModule(sub () {
+            regApp(app);
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(third));
+        assertEq(("second",), actions(app));
+        assertEq((second,), owners(app));
+    }
+
+    externalIoTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app, {"external_io": True});
+        });
+        assertNothing(loadModule(first));
+        string second = makeModule(sub () {
+            regApp(app, {"external_io": True});
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", \DataProviderActionCatalog::checkFactorySandboxAccess(),
+            ("test", first, True));
+        DataProviderActionCatalog::checkFactorySandboxAccess("test", second, True);
+        assertEq((first,), owners(app));
+    }
+
+    survivingActionTest() {
+        string app = newName("App");
+        *string second_err = "not loaded";
+        string second = makeModule(sub () {
+            regRunnableAction(app, "second");
+        });
+        string first = makeModule(sub () {
+            regApp(app, {"desc": "Described by the first module"});
+            regRunnableAction(app, "first");
+            second_err = loadModule(second);
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertNothing(second_err, "the second module was loaded");
+        assertEq("answer to a request", runAction(app, "second"));
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "first"));
+        # the app keeps the definition that the failed module gave it
+        assertEq("Described by the first module", DataProviderActionCatalog::getApp(app).desc);
+
+        # a module whose initialization failed cannot be loaded again in the process: another file registers the same
+        string again = makeModule(sub () {
+            regApp(app, {"desc": "Described by the first module"});
+            regRunnableAction(app, "first");
+        });
+        assertNothing(loadModule(again));
+        assertEq(("first", "second"), actions(app));
+        assertEq((again,), owners(app));
+        assertEq("answer to a request", runAction(app, "first"));
+        assertEq("answer to a request", runAction(app, "second"));
+    }
+
+    genericActionTest() {
+        # registers the scheme and the code that makes the action
+        load_module("RestClientDataProvider");
+        string generic = AbstractDataProvider::GenericApiCallActionName;
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app, {"scheme": "rest"});
+        });
+        assertNothing(loadModule(first));
+        assertEq((generic,), actions(app));
+        string second = makeModule(sub () {
+            regApp(app, {"scheme": "rest"});
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertEq((generic,), actions(app));
+        assertEq((generic,), contributions(first));
+        assertEq((), contributions(second));
+
+        # the limit that registerApp() documents: the option that a failed module added stays in effect
+        string third = makeModule(sub () {
+            regApp(app, {"scheme": "rest", "disable_generic_api_call": True});
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(third));
+        assertEq((first,), owners(app));
+        assertEq((), actions(app));
+        assertTrue(DataProviderActionCatalog::getApp(app).disable_generic_api_call);
+    }
+
+    dynamicTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app, {"dynamic": True});
+            regAction(app, "first");
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertEq(("first",), actions(app));
+        assertEq(app, DataProviderActionCatalog::deregisterDynamicApp(app).name);
+    }
+
+    #! returns a name that no other test case uses
+    private string newName(string kind) {
+        return sprintf("CatalogOwnerRollback%s%d", kind, ++seq);
+    }
+
+    #! writes a module whose initialization runs the given code; returns the name of the module
+    private string makeModule(code init) {
+        string name = newName("Module");
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        return name;
+    }
+
+    #! loads a module in a savepoint; returns the error of the load, if any
+    private *string loadModule(string name) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! registers an app
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes));
+    }
+
+    #! registers an action
+    private regAction(string app, string action, int action_code = DPAT_API) {
+        DataProviderActionCatalog::registerAction(getAction(app, action, action_code));
+    }
+
+    #! registers an action with a data provider that answers requests
+    private regRunnableAction(string app, string action) {
+        hash<DataProviderActionInfo> info = getAction(app, action);
+        info.cls = "CatalogOwnerRollbackProvider";
+        info.cls_mod = "CatalogOwnerRollbackFixture";
+        DataProviderActionCatalog::registerAction(info);
+    }
+
+    #! returns the definition of an action
+    private hash<DataProviderActionInfo> getAction(string app, string action, int action_code = DPAT_API) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "Test action",
+            "desc": "Test action",
+            "action_code": action_code,
+        };
+    }
+
+    #! makes a request with the data provider of an action
+    private auto runAction(string app, string action) {
+        AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(
+            DataProviderActionCatalog::getAppActionEx(app, action));
+        return prov.doRequest("a request");
+    }
+
+    #! returns the names of the actions of an app, sorted
+    private list<string> actions(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+
+    #! returns the names of the modules that registered an app, sorted
+    private list<string> owners(string app) {
+        return sort(map basename_ext($1, ".qm"), DataProviderActionCatalog::getModulePathsForApp(app) ?? ());
+    }
+
+    #! returns the names of the actions that the catalog attributes to a module, sorted
+    private list<string> contributions(string module_name) {
+        list<string> rv = ();
+        foreach hash<auto> h in (DataProviderActionCatalog::getPresentationContributionsForModule(module_name)) {
+            rv += map $1.action, h.actions;
+        }
+        return sort(rv);
+    }
+}

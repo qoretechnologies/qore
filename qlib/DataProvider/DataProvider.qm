@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.61";
+    version = "3.62";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_62 DataProvider v3.62
+    - the rollback of a failed module load removes what the module registered for an application and its actions, and
+      keeps the application and the actions that another module registered as well; see
+      @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()"
 
     @section dataprovider_v3_61 DataProvider v3.61
     - the threads of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" belong to the code that created
