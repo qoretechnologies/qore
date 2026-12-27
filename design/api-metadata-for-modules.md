@@ -357,7 +357,20 @@ source files. No metadata was generated for:
 ### Directory Layout
 
 All metadata files are installed under a single root directory with per-module
-subdirectories to avoid filename collisions:
+subdirectories to avoid filename collisions.  The metadata of each user module of Qore's
+`qlib/` is in a directory of its own below `core-qlib/`, as user modules have files of the
+same name (`ServerSentEventConnection.qc` of `ServerSentEventClient` and
+`ServerSentEventHandler`), which replaced each other in one directory.
+
+The user modules of an external module install theirs flat into the binary module's
+directory by default, as the module packages list it (Debian: `usr/share/qore/metadata/<module>/`;
+RPM: `%{_datadir}/qore/metadata/<module>/*.meta.json`, which matches no subdirectory), and the
+configuration warns of files of the same name in two of them.  A module whose user modules have
+such files (`ConnectionUrlMasker.qc` in seven user modules of jni) sets
+`QORE_EXTERNAL_USER_MODULE_METADATA_LAYOUT` to `per-module` before its
+`qore_external_user_module()` calls, and lists the subdirectories in its package files;
+`QORE_HAVE_EXTERNAL_USER_MODULE_METADATA_LAYOUT` is `TRUE` with a `QoreMacros.cmake` that reads
+the variable, so a module can require it or fall back:
 
 ```
 /usr/share/qore/metadata/
@@ -366,20 +379,42 @@ subdirectories to avoid filename collisions:
         ql_io.meta.json
         ...
     core-qlib/               # core qlib .qm/.qc metadata (auto-extracted)
-        Util.qm.meta.json
-        DataProvider.qm.meta.json
+        Util/
+            Util.qm.meta.json
+        DataProvider/
+            DataProvider.qm.meta.json
+            AbstractDataProvider.qc.meta.json
+            ...
         ...
-    xml/                     # module-xml qpp + qm metadata (same directory)
+    xml/                     # module-xml qpp metadata, and its user modules' qm metadata (flat)
         qc_option.meta.json  # no collision with core/qc_option.meta.json
         WSDL.qm.meta.json
         SoapClient.qm.meta.json
         ...
-    json/                    # module-json qpp + qm metadata
-        QC_JsonRpcClient.meta.json
-        JsonRpcConnection.qm.meta.json
-        McpClient.qm.meta.json
+    jni/                     # a module with QORE_EXTERNAL_USER_MODULE_METADATA_LAYOUT per-module
+        <user module>/
+            ConnectionUrlMasker.qc.meta.json
+        ...
+    json/                    # a binary module of the Qore source tree: its qpp metadata (the
+        QC_JsonRpcClient.meta.json  # user modules of qlib/ are in core-qlib/)
         ...
 ```
+
+`QoreApiMetadata::QppDocIndex::buildFromDirectory()`, which `qls` uses, searches the subdirectories.
+It indexes the metadata that `qpp` writes only; that of module sources, which
+`qore-extract-qm-metadata` writes in another format (with the key `data`), is not indexed.
+In the Debian, Ubuntu and RPM packages the directory is in `qore-stdlib`; a binary module's
+package installs its own directory.  The files do not depend on the
+architecture or the configuration of the build: `qpp` gets no `-D` definitions in the build, so
+it keeps every declaration in an `#ifdef` block (an unknown macro is passed through to the C++
+code, not evaluated), and the metadata of user modules is extracted from their sources alone.
+
+A package upgrade removes the files of the old layout (the package manager removes the files of
+the old package that the new one does not have).  An installation from the build tree
+(`cmake --install`, `make install`) over one with the old flat `core-qlib/` leaves the old
+files beside the new subdirectories, and a program that reads all files finds both; remove
+`share/qore/metadata/core-qlib/*.meta.json` (only the files directly in the directory) before
+such an installation.
 
 The `QORE_METADATA_DIR` CMake variable points to this root directory and is exported
 via `QoreConfig.cmake` so external modules can discover it.
