@@ -49,8 +49,12 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
     }
 
     #! Creates the object from constructor options
-    constructor(*hash<auto> options)
-            : SharePointDataProviderBase(options),
+    /** @param options the options
+        @param con_opts the descriptions of the options that the provider accepts; if not given, then
+        @ref SharePointDataProviderBase::ConstructorOptions (since %SharePointDataProvider 1.5)
+    */
+    constructor(*hash<auto> options, *hash<string, hash<DataProviderOptionInfo>> con_opts)
+            : SharePointDataProviderBase(options, con_opts),
               AbstractWatchDataProviderBase(
                   max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
     }
@@ -72,6 +76,24 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
 
     #! Returns the name of the event this provider raises
     private abstract string getEventName();
+
+    #! Called at the start of each poll, before the changes are read
+    /** An exception ends the poll and leaves the delta link where it is; the default implementation does nothing.
+
+        @since %SharePointDataProvider 1.5
+    */
+    private startPoll() {
+    }
+
+    #! Called with the changes of a poll before @ref acceptChange() is called for each of them
+    /** The default implementation does nothing.
+
+        @param changes all changes of the poll, in the order of the feed
+
+        @since %SharePointDataProvider 1.5
+    */
+    private startChanges(list<hash<auto>> changes) {
+    }
 
     #! Returns the configuration that defines which change feed this provider follows
     /** The feed is defined by the library or list the provider was configured with, so the cursor
@@ -114,6 +136,8 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
     */
     private pollOnce() {
         try {
+            startPoll();
+
             string path = delta_link.val()
                 ? SharePointDataProviderBase::stripGraphBaseUrl(delta_link)
                 : getDeltaPath() + "/delta";
@@ -159,14 +183,26 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
                 return;
             }
 
+            # all changes are judged before the first event is raised: a provider can need further requests for that,
+            # and a failed one must not cause the events before it to be raised again with the next poll
+            startChanges(changes);
+            list<hash<auto>> accepted = ();
             foreach hash<auto> change in (changes) {
+                if (isStopping()) {
+                    # the delta link stays where it is, so this batch is read again
+                    return;
+                }
+                if (acceptChange(change)) {
+                    push accepted, change;
+                }
+            }
+
+            foreach hash<auto> change in (accepted) {
                 if (isStopping()) {
                     # the delta link stays where it is, so the remaining changes are read again
                     return;
                 }
-                if (acceptChange(change)) {
-                    notifyObservers(getEventName(), change);
-                }
+                notifyObservers(getEventName(), change);
             }
 
             # the batch has been delivered, so the replacement delta link can be made durable
@@ -183,19 +219,43 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
     }
 }
 
-#! Constructor options for the document library watch providers
+#! Constructor options for the document library watch providers, without the filter for file names
 public const DriveWatchConstructorOptions = SharePointDataProviderBase::ConstructorOptions + {
     "site_id": cast<hash<DataProviderOptionInfo>>(SharePointDataProviderBase::ConstructorOptions."site_id" + {
+        "display_name": "Site",
+        "short_desc": "The SharePoint site",
+        "desc": "The SharePoint site holding the document library",
         "required": True,
         "ref_data": "sites",
         "has_dependents": True,
         "on_change": ("refetch",),
     }),
     "drive_id": cast<hash<DataProviderOptionInfo>>(SharePointDataProviderBase::ConstructorOptions."drive_id" + {
+        "display_name": "Document library",
+        "short_desc": "The document library (drive)",
+        "desc": "The document library to watch",
         "required": True,
         "ref_data": "drives",
         "depends_on": ("site_id",),
+        "has_dependents": True,
+        "on_change": ("refetch",),
     }),
+    "folder_id": <DataProviderOptionInfo>{
+        "display_name": "Folder",
+        "short_desc": "The folder to watch",
+        "type": AbstractDataProviderTypeMap."*string",
+        "desc": "The folder to watch; leave it unset to watch the whole library",
+        "ref_data": "folders",
+        "depends_on": DriveItemCascade,
+    },
+    "recursive": <DataProviderOptionInfo>{
+        "display_name": "Include subfolders",
+        "short_desc": "Watch subfolders as well",
+        "type": AbstractDataProviderTypeMap."*bool",
+        "desc": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as "
+            "the whole library is watched then",
+        "default_value": False,
+    },
     "poll_interval": <DataProviderOptionInfo>{
         "display_name": "Poll interval",
         "short_desc": "Polling interval in seconds",
@@ -206,14 +266,217 @@ public const DriveWatchConstructorOptions = SharePointDataProviderBase::Construc
     },
 };
 
+#! Constructor options for the document library watch providers that raise events for files
+/** @since %SharePointDataProvider 1.5
+*/
+public const FileWatchConstructorOptions = DriveWatchConstructorOptions + {
+    "mask": <DataProviderOptionInfo>{
+        "display_name": "File name mask",
+        "short_desc": "The mask that file names must match",
+        "type": AbstractDataProviderTypeMap."*string",
+        "desc": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a "
+            "glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+        "default_value": "*",
+    },
+    "regex": <DataProviderOptionInfo>{
+        "display_name": "Regular expression match",
+        "short_desc": "If true then `mask` is treated as a regular expression",
+        "type": AbstractDataProviderTypeMap."*bool",
+        "desc": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+        "default_value": False,
+    },
+};
+
+#! Common base for the watch providers of a document library
+/** The delta feed always covers the whole library, as Microsoft Graph documents it only for the root of a library.  The
+    options \c folder_id, \c recursive, \c mask and \c regex are therefore applied to each change of the feed: a change
+    that they leave out raises no event, and the position in the feed advances past it.
+
+    Folders are compared by their IDs, as the items of a delta feed give the ID of their parent folder but not its path.
+    With \c recursive, the parents of a folder are taken from the changes of the same poll or else requested, and are
+    forgotten after the poll, as folders can be moved.
+
+    The options are not part of the identity of the feed, so a changed filter continues from the stored position and
+    raises no events for older changes.
+
+    @note
+    - a file that is moved into the watched folder is a change of the file and can raise an event; one that is moved
+      out of it raises none
+    - a folder that is moved into the watched folder raises no events for the files in it: the feed reports only the
+      folder
+    - a renamed file is judged by its new name
+
+    @since %SharePointDataProvider 1.5
+*/
+public class SharePointDriveWatchDataProviderBase inherits SharePointWatchDataProviderBase {
+    private {
+        #! The ID of the watched folder as given; not set if the whole library is watched
+        *string watch_folder_id;
+
+        #! Watch the subfolders of the folder as well
+        bool watch_recursive = False;
+
+        #! The regular expression that file names must match; not set if all names match
+        *string name_regex;
+
+        #! The ID of the watched folder as the server gives it
+        *string folder_id;
+
+        #! The parents of the folders that are known in the current poll; the value is empty if there is none
+        hash<string, string> folder_parents = {};
+    }
+
+    #! Creates the object from a RestClientIo client
+    constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+            : SharePointWatchDataProviderBase(rest, options) {
+        setWatchOptions(options);
+    }
+
+    #! Creates the object from constructor options
+    constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts)
+            : SharePointWatchDataProviderBase(options, con_opts) {
+        setWatchOptions(options);
+    }
+
+    #! Starts the event provider
+    /** @throw SHAREPOINT-FOLDER-ERROR the folder to watch does not exist or is not a folder
+    */
+    observersReady() {
+        if (exists watch_folder_id && !isActive()) {
+            try {
+                resolveWatchedFolder();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SHAREPOINT-FOLDER-ERROR") {
+                    rethrow;
+                }
+                # any other error can be temporary: each poll looks the folder up again
+                LoggerWrapper::error("Error looking up the folder watched for %s events: %s", getEventName(),
+                    log_get_masked_exception_summary(ex));
+            }
+        }
+        SharePointWatchDataProviderBase::observersReady();
+    }
+
+    #! Applies the options of the filter
+    /** @throw ONEDRIVE-ITEM-ERROR the folder given is not a drive item ID
+        @throw CONSTRUCTOR-ERROR the mask is not a valid regular expression
+    */
+    private setWatchOptions(*hash<auto> options) {
+        if (options.folder_id.val()) {
+            watch_folder_id = getItemIdPathSegment(options.folder_id, "folder ID");
+            watch_recursive = options.recursive ?? False;
+        }
+        # an empty mask is the same as none
+        if (options.mask.val() && (options.regex || options.mask != "*")) {
+            name_regex = options.regex ? options.mask : Util::filename_glob_to_regex(options.mask);
+            try {
+                bool compiled = regex("", name_regex);
+                remove compiled;
+            } catch (hash<ExceptionInfo> ex) {
+                throw "CONSTRUCTOR-ERROR", sprintf("the file name mask %y is not a valid regular expression: %s: %s",
+                    options.mask, ex.err, ex.desc);
+            }
+        }
+    }
+
+    #! Looks up the watched folder and stores its ID
+    /** @throw SHAREPOINT-FOLDER-ERROR the folder does not exist or is not a folder
+    */
+    private resolveWatchedFolder() {
+        hash<auto> item;
+        try {
+            item = getFolderItem(watch_folder_id);
+        } catch (hash<ExceptionInfo> ex) {
+            if (SharePointRecordTableDataProvider::isNotFound(ex)) {
+                throw "SHAREPOINT-FOLDER-ERROR", sprintf("the folder to watch with ID %y does not exist in the "
+                    "document library with ID %y", watch_folder_id, default_drive_id);
+            }
+            rethrow;
+        }
+        if (!exists item.folder) {
+            throw "SHAREPOINT-FOLDER-ERROR", sprintf("the item with ID %y in the document library with ID %y is not a "
+                "folder and cannot be watched", watch_folder_id, default_drive_id);
+        }
+        folder_id = item.id;
+    }
+
+    #! Requests the ID, the parent and the kind of an item
+    private hash<auto> getFolderItem(string id) {
+        return doRestCommand("GET", getDriveBasePath(NOTHING) + "/items/" + getItemIdPathSegment(id, "folder ID")
+            + "?$select=id,folder,parentReference").body;
+    }
+
+    #! Looks up the watched folder again, as it can have been removed
+    private startPoll() {
+        folder_parents = {};
+        if (exists watch_folder_id) {
+            resolveWatchedFolder();
+        }
+    }
+
+    #! Stores the parents of the folders among the changes
+    private startChanges(list<hash<auto>> changes) {
+        if (!watch_recursive) {
+            return;
+        }
+        # an item can be in the feed more than once; its last entry is the valid one
+        map folder_parents{$1.id} = $1.parentReference.id ?? "", changes,
+            exists $1.folder && !exists $1.deleted && $1.id.val();
+    }
+
+    #! Returns the ID of the parent of a folder, or an empty string if it has none
+    private string getParentFolderId(string id) {
+        if (!folder_parents.hasKey(id)) {
+            string parent = "";
+            try {
+                parent = getFolderItem(id).parentReference.id ?? "";
+            } catch (hash<ExceptionInfo> ex) {
+                # a folder that was removed since the feed was read is not in the watched folder any more
+                if (!SharePointRecordTableDataProvider::isNotFound(ex)) {
+                    rethrow;
+                }
+            }
+            folder_parents{id} = parent;
+        }
+        return folder_parents{id};
+    }
+
+    #! Returns @ref True if the changed item is in the watched folder
+    private bool isInWatchedFolder(hash<auto> change) {
+        if (!exists watch_folder_id) {
+            return True;
+        }
+        string parent = change.parentReference.id ?? "";
+        # folders cannot be nested in a circle, but parents that are read one after the other can look like that if
+        # folders are moved meanwhile
+        hash<string, bool> seen = {};
+        while (parent.val() && !seen{parent}) {
+            if (parent == folder_id) {
+                return True;
+            }
+            if (!watch_recursive) {
+                return False;
+            }
+            seen{parent} = True;
+            parent = getParentFolderId(parent);
+        }
+        return False;
+    }
+
+    #! Returns @ref True if the name of the changed file matches the mask
+    private bool matchesName(hash<auto> change) {
+        return !exists name_regex || (change.name.val() && regex(change.name, name_regex));
+    }
+}
+
 #! Watch provider for documents added to a document library
-public class SharePointNewFileDataProvider inherits SharePointWatchDataProviderBase {
+public class SharePointNewFileDataProvider inherits SharePointDriveWatchDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": EVENT_NEW_FILE,
             "type": "SharePointNewFileDataProvider",
             "supports_observable": True,
-            "constructor_options": DriveWatchConstructorOptions,
+            "constructor_options": FileWatchConstructorOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -222,10 +485,10 @@ public class SharePointNewFileDataProvider inherits SharePointWatchDataProviderB
     }
 
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
-            : SharePointWatchDataProviderBase(rest, options) {
+            : SharePointDriveWatchDataProviderBase(rest, options) {
     }
 
-    constructor(*hash<auto> options) : SharePointWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : SharePointDriveWatchDataProviderBase(options, FileWatchConstructorOptions) {
     }
 
     string getName() { return ProviderInfo.name; }
@@ -240,7 +503,8 @@ public class SharePointNewFileDataProvider inherits SharePointWatchDataProviderB
     */
     private bool acceptChange(hash<auto> change) {
         return !exists change.deleted && exists change.file
-            && change.createdDateTime == change.lastModifiedDateTime;
+            && change.createdDateTime == change.lastModifiedDateTime
+            && matchesName(change) && isInWatchedFolder(change);
     }
 
     private hash<string, hash<DataProviderMessageInfo>> getEventTypesImpl() {
@@ -258,13 +522,13 @@ public class SharePointNewFileDataProvider inherits SharePointWatchDataProviderB
 }
 
 #! Watch provider for documents modified in a document library
-public class SharePointFileModifiedDataProvider inherits SharePointWatchDataProviderBase {
+public class SharePointFileModifiedDataProvider inherits SharePointDriveWatchDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": EVENT_FILE_MODIFIED,
             "type": "SharePointFileModifiedDataProvider",
             "supports_observable": True,
-            "constructor_options": DriveWatchConstructorOptions,
+            "constructor_options": FileWatchConstructorOptions,
         };
 
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
@@ -273,10 +537,10 @@ public class SharePointFileModifiedDataProvider inherits SharePointWatchDataProv
     }
 
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
-            : SharePointWatchDataProviderBase(rest, options) {
+            : SharePointDriveWatchDataProviderBase(rest, options) {
     }
 
-    constructor(*hash<auto> options) : SharePointWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : SharePointDriveWatchDataProviderBase(options, FileWatchConstructorOptions) {
     }
 
     string getName() { return ProviderInfo.name; }
@@ -287,7 +551,8 @@ public class SharePointFileModifiedDataProvider inherits SharePointWatchDataProv
     #! Accepts files that existed before this change
     private bool acceptChange(hash<auto> change) {
         return !exists change.deleted && exists change.file
-            && change.createdDateTime != change.lastModifiedDateTime;
+            && change.createdDateTime != change.lastModifiedDateTime
+            && matchesName(change) && isInWatchedFolder(change);
     }
 
     private hash<string, hash<DataProviderMessageInfo>> getEventTypesImpl() {
@@ -305,7 +570,7 @@ public class SharePointFileModifiedDataProvider inherits SharePointWatchDataProv
 }
 
 #! Watch provider for folders added to a document library
-public class SharePointNewFolderDataProvider inherits SharePointWatchDataProviderBase {
+public class SharePointNewFolderDataProvider inherits SharePointDriveWatchDataProviderBase {
     public {
         const ProviderInfo = <DataProviderInfo>{
             "name": EVENT_NEW_FOLDER,
@@ -320,10 +585,10 @@ public class SharePointNewFolderDataProvider inherits SharePointWatchDataProvide
     }
 
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
-            : SharePointWatchDataProviderBase(rest, options) {
+            : SharePointDriveWatchDataProviderBase(rest, options) {
     }
 
-    constructor(*hash<auto> options) : SharePointWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : SharePointDriveWatchDataProviderBase(options, DriveWatchConstructorOptions) {
     }
 
     string getName() { return ProviderInfo.name; }
@@ -338,7 +603,8 @@ public class SharePointNewFolderDataProvider inherits SharePointWatchDataProvide
     */
     private bool acceptChange(hash<auto> change) {
         return !exists change.deleted && exists change.folder && !exists change.root
-            && change.createdDateTime == change.lastModifiedDateTime;
+            && change.createdDateTime == change.lastModifiedDateTime
+            && isInWatchedFolder(change);
     }
 
     private hash<string, hash<DataProviderMessageInfo>> getEventTypesImpl() {
@@ -358,6 +624,9 @@ public class SharePointNewFolderDataProvider inherits SharePointWatchDataProvide
 #! Constructor options for the list watch provider
 public const ListWatchConstructorOptions = SharePointDataProviderBase::ConstructorOptions + {
     "site_id": cast<hash<DataProviderOptionInfo>>(SharePointDataProviderBase::ConstructorOptions."site_id" + {
+        "display_name": "Site",
+        "short_desc": "The SharePoint site",
+        "desc": "The SharePoint site holding the list",
         "required": True,
         "ref_data": "sites",
         "has_dependents": True,
@@ -410,7 +679,7 @@ public class SharePointNewRowDataProvider inherits SharePointWatchDataProviderBa
         watch_list_id = options.list_id;
     }
 
-    constructor(*hash<auto> options) : SharePointWatchDataProviderBase(options) {
+    constructor(*hash<auto> options) : SharePointWatchDataProviderBase(options, ListWatchConstructorOptions) {
         watch_list_id = options.list_id;
     }
 

@@ -1968,8 +1968,92 @@
           "message": "當文件新增至庫時觸發"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.desc": {
-          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library",
-          "message": "當文件新增至文件庫時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫"
+          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
+          "message": "當文件新增至文件庫時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾，設定 `mask` 可將事件限制為特定檔案名稱。移入該資料夾的檔案視為檔案變更；如果將整個資料夾移入，則不會為其中的檔案觸發事件"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "包含文件庫的 SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "文件庫 (磁碟機)"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "要監視的文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "要監視的資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "要監視的資料夾；若要監視整個文件庫，請勿設定"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "包含子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "同時監視子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "除了資料夾本身之外，也監視其子資料夾。如果未指定資料夾，則會忽略此選項，因為此時會監視整個文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.display_name": {
+          "source": "File name mask",
+          "message": "檔案名稱遮罩"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.short_desc": {
+          "source": "The mask that file names must match",
+          "message": "檔案名稱必須符合的遮罩"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.desc": {
+          "source": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+          "message": "檔案名稱的遮罩。如果 `regex` 為 `true`，則為正規表示式；否則為 glob 遮罩，且整個名稱都必須符合。反斜線在 glob 中按字面處理，而 `*` 也會符合以點開頭的檔案"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.display_name": {
+          "source": "Regular expression match",
+          "message": "正規表示式比對"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.short_desc": {
+          "source": "If true then `mask` is treated as a regular expression",
+          "message": "如果為 true，則將 `mask` 視為正規表示式"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.desc": {
+          "source": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+          "message": "如果為 `true`，則將 `mask` 視為正規表示式，而非 glob 模式"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.display_name": {
           "source": "Document modified",
@@ -1980,8 +2064,92 @@
           "message": "當文件被修改時觸發"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.desc": {
-          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library",
-          "message": "當庫中已存在的文件被修改時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫"
+          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
+          "message": "當庫中已存在的文件被修改時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾，設定 `mask` 可將事件限制為特定檔案名稱。移入該資料夾的檔案視為檔案變更；如果將整個資料夾移入，則不會為其中的檔案觸發事件"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "網站"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "包含文件庫的 SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "文件庫 (磁碟機)"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "要監視的文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "要監視的資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "要監視的資料夾；若要監視整個文件庫，請勿設定"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "包含子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "同時監視子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "除了資料夾本身之外，也監視其子資料夾。如果未指定資料夾，則會忽略此選項，因為此時會監視整個文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.display_name": {
+          "source": "File name mask",
+          "message": "檔案名稱遮罩"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.short_desc": {
+          "source": "The mask that file names must match",
+          "message": "檔案名稱必須符合的遮罩"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.desc": {
+          "source": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+          "message": "檔案名稱的遮罩。如果 `regex` 為 `true`，則為正規表示式；否則為 glob 遮罩，且整個名稱都必須符合。反斜線在 glob 中按字面處理，而 `*` 也會符合以點開頭的檔案"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.display_name": {
+          "source": "Regular expression match",
+          "message": "正規表示式比對"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.short_desc": {
+          "source": "If true then `mask` is treated as a regular expression",
+          "message": "如果為 true，則將 `mask` 視為正規表示式"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.desc": {
+          "source": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+          "message": "如果為 `true`，則將 `mask` 視為正規表示式，而非 glob 模式"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.display_name": {
           "source": "Folder added",
@@ -1992,8 +2160,68 @@
           "message": "當資料夾新增至庫時觸發"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.desc": {
-          "source": "Fires when a folder is added to a document library",
-          "message": "當資料夾新增至文件庫時觸發"
+          "source": "Fires when a folder is added to a document library.\n\nSet `folder_id` to watch one folder and `recursive` to watch its subfolders as well",
+          "message": "當資料夾新增至文件庫時觸發。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "包含文件庫的 SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "文件庫 (磁碟機)"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "要監視的文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "要監視的資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "要監視的資料夾；若要監視整個文件庫，請勿設定"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "包含子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "同時監視子資料夾"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "除了資料夾本身之外，也監視其子資料夾。如果未指定資料夾，則會忽略此選項，因為此時會監視整個文件庫"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.display_name": {
           "source": "List item added",
@@ -2006,6 +2234,42 @@
         "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.desc": {
           "source": "Fires when an item is added to a SharePoint list. Uses delta queries, which resume exactly where they left off rather than polling the head of the list",
           "message": "當項目新增至 SharePoint 清單時觸發。使用差異查詢，可從中斷處精確繼續，而無需輪詢清單開頭"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the list",
+          "message": "包含清單的 SharePoint 網站"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.display_name": {
+          "source": "List",
+          "message": "清單"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.short_desc": {
+          "source": "The list to watch",
+          "message": "要監視的清單"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.desc": {
+          "source": "The list to watch for new items",
+          "message": "要監視新項目的清單"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "輪詢間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "輪詢間隔（秒，最小值 `30`，預設值 `60`）"
         }
       }
     }

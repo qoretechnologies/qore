@@ -38,7 +38,7 @@
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -690,9 +690,17 @@ module SharePointDataProvider {
             "display_name": "Document added",
             "short_desc": "Trigger when a document is added to a library",
             "desc": "Fires when a document is added to a document library. Uses delta queries, which "
-                "resume exactly where they left off rather than re-reading the library",
+                "resume exactly where they left off rather than re-reading the library.\n\n"
+                "Set `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to "
+                "limit the event to certain file names. A file that is moved into the folder counts as a change of "
+                "the file; if a whole folder is moved there, no event is raised for the files in it",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_FILE,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                FileWatchConstructorOptions
+                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions),
+                {"loc": "constructor"}),
+            "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
         # file-modified
@@ -703,9 +711,17 @@ module SharePointDataProvider {
             "display_name": "Document modified",
             "short_desc": "Trigger when a document is modified",
             "desc": "Fires when a document already in a library is modified. Uses delta queries, which "
-                "resume exactly where they left off rather than re-reading the library",
+                "resume exactly where they left off rather than re-reading the library.\n\n"
+                "Set `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to "
+                "limit the event to certain file names. A file that is moved into the folder counts as a change of "
+                "the file; if a whole folder is moved there, no event is raised for the files in it",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FILE_MODIFIED,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                FileWatchConstructorOptions
+                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions),
+                {"loc": "constructor"}),
+            "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
         # new-folder
@@ -715,9 +731,15 @@ module SharePointDataProvider {
             "action": EVENT_NEW_FOLDER,
             "display_name": "Folder added",
             "short_desc": "Trigger when a folder is added to a library",
-            "desc": "Fires when a folder is added to a document library",
+            "desc": "Fires when a folder is added to a document library.\n\n"
+                "Set `folder_id` to watch one folder and `recursive` to watch its subfolders as well",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_FOLDER,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                DriveWatchConstructorOptions
+                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions),
+                {"loc": "constructor"}),
+            "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
         # new-row
@@ -731,6 +753,11 @@ module SharePointDataProvider {
                 "resume exactly where they left off rather than polling the head of the list",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ROW,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ListWatchConstructorOptions
+                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions) - "drive_id",
+                {"loc": "constructor"}),
+            "output_type": SharePointListItemDataType,
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -756,6 +783,16 @@ module SharePointDataProvider {
       provider class
 
     @section sharepointdataproviderrelnotes Release Notes
+
+    @subsection sharepointdataproviderv1_5 SharePointDataProvider v1.5
+    - the events for new and modified files can be limited to a folder, with or without its subfolders, and to file
+      names that match a mask, and the event for new folders to a folder; see
+      @ref SharePointDataProvider::SharePointDriveWatchDataProviderBase "SharePointDriveWatchDataProviderBase"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10284">issue 10284</a>)
+    - the four event actions declare their options and the types of their data, and the event providers accept all of
+      their options when they are created from options instead of a REST client
+    - the event for new folders is raised; it was never raised before, as it asked for a path that Microsoft Graph does
+      not give
 
     @subsection sharepointdataproviderv1_4 SharePointDataProvider v1.4
     - pagination next-link URLs in error messages are masked with @ref Util::mask_diagnostic_url()

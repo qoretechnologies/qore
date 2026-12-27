@@ -1968,8 +1968,92 @@
           "message": "Déclencher lorsqu'un document est ajouté à une bibliothèque"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.desc": {
-          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library",
-          "message": "Se déclenche lorsqu'un document est ajouté à une bibliothèque de documents. Utilise des requêtes delta qui reprennent exactement là où elles s'étaient arrêtées plutôt que de relire la bibliothèque"
+          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
+          "message": "Se déclenche lorsqu'un document est ajouté à une bibliothèque de documents. Utilise des requêtes delta qui reprennent exactement là où elles s'étaient arrêtées plutôt que de relire la bibliothèque.\n\nDéfinissez `folder_id` pour surveiller un dossier, `recursive` pour surveiller également ses sous-dossiers et `mask` pour limiter l'événement à certains noms de fichiers. Un fichier déplacé dans le dossier compte comme une modification du fichier ; si un dossier entier y est déplacé, aucun événement n'est déclenché pour les fichiers qu'il contient"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "Site"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "Le site SharePoint"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "Le site SharePoint contenant la bibliothèque de documents"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "Bibliothèque de documents"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "La bibliothèque de documents (lecteur)"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "La bibliothèque de documents à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "Dossier"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "Le dossier à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "Le dossier à surveiller ; ne le définissez pas pour surveiller toute la bibliothèque"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "Inclure les sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "Surveiller également les sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "Surveiller les sous-dossiers du dossier en plus du dossier lui-même. Ignoré si aucun dossier n'est indiqué, car toute la bibliothèque est alors surveillée"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`)"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.display_name": {
+          "source": "File name mask",
+          "message": "Masque de nom de fichier"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.short_desc": {
+          "source": "The mask that file names must match",
+          "message": "Le masque auquel les noms de fichiers doivent correspondre"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.desc": {
+          "source": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+          "message": "Le masque des noms des fichiers. Il s'agit d'une expression régulière si `regex` vaut `true`, sinon d'un masque glob auquel le nom entier doit correspondre. La barre oblique inverse est littérale dans un masque glob, et `*` correspond aussi aux fichiers dont le nom commence par un point"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.display_name": {
+          "source": "Regular expression match",
+          "message": "Correspondance par expression régulière"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.short_desc": {
+          "source": "If true then `mask` is treated as a regular expression",
+          "message": "Si true, `mask` est traité comme une expression régulière"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.desc": {
+          "source": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+          "message": "Si `true`, `mask` est traité comme une expression régulière au lieu d'un motif glob"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.display_name": {
           "source": "Document modified",
@@ -1980,8 +2064,92 @@
           "message": "Déclencher lorsqu'un document est modifié"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.desc": {
-          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library",
-          "message": "Se déclenche lorsqu'un document déjà présent dans une bibliothèque est modifié. Utilise des requêtes delta qui reprennent exactement là où elles s'étaient arrêtées plutôt que de relire la bibliothèque"
+          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
+          "message": "Se déclenche lorsqu'un document déjà présent dans une bibliothèque est modifié. Utilise des requêtes delta qui reprennent exactement là où elles s'étaient arrêtées plutôt que de relire la bibliothèque.\n\nDéfinissez `folder_id` pour surveiller un dossier, `recursive` pour surveiller également ses sous-dossiers et `mask` pour limiter l'événement à certains noms de fichiers. Un fichier déplacé dans le dossier compte comme une modification du fichier ; si un dossier entier y est déplacé, aucun événement n'est déclenché pour les fichiers qu'il contient"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "Site"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "Le site SharePoint"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "Le site SharePoint contenant la bibliothèque de documents"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "Bibliothèque de documents"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "La bibliothèque de documents (lecteur)"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "La bibliothèque de documents à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "Dossier"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "Le dossier à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "Le dossier à surveiller ; ne le définissez pas pour surveiller toute la bibliothèque"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "Inclure les sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "Surveiller également les sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "Surveiller les sous-dossiers du dossier en plus du dossier lui-même. Ignoré si aucun dossier n'est indiqué, car toute la bibliothèque est alors surveillée"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`)"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.display_name": {
+          "source": "File name mask",
+          "message": "Masque de nom de fichier"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.short_desc": {
+          "source": "The mask that file names must match",
+          "message": "Le masque auquel les noms de fichiers doivent correspondre"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.desc": {
+          "source": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+          "message": "Le masque des noms des fichiers. Il s'agit d'une expression régulière si `regex` vaut `true`, sinon d'un masque glob auquel le nom entier doit correspondre. La barre oblique inverse est littérale dans un masque glob, et `*` correspond aussi aux fichiers dont le nom commence par un point"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.display_name": {
+          "source": "Regular expression match",
+          "message": "Correspondance par expression régulière"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.short_desc": {
+          "source": "If true then `mask` is treated as a regular expression",
+          "message": "Si true, `mask` est traité comme une expression régulière"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.desc": {
+          "source": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+          "message": "Si `true`, `mask` est traité comme une expression régulière au lieu d'un motif glob"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.display_name": {
           "source": "Folder added",
@@ -1992,8 +2160,68 @@
           "message": "Déclencher lorsqu'un dossier est ajouté à une bibliothèque"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.desc": {
-          "source": "Fires when a folder is added to a document library",
-          "message": "Se déclenche lorsqu'un dossier est ajouté à une bibliothèque de documents"
+          "source": "Fires when a folder is added to a document library.\n\nSet `folder_id` to watch one folder and `recursive` to watch its subfolders as well",
+          "message": "Se déclenche lorsqu'un dossier est ajouté à une bibliothèque de documents.\n\nDéfinissez `folder_id` pour surveiller un dossier et `recursive` pour surveiller également ses sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "Site"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "Le site SharePoint"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "Le site SharePoint contenant la bibliothèque de documents"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "Bibliothèque de documents"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "La bibliothèque de documents (lecteur)"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "La bibliothèque de documents à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "Dossier"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "Le dossier à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "Le dossier à surveiller ; ne le définissez pas pour surveiller toute la bibliothèque"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "Inclure les sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "Surveiller également les sous-dossiers"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "Surveiller les sous-dossiers du dossier en plus du dossier lui-même. Ignoré si aucun dossier n'est indiqué, car toute la bibliothèque est alors surveillée"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`)"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.display_name": {
           "source": "List item added",
@@ -2006,6 +2234,42 @@
         "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.desc": {
           "source": "Fires when an item is added to a SharePoint list. Uses delta queries, which resume exactly where they left off rather than polling the head of the list",
           "message": "Se déclenche lorsqu'un élément est ajouté à une liste SharePoint. Utilise des requêtes delta qui reprennent exactement là où elles s'étaient arrêtées plutôt que d'interroger la tête de la liste"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "Site"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "Le site SharePoint"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the list",
+          "message": "Le site SharePoint contenant la liste"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.display_name": {
+          "source": "List",
+          "message": "Liste"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.short_desc": {
+          "source": "The list to watch",
+          "message": "La liste à surveiller"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.desc": {
+          "source": "The list to watch for new items",
+          "message": "La liste dans laquelle surveiller les nouveaux éléments"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalle de sondage"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Intervalle de sondage en secondes"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "Intervalle d'interrogation en secondes (minimum `30`, par défaut `60`)"
         }
       }
     }
