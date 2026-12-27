@@ -98,17 +98,17 @@ struct AeadLimits {
 static const AeadLimits* get_aead_limits(const EVP_CIPHER* c, int mode) {
     static constexpr unsigned T16 = 1 << 16;
     // NIST SP 800-38D; the maximum length of the nonce is that of OpenSSL
-    static const AeadLimits gcm = {1, 128, 1 << 4 | 1 << 8 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15 | T16,
+    static constexpr AeadLimits gcm = {1, 128, 1 << 4 | 1 << 8 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15 | T16,
         "4, 8, or 12 - 16"};
     // NIST SP 800-38C
-    static const AeadLimits ccm = {7, 13, 1 << 4 | 1 << 6 | 1 << 8 | 1 << 10 | 1 << 12 | 1 << 14 | T16,
+    static constexpr AeadLimits ccm = {7, 13, 1 << 4 | 1 << 6 | 1 << 8 | 1 << 10 | 1 << 12 | 1 << 14 | T16,
         "4, 6, 8, 10, 12, 14, or 16"};
     // RFC 7253
-    static const AeadLimits ocb = {1, 15, 1 << 8 | 1 << 12 | T16, "8, 12, or 16"};
+    static constexpr AeadLimits ocb = {1, 15, 1 << 8 | 1 << 12 | T16, "8, 12, or 16"};
     // RFC 5297
-    static const AeadLimits siv = {0, 0, T16, "16"};
+    static constexpr AeadLimits siv = {0, 0, T16, "16"};
     // RFC 8452 (GCM-SIV) and RFC 8439 (ChaCha20-Poly1305)
-    static const AeadLimits nonce12 = {12, 12, T16, "16"};
+    static constexpr AeadLimits nonce12 = {12, 12, T16, "16"};
 
     switch (mode) {
         case EVP_CIPH_GCM_MODE: return &gcm;
