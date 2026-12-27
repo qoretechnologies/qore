@@ -2631,11 +2631,11 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     name gives only its length and the offset of its first byte that is not allowed (or that it is empty), as a field
     given as <tt>"name: value"</tt> would give its value, and the error of a value names the field only if its name is
     an ASCII HTTP token.  A name must also be an ASCII HTTP token (RFC 9110 section 5.6.2: not empty, with only ASCII
-    letters, digits and <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another separator or a character that
-    is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read as another field, over HTTP/2
-    and HTTP/3 (the \c submitHttp2* and \c submitQuic* methods), for an HTTP/1.1 request sent by the HTTP/1.1 client
-    poll operation (which @ref Qore::HTTPClient "HTTPClient" uses) and for an HTTP/1.1 response sent by the 3.0
-    operations startPollSendHttpResponse(), startPollSendHttpResponseAndReadHeader(),
+    letters, digits, the backtick and <tt>!#$%&'*+-.^_|~</tt>, so without white space, \c ":", another separator or a
+    character that is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read as another field,
+    over HTTP/2 and HTTP/3 (the \c submitHttp2* and \c submitQuic* methods), for an HTTP/1.1 request sent by
+    the HTTP/1.1 client poll operation (which @ref Qore::HTTPClient "HTTPClient" uses) and for an HTTP/1.1 response
+    sent by the 3.0 operations startPollSendHttpResponse(), startPollSendHttpResponseAndReadHeader(),
     startPollSendHttpResponseWithStream(), startPollSendHttpResponseWithStreamAndReadHeader(),
     startPollSendHttpChunkedResponseAndReadHeader(), startPollSendHttpChunkedResponseWithStream() and
     sendHTTPResponseHeader(), and by the HTTP/1.1 send methods of earlier versions (ex: sendHTTPMessage(),

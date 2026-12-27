@@ -1061,7 +1061,7 @@ list l = db.getDropSchemaSql(schema_hash);
         alignment.
 
         @param src the query of the view
-        @param backtick_quotes @ref True if \c "`" quotes names (MySQL); otherwise it is an ordinary character
+        @param backtick_quotes @ref True if the backtick quotes names (MySQL); otherwise it is an ordinary character
 
         @return @ref True if the query can be given to a probe
 
