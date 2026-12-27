@@ -38,7 +38,7 @@
       in \c Compat, also for a host in brackets in a list of hosts separated by \c "," (ex:
       <tt>mongodb://h1:1,[notv6]:2/db</tt>); the proxy URL of the connection manager of the HTTP clients is read
       alike
-    - a raw \c "\\" or ASCII control character in the host or the user information of a URL is refused (ex:
+    - a raw <tt>\\</tt> or ASCII control character in the host or the user information of a URL is refused (ex:
       <tt>https://evil\\good/</tt>, which the URL parsers of WHATWG read with the host \c "evil"), and so is a host
       that \c QURL_DECODE decodes to such a character or to a delimiter; a \c file URL and a host without a scheme,
       user information or a port are not checked
@@ -94,7 +94,7 @@
     |a query after an IPv6 address in brackets|<tt>http://[::1]?a=b/c</tt>|the host \c "::1", with the text after the \c "]" dropped|the host \c "::1" and the path \c "?a=b/c"
     |a \c ":" in a fragment after a host without a port|<tt>http://host\#a:b</tt>|an invalid port|the host \c "host" and the path \c "\#a:b"
     |a \c "/" in a query after a port, without a path|<tt>http://host:8080?x=a/b</tt>|an invalid port|the host \c "host", the port \c 8080 and the path \c "?x=a/b"
-    |a \c "\\" in a fragment after a host without a port|<tt>http://host\#x\\y</tt>|the host \c "host\#x\\y"|the host \c "host" and the path \c "\#x\\y"
+    |a <tt>\\</tt> in a fragment after a host without a port|<tt>http://host\#x\\y</tt>|the host \c "host\#x\\y"|the host \c "host" and the path \c "\#x\\y"
 
     A URL that both readings refuse is refused in these modes.  A URL that only the compatibility reading accepts is
     read as %Qore 2 read it, except a URL that the rules in @ref url_parse_mode_always or
@@ -222,7 +222,7 @@ hash<UrlInfo> h = parse_url(url, QURL_MODE_COMPAT);
     from \c "https://app.example\#token=..."): the origin gives the host only up to it, and then no port, as a
     fragment or a query can hold a token.  A warning is one line of bounded length: the description is a fixed text
     that gives no text of the URL, and in the origin each control character and line separator is given as
-    \c \\xNN or \c \\uNNNN, each \c "\\" is doubled, and it is cut after at most 256 bytes, followed by \c "...",
+    \c \\xNN or \c \\uNNNN, each <tt>\\</tt> is doubled, and it is cut after at most 256 bytes, followed by \c "...",
     as the compatibility reading takes such characters for the host where no rule of @ref url_parse_mode_always
     refuses them (ex: a line separator, or a newline in the host of a \c file URL).  The warnings are pushed to the queue
     set with set_url_parse_warning_queue(), or written to the standard error output when no queue is set (except
