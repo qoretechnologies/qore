@@ -6775,6 +6775,8 @@ void delete_qore_types() {
     type_param_owner_keys.clear();
     // the derived types named by declarations, which the loops above deleted
     retired_derived_naming.clear();
+    // the tombstones of the type parameters of functions, which the derived types deleted above can name
+    qore_free_type_param_tombstones();
 }
 
 void add_to_type_map(qore_type_t t, const QoreTypeInfo* typeInfo) {
@@ -8153,6 +8155,23 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const UserSignature* owner,
     assert(getOwnerSignature());
     assert(name && *name);
     assert(!or_nothing || value_type);
+    pname = tname.c_str();
+    type_parameter = true;
+}
+
+QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(size_t n_index, const char* name,
+        const QoreTypeParameterTypeInfo* value_type)
+        : QoreTypeInfo(
+            make_type_parameter_accept_vec(value_type ? value_type : this, value_type),
+            make_type_parameter_return_vec(value_type ? value_type : this, value_type),
+            build_type_parameter_name(name, value_type)),
+        index(n_index),
+        param_name(name),
+        or_nothing(value_type),
+        owner_serial(0) {
+    assert(isOrphaned());
+    assert(name && *name);
+    assert(!value_type || (value_type->isOrphaned() && !value_type->isOrNothing()));
     pname = tname.c_str();
     type_parameter = true;
 }

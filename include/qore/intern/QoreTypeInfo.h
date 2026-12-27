@@ -2469,6 +2469,15 @@ public:
             const QoreTypeParameterTypeInfo* value_type = nullptr);
     DLLLOCAL QoreTypeParameterTypeInfo(const UserSignature* owner, size_t index, const char* name, bool or_nothing,
             const QoreTypeParameterTypeInfo* value_type = nullptr);
+    //! Creates the tombstone of the type parameters of functions with the index and name; it never has an owner
+    /** only for the registry of the tombstones (see lib/QoreTypeTombstone.cpp)
+
+        @param index the index of the type parameter
+        @param name the name of the type parameter
+        @param value_type the tombstone of A if the one of *A is created, otherwise nullptr
+    */
+    DLLLOCAL QoreTypeParameterTypeInfo(size_t index, const char* name,
+            const QoreTypeParameterTypeInfo* value_type = nullptr);
 
     //! Returns the class that declares the type parameter, if any; nullptr once the class is destroyed
     DLLLOCAL const QoreClass* getOwnerClass() const {

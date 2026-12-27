@@ -34,6 +34,13 @@ list<auto> sub two<A>(list<A> a) { list<hash<%pGen<list<list<A>>>>> l = (); retu
 list<auto> sub uni<A, B>(list<A> a, list<B> b) { list<hash<%pGen<list<union<A, B>>>>> l = (); return l; }
 hash<auto> sub val<A>(list<A> a) { hash<%pGen<list<A>>> h(); h.v = a; return h; }";
 
+        #! a function whose types name its type parameter with and without "*"
+        const SrcOrNothing = "list<auto> sub both<A>(list<A> a) {
+    list<hash<%pGen<list<A>>>> l = ();
+    list<hash<%pGen<list<*A>>>> n = ();
+    return l + n;
+}";
+
         #! type arguments of each kind that are built on a list type
         const SrcParts = "hashdecl %pGen<T> { *T v; }
 class %pBox<T> { public { *T v; } }
@@ -249,8 +256,9 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
     }
 
     #! Programs whose types are kept until library cleanup, as those that an embedder creates, leave no declaration
-    /** The number of concrete declarations that live does not include those that are retired and not freed: these are
-        "pending declarations"
+    /** The concrete declarations that live are those of tombstones, which all Programs share, also if a type argument is
+        built on a type parameter of a function.  Their number does not include those that are retired and not freed:
+        these are "pending declarations"
     */
     manyPrograms() {
         string p = prefix();
@@ -269,21 +277,21 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
 
     #! creates and deletes Programs in which types of the type parameters of functions are made
     private embedderProgram(string p) {
-        Program pg = parse(SrcGen, p, False);
+        Program pg = parse(SrcGen + "\n" + SrcOrNothing, p, False);
         Program pa = parse(SrcArg, p, False);
         Program pb = parse(SrcArg, p + "B", False);
-        map pg.callFunction($1, pa.callFunction("mk")), ("one", "two");
+        map pg.callFunction($1, pa.callFunction("mk")), ("one", "two", "both");
         pg.callFunction("uni", pa.callFunction("mk"), pb.callFunction("mk2"));
         delete pg;
         delete pb;
         delete pa;
     }
 
-    #! what is left of deleted declarations: those retired and not freed, and the tombstones
+    #! what is left of deleted declarations: those retired and not freed, and the tombstones, with their concrete ones
     private hash<auto> left() {
         free();
         return call_function("dbg_type_retirement_info"){"pending declarations", "unfreeable declarations",
-            "tombstone classes", "tombstone hashdecls", "tombstone enums"};
+            "tombstone classes", "tombstone hashdecls", "tombstone enums"} + {"concrete declarations": concrete()};
     }
 
     #! checks a kept type once both Programs are deleted

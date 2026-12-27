@@ -63,9 +63,11 @@
 #include <cinttypes>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // (not in an anonymous namespace: QoreTombstoneBuilder is a friend of the declarations' private classes)
@@ -87,6 +89,18 @@ struct QoreTombstoneRegistry {
     //! the retired declarations whose tombstones could not be made: they are kept until library cleanup
     //! (QoreTypeOwner::type_owner_unfreeable), and no other request is made for them, as each one leaves what it made
     std::set<const QoreTypeOwner*> refused;
+    //! the tombstones of the type parameters of functions and methods: A, and *A with that A as its value type
+    struct FunctionTypeParams {
+        std::unique_ptr<const QoreTypeParameterTypeInfo> value;
+        std::unique_ptr<const QoreTypeParameterTypeInfo> or_nothing;
+    };
+    //! by the name and the index of the type parameter; freed after the types that name them, see
+    //! qore_free_type_param_tombstones()
+    /** They belong to no function from the start and are not in the cache of the type parameter types, which finds a
+        type by its owner: qore_get_signature_type_parameter_type(), from which each signature gets the types of its
+        type parameters, never returns one of them
+    */
+    std::map<std::pair<std::string, size_t>, FunctionTypeParams> function_type_params;
     //! true once library cleanup has freed the tombstones
     bool freed = false;
     //! making a tombstone takes leaf locks only; a child of fork() gets the lock free (qore#7549)
@@ -172,12 +186,13 @@ static inline void qore_assert_tombstone_source(const T* p) {
     assert(qore_tombstone_source_is_live(p));
 }
 
-//! Returns true if a type parameter type is its own tombstone: that of a function or method that was destroyed
-/** It names no declaration any more, and it is kept until library cleanup, so its address identifies it.  One whose
-    function exists is not tombstoned: the code of the function still finds it by its signature.  A type parameter of a
-    class or hashdecl, which has a serial number, is always made from its declaration
+//! Returns true for the type parameter type of a function or method that was destroyed, or for the tombstone of one
+/** Its name, its index and "or nothing" are all that is left of it: it accepts no value, nothing is substituted for it,
+    and it has no bound.  So all Programs share one tombstone for those that agree in these.  One whose function exists
+    is not tombstoned: the code of the function still finds it by its signature.  A type parameter of a class or
+    hashdecl, which has a serial number, is always made from its declaration
 */
-static bool qore_is_own_tombstone(const QoreTypeParameterTypeInfo* tpi) {
+static bool qore_is_separated_function_type_param(const QoreTypeParameterTypeInfo* tpi) {
     return !tpi->getOwnerSerial() && tpi->isOrphaned() && !QoreTypeInfo::isMortal(tpi);
 }
 
@@ -249,10 +264,9 @@ public:
         bool u = false;
         fpTypeIntern(fp, ti, u, depth + 1);
         if (!u) {
-            // a type parameter of a class or hashdecl belongs to a declaration: its address would make each Program's
+            // a type parameter belongs to a declaration or to a function: its address would make each Program's
             // fingerprint another one
-            assert(failed || !dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)
-                || qore_is_own_tombstone(static_cast<const QoreTypeParameterTypeInfo*>(ti)));
+            assert(failed || !dynamic_cast<const QoreTypeParameterTypeInfo*>(ti));
             // a type that names no user declaration is never retired: its address identifies it
             fp.resize(start);
             fp += 'B';
@@ -741,8 +755,13 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
         // found by its declaration's serial number, which it keeps when it is orphaned: the fingerprint is the same
         // before and after the declaration is retired.  The type parameter of a function or method, whose number is
-        // 0, is identified by its address once the function is destroyed, and is not tombstoned before
-        if (qore_is_own_tombstone(tpi)) {
+        // 0, is identified by all that is left of it once the function is destroyed, and is not tombstoned before
+        if (qore_is_separated_function_type_param(tpi)) {
+            user = true;
+            fp += tpi->isOrNothing() ? "A*" : "A";
+            fp_str(fp, tpi->getParameterName());
+            fp += '.';
+            fp += std::to_string(tpi->getIndex());
             return;
         }
         uint64_t owner = tpi->getOwnerSerial();
@@ -875,8 +894,18 @@ QoreTombstoneBuilder::Source QoreTombstoneBuilder::findOwner(const QoreTypeParam
 }
 
 const QoreTypeInfo* QoreTombstoneBuilder::tombTypeParam(const QoreTypeParameterTypeInfo* tpi, int depth) {
-    if (qore_is_own_tombstone(tpi)) {
-        return tpi;
+    if (qore_is_separated_function_type_param(tpi)) {
+        // the one type for all functions; for a tombstone, the same one again
+        QoreTombstoneRegistry::FunctionTypeParams& t
+            = r.function_type_params[{tpi->getParameterName(), tpi->getIndex()}];
+        const char* name = tpi->getParameterName().c_str();
+        if (!t.value) {
+            t.value.reset(new QoreTypeParameterTypeInfo(tpi->getIndex(), name));
+        }
+        if (tpi->isOrNothing() && !t.or_nothing) {
+            t.or_nothing.reset(new QoreTypeParameterTypeInfo(tpi->getIndex(), name, t.value.get()));
+        }
+        return tpi->isOrNothing() ? t.or_nothing.get() : t.value.get();
     }
     Source owner = findOwner(tpi);
     if (owner.qc) {
@@ -1407,6 +1436,17 @@ void qore_free_type_tombstones() {
     }
     for (auto& i : classes) {
         qore_class_private::get(*i.second)->deref(true, true, true);
+    }
+}
+
+void qore_free_type_param_tombstones() {
+    std::map<std::pair<std::string, size_t>, QoreTombstoneRegistry::FunctionTypeParams> params;
+    {
+        QoreTombstoneRegistry& r = tombstone_registry();
+        std::lock_guard<std::mutex> lock(r.m);
+        // no request makes one again
+        assert(r.freed);
+        params.swap(r.function_type_params);
     }
 }
 

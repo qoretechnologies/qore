@@ -1100,8 +1100,10 @@ DLLLOCAL const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& o
 DLLLOCAL bool qore_is_type_tombstone(const void* decl);
 //! Returns the numbers of tombstones made
 DLLLOCAL void qore_type_tombstone_counts(size_t& classes, size_t& hashdecls, size_t& enums);
-//! Frees the tombstones at library cleanup
+//! Frees the tombstones at library cleanup, except those of the type parameters of functions
 DLLLOCAL void qore_free_type_tombstones();
+//! Frees the tombstones of the type parameters of functions, once library cleanup has freed the types that name them
+DLLLOCAL void qore_free_type_param_tombstones();
 //! Makes the tombstone of a declaration whose types a derived type names, while it is alive (QoreTypeOwnerBatch)
 DLLLOCAL void qore_type_owner_make_tombstone(QoreTypeOwner* owner);
 

@@ -363,7 +363,10 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   declaration of the namespaces the parse added); they name each other's types without references as well, and the
   lists free them in hash order.
 - A type parameter of a function or method has no declaration to make a tombstone from.  Once the function is
-  destroyed, the type names nothing and is kept until library cleanup, and it is its own tombstone.
+  destroyed, its name, its index and "or nothing" are all that is left of it, and the tombstones' registry has one pair
+  of types (`A`, and `*A` built on it) for each name and index that all Programs share.  The pair belongs to no function
+  from the start and is not in the cache of type parameter types, so no function that exists is given it.  It is freed at
+  library cleanup after the types that name it.
 - A type that is freed with a declaration, but whose names have been replaced already, as one built on an orphaned
   immortal type, is made from its parts again (`examples/test/qore/classes/type-retirement-generic-arguments.qtest`).
 - What cannot be tombstoned (a type parameter of a function or method that still exists, an unknown kind of derived
