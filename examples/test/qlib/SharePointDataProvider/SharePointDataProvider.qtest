@@ -183,6 +183,8 @@ class FakeSharePointLibraryRestClientIo inherits FakeSharePointRestClientIo {
         list<hash<auto>> feed = ();
         #! the folders and files that can be looked up by ID
         hash<string, hash<auto>> items = {};
+        #! the changes of the first page if the next request for the change list is answered in two pages
+        *list<hash<auto>> first_page;
         #! the number of the last delta link given
         int link = 0;
         #! the IDs that were looked up
@@ -211,6 +213,12 @@ class FakeSharePointLibraryRestClientIo inherits FakeSharePointRestClientIo {
                 throw "HTTP-RESPONSE-ERROR", "404 Not Found", {"status_code": 404};
             }
             body = items{id};
+        } else if (exists first_page) {
+            links += path;
+            body = {
+                "value": remove first_page,
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/drives/d1/root/delta?page=2",
+            };
         } else {
             links += path;
             body = {
@@ -288,6 +296,7 @@ class TestNewRowDataProvider inherits SharePointDataProvider::SharePointNewRowDa
         : SharePointNewRowDataProvider(rest, options) {
     }
     bool check(hash<auto> change) { return acceptChange(change); }
+    poll() { pollOnce(); }
     *hash<auto> feed() { return getWatchStreamIdentityImpl(); }
 }
 
@@ -346,6 +355,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         addTestCase("events limited to a folder and its subfolders", \eventSubfolderTest());
         addTestCase("events limited to file names", \eventMaskTest());
         addTestCase("events and the position in the change list", \eventPositionTest());
+        addTestCase("an item that is in the change list more than once", \eventRepeatedItemTest());
         addTestCase("a folder to watch that does not exist", \eventMissingFolderTest());
         addTestCase("options of the event actions", \eventActionOptionsTest());
         addTestCase("event providers created from options", \eventProviderOptionsTest());
@@ -1949,6 +1959,65 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         remove rest.broken;
         assertEq(("new-file:c.pdf", "new-file:d.pdf"), pollChanges(rest, nf, events, feed));
         assertNeq(link2, nf.link());
+    }
+
+    #! Microsoft Graph can report an item more than once in a poll; only its last entry is valid
+    eventRepeatedItemTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> base = {"site_id": TestSite, "drive_id": "d1"};
+        hash<auto> opts = base + {"folder_id": "in", "recursive": True};
+        SharePointEventCollector events();
+        TestNewFileDataProvider nf(rest, opts + {"mask": "*.pdf"});
+        TestFileModifiedDataProvider fm(rest, base);
+        TestNewFolderDataProvider nd(rest, opts);
+        TestNewRowDataProvider nr(rest, {"site_id": TestSite, "list_id": TestList});
+        map $1.registerObserver(events), (nf, fm, nd, nr);
+        map $1.poll(), (nf, fm, nd, nr);
+
+        hash<auto> file = getEntry("a.pdf", "in");
+        hash<auto> other = getEntry("b.pdf", "in");
+        assertEq(("new-file:b.pdf", "new-file:a.pdf"), pollChanges(rest, nf, events, (file, other, file)),
+            "one event for the item, at the place of its last entry");
+
+        # the last entry says that the file does not match any more
+        hash<auto> moved = {"parentReference": {"driveId": "d1", "id": "out"}};
+        hash<auto> gone = {"id": file.id, "deleted": {"state": "deleted"}};
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file, other, file + moved)), "moved out");
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file, other, file + {"name": "a.txt"})),
+            "renamed");
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file, other, gone)), "deleted");
+
+        # and the other way round: it matches with its last entry only
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (file + moved, file)), "moved in");
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (file + {"name": "a.txt"}, file)), "renamed");
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (gone, file)), "restored");
+
+        # the entries can be in different pages of the same poll
+        rest.first_page = (file, other);
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file + moved,)), "two pages");
+        rest.first_page = (file + moved,);
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (file,)), "two pages");
+
+        # a folder that is deleted by its last entry has no parent any more, so its files are not in the watched folder
+        hash<auto> dir = getEntry("n", "in", False, True);
+        assertEq(("new-file:c.pdf",), pollChanges(rest, nf, events, (dir, getEntry("c.pdf", dir.id))));
+        assertEq((), pollChanges(rest, nf, events, (dir, getEntry("c.pdf", dir.id),
+            {"id": dir.id, "folder": {"childCount": 0}, "deleted": {"state": "deleted"}})));
+
+        # the events without a filter, for folders and for list items
+        hash<auto> changed = getEntry("m.txt", "out", True);
+        assertEq(("file-modified:m.txt",), pollChanges(rest, fm, events, (changed, changed)));
+        assertEq((), pollChanges(rest, fm, events, (changed, {"id": changed.id, "deleted": {"state": "deleted"}})));
+        assertEq(("new-folder:n",), pollChanges(rest, nd, events, (dir, dir)));
+        assertEq((), pollChanges(rest, nd, events, (dir, dir + moved)));
+        hash<auto> row = getEntry("1", "list") + {"id": "1", "fields": {"Title": "x"}};
+        assertEq(("new-row:1",), pollChanges(rest, nr, events, (row, row)));
+        assertEq((), pollChanges(rest, nr, events, (row, row + {"lastModifiedDateTime": "2026-01-02T00:00:00Z"})));
+
+        # entries without an ID cannot be compared: each one is kept
+        hash<auto> plain = file - "id";
+        assertEq(("new-file:a.pdf", "new-file:a.pdf"), pollChanges(rest, nf, events, (plain, plain)));
     }
 
     eventMissingFolderTest() {

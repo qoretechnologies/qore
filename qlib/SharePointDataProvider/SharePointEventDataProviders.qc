@@ -88,11 +88,34 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
     #! Called with the changes of a poll before @ref acceptChange() is called for each of them
     /** The default implementation does nothing.
 
-        @param changes all changes of the poll, in the order of the feed
+        @param changes the changes of the poll in the order of the feed, with only the last entry of each item
 
         @since %SharePointDataProvider 1.5
     */
     private startChanges(list<hash<auto>> changes) {
+    }
+
+    #! Returns the changes without the entries of an item that has a later one
+    /** Microsoft Graph can report an item more than once in the answers of a poll; only its last entry is valid.
+
+        @param changes all changes of the poll, in the order of the feed
+
+        @since %SharePointDataProvider 1.5
+    */
+    private static list<hash<auto>> getLastEntries(list<hash<auto>> changes) {
+        hash<string, int> last = {};
+        foreach hash<auto> change in (changes) {
+            if (exists change.id) {
+                last{change.id} = $#;
+            }
+        }
+        list<hash<auto>> rv = ();
+        foreach hash<auto> change in (changes) {
+            if (!exists change.id || last{change.id} == $#) {
+                push rv, change;
+            }
+        }
+        return rv;
     }
 
     #! Returns the configuration that defines which change feed this provider follows
@@ -182,6 +205,8 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
                 }
                 return;
             }
+
+            changes = getLastEntries(changes);
 
             # all changes are judged before the first event is raised: a provider can need further requests for that,
             # and a failed one must not cause the events before it to be raised again with the next poll
@@ -302,8 +327,8 @@ public const FileWatchConstructorOptions = DriveWatchConstructorOptions + {
     @note
     - a file that is moved into the watched folder is a change of the file and can raise an event; one that is moved
       out of it raises none
-    - a folder that is moved into the watched folder raises no events for the files in it: the feed reports only the
-      folder
+    - events are raised only for items that are in the feed: if a folder is moved into the watched folder, a file in
+      it raises no event unless the feed has an entry for the file itself
     - a renamed file is judged by its new name
 
     @since %SharePointDataProvider 1.5
@@ -419,7 +444,6 @@ public class SharePointDriveWatchDataProviderBase inherits SharePointWatchDataPr
         if (!watch_recursive) {
             return;
         }
-        # an item can be in the feed more than once; its last entry is the valid one
         map folder_parents{$1.id} = $1.parentReference.id ?? "", changes,
             exists $1.folder && !exists $1.deleted && $1.id.val();
     }

@@ -1968,8 +1968,8 @@
           "message": "ドキュメントがライブラリに追加されたときにトリガー"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.desc": {
-          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
-          "message": "ドキュメントがドキュメントライブラリに追加されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を、イベントを特定のファイル名に限定するには `mask` を設定します。フォルダーに移動されたファイルは、ファイルの変更として扱われます。フォルダー全体が移動された場合、その中のファイルについてはイベントは発生しません"
+          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, files in it that SharePoint does not report as changed raise no event",
+          "message": "ドキュメントがドキュメントライブラリに追加されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を、イベントを特定のファイル名に限定するには `mask` を設定します。フォルダーに移動されたファイルは、ファイルの変更として扱われます。フォルダー全体が移動された場合、SharePoint が変更として報告しない中のファイルについてはイベントは発生しません"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.display_name": {
           "source": "Site",
@@ -2064,8 +2064,8 @@
           "message": "ドキュメントが変更されたときにトリガー"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.desc": {
-          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
-          "message": "ライブラリに既に存在するドキュメントが変更されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を、イベントを特定のファイル名に限定するには `mask` を設定します。フォルダーに移動されたファイルは、ファイルの変更として扱われます。フォルダー全体が移動された場合、その中のファイルについてはイベントは発生しません"
+          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, files in it that SharePoint does not report as changed raise no event",
+          "message": "ライブラリに既に存在するドキュメントが変更されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を、イベントを特定のファイル名に限定するには `mask` を設定します。フォルダーに移動されたファイルは、ファイルの変更として扱われます。フォルダー全体が移動された場合、SharePoint が変更として報告しない中のファイルについてはイベントは発生しません"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.display_name": {
           "source": "Site",

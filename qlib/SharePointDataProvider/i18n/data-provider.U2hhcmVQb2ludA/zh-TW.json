@@ -1968,8 +1968,8 @@
           "message": "當文件新增至庫時觸發"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.desc": {
-          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
-          "message": "當文件新增至文件庫時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾，設定 `mask` 可將事件限制為特定檔案名稱。移入該資料夾的檔案視為檔案變更；如果將整個資料夾移入，則不會為其中的檔案觸發事件"
+          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, files in it that SharePoint does not report as changed raise no event",
+          "message": "當文件新增至文件庫時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾，設定 `mask` 可將事件限制為特定檔案名稱。移入該資料夾的檔案視為檔案變更；如果將整個資料夾移入，則其中未被 SharePoint 回報為已變更的檔案不會觸發事件"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.display_name": {
           "source": "Site",
@@ -2064,8 +2064,8 @@
           "message": "當文件被修改時觸發"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.desc": {
-          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, no event is raised for the files in it",
-          "message": "當庫中已存在的文件被修改時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾，設定 `mask` 可將事件限制為特定檔案名稱。移入該資料夾的檔案視為檔案變更；如果將整個資料夾移入，則不會為其中的檔案觸發事件"
+          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, files in it that SharePoint does not report as changed raise no event",
+          "message": "當庫中已存在的文件被修改時觸發。使用差異查詢，可從中斷處精確繼續，而無需重新讀取整個庫。\n\n設定 `folder_id` 可監視一個資料夾，設定 `recursive` 可同時監視其子資料夾，設定 `mask` 可將事件限制為特定檔案名稱。移入該資料夾的檔案視為檔案變更；如果將整個資料夾移入，則其中未被 SharePoint 回報為已變更的檔案不會觸發事件"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.display_name": {
           "source": "Site",
