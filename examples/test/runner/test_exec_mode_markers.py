@@ -488,6 +488,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-12.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-13.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-14.qtest",
+                                 "examples/test/qlib/RestSchemaActions/VendorApiDocumentCheck.qtest",
                                  "examples/test/qlib/WebSocketClient/WebSocketAsyncTextEncoding.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
