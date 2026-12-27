@@ -374,21 +374,20 @@
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
-      - an error while a polled file is handled (ex: an observer that refuses the file event) keeps the remote file and
-        retries the poll after the \c "error_delay" option's delay instead of stopping polling (see
-        @ref ftppollererrors "FtpPoller Errors and Retries"; <a
-        href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)
+      - an error while a polled file is handled (ex: an observer that refuses the file event) keeps the remote file
+        and retries the poll after the \c "error_delay" option's delay instead of stopping polling (see
+        @ref ftppollererrors "FtpPoller"; <a href="https://github.com/qoretechnologies/qore/issues/6400">issue 6400</a>)
       - a relative \c "path" is polled relative to the login directory; a relative path failed on every poll
         (<a href="https://github.com/qoretechnologies/qore/issues/6457">issue 6457</a>)
       - a failed setup of a new connection given with
         @ref FtpPoller::FtpPoller::updateOptions() "FtpPoller::updateOptions()" is retried after the
         \c "error_delay" option's delay without the state of the previous connection; it was never retried (see
-        @ref ftppollererrors "FtpPoller Errors and Retries"; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
+        @ref ftppollererrors "FtpPoller"; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
       - the \c "sort_type" and \c "sort_order" options order the files of each poll, also when the data provider
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
       - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" returns the last poller error even without a logger
-        (see @ref ftppollererrors "FtpPoller Errors and Retries"; <a
-        href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+        (see @ref ftppollererrors "FtpPoller"; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue
+        7995</a>)
       - a host can close a poller and know when its last file event has returned (see
         @ref ftppoller_close "Closing a Poller from a Host"; <a
         href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
@@ -403,6 +402,8 @@
         (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
         \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - with the \c "local_dir" option, only files with plain file names are written to the local directory, and a
+        file of size 0 is transferred as any other file (see @ref ftppollerv2_10 "FtpPoller 2.10")
       - see @ref ftppollerv2_4 "FtpPoller 2.4", @ref ftppollerv2_3 "FtpPoller 2.3" and
         @ref ftppollerv2_2 "FtpPoller 2.2" for all changes
     - @ref ftppollerutilintro "FtpPollerUtil" module

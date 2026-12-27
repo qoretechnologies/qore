@@ -942,6 +942,11 @@
     a %Qore-language handler; valgrind no longer kills or hangs the process at the wake-up (see
     @ref signal_handling; <a href="https://github.com/qoretechnologies/qore/issues/5787">issue 5787</a>).
 
+    @par FtpPoller Writes Only Files With Plain Names to local_dir, and Transfers Files of Size 0
+    With the \c "local_dir" option, an @ref ftppollerentries "FtpPoller" skips a file whose name is not a plain file
+    name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an
+    empty local file; see @ref ftppollerv2_10 "FtpPoller 2.10".
+
     @section porting_3_0_threads Threads, Programs and Runtime
 
     @par Deprecated Closures Are No Longer Implicitly Synchronized

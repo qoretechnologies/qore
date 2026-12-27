@@ -39,7 +39,7 @@
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -186,6 +186,8 @@ poller.waitStop();
       transfer (\c RETR) of a file, in passive or active mode; the entry is tried again in the next poll (see
       @ref ftppollerentries); such a file is in the list given to
       @ref FtpPoller::FtpPoller::fileEvent() "FtpPoller::fileEvent()", which is called before the transfers
+    - with the \c "local_dir" option, an entry whose name is not a plain file name (see @ref ftppollerentries) is
+      skipped as an error of the entry with the error code \c FTPPOLLER-FILE-NAME-ERROR
     - an error after a file was handled, in
       @ref FtpPoller::FtpPoller::postSingleFileEvent() "FtpPoller::postSingleFileEvent()" or while the remote file is
       deleted or moved, stops polling, as continuing could handle the file more than once; however, stopping the poller
@@ -220,8 +222,14 @@ poller.waitStop();
       \c LIST or its listing has no recognized format, is taken to be no regular file if the server answers
       \c MDTM or \c SIZE for it with \c 550, as servers do for a directory (RFC 3659); a server that gives the
       modification time and size of a directory too can only be told from a file by its listing, and the transfer of
-      such a directory fails as an error of the entry, which is skipped; such a directory that the server gives a
-      size of 0 for is not transferred with the \c "local_dir" option, so it is given as an empty file
+      such a directory fails as an error of the entry, which is skipped
+    - a file that the server gives a size of 0 for is transferred as any other file, as the size that a server gives
+      can be wrong; the event has the size that the server gave
+    - with the \c "local_dir" option, a file is written to the local directory only if its name, and with
+      \c "atomic_transfer" the name of its temporary file, is a plain file name (see
+      @ref FtpPoller::FtpPoller::isPlainFileName() "FtpPoller::isPlainFileName()"): any other file is skipped as an
+      error of the entry (see @ref ftppollererrors) before anything is requested for it, gets no event and stays on the
+      server; if the answer to \c NLST gives a path, its last part is the name of the file in the polled directory
 
     @section ftpollersandbox FtpPoller Module in Sandboxed Programs
 
@@ -264,6 +272,18 @@ poller.waitStop();
     created, so they keep the contract of the host in which they are created.
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
+
+    @section ftppollerv2_10 Version 2.10
+    - with the \c "local_dir" option, a file is written to the local directory only if its name, and that of its
+      temporary file, is a plain file name; any other file is skipped as an error of the entry and stays on the server,
+      and if a server answers \c NLST with paths, the last part of a path is the name (see @ref ftppollerentries and
+      @ref FtpPoller::FtpPoller::isPlainFileName() "FtpPoller::isPlainFileName()"); so a \c "tempfile_template" option
+      with a directory cannot be used with \c "atomic_transfer"
+    - with the \c "local_dir" option, a name that is not valid in its encoding is such an error too and does not end the
+      poll, also with a file mask
+    - a line of the answer to \c LIST that is not valid in its encoding gives no type and does not end the poll
+    - with the \c "local_dir" option, a file that the server gives a size of 0 for is transferred as any other file; an
+      empty local file was made without a transfer
 
     @section ftppollerv2_9 Version 2.9
     - the new \c ssl_ca_file, \c ssl_ca_cert_data and \c ssl_trust_store options of
@@ -759,7 +779,10 @@ public class FtpPoller {
         - \c error_delay: the delay in seconds before the poll is retried after an FTP error or an error handling a
           polled file (see @ref ftppollererrors; default: 60
           seconds; must be > 0 if given)
-        - \c local_dir: a local directory to use to transfer remote files so large file data does not appear in events
+        - \c local_dir: a local directory to use to transfer remote files so large file data does not appear in events;
+          a file is written to it only if its name, and with \c atomic_transfer the name of its temporary file, is a
+          plain file name (see isPlainFileName()); any other file is skipped as an error of the entry (see
+          @ref ftppollererrors), gets no event and stays on the server
         - \c log_debug: a @ref closure "closure" or @ref call_reference "call reference" for logging verbose
           debgugging information; must accept a single string giving the log message
         - \c log_detail: a @ref closure "closure" or @ref call_reference "call reference" for logging detailed
@@ -912,7 +935,10 @@ public class FtpPoller {
           polled file (see @ref ftppollererrors; default: 60
           seconds; must be > 0 if given)
         - \c host: (required) the hostname or address to connect to
-        - \c local_dir: a local directory to use to transfer remote files so large file data does not appear in events
+        - \c local_dir: a local directory to use to transfer remote files so large file data does not appear in events;
+          a file is written to it only if its name, and with \c atomic_transfer the name of its temporary file, is a
+          plain file name (see isPlainFileName()); any other file is skipped as an error of the entry (see
+          @ref ftppollererrors), gets no event and stays on the server
         - \c log_debug: a @ref closure "closure" or @ref call_reference "call reference" for logging verbose
           debgugging information; must accept a single string giving the log message
         - \c log_detail: a @ref closure "closure" or @ref call_reference "call reference" for logging detailed
@@ -1403,10 +1429,15 @@ public class FtpPoller {
                 throw "FTP-ERROR", "no data returned from NLST command";
             }
             fl = nlst.split("\r\n");
+            if (local_dir) {
+                fl = FtpPoller::getEntryNames(fl);
+            }
         }
 
         if (mask) {
-            fl = (map $1, fl, regex($1, mask, reopts)) ?? ();
+            # a name that is not valid in its encoding cannot be matched; with a local directory, it is an error of the
+            # entry below, and the other files are polled
+            fl = (map $1, fl, (local_dir && !$1.isEncodingValid()) || regex($1, mask, reopts)) ?? ();
         }
 
         if (!machine_listing && fl) {
@@ -1419,6 +1450,10 @@ public class FtpPoller {
             *string type = types{fn};
             if (type == EntryDirectory || type == EntryOther) {
                 logDebug("%y: skipped: the listing gives a %s, not a regular file", fn, type);
+                continue;
+            }
+            # nothing is requested for a file that cannot be written to the local directory
+            if (local_dir && !acceptLocalName(fn)) {
                 continue;
             }
             hash<FtpResponseInfo> mh = ftp.sendControlMessage("MDTM", fn);
@@ -1527,11 +1562,14 @@ public class FtpPoller {
 
         @return a hash with the keys \c "name" (the name of the entry) and \c "type" (@ref EntryFile,
         @ref EntryDirectory, @ref EntryLink or @ref EntryOther), or @ref nothing if the format of the line is not
-        recognized (ex: the \c "total" line of a Unix listing)
+        recognized (ex: the \c "total" line of a Unix listing) or the line is not valid in its encoding
 
         @since FtpPoller 2.2
     */
     static *hash<string, string> parseListLine(string line) {
+        if (!line.isEncodingValid()) {
+            return NOTHING;
+        }
         line =~ s/\r$//;
         # type and permissions, links, owner and group (any number of fields), size (or the device numbers of a
         # device), the date (month, day, and time or year), the name
@@ -1602,6 +1640,69 @@ public class FtpPoller {
         } else {
             logDebug("%y: skipped: not a regular file (%s: %d %y)", fn, cmd, mh.code, mh.msg);
         }
+    }
+
+    #! Returns the names of the entries of the polled directory from the answer to \c NLST
+    /** A server can answer with paths (RFC 959): the last part of a path is the name of the entry.  Each name is given
+        once.  An entry without a name, such as \c "/", and an entry that is not valid in its encoding are given as they
+        are.
+    */
+    private:internal static list<string> getEntryNames(list<string> entries) {
+        hash<string, bool> names = {};
+        foreach string entry in (entries) {
+            # an entry that is not valid in its encoding cannot be matched
+            *string name = entry.isEncodingValid() ? (entry =~ x/([^\/]+)\/*$/)[0] : NOTHING;
+            names{name ?? entry} = True;
+        }
+        return keys names;
+    }
+
+    #! Returns @ref True if the file can be written to \c local_dir under its name, or skips the entry with an error
+    /** The name of a file comes from the server and must not decide the directory: a file is written to \c local_dir
+        only if its name, and with \c atomic_transfer the name of its temporary file from \c tempfile_template, is a
+        plain file name (see isPlainFileName())
+    */
+    private:internal bool acceptLocalName(string name) {
+        if (FtpPoller::isPlainFileName(name)) {
+            if (!atomic_transfer || FtpPoller::isPlainFileName(sprintf(tempfile_template, name))) {
+                return True;
+            }
+            entryError(name, "FTPPOLLER-FILE-NAME-ERROR", sprintf("the name of the temporary file from the "
+                "\"tempfile_template\" option %y is not a plain file name; the file is skipped and stays on the server",
+                tempfile_template));
+            return False;
+        }
+        # always the directory and its parent, which a listing can have
+        if (name == "." || name == "..") {
+            logDebug("%y: skipped: not a regular file", name);
+        } else {
+            entryError(name, "FTPPOLLER-FILE-NAME-ERROR", "a file whose name is not a plain file name is skipped; the "
+                "file stays on the server");
+        }
+        return False;
+    }
+
+    #! Returns @ref True if the argument is a plain file name
+    /** A plain file name is valid in its encoding, is not empty, is not \c "." or \c "..", and contains no \c "/"
+        and no NUL character; on Windows, it also contains no \c "\\" and no \c ":".
+
+        @param name the name to check
+
+        @return @ref True if the argument is a plain file name
+
+        @since FtpPoller 2.10
+    */
+    static bool isPlainFileName(string name) {
+        if (!name.isEncodingValid()) {
+            return False;
+        }
+        if (name == "" || name == "." || name == ".." || name =~ /[\/\x00]/) {
+            return False;
+        }
+        if (PlatformOS == "Windows" && name =~ /[\\:]/) {
+            return False;
+        }
+        return True;
     }
 
     #! Handles an error of one entry of a polled directory, which is skipped in this poll
@@ -1934,6 +2035,10 @@ public class FtpPoller {
                         if (close_run && close_run.inRun() && close_run.isClosing()) {
                             break;
                         }
+                        # checked here too, as a subclass can give files of its own
+                        if (local_dir && !acceptLocalName(event.name)) {
+                            continue;
+                        }
                         get_files = True;
                         # remote paths use "/" on every platform
                         event.filepath = subdir == "." ? event.name
@@ -2049,13 +2154,8 @@ public class FtpPoller {
         logInfo("using local dir %y to stream %y -> %y (%d bytes)", local_dir, event.filepath,
             tmp_path, event.size);
         date start = now_us();
-        if (event.size) {
-            # stream remote file to local file
-            ftp.get(event.filepath, tmp_path);
-        } else {
-            File f();
-            f.open2(tmp_path, O_CREAT | O_WRONLY | O_TRUNC);
-        }
+        # stream remote file to local file, whatever size the server gives
+        ftp.get(event.filepath, tmp_path);
 
         if (isStopDisconnect()) {
             # stop() disconnected the client before or as transfer completed; remove the temp file and skip
@@ -2077,8 +2177,7 @@ public class FtpPoller {
             "transfer_time": now_us() - start,
             "local_path": local_path,
         };
-        logInfo("streamed %d byte%s from %y -> %y in %y", event.size, event.size == 1 ? "" : "s", event.filepath,
-            local_path, event.transfer_time);
+        logInfo("streamed %y -> %y in %y", event.filepath, local_path, event.transfer_time);
         return event;
     }
 
@@ -2090,20 +2189,14 @@ public class FtpPoller {
         logInfo("using local dir %y to stream %y -> %y (%d bytes)", local_dir, event.filepath,
             local_path, event.size);
         date start = now_us();
-        if (event.size) {
-            # stream remote file to local file
-            ftp.get(event.filepath, local_path);
-        } else {
-            File f();
-            f.open2(local_path, O_CREAT | O_WRONLY | O_TRUNC);
-        }
+        # stream remote file to local file, whatever size the server gives
+        ftp.get(event.filepath, local_path);
 
         event += {
             "transfer_time": now_us() - start,
             "local_path": local_path,
         };
-        logInfo("streamed %d byte%s from %y -> %y in %y", event.size, event.size == 1 ? "" : "s", event.filepath,
-            local_path, event.transfer_time);
+        logInfo("streamed %y -> %y in %y", event.filepath, local_path, event.transfer_time);
         return event;
     }
 
