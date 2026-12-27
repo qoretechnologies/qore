@@ -128,6 +128,7 @@ public class ConfluenceRecordTables {
             "paging": Paging,
             "filters": ContentFilters,
             "search_options": ("sort", "body-format"),
+            "neutral_search_options": "body-format",
         };
 
         #! The blog posts table
@@ -146,6 +147,7 @@ public class ConfluenceRecordTables {
             "paging": Paging,
             "filters": ContentFilters,
             "search_options": ("sort", "body-format"),
+            "neutral_search_options": "body-format",
         };
 
         #! The tasks table
@@ -220,6 +222,7 @@ public class ConfluenceRecordTables {
                 },
             ),
             "search_options": ("body-format", "include-blank-tasks"),
+            "neutral_search_options": ("body-format", "include-blank-tasks"),
         };
 
         #! The spaces table

@@ -279,6 +279,9 @@ module RestSchemaActions {
     for costs a little client-side work and nothing else.  Declaring a rule exact is a statement about the
     API, and it is the one way this machinery can under-return.
 
+    An update or a delete compares each record that was found once more with the whole condition before anything is
+    written, whatever the rules declare; see @ref restschemarecordfilter_write
+
     @section restschemaactions_records_native What Native Search Means
 
     @ref DataProvider::DataProviderBaseInfo::supports_native_search "supports_native_search" is declared only by

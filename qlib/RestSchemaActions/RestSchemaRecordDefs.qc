@@ -159,6 +159,43 @@ public hashdecl RestSchemaRecordFilterInfo {
     /** Set for an option implementing @ref DataProvider::DP_SEARCH_OP_IN, whose value is the whole list.
     */
     *bool multi;
+
+    #! The place of the value in the record, if it is not @ref field itself
+    /** Named by the keys of its path joined with dots, as @ref field.  GitLab takes the title of a milestone in its
+        option, and a record has an object with the title in \c milestone.title.  Before an update or a delete, the
+        value of the condition is compared with this field of each record found; see @ref restschemarecordfilter_write
+
+        @since RestSchemaActions 1.12
+    */
+    *string record_field;
+
+    #! Words that the option takes and that no record holds
+    /** GitLab takes \c "all" as a state, and \c "None" and \c "Any" as a milestone.  The words are the keys, and are
+        compared without regard to case; the value is @ref Qore::True "True" if the word selects all records.  An update
+        or a delete that uses the field with such a word anywhere in its condition is refused, as the records cannot be
+        compared with it
+
+        @since RestSchemaActions 1.12
+    */
+    *hash<string, bool> special_values;
+}
+
+#! Describes how the values of a field are compared with the condition of an update or a delete
+/** For a field that the service sends in another form than the one of the condition, such as the dates of Xero
+
+    @see @ref restschemarecordfilter_write
+
+    @since RestSchemaActions 1.12
+*/
+public hashdecl RestSchemaRecordComparisonInfo {
+    #! The name of the type to compare, if it is not the type of the field in the record type; ex: \c "*softdate"
+    *string type;
+
+    #! Returns a value of a record or of the condition in the form in which the two are compared
+    /** Called for each value that is set; a value that cannot be converted is returned unchanged, so that the
+        comparison refuses it
+    */
+    *code<auto(auto)> to_value;
 }
 
 #! Describes a query language the API evaluates server-side, and how to render an expression tree into it
@@ -550,6 +587,24 @@ public hashdecl RestSchemaRecordTableInfo inherits RestSchemaRecordListingInfo {
         Keyed by option name.
     */
     *hash<string, hash<auto>> search_option_overrides;
+
+    #! The options in @ref search_options that leave no record out, such as a sort order
+    /** An update or a delete of one record by its identity does not read the listing.  If the caller also gives one of
+        the @ref search_options, the record must be one that the option does not leave out.  This is checked if there is
+        an exact rule in @ref filters for the option; if there is none, the option is refused, unless it is named here.
+        The options \c sort, \c sort_by, \c sort_direction, \c order, \c order_by and \c direction need not be named.
+        An option can be named here too if it only leaves records out with the value that is its default
+
+        @since RestSchemaActions 1.12
+    */
+    *softlist<string> neutral_search_options;
+
+    #! How fields are compared with the condition of an update or a delete, where the record type does not say it
+    /** Keyed by the name of the field, which must be a column
+
+        @since RestSchemaActions 1.12
+    */
+    *hash<string, hash<RestSchemaRecordComparisonInfo>> comparisons;
 
     #! An explicit record type, replacing the one derived from the reading actions' responses
     /** @see @ref restschemarecordtable_type

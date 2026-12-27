@@ -124,6 +124,7 @@ public class GitLabRecordTables {
             "filters": DateFilters + (
                 <RestSchemaRecordFilterInfo>{
                     "field": "state", "operator": DP_SEARCH_OP_EQ, "option": "state", "exact": True,
+                    "special_values": {"all": True},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "iid", "operator": DP_SEARCH_OP_IN, "option": "iids", "multi": True,
@@ -134,6 +135,8 @@ public class GitLabRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "milestone", "operator": DP_SEARCH_OP_EQ, "option": "milestone", "exact": True,
+                    # the option takes the title, and the record has an object
+                    "record_field": "milestone.title", "special_values": {"None": False, "Any": False},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "issue_type", "operator": DP_SEARCH_OP_EQ, "option": "issue_type",
@@ -162,9 +165,11 @@ public class GitLabRecordTables {
             "scope_options": ("id",),
             "paging": Paging,
             "search_options": ("state", "search", "scope", "view", "order_by", "sort", "wip"),
+            "neutral_search_options": "view",
             "filters": DateFilters + (
                 <RestSchemaRecordFilterInfo>{
                     "field": "state", "operator": DP_SEARCH_OP_EQ, "option": "state", "exact": True,
+                    "special_values": {"all": True},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "source_branch", "operator": DP_SEARCH_OP_EQ, "option": "source_branch",
@@ -179,6 +184,8 @@ public class GitLabRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "milestone", "operator": DP_SEARCH_OP_EQ, "option": "milestone", "exact": True,
+                    # the option takes the title, and the record has an object
+                    "record_field": "milestone.title", "special_values": {"None": False, "Any": False},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "draft", "operator": DP_SEARCH_OP_EQ, "option": "draft", "exact": True,

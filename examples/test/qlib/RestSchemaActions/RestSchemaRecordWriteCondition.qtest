@@ -1,0 +1,604 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# tests that the records found for an update or a delete are compared with the whole condition before anything is
+# written, also with the part that the service evaluated (qore#10169)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaActions
+%requires RestClientIo
+%requires OpenApi3
+%requires json
+
+%exec-class RestSchemaRecordWriteConditionTest
+
+#! A REST client of a service that ignores the filters of a listing; makes no request
+class StoreClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the records of the service
+        list<hash<auto>> records;
+        #! the methods and paths of the requests
+        list<string> requests = ();
+    }
+
+    constructor(list<hash<auto>> records) : RestClientIo({"url": "http://record.example.com/api"}) {
+        self.records = records;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
+        return restDoRawRequest(method, target.path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        requests += method + " " + path;
+        *string id = (path =~ x/\/items\/([^\/?]+)$/)[0];
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": id
+                ? {"data": (select records, $1.id == id)[0]}
+                : {"data": records, "has_more": False},
+            "headers": {},
+        };
+    }
+
+    #! returns the requests with a method
+    list<string> get(string method) {
+        return (map $1, requests, $1.equalPartial(method + " ")) ?? ();
+    }
+}
+
+public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
+    private {
+        const Manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list-items", "method": "GET", "path": "/items", "operation_id": "listItems",
+                "display_name": "List Items", "short_desc": "list items", "desc": "lists items",
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-item", "method": "GET", "path": "/items/{item_id}", "operation_id": "getItem",
+                "display_name": "Get Item", "short_desc": "read an item", "desc": "reads an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-item", "method": "PATCH", "path": "/items/{item_id}", "operation_id": "updateItem",
+                "display_name": "Update Item", "short_desc": "update an item", "desc": "updates an item",
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-item", "method": "DELETE", "path": "/items/{item_id}", "operation_id": "deleteItem",
+                "display_name": "Delete Item", "short_desc": "delete an item", "desc": "deletes an item",
+            },
+        );
+
+        const Filters = (
+            <RestSchemaRecordFilterInfo>{
+                "field": "status", "operator": DP_SEARCH_OP_EQ, "option": "status", "exact": True,
+                "special_values": {"all": True, "none": False},
+            },
+            <RestSchemaRecordFilterInfo>{
+                "field": "created", "operator": DP_SEARCH_OP_GT, "option": "created_after", "exact": True,
+            },
+            <RestSchemaRecordFilterInfo>{
+                "field": "tags", "operator": DP_SEARCH_OP_IN, "option": "tags", "multi": True, "exact": True,
+            },
+            <RestSchemaRecordFilterInfo>{
+                "field": "milestone", "operator": DP_SEARCH_OP_EQ, "option": "search", "exact": True,
+                "record_field": "milestone.title", "special_values": {"None": False, "Any": False, "Each": True},
+            },
+        );
+
+        const Records = (
+            {"id": "a", "name": "a", "status": "open", "created": "2026-03-01T12:00:00Z",
+                "changed": "2026-03-02T12:00:00Z", "count": 5, "ready": True, "tags": ("x", "y"),
+                "milestone": {"id": 1, "title": "one"}},
+            {"id": "b", "name": "b", "status": "closed", "created": "2026-03-03T12:00:00Z",
+                "changed": "2026-03-02T12:00:00Z", "count": 20, "ready": False, "tags": (),
+                "milestone": {"id": 2, "title": "two"}},
+            {"id": "c", "name": "c", "status": "open", "created": "2026-03-03T12:00:00Z",
+                "changed": "2026-03-04T12:00:00Z", "count": 30, "ready": False, "tags": ("x",),
+                "milestone": {"id": 3}},
+            # no values
+            {"id": "d", "name": "d", "status": NOTHING, "created": NOTHING, "changed": NOTHING,
+                "count": NOTHING, "ready": NOTHING, "tags": NOTHING, "milestone": NOTHING},
+        );
+        #! a record without the keys
+        const NoKeys = {"id": "e", "name": "e"};
+        #! the values of the template references; "fail" raises an error with a value in its text
+        const TemplateValues = {
+            "word": "All",
+            "state": "open",
+            "name": "a",
+            "number": 20,
+            "numbers": (5, 20),
+            "null": NULL,
+            "gap": (5, NOTHING),
+            "hash": {"a": 1},
+        };
+
+        RestSchemaActionSet aset;
+        hash<string, AbstractDataField> record_type;
+    }
+
+    constructor() : Test("RestSchemaRecordWriteConditionTest", "1.0", \ARGV) {
+        addTestCase("a filter of the service", \serviceFilterTest());
+        addTestCase("comparisons with something else than a value", \otherFormTest());
+        addTestCase("records without a value", \missingValueTest());
+        addTestCase("a filter for a value inside of an object", \recordFieldTest());
+        addTestCase("words with a meaning of their own", \specialWordTest());
+        addTestCase("values of template references", \templateTest());
+        addTestCase("numbers for a boolean field", \booleanTest());
+        addTestCase("conditions and records that cannot be compared", \refusedTest());
+        addTestCase("one record by its identity", \identityTest());
+        addTestCase("values in another form", \comparisonTest());
+        addTestCase("text operators", \textTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        aset = new RestSchemaActionSet(OpenApi3::OpenApi3Loader::fromFile(get_script_dir() + "/record-store.json"),
+            Manifest);
+        record_type = RestSchemaTableDataProvider::makeRecordType((
+            {"name": "id", "desc": "the ID", "type": "*string"},
+            {"name": "name", "desc": "the name", "type": "*string"},
+            {"name": "status", "desc": "the status", "type": "*string"},
+            {"name": "created", "desc": "a date", "type": "*softdate"},
+            {"name": "changed", "desc": "a date", "type": "*softdate"},
+            {"name": "count", "desc": "a number", "type": "*softint"},
+            {"name": "ready", "desc": "a boolean value", "type": "*softbool"},
+            {"name": "tags", "desc": "a list", "type": "*list"},
+        ));
+        HashDataType milestone();
+        milestone.addField(new QoreDataField("id", "the ID", AbstractDataProviderType::get("*softint")));
+        milestone.addField(new QoreDataField("title", "the title", AbstractDataProviderType::get("*string")));
+        record_type.milestone = new QoreDataField("milestone", "an object", milestone.getOrNothingType());
+    }
+
+    private RestSchemaTableDataProvider table(StoreClient client, *hash<auto> info) {
+        return new RestSchemaTableDataProvider(aset, cast<hash<RestSchemaRecordTableInfo>>(
+            <RestSchemaRecordTableInfo>{
+                "name": "items",
+                "display_name": "Items",
+                "short_desc": "the items",
+                "desc": "the items",
+                "list_action": "list-items",
+                "get_action": "get-item",
+                "update_action": "update-item",
+                "delete_action": "delete-item",
+                "id_field": "id",
+                "id_option": "item_id",
+                "records_path": ("data",),
+                "record_path": ("data",),
+                "record_type": record_type,
+                "filters": Filters,
+                "search_options": ("sort", "status", "created_after", "created_before", "search", "q"),
+                "neutral_search_options": "q",
+                "paging": <RestSchemaRecordPagingInfo>{
+                    "mode": RSRP_PAGE,
+                    "page_option": "page",
+                    "size_option": "per_page",
+                    "max_size": 100,
+                    "has_more_path": ("has_more",),
+                },
+            } + info), client);
+    }
+
+    #! checks which records an update and a delete change; returns the request for the listing
+    private string check(string changed, auto cond, string label, *hash<auto> options, *hash<auto> info,
+            list<hash<auto>> records = Records) {
+        string listing;
+        foreach bool update in (True, False) {
+            StoreClient client(records);
+            RestSchemaTableDataProvider t = table(client, info);
+            int count = update ? t.updateRecords({"name": "new"}, cond, options) : t.deleteRecords(cond, options);
+            string what = label + (update ? ": update" : ": delete");
+            list<string> writes = client.get(update ? "PATCH" : "DELETE");
+            assertEq(changed, (map $1.substr(-1), writes).join(""), what);
+            assertEq(changed.length(), count, what + ": count");
+            listing = client.get("GET")[0] ?? "";
+        }
+        return listing;
+    }
+
+    #! checks that an update and a delete are refused and that nothing is written
+    private checkRefused(string regex, hash<DataProviderExpression> cond, string label, int reads = 0,
+            *hash<auto> options, *hash<auto> info, list<hash<auto>> records = Records) {
+        foreach bool update in (True, False) {
+            StoreClient client(records);
+            RestSchemaTableDataProvider t = table(client, info);
+            string what = label + (update ? ": update" : ": delete");
+            assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", regex, sub () {
+                if (update) {
+                    t.updateRecords({"name": "new"}, cond, options);
+                } else {
+                    t.deleteRecords(cond, options);
+                }
+            }, NOTHING, what);
+            assertEq(reads, client.requests.size(), what + ": requests");
+            assertEq(reads, client.get("GET").size(), what + ": nothing is written");
+        }
+    }
+
+    private static hash<DataProviderExpression> parse(string dpql) {
+        return DataProvider::parseDpqlExpression(dpql);
+    }
+
+    serviceFilterTest() {
+        # the service gives all records
+        list<hash<auto>> records = Records + NoKeys;
+        string path = check("ac", parse('@status == "open"'), "status", NOTHING, NOTHING, records);
+        assertRegex("status=open", path);
+        check("c", parse('@status == "open" && @created > 2026-03-02T00:00:00Z'), "status and date", NOTHING, NOTHING,
+            records);
+        check("bc", parse('@created > "2026-03-02T00:00:00Z"'), "a date as text", NOTHING, NOTHING, records);
+        check("ac", {"status": "open"}, "a hash", NOTHING, NOTHING, records);
+        # a search finds what the service gives
+        StoreClient client(records);
+        assertEq(("a", "b", "c", "d", "e"), (map $1.id, table(client).searchRecords(parse('@status == "open"'))));
+        assertTrue(table(client).updateSingleRecord({"name": "new"}, parse('@status == "closed"')));
+        assertEq(("PATCH /api/items/b",), client.get("PATCH"));
+        # the rest of the condition, that the service does not evaluate
+        check("c", parse('@status == "open" && @count > 5'), "status and count");
+        check("abc", parse('@count not in (6, 7)'), "not in");
+        check("bc", parse('@count != 5 && @count != null'), "not equal");
+        check("d", parse('@count == null'), "no value");
+    }
+
+    otherFormTest() {
+        # the condition, the records that are changed, and a text that must not be sent to the service
+        list<list<string>> rows = (
+            # two fields
+            ('@changed > @created', "ac", "created"),
+            ('@created > @changed', "b", "created"),
+            # a calculation
+            ('@count + 1 > 20', "bc", "count"),
+            # the value first
+            ('2026-03-02T00:00:00Z < @created', "bc", "created"),
+            ('"open" == @status', "ac", "open"),
+            # a boolean field as a condition; "&&" with another one below
+            ('@ready || @count + 1 > 100', "a", "ready"),
+            ('!@ready && @name != "d"', "bc", "ready"),
+            # a comparison with a value, that alone goes to the service, beside one with a field: the whole part is
+            # evaluated here
+            ('@status == "closed" || (@changed > @created && @count > 10)', "bc", "closed"),
+            ('@status == "closed" || @changed > @created', "abc", "closed"),
+            ('!(@status == "closed" || @count + 1 > 20) && @name != "d"', "a", "closed"),
+        );
+        foreach list<string> row in (rows) {
+            string path = check(row[1], parse(row[0]), row[0]);
+            assertRegex("^GET /api/items\\?per_page=100&page=1$", path, row[0] + ": nothing of it is sent");
+            assertFalse(path.contains(row[2]), row[0] + ": not sent");
+            # joined with a filter that the service evaluates: only that is sent, and both are compared
+            string both = '@created > 2026-03-02T00:00:00Z && (' + row[0] + ')';
+            path = check((map $1, ("b", "c"), row[1].contains($1)).join(""), parse(both), both);
+            assertRegex("created_after=20260302", path, both);
+            assertFalse(path.contains("status") || path.contains("count") || path.contains("changed")
+                || path.contains("ready"), both + ": not sent: " + path);
+        }
+        string path = check("a", parse('@status == "open" && @ready'), "a boolean field with and");
+        assertRegex("status=open", path);
+        assertFalse(path.contains("ready"), path);
+        # a boolean field as the whole condition is an operation that record tables do not offer, also in a search
+        checkRefused("There is no operation \"value\"", parse('@ready'), "a boolean field alone");
+    }
+
+    missingValueTest() {
+        # "d" has no values; "z" has 0 and False, and dates in the order of "a"
+        list<hash<auto>> records = Records + {"id": "z", "name": "z", "status": "open",
+            "created": "2026-03-01T12:00:00Z", "changed": "2026-03-02T12:00:00Z", "count": 0, "ready": False};
+        # the condition and the records that are changed
+        foreach list<string> row in ((
+            # the field on either side
+            ('@count == 0', "z"),
+            ('0 == @count', "z"),
+            ('@count < 10', "az"),
+            ('10 > @count', "az"),
+            ('@count <= 5', "az"),
+            ('5 >= @count', "az"),
+            ('@count > 5', "bc"),
+            ('5 < @count', "bc"),
+            ('@count >= 20', "bc"),
+            ('20 <= @count', "bc"),
+            ('@created != null', "abcz"),
+            ('null != @created', "abcz"),
+            ('@count == null', "d"),
+            ('null == @count', "d"),
+            ('@count == 0 && @status == "open"', "z"),
+            ('0 == @count && "open" == @status', "z"),
+            ('0 == @count || @status == "closed"', "bz"),
+            # beside a comparison of two fields
+            ('0 == @count || @created > @changed', "bz"),
+            ('@count == 0 || @created > @changed', "bz"),
+            ('10 > @count || @created > @changed', "abz"),
+            ('@created != null || @created > @changed', "abcz"),
+            ('null != @created && (@changed > @created || 0 == @count)', "acz"),
+            ('@status == "closed" || @count + 1 < 7', "abz"),
+            # two fields and calculations: unknown without a value, also when it is negated
+            ('@created != @changed', "abcz"),
+            ('@created == @changed', ""),
+            ('!(@created == @changed)', "abcz"),
+            ('!(@created > @changed)', "acz"),
+            ('!(@count + 1 > 6)', "az"),
+            ('@count + 1 < 7', "az"),
+            ('!(@created > @changed || @status == "closed")', "acz"),
+            ('5 in (@count, 7)', "a"),
+            ('5 not in (@count, 7)', "bcz"),
+            # a part that is known decides
+            ('@name == "d" || @created > @changed', "bd"),
+            ('!(@name != "d" && @created > @changed)', "acdz"),
+            # functions that are meant for a missing value
+            ('coalesce(@count, 0) == 0', "dz"),
+            ('coalesce(@count, @ready) == null', "d"),
+            ('null == coalesce(@count, @ready)', "d"),
+            # a search takes 0 as equal to "no value", so that it does not find "z"
+            ('!(coalesce(@count, 1) == null)', "abcd"),
+        )) {
+            check(row[1], parse(row[0]), row[0], NOTHING, NOTHING, records);
+        }
+        # "!=" with a value still fits a record without one, with the field on either side
+        foreach string cond in ('@count != 5', '5 != @count', '!(5 == @count)', '!(@count == 5)') {
+            check("bcdz", parse(cond), cond, NOTHING, NOTHING, records);
+        }
+        # this also holds for such a comparison in a part that is negated
+        check("acdz", parse('!(@created > @changed && @count == 20)'), "negated and", NOTHING, NOTHING, records);
+        # a record without the key: a condition that the service does not evaluate is refused, whatever its form is, and
+        # nothing is written; with one that the service evaluates, the record stays as it is
+        records = (Records[0], Records[1], Records[2], NoKeys);
+        foreach string cond in ('@count == 0', '0 == @count', '10 > @count', 'null != @created', '@count == null',
+            '0 == @count || @status == "closed"', '0 == @count || @created > @changed', '!(@created == @changed)',
+            '@count != 5', '5 != @count', '!(5 == @count)', '!(@count > 5)', '@count not in (5, 6)') {
+            checkRefused("INVALID-OPERATION.*invalid key", parse(cond), cond + ": without the key", 1, NOTHING, NOTHING,
+                records);
+        }
+        check("ac", parse('@status == "open"'), "without the key", NOTHING, NOTHING, records);
+        check("bc", parse('@created > 2026-03-02T00:00:00Z'), "without the key: a date", NOTHING, NOTHING, records);
+    }
+
+    recordFieldTest() {
+        # the option takes the title, and the record has an object
+        string path = check("a", parse('@milestone == "one"'), "milestone", NOTHING, NOTHING, Records + NoKeys);
+        assertRegex("search=one", path);
+        check("c", parse('@milestone.id == 3'), "a field of the object");
+        # the question if there is an object
+        check("d", parse('@milestone == null'), "no milestone");
+        # not a comparison that the option stands for
+        checkRefused("WHERE-ERROR.*field \"milestone\"", parse('@milestone == "one" || @count > 5'), "in or");
+        checkRefused("WHERE-ERROR.*field \"milestone\"", parse('!(@milestone == "one")'), "in not");
+    }
+
+    specialWordTest() {
+        foreach string cond in ('@status == "all"', '@status == "ALL"', '@status == "none"', '@milestone == "Any"',
+            '@milestone == "none" && @count > 5') {
+            checkRefused("WHERE-ERROR.*field.*meaning of its own", parse(cond), cond);
+            # a search gives it to the service, whose schema only names the states of an item
+            if (cond.contains("status")) {
+                continue;
+            }
+            StoreClient client(Records);
+            table(client).searchRecords(parse(cond)).next();
+            assertRegex("search=", client.requests[0]);
+        }
+        # with any operator, on either side and in any part of the condition
+        foreach string cond in ('"all" == @status', '@status != "all"', '"All" != @status', '!(@status == "all")',
+            '@status in ("all", "open")', '@status not in ("open", "all")', '@status contains "all"',
+            '@status == "all" || @name == "a"', '@name == "a" && !("none" == @status)',
+            '@status == "all" || @changed > @created', '@name == "a" && @status =~ /all/',
+            '!(@changed > @created && @status != "all")',
+            '@milestone != "Any"', 'lwr(@status) == "all"', 'coalesce(@status, "all") == "open"') {
+            checkRefused("WHERE-ERROR.*field.*meaning of its own", parse(cond), cond);
+        }
+        hash<DataProviderExpression> exp({"exp": DP_OP_LIKE,
+            "args": (<DataProviderFieldReference>{"field": "status"}, "all")});
+        # record tables do not offer "like", nor a regular expression as the whole condition
+        checkRefused("There is no operation \"like\"", exp, "like");
+        checkRefused("There is no operation \"regex-match\"", parse('@status =~ /all/'), "a regular expression");
+        # the word for another field, the place of the value in the record, and text that has the word in it
+        check("a", parse('@name == "a" && @name != "all"'), "another field");
+        check("", parse('@milestone.title == "None"'), "the title itself");
+        check("abc", parse('@status != "allowed" && @status != null'), "another word");
+        # a search is evaluated as before
+        StoreClient client(Records);
+        assertEq(("a", "b", "c", "d"), (map $1.id, table(client).searchRecords(parse('@status != "all"'))));
+    }
+
+    private static hash<DataProviderTemplateReference> ref(string name) {
+        return <DataProviderTemplateReference>{"tmpl_context": "static", "tmpl_value": name, "raw": "$static:" + name};
+    }
+
+    private static hash<DataProviderExpression> exp(string op, auto left, auto right) {
+        return <DataProviderExpression>{"exp": op, "args": (left, right)};
+    }
+
+    templateTest() {
+        AbstractDataProvider::clearTemplateCallbacks();
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string name, *hash<auto> info) {
+            if (name == "fail") {
+                throw "TEST-ERROR", "the value is 4711";
+            }
+            return RestSchemaRecordWriteConditionTest::TemplateValues{name};
+        });
+        hash<DataProviderFieldReference> status = <DataProviderFieldReference>{"field": "status"};
+        hash<DataProviderFieldReference> count = <DataProviderFieldReference>{"field": "count"};
+        # a normal value, on either side
+        check("b", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count,
+            RestSchemaRecordWriteConditionTest::ref("number")), "a value");
+        check("bc", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_LE,
+            RestSchemaRecordWriteConditionTest::ref("number"), count), "a value on the left");
+        check("a", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ,
+            <DataProviderFieldReference>{"field": "name"}, RestSchemaRecordWriteConditionTest::ref("name")), "a text");
+        # as the list and as one of its elements
+        check("ab", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_IN, count,
+            RestSchemaRecordWriteConditionTest::ref("numbers")), "a list");
+        # a search does not resolve an element, so that it does not find "b" for "in" and finds it for "not in"
+        check("a", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_IN, count,
+            (5, RestSchemaRecordWriteConditionTest::ref("number"))), "an element of a list");
+        check("c", RestSchemaRecordWriteConditionTest::exp(DP_OP_NOT_IN, count,
+            (5, RestSchemaRecordWriteConditionTest::ref("number"))), "an element of a list with not in");
+        # the option of a service does not take a template reference, also in a search
+        checkRefused("TYPE-VALUE-ERROR.*status", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, status,
+            RestSchemaRecordWriteConditionTest::ref("state")), "a filter of the service");
+        # a word with a meaning of its own
+        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
+            checkRefused("WHERE-ERROR.*meaning of its own", RestSchemaRecordWriteConditionTest::exp(op, status,
+                RestSchemaRecordWriteConditionTest::ref("word")), "a word with " + op);
+            checkRefused("WHERE-ERROR.*meaning of its own", RestSchemaRecordWriteConditionTest::exp(op,
+                RestSchemaRecordWriteConditionTest::ref("word"), status), "a word on the left with " + op);
+        }
+        checkRefused("WHERE-ERROR.*meaning of its own", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_IN, status,
+            ("open", RestSchemaRecordWriteConditionTest::ref("word"))), "a word in a list");
+        # no value, alone and in a list, and a hash
+        foreach string name in ("missing", "null", "gap", "hash") {
+            foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
+                checkRefused("WHERE-ERROR.*template reference.*(no value|a hash)",
+                    RestSchemaRecordWriteConditionTest::exp(op, count, RestSchemaRecordWriteConditionTest::ref(name)),
+                    name + " with " + op);
+            }
+        }
+        checkRefused("WHERE-ERROR.*template reference.*no value", RestSchemaRecordWriteConditionTest::exp(
+            DP_SEARCH_OP_IN, count, (5, RestSchemaRecordWriteConditionTest::ref("missing"))), "no value in a list");
+        # an error of the callback: the text does not have the value
+        hash<DataProviderExpression> fail = RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count,
+            RestSchemaRecordWriteConditionTest::ref("fail"));
+        checkRefused("TEMPLATE-RESOLUTION-ERROR.*cannot be resolved", fail, "an error");
+        *string text = NOTHING;
+        try {
+            StoreClient client(Records);
+            table(client).deleteRecords(fail);
+        } catch (hash<ExceptionInfo> ex) {
+            text = ex.desc;
+        }
+        assertTrue(exists text);
+        assertFalse((text ?? "4711").contains("4711"));
+    }
+
+    booleanTest() {
+        # a number that is exactly 1 or 0 is a value of a boolean field too, whatever its type
+        foreach hash<auto> i in ({
+            '@ready == 1': "a", '@ready == 0': "bc", '@ready == 1.0': "a", '@ready == 0.0': "bc",
+            '@ready in (0, 1)': "abc", '@ready != 1 && @name != "d"': "bc",
+            '@ready == true': "a", '@ready == "false"': "bc", '@ready == "true"': "a",
+        }.pairIterator()) {
+            check(i.value, parse(i.key), i.key);
+            StoreClient client(Records);
+            # a search also takes a record without a value for 0; an update and a delete do not
+            bool zero = i.key =~ /== 0|in \(0/ ? True : False;
+            assertEq(i.value + (zero ? "d" : ""),
+                (map $1.id, table(client).searchRecords(parse(i.key))).join(""), i.key + ": search");
+        }
+        # a number (arbitrary precision) has no form in DPQL
+        foreach list<auto> row in (((1n, "a"), (0n, "bc"))) {
+            check(row[1], <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "ready"}, row[0])}, sprintf("%y", row[0]));
+        }
+        check("", parse('@count == 0'), "0 and a record without a number");
+        # another number is refused; a search finds nothing with it
+        foreach string value in ("5", "-1", "0.5") {
+            string cond = "@ready == " + value;
+            checkRefused("WHERE-ERROR.*field \"ready\".*true, false, 1 and 0 are accepted", parse(cond), cond);
+            StoreClient client(Records);
+            assertEq((), (map $1.id, table(client).searchRecords(parse(cond))), cond + ": search");
+        }
+        checkRefused("WHERE-ERROR.*field \"ready\"", parse('@ready in (1, 2)'), "in with another number");
+        # text is only read as "true" or "false", in the condition and in a record; a search finds nothing with "1"
+        checkRefused("WHERE-ERROR.*field \"ready\"", parse('@ready == "1"'), "1 as text");
+        StoreClient client(Records);
+        assertEq((), (map $1.id, table(client).searchRecords(parse('@ready == "1"'))));
+        list<hash<auto>> records = (
+            {"id": "a", "name": "a", "ready": "true"},
+            {"id": "b", "name": "b", "ready": "false"},
+        );
+        check("a", parse('@ready == true'), "text in the records", NOTHING, NOTHING, records);
+        checkRefused("WHERE-ERROR.*field \"ready\"", parse('@ready == 1'), "1 and text in the records", 1, NOTHING,
+            NOTHING, records);
+        checkRefused("WHERE-ERROR.*field \"ready\"", parse('@ready == true'), "1 as text in a record", 1, NOTHING,
+            NOTHING, records + {"id": "x", "name": "x", "ready": "1"});
+    }
+
+    refusedTest() {
+        # nothing is read if the condition itself cannot be evaluated
+        checkRefused("WHERE-ERROR.*field \"tags\"", parse('@tags in ("x", "y")'), "a list");
+        checkRefused("WHERE-ERROR.*field \"created\"", parse('@created > "soon"'), "no date");
+        checkRefused("WHERE-ERROR.*field \"count\"", parse('@count == "many"'), "no number");
+        # one record that cannot be compared: the others stay as they are
+        checkRefused("WHERE-ERROR.*field \"created\"", parse('@created > 2026-03-02T00:00:00Z'), "record: no date", 1,
+            NOTHING, NOTHING, Records + {"id": "x", "name": "x", "created": "soon"});
+        checkRefused("WHERE-ERROR.*field \"status\"", parse('@status == "open"'), "record: an object", 1,
+            NOTHING, NOTHING, Records + {"id": "x", "name": "x", "status": {"name": "open"}});
+    }
+
+    identityTest() {
+        hash<DataProviderExpression> a = parse('@id == "a"');
+        hash<DataProviderExpression> b = parse('@id == "b"');
+        # no option, or one that leaves no record out: no other request
+        foreach *hash<auto> options in ((NOTHING, {"sort": "name"}, {"q": "x"}, {"search": "Each"})) {
+            assertEq("", check("a", a, sprintf("options %y", options), options));
+        }
+        # an option that the record fits, and one that it does not fit
+        foreach list<auto> row in ((
+            ({"status": "open"}, "a", ""),
+            ({"status": "closed"}, "", "b"),
+            ({"created_after": "2026-03-02T00:00:00Z"}, "", "b"),
+            ({"search": "one"}, "a", ""),
+            ({"search": "two", "status": "closed"}, "", "b"),
+            ({"search": "two", "status": "open"}, "", ""),
+        )) {
+            assertEq("GET /api/items/a", check(row[1], a, sprintf("a: options %y", row[0]), row[0]));
+            assertEq("GET /api/items/b", check(row[2], b, sprintf("b: options %y", row[0]), row[0]));
+        }
+        # options that cannot be compared with the record
+        foreach hash<auto> options in (({"created_before": "2026-03-02T00:00:00Z"}, {"search": "Any"})) {
+            checkRefused(sprintf("search option \"%s\"", options.firstKey()), a, sprintf("options %y", options), 0,
+                options);
+        }
+        # and with another condition they go to the service, as in a search
+        string path = check("ac", parse('@status == "open"'), "listing", {"created_before": "2026-03-04T00:00:00Z"});
+        assertRegex("created_before=2026-03-04", path);
+    }
+
+    comparisonTest() {
+        # the service sends a date in a form of its own, and the record type has text
+        code to_value = auto sub (auto value) {
+            return value.typeCode() == NT_STRING && value =~ /^T/ ? date(value.substr(1)) : value;
+        };
+        hash<auto> info = {
+            "record_type": record_type + {"created": record_type.name},
+            "comparisons": {
+                "created": <RestSchemaRecordComparisonInfo>{"type": "*softdate", "to_value": to_value},
+            },
+        };
+        list<hash<auto>> records = (
+            {"id": "a", "name": "a", "created": "T2026-03-01T12:00:00Z"},
+            {"id": "b", "name": "b", "created": "T2026-03-03T14:00:00+02:00"},
+            {"id": "d", "name": "d", "created": NULL},
+        );
+        check("b", parse('@created > 2026-03-02T00:00:00Z'), "a date", NOTHING, info, records);
+        check("b", parse('@created > "T2026-03-02T00:00:00Z"'), "a date in the form of the service", NOTHING, info,
+            records);
+        checkRefused("WHERE-ERROR.*field \"created\"", parse('@created > 2026-03-02T00:00:00Z'), "no date", 1, NOTHING,
+            info, records + {"id": "x", "name": "x", "created": "soon"});
+    }
+
+    textTest() {
+        list<hash<auto>> records = (
+            {"id": "a", "name": "abc", "status": "open"},
+            {"id": "b", "name": "abc\n", "status": "open"},
+            {"id": "c", "name": "ABC", "status": "open"},
+            {"id": "d", "name": "xabcx", "status": "open"},
+        );
+        check("abd", parse('@name contains "abc"'), "contains", NOTHING, NOTHING, records);
+        check("ab", <DataProviderExpression>{"exp": DP_OP_STARTS_WITH,
+            "args": (<DataProviderFieldReference>{"field": "name"}, "abc")}, "starts with", NOTHING, NOTHING, records);
+        check("ac", <DataProviderExpression>{"exp": DP_OP_ENDS_WITH,
+            "args": (<DataProviderFieldReference>{"field": "name"}, "BC", True)}, "ends with", NOTHING, NOTHING,
+            records);
+        # "$" is also before a line end that ends the text
+        check("d", parse('!(@name =~ /^abc$/) && @name =~ /abc/'), "regular expressions", NOTHING, NOTHING, records);
+        # record tables do not offer "like"
+        checkRefused("There is no operation \"like\"", parse('@name like "abc"'), "like", 0, NOTHING, NOTHING, records);
+    }
+}

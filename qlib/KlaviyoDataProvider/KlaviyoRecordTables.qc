@@ -204,6 +204,7 @@ public class KlaviyoRecordTables {
             "records_path": ("data",),
             "paging": Paging100,
             "search_options": ("sort", "additionalFields"),
+            "neutral_search_options": "additionalFields",
             # Klaviyo returns both of these on every profile and describes neither anywhere in its
             # description; a column the table does not declare cannot be searched at all
             "extra_columns": RestSchemaTableDataProvider::makeRecordType((

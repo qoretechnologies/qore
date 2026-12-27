@@ -113,6 +113,20 @@ public class XeroRecordTables {
             "render_value": \XeroRecordTables::renderValue(),
         };
 
+        #! How the day of a document is compared with the condition of an update
+        /** Xero sends it as text such as \c "/Date(1767261600000+0000)/", and its query language takes the day alone
+        */
+        const Day = <RestSchemaRecordComparisonInfo>{
+            "type": "*softdate",
+            "to_value": \XeroRecordTables::getDay(),
+        };
+
+        #! How a timestamp is compared with the condition of an update
+        const Time = <RestSchemaRecordComparisonInfo>{
+            "type": "*softdate",
+            "to_value": \XeroRecordTables::getTime(),
+        };
+
         #! How an accounting collection pages
         const AccountingPaging = <RestSchemaRecordPagingInfo>{
             "mode": RSRP_PAGE,
@@ -144,6 +158,8 @@ public class XeroRecordTables {
             "write_list_option": "Invoices",
             "paging": AccountingPaging,
             "search_options": ("order", "searchTerm", "includeArchived", "summaryOnly", "unitdp"),
+            "neutral_search_options": ("includeArchived", "summaryOnly", "unitdp"),
+            "comparisons": {"Date": Day, "DueDate": Day, "UpdatedDateUTC": Time},
             "query": <RestSchemaRecordQueryInfo>{
                 "option": "where",
                 "syntax": Where,
@@ -171,6 +187,8 @@ public class XeroRecordTables {
             "write_list_option": "Contacts",
             "paging": AccountingPaging,
             "search_options": ("order", "searchTerm", "includeArchived", "summaryOnly"),
+            "neutral_search_options": ("includeArchived", "summaryOnly"),
+            "comparisons": {"UpdatedDateUTC": Time},
             "query": <RestSchemaRecordQueryInfo>{
                 "option": "where",
                 "syntax": Where,
@@ -198,6 +216,8 @@ public class XeroRecordTables {
             "write_list_option": "BankTransactions",
             "paging": AccountingPaging,
             "search_options": ("order", "unitdp"),
+            "neutral_search_options": "unitdp",
+            "comparisons": {"Date": Day, "UpdatedDateUTC": Time},
             "query": <RestSchemaRecordQueryInfo>{
                 "option": "where",
                 "syntax": Where,
@@ -227,6 +247,8 @@ public class XeroRecordTables {
             "write_list_option": "Items",
             "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
             "search_options": ("order", "unitdp"),
+            "neutral_search_options": "unitdp",
+            "comparisons": {"UpdatedDateUTC": Time},
             "query": <RestSchemaRecordQueryInfo>{
                 "option": "where",
                 "syntax": Where,
@@ -477,6 +499,19 @@ public class XeroRecordTables {
             return sprintf("Guid(\"%s\")", str);
         }
         return "\"" + replace(replace(str, "\\", "\\\\"), "\"", "\\\"") + "\"";
+    }
+
+    #! Returns a timestamp of a record or of a condition as a date, or the value itself if it is none
+    static auto getTime(auto value) {
+        return XeroWatchDataProviderBase::parseXeroDate(value) ?? value;
+    }
+
+    #! Returns the day of a date of a record or of a condition, or the value itself if it is no date
+    /** @ref renderValue() gives Xero the day that the date has in its own time zone, so that the time is not compared
+    */
+    static auto getDay(auto value) {
+        *date day = XeroWatchDataProviderBase::parseXeroDate(value);
+        return day ? date(day.format("YYYYMMDD")) : value;
     }
 }
 }

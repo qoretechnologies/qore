@@ -85,6 +85,20 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         const TableSearchOptions = AbstractDataProvider::GenericRecordSearchOptions{
             ("columns", "limit", "offset", "max_records", "requires_result")
         };
+
+        #! Search options that only give the order of the records and leave no record out
+        /** @see @ref RestSchemaActions::RestSchemaRecordTableInfo::neutral_search_options "neutral_search_options"
+
+            @since RestSchemaActions 1.12
+        */
+        const OrderOptions = {
+            "sort": True,
+            "sort_by": True,
+            "sort_direction": True,
+            "order": True,
+            "order_by": True,
+            "direction": True,
+        };
     }
 
     private {
@@ -769,7 +783,11 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         \c max_records is enforced by the search itself, which is what makes it a guard worth having here:
         it stops before the identities are collected, and therefore before the first write.
 
-        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table
+        Each record found is compared once more with the whole predicate; see @ref restschemarecordfilter_write
+
+        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table; or it is an
+        identity, and a search option was given that cannot be compared with the record
+        @throw WHERE-ERROR the predicate cannot be evaluated for an update or a delete
         @throw MAX-RECORDS-EXCEEDED more records match than \c max_records allows
     */
     private list<hash<auto>> getTargetIds(*hash<auto> where_cond, *hash<auto> search_options, string what) {
@@ -779,11 +797,20 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         }
         hash<RestSchemaRecordFilterSplit> split = filter.split(where_cond);
         if (exists split.id) {
-            if (table.check_write_identity && !readOne(split.id, search_options)) {
-                return ();
+            *RestSchemaRecordWriteCondition options = getOptionCondition(search_options, what);
+            if (table.check_write_identity || options) {
+                *hash<auto> rec = readOne(split.id, search_options);
+                if (!rec || (options && !options.fits(rec))) {
+                    return ();
+                }
             }
             return (split.id,);
         }
+        hash<DataProviderExpression> exp = where_cond instanceof hash<DataProviderExpression>
+            ? cast<hash<DataProviderExpression>>(where_cond)
+            : RestSchemaRecordFilter::getHashExpression(where_cond);
+        RestSchemaRecordWriteCondition cond(filter.getConjuncts(exp), table, getRecordTypeImpl(search_options),
+            search_options.template_context);
         list<hash<auto>> rv = ();
         # collected in full before the first write: a paged collection modified while it is read returns a
         # different set of pages, and records would be skipped or repeated
@@ -795,9 +822,50 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             i = searchRecordsImpl(where_cond, (search_options ?? {}) - ("columns", "limit", "offset"));
         }
         while (i.next()) {
-            rv += getRecordId(i.getValue(), what);
+            hash<auto> rec = i.getValue();
+            if (cond.fits(rec)) {
+                rv += getRecordId(rec, what);
+            }
         }
         return rv;
+    }
+
+    #! Returns what the search options of the caller ask of a record that is updated or deleted by its identity
+    /** @param search_options the search options
+        @param what the operation name, for error messages
+
+        @return the condition, or @ref nothing if the options leave no record out
+
+        @throw REST-SCHEMA-RECORD-ERROR an option leaves records out and cannot be compared with a record
+    */
+    private:internal *RestSchemaRecordWriteCondition getOptionCondition(*hash<auto> search_options, string what) {
+        list<hash<DataProviderExpression>> args = ();
+        foreach string name in (keys getExplicitSearchOptions(search_options)) {
+            if (OrderOptions{name} || inlist(name, table.neutral_search_options)) {
+                continue;
+            }
+            auto value = search_options{name};
+            *hash<RestSchemaRecordFilterInfo> rule = (select table.filters, $1.option == name && $1.exact
+                && !$1.to_wire && (value.typeCode() == NT_LIST) == ($1.multi ?? False))[0];
+            if (rule) {
+                *string word = RestSchemaRecordWriteCondition::getSpecialWord(rule, value);
+                if (!exists word && table.get_action.val()) {
+                    push args, <DataProviderExpression>{
+                        "exp": rule.operator,
+                        "args": (<DataProviderFieldReference>{"field": rule.field}, value),
+                    };
+                    continue;
+                }
+                if (exists word && rule.special_values{word}) {
+                    continue;
+                }
+            }
+            throw "REST-SCHEMA-RECORD-ERROR", sprintf("search option %y cannot be used for a %s of one record of table "
+                "%y by its identity, as it cannot be compared with the record", name, what, table.name);
+        }
+        return args
+            ? new RestSchemaRecordWriteCondition(args, table, getRecordTypeImpl(search_options))
+            : NOTHING;
     }
 
     #! Updates one record by its identity
