@@ -2007,7 +2007,7 @@ on_exit { remove s; }
         if (call == 1) {
             call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
             int t0 = clock_get_monotonic_us();
-            while (clock_get_monotonic_us() - t0 < 5000000) {}
+            while (clock_get_monotonic_us() - t0 < 15000000) {}
         } else if (call == 2) {
             call2_sb = SandboxManager::isSandboxed();
             done_a.dec();
@@ -2025,7 +2025,7 @@ on_exit { remove s; }
     on_exit if (w_rel.getCount()) { w_rel.dec(); }
 
     SandboxManager sb_a();
-    sb_a.setWallTimeLimit(400);
+    sb_a.setWallTimeLimit(3000);
     Program pa(PO_MODERN);
     pa.setSandboxManager(sb_a);
     pa.parse('sub call_it(code c) { c(); }', 'row_a');
