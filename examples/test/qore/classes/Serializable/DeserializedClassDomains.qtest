@@ -100,6 +100,16 @@ class HostNetOrPrivate inherits Serializable {
     }
 }
 
+#! a class in the functional domain of its builtin base class
+class HostClient inherits HTTPClient {
+}
+
+#! as HostClient, not a direct subclass of the builtin class, with a constructor of its own
+class HostClientSub inherits HostClient {
+    constructor() : HostClient() {
+    }
+}
+
 #! functions of the host that deserialize for their caller
 string sub host_read_own_type() {
     AbstractDataProviderType type = Serializable::deserialize(DeserializedClassDomainsTest::type_data);
@@ -213,6 +223,7 @@ public sub %s_create(string cls) {
         addTestCase("module code of a restricted Program", \moduleTest());
         addTestCase("the APIs for trusted code", \trustedApiTest());
         addTestCase("call references", \callReferenceTest());
+        addTestCase("a class that inherits a class of a denied domain", \inheritedDomainTest());
         addTestCase("functional domains of constructors", \constructorDomainTest());
         addTestCase("a private constructor", \privateConstructorTest());
         set_return_value(main());
@@ -376,6 +387,30 @@ sub module_create(string cls) {
             # a reference of code without restrictions
             reader = open.callFunction(func);
             assertEq("HTTPClient", reader(data).className(), func);
+        }
+    }
+
+    inheritedDomainTest() {
+        # the first Program is restricted by its parse options alone, without a sandbox
+        Program p = makeProgram(PO_NO_NETWORK);
+        Program open = makeProgram();
+        hash<string, object> refused = {
+            "HostClient": new HostClient(),
+            "HostClientSub": new HostClientSub(),
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            p.importClass(i.key);
+            open.importClass(i.key);
+            string msg = "access to the '" + i.key + "' class; functional domain";
+            # the class as the Program's code creates it by name
+            assertThrows("CREATE-OBJECT-ERROR", msg, \p.callFunction(), ("create", i.key), i.key);
+            binary data = Serializable::serialize(i.value);
+            assertThrows("CREATE-OBJECT-ERROR", msg, \p.callFunction(), ("read", data), i.key);
+            assertThrows("CREATE-OBJECT-ERROR", msg, \p.callFunction(),
+                ("read", Serializable::serializeToData(i.value)), i.key + " (hash)");
+            assertEq(i.key, open.callFunction("read", data).className(), i.key);
+            # an unrestricted host reads into the restricted Program
+            assertEq(i.key, p.deserialize(data).className(), i.key);
         }
     }
 
