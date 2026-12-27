@@ -2446,6 +2446,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       records and optional records restored from their description lost it; the optional and soft forms of the byte
       types keep their options and have the names of optional types
       (<a href="https://github.com/qoretechnologies/qore/issues/10330">issue 10330</a>)
+    - @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
+      of an optional UNIX timestamp type in milliseconds returns the type itself; it returned the type for seconds, so
+      a date gave a value in seconds (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
 
     @section dataprovider_v3_63 DataProvider v3.63
     - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:

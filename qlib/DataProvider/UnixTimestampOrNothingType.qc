@@ -99,6 +99,15 @@ public class UnixTimestampOrNothingType inherits UnixTimestampType {
         return UnixTimestampType::acceptsValue(value);
     }
 
+    #! Returns an "or nothing" type equivalent to the current type
+    /** @return this type, which accepts @ref nothing
+
+        @since DataProvider 3.64
+    */
+    AbstractDataProviderType getOrNothingType() {
+        return self;
+    }
+
     #! Returns a mandatory (i.e. not "or nothing") type equivalent to the current type
     /** The base class method returns the same type; this method must be overridden in child classes to return a
         usable mandatory type

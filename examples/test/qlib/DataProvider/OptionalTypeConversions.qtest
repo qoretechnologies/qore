@@ -60,6 +60,7 @@ class OptionalTypeConversionsTest inherits QUnit::Test {
         addTestCase("a type created as an optional type and the option", \createdOptionalTest());
         addTestCase("a record that is optional by its default values", \defaultsTest());
         addTestCase("names and limits of byte types", \byteTest());
+        addTestCase("UNIX timestamp types", \timestampTest());
         set_return_value(main());
     }
 
@@ -216,6 +217,24 @@ class OptionalTypeConversionsTest inherits QUnit::Test {
         assertEq(5, (new QoreSignedByteDataType({"number.max": 5})).getOrNothingType().getSoftType()
             .acceptsValue("9"));
         assertEq(5, (new QoreUnsignedByteDataType({"number.max": 5})).getSoftType().acceptsValue("9"));
+    }
+
+    timestampTest() {
+        date d = 2026-01-02T00:00:00Z;
+        foreach hash<auto> i in (({"type": UnixTimestampMsType, "out": 1767312000000},
+            {"type": UnixTimestampType, "out": 1767312000})) {
+            AbstractDataProviderType t = cast<AbstractDataProviderType>(i.type);
+            AbstractDataProviderType opt = t.getOrNothingType();
+            AbstractDataProviderType again = opt.getOrNothingType();
+            foreach AbstractDataProviderType o in ((opt, again, opt.getSoftType(),
+                (new QoreDataField("at", "at", opt)).getOrNothingType().getType())) {
+                assertTrue(o.isOrNothingType(), t.getName());
+                assertEq("*" + t.getName(), o.getName());
+                assertEq(i.out, o.acceptsValue(d), t.getName());
+                assertEq(NOTHING, o.acceptsValue(NOTHING), t.getName());
+            }
+            assertEq(i.out, again.getMandatoryType().acceptsValue(d), t.getName());
+        }
     }
 }
 

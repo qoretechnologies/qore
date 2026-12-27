@@ -96,7 +96,8 @@
         \c STACK-LIMIT-EXCEEDED (see @ref dataprovider_v3_63 "DataProvider v3.63";
         <a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
       - soft types made from optional types accept @ref nothing where they refused it, so an optional field stays
-        optional in the soft type of a record (see @ref dataprovider_v3_64 "DataProvider v3.64";
+        optional in the soft type of a record, and the optional form of an optional UNIX timestamp type in milliseconds
+        is no longer the type for seconds (see @ref dataprovider_v3_64 "DataProvider v3.64";
         <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
       - @ref dataprovider_v3_47 "DPQL substr()" returns no value for a null argument as in SQL
       - a failed module load no longer removes the registrations of the modules that the failed module requires and that
