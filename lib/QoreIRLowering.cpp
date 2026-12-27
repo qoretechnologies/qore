@@ -28713,19 +28713,27 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     bool keep_stream_type = false;
     if (build_result_list) {
         const QoreTypeInfo* elem_type = root.list_element_type;
+        // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
+        const bool forwards_source_type = std::none_of(source_stages.begin(), source_stages.end(),
+            [](const LazyPipelineStage& s) {
+                return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
+            });
         if (!elem_type && root_streaming) {
             const QoreTypeInfo* source_type = getExprTypeInfo(op->getSource());
             elem_type = QoreTypeInfo::getUniqueReturnComplexList(source_type);
             if (!elem_type) {
                 elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
             }
+            // a select over a single value passes the value on as the one element of the stream, while the type of the
+            // select admits no value as well: the value decides the type of the list when the code runs, as in the AST
+            // interpreter
+            if (!selector_source && forwards_source_type && !base_source_known_collection && !source_stages.empty()
+                    && source_stages.front().kind == LazyPipelineStage::Select) {
+                elem_type = autoTypeInfo;
+            }
         }
-        // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
-        if (!selector_source && ((root_streaming && elem_type == autoTypeInfo)
-                || (scan_root_type && !functional_stages_only))
-                && std::none_of(source_stages.begin(), source_stages.end(), [](const LazyPipelineStage& s) {
-                    return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
-                })) {
+        if (!selector_source && forwards_source_type && ((root_streaming && elem_type == autoTypeInfo)
+                || (scan_root_type && !functional_stages_only))) {
             stream_type = builder.createUnaryOp(QoreIROpcode::IteratorElementType, iter_val, loc)->result;
         }
         if (root_streaming) {
