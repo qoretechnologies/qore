@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%try-module json
+%define NoJson
+%endtry
+%try-module yaml
+%define NoYaml
+%endtry
+
+%exec-class OpenApiServerExampleTest
+
+#! Runs the example program examples/openapi-server.qr, with its own calls and as a server
+class OpenApiServerExampleTest inherits QUnit::Test {
+    private {
+        string example = get_script_dir() + "/../../../../examples/openapi-server.qr";
+        string url;
+    }
+
+    constructor() : QUnit::Test("OpenApiServerExampleTest", "1.0", \ARGV) {
+        addTestCase("the program's own calls", \testCalls());
+        addTestCase("the server", \testServer());
+        set_return_value(main());
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! Returns the shell command that runs the example, which replaces the shell
+    /** The example uses the modules of this source tree, and the binary modules that the test run was given
+    */
+    private string exampleCommand() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%endif
+%ifdef NoYaml
+        testSkip("the yaml module is not available");
+%endif
+        if (!is_file(example)) {
+            testSkip("the example program is not available");
+        }
+        string module_dir = realpath(get_script_dir() + "/../../../../qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        return sprintf("QORE_MODULE_DIR=%s exec %s %s", quote(module_dir),
+            quote(realpath(TestInterpreter::qore_interpreter())), quote(realpath(example)));
+    }
+
+    testCalls() {
+        string cmd = exampleCommand();
+        int rc;
+        string output = backquote("(" + cmd + ") 2>&1", \rc);
+        assertEq(0, rc, output);
+        list<string> parts = output.split("\n\n");
+        assertEq(5, parts.size(), output);
+        assertRegex("^the shop listens on http://127\\.0\\.0\\.1:[1-9][0-9]*$", parts[0]);
+
+        # a good order is stored
+        string order = '{"id":1,"region":"EU","amount":120}';
+        assertEq(('    POST /orders {"region":"EU","amount":120}', "    201 " + order), parts[1].split("\n")[1..]);
+        assertEq(("    GET /orders/1", "    200 " + order), parts[2].split("\n")[1..]);
+
+        # the client does not send what the description does not allow
+        list<string> lines = parts[3].split("\n");
+        assertEq('    POST /orders {"region":"Mars","amount":120}', lines[1]);
+        assertRegex('^    not sent: SCHEMA-VALIDATION-ERROR: Parameter "region" .*\["EU", "US"\]', lines[2]);
+
+        # and the server refuses it
+        lines = parts[4].split("\n");
+        assertEq('    POST /orders {"region":"EU","amount":0}', lines[1]);
+        assertRegex('^    400 SCHEMA-VALIDATION-ERROR: Parameter "amount" .* too small', lines[2]);
+    }
+
+    #! Makes a request with a new connection; returns the status code and the body
+    private list<auto> call(string method, string path, *string body) {
+        HTTPClient client({"url": url, "timeout": 20s});
+        # error replies are returned like the others
+        client.setErrorPassthru(True);
+        hash<auto> h = client.send(body, method, path, {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Connection": "close",
+        }, True);
+        return (h.status_code, h.body);
+    }
+
+    testServer() {
+        string cmd = exampleCommand();
+        TmpDir tmp();
+        # the program's output comes through a FIFO, which ends when the program does; port 0 is any free port
+        string fifo = tmp.path + "/output";
+        assertEq(0, mkfifo(fifo));
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            system(sprintf("echo $$ > %s; %s 0 > %s 2>&1", quote(tmp.path + "/pid"), cmd, quote(fifo)));
+        }();
+        File output();
+        output.open2(fifo, O_RDONLY);
+        *string line = output.readLine();
+        # nothing is left to end if the program has ended
+        on_exit {
+            if (line) {
+                kill(File::readTextFile(tmp.path + "/pid").toInt(), SIGTERM);
+            }
+            ended.waitForZero();
+        }
+        assertRegex("^the shop listens on http://127", line);
+        url = (line =~ x/(http:\S+)/)[0];
+
+%ifndef NoYaml
+        auto description = parse_yaml(call("GET", "/openapi.yaml")[1]);
+        assertEq("The shop", description.info.title);
+        assertEq(("/orders", "/orders/{id}"), keys description.paths);
+%endif
+
+        string order = '{"id":1,"region":"US","amount":1}';
+        assertEq((404, '"404 Not Found: class \"orders\" has no subclass \"1\" for HTTP method \"GET\""'),
+            call("GET", "/orders/1"));
+        assertEq((201, order), call("POST", "/orders", '{"region": "US", "amount": 1}'));
+        assertEq((200, order), call("GET", "/orders/1"));
+
+        # what does not fit the description, and what it is refused for
+        foreach hash<auto> i in (
+            {"body": '{"region": "Mars", "amount": 1}', "error": "enumerated values"},
+            {"body": '{"region": "EU", "amount": 0}', "error": "too small"},
+            {"body": '{"region": "EU", "amount": "1"}', "error": "invalid type"},
+            {"body": '{"region": "EU"}', "error": "missing required properties"},
+            {"body": '{"region": "EU", "amount": 1, "id": 7}', "error": "read-only"},
+            {"body": '{', "error": "DESERIALIZATION-ERROR"},
+        ) {
+            list<auto> l = call("POST", "/orders", i.body);
+            assertEq(400, l[0], i.body);
+            assertRegex(i.error, l[1], i.body);
+        }
+        assertEq(405, call("GET", "/orders")[0]);
+        assertEq(404, call("GET", "/orders/2")[0], "a refused order is not stored");
+    }
+}

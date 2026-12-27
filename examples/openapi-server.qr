@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file openapi-server.qr example REST server and client that share an OpenAPI 3 description
+
+/*  openapi-server.qr
+
+    A small shop with a REST API that is described with OpenAPI 3.  The server checks every request against the
+    description before the shop's code is called, and every response before it is sent, so the code has no checks of its
+    own.  The client reads the description from the server and checks its requests before it sends them.
+
+    Without an argument, the program starts the server, makes four calls, shows what happens to them, and ends:
+
+        qore openapi-server.qr
+
+    With a port number, the server runs until Ctrl-C, for calls with curl from another terminal:
+
+        qore openapi-server.qr 8080
+
+        json='Content-Type: application/json'
+        curl localhost:8080/openapi.yaml
+        curl localhost:8080/orders -H "$json" -d '{"region": "EU", "amount": 120}'
+        curl localhost:8080/orders/1
+        curl localhost:8080/orders -H "$json" -d '{"region": "Mars", "amount": 120}'
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%requires HttpServer
+%requires OpenApi3
+%requires RestClientIo
+%requires RestHandler
+%requires json
+
+# the description: in a larger program it is a file of its own, read with OpenApi3Loader::fromFile()
+const ShopApi = "openapi: 3.0.3
+info: {title: The shop, version: '1.0'}
+paths:
+  /orders:
+    post:
+      summary: Creates an order
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}
+      responses:
+        '201':
+          description: The order created
+          content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}
+  /orders/{id}:
+    get:
+      summary: Gets an order
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The order
+          content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}
+        '404':
+          description: There is no such order
+          content: {application/json: {schema: {type: string}}}
+components:
+  schemas:
+    Order:
+      type: object
+      required: [region, amount]
+      properties:
+        id: {type: integer, readOnly: true}
+        region: {type: string, enum: [EU, US]}
+        amount: {type: integer, minimum: 1}
+";
+
+#! All orders: /orders
+class OrdersClass inherits AbstractRestClass {
+    private {
+        hash<string, hash<auto>> orders();
+    }
+
+    string name() {
+        return "orders";
+    }
+
+    # called only for a body that fits the description; synchronized, as each request has a thread of its own
+    synchronized hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        int id = orders.size() + 1;
+        orders{id} = {"id": id} + cx.body{"region", "amount"};
+        return RestHandler::makeResponse(201, orders{id});
+    }
+
+    # gives the object for /orders/<id>; without one the client gets a 404 response
+    synchronized *AbstractRestClass subClassImpl(string id, hash<auto> cx, *hash<auto> ah) {
+        return orders{id} ? new OrderClass(orders{id}) : NOTHING;
+    }
+}
+
+#! One order: /orders/<id>
+class OrderClass inherits AbstractRestClass {
+    private {
+        hash<auto> order;
+    }
+
+    constructor(hash<auto> order) {
+        self.order = order;
+    }
+
+    string name() {
+        return "order";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, order);
+    }
+}
+
+#! Makes a call and shows the answer, or why the client did not send it
+sub call(string title, RestClientIo client, string method, string path, *hash<auto> body) {
+    printf("\n%s\n    %s %s%s\n", title, method, path, body ? " " + make_json(body) : "");
+    try {
+        hash<RestResponseInfo> response = client.restDoRequest(method, path, body);
+        printf("    %d %s\n", response.status_code, response.response_body_raw.toString());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("    not sent: %s: %s\n", ex.err, ex.desc);
+    }
+}
+
+# the description is all that the handler needs to check requests and responses
+RestHandler handler(NOTHING, OpenApi3Loader::fromString(ShopApi));
+handler.addClass(new OrdersClass());
+
+HttpServer server(<HttpServerOptionInfo>{});
+server.setDefaultHandler("shop", handler);
+# anyone who writes a client can get the description from the server
+server.addFastRoute("/openapi.yaml", {
+    "public": True,
+    "response": {"code": 200, "body": ShopApi, "content_type": "application/yaml"},
+});
+
+# port 0: any free port
+int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": (ARGV[0] ?? "0").toInt()}).port;
+string url = "http://127.0.0.1:" + port;
+printf("the shop listens on %s\n", url);
+if (ARGV) {
+    server.waitStop();
+    exit(0);
+}
+on_exit server.stop();
+
+RestClientIo client({"url": url, "openapi3": url + "/openapi.yaml"});
+call("an order that fits the description", client, "POST", "/orders", {"region": "EU", "amount": 120});
+call("the shop has it", client, "GET", "/orders/1");
+call("a region that the description does not have: the client refuses it", client, "POST", "/orders",
+    {"region": "Mars", "amount": 120});
+
+# a client that does not know the description, like curl; it returns error responses like the others
+RestClientIo plain({"url": url, "data": "json", "error_passthru": True});
+call("an amount below the minimum, from a client without the description: the server refuses it", plain, "POST",
+    "/orders", {"region": "EU", "amount": 0});

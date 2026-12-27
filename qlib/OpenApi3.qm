@@ -167,6 +167,9 @@ schema.setBasePath("/new/path");
 OpenApi3Schema openapi3 = OpenApi3Loader::fromFile(ENV.SCHEMA_DIR + DirSep + "MySchema.yaml");
 RestHandler handler(NOTHING, openapi3);
     @endcode
+
+    The example program <tt>examples/openapi-server.qr</tt> is a complete server with a client that reads the
+    description from it.
 */
 /** @page openapi3_generator OpenApi3 Schema Generator
 
