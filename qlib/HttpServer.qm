@@ -10330,13 +10330,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             prepareHeadResponse(\rv, cx, s);
         }
 
-        if ((exists rv.body || (bool chunked_body = rv.hasKeyValue("chunked_body")) || rv.send_callback)
+        if ((exists rv.body || rv.hasKeyValue("chunked_body") || rv.send_callback)
             && (head
                 || (rv."code" < 200
                     || (rv."code" == 204
                     || rv."code" == 304)))) {
             remove rv.body;
-            if (chunked_body) {
+            if (rv.hasKeyValue("chunked_body")) {
                 remove rv.chunked_body;
             }
             # a send_callback provides a message body too
