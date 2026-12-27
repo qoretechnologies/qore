@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - most cases run code in Programs of their own in this process
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -9,6 +10,7 @@
 %requires DataProvider
 %requires reflection
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 
 %exec-class DataProviderScopedContextLifetimeTest
 
@@ -55,6 +57,9 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
             "jit": EM_JIT,
             "tiered": EM_TIERED,
         };
+
+        #! the output of the script of moduleDelTest() and compiledModuleDelTest() after the name of the module's file
+        const ModuleDelOutput = "end\ndel\nreleased: del\ndata\nreleased: static variable\n";
     }
 
     constructor() : Test("DataProviderScopedContextLifetimeTest", "1.0") {
@@ -74,6 +79,8 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
         addTestCase("a context left by a task is released at its end", \taskEndTest());
         addTestCase("a context left by the main thread is released before the modules", \mainThreadEndTest());
         addTestCase("contexts left by the del function and the data of a module are released", \moduleDelTest());
+        addTestCase("contexts left by the del function and the data of a compiled module are released",
+            \compiledModuleDelTest());
         addTestCase("host call after sandboxed return never receives left object/closure/options", \hostCallAfterSandboxedReturnTest());
         addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
         addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
@@ -1140,10 +1147,9 @@ printf(\"end\\n\");
         assertEq("end\nreleased\n", r.stdout);
     }
 
-    moduleDelTest() {
-        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
-        TmpDir tmp("dp-scoped-del-");
-        writeFile(tmp.path + "/ModuleDelContext.qm", "%modern
+    #! the module of moduleDelTest() and compiledModuleDelTest()
+    private string moduleDelSource() {
+        return "%modern
 %requires DataProvider
 module ModuleDelContext {
     version = \"1.0\";
@@ -1180,19 +1186,63 @@ class ModuleData {
     public { static LeavesOnRelease data(); }
 }
 }
-");
-        string script = tmp.path + "/module-del.q";
-        writeFile(script, sprintf("%%modern
+";
+    }
+
+    #! the script of moduleDelTest() and compiledModuleDelTest(), which prints the file that the module was loaded from
+    private writeModuleDelScript(string path, string qlib_dir, string module_dir) {
+        writeFile(path, sprintf("%%modern
 %%prepend-module-path %y
 %%prepend-module-path %y
 %%requires ModuleDelContext
+printf(\"loaded: %%s\\n\", get_module_hash().ModuleDelContext.filename);
 printf(\"end\\n\");
-", qlib_dir, tmp.path));
+", qlib_dir, module_dir));
+    }
+
+    moduleDelTest() {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("dp-scoped-del-");
+        writeFile(tmp.path + "/ModuleDelContext.qm", moduleDelSource());
+        string script = tmp.path + "/module-del.q";
+        writeModuleDelScript(script, qlib_dir, tmp.path);
         hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
             TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
             script, tmp.path + "/del.out", tmp.path + "/del.err");
         assertEq(0, r.rc, "stderr: " + r.stderr);
-        assertEq("end\ndel\nreleased: del\ndata\nreleased: static variable\n", r.stdout);
+        assertEq(sprintf("loaded: %s/ModuleDelContext.qm\n", realpath(tmp.path)) + ModuleDelOutput, r.stdout);
+    }
+
+    #! as moduleDelTest(), with the module compiled by qcc, whose del function runs as native code
+    /** The code of a source module that first runs in its del function is not compiled any more, as the background
+        compiler has been stopped by then
+    */
+    compiledModuleDelTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("dp-scoped-aot-del-");
+        string src = tmp.path + "/ModuleDelContext.qm";
+        writeFile(src, moduleDelSource());
+        # only the compiled module is in the directory that the script gives
+        string mod_dir = tmp.path + "/mods";
+        mkdir(mod_dir);
+        string qmod = mod_dir + "/ModuleDelContext.qmod";
+        string env = sprintf("QORE_JIT_TIMING=1 QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1",
+            replace(ENV.QORE_MODULE_DIR ?? qlib_dir, "'", "'\\''"));
+
+        string cmd = sprintf("'%s' --module --output '%s' '%s'", replace(qcc, "'", "'\\''"), qmod, src);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, env);
+        assertEq(0, r.rc, "qcc: " + r.out);
+        assertTrue(is_file(qmod), "compiled module: " + r.out);
+
+        string script = tmp.path + "/module-del.q";
+        writeModuleDelScript(script, qlib_dir, mod_dir);
+        cmd = sprintf("'%s' %s '%s'", replace(TestInterpreter::qore_interpreter(), "'", "'\\''"),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), script);
+        r = ExecModeHarness::run_command(cmd, NOTHING, env);
+        assertEq(0, r.rc, "stderr: " + r.stderr);
+        assertEq("", r.stderr);
+        assertEq(sprintf("loaded: %s\n", realpath(qmod)) + ModuleDelOutput, r.stdout);
     }
 
     threadEndTest() {
