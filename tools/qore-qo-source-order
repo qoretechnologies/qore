@@ -4330,6 +4330,43 @@ class SourceOrderEngine {
     }
 }
 
+#! Records the members and provider inputs of the completed currency pass.
+/** Ordering edges do not include every baked body. If a body provider is
+    outside this context the ordinary verifier remains the authority. */
+sub writeCurrentRows(string path, SourceOrderEngine engine, hash<SourceOrderComponents> components,
+        hash<SourceOrderContext> context_info) {
+    hash<string, int> by_output = {};
+    for (int i = 0; i < context_info.outputs.size(); ++i) {
+        by_output{context_info.outputs[i]} = i;
+    }
+    list<string> rows = ();
+    for (int i = 0; i < components.members.size(); ++i) {
+        string row = components.component_keys[i] + "\t";
+        hash<string, bool> providers = {};
+        foreach int predecessor in (components.predecessors[i]) {
+            foreach int node in (components.members[predecessor]) {
+                providers{string(node)} = True;
+            }
+        }
+        foreach int node in (components.members[i]) {
+            row += sprintf("%d,", node);
+            foreach string provider in (engine.bodyContractDependencyOutputs(context_info.outputs[node])) {
+                if (!exists by_output{provider}) {
+                    return;
+                }
+                providers{string(by_output{provider})} = True;
+            }
+        }
+        # The tab separates the last member from the first provider.
+        row = row.substr(0, row.size() - 1) + "\t";
+        foreach string id in (providers.keys()) {
+            row += id + ",";
+        }
+        push rows, row;
+    }
+    atomicWriteIfChanged(path, join("\n", rows) + "\n");
+}
+
 sub atomicWriteIfChanged(string path, string content) {
     if (is_file(path) && ReadOnlyFile::readTextFile(path) == content) {
         return;
@@ -4892,6 +4929,9 @@ int sub main() {
                     list<int> stale = engine.staleGenerations(context_info,
                         context_path, components, batch_bootstrap_stamp,
                         component_command == "stale");
+                    if (!stale && component_command == "source-stale" && ENV.QORE_QCC_PLAN_ROWS) {
+                        writeCurrentRows(ENV.QORE_QCC_PLAN_ROWS, engine, components, context_info);
+                    }
                     # How much of the group a rebuild of that set actually
                     # reaches.  Emitted only on request, and ahead of the rows,
                     # so a caller that only wants the stale set keeps the output

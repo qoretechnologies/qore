@@ -1633,6 +1633,31 @@ Two depfiles still accumulate under CMake before 4.0 and are left alone: the boo
 the group parse rewrites (about 8 KB per parse), and the external-input stamp's, which changes
 only when the set of external inputs does. Both are reset whenever the project is configured.
 
+## Reusing the coordinator's currency decision
+
+When no component is stale, the coordinator can answer the object recipes
+from the same pass. On Linux and macOS it asks qcc to sample the group before
+the pass. The source-order helper returns one row per component with its key,
+member indexes and provider indexes, including providers of imported bodies.
+qcc binds each row to the ordered context, frozen graph, bootstrap publication
+and local file identities. A final sample of the whole group must match the
+first. The coordinator publishes the checksummed rows by replacing the plan
+stamp atomically. An empty stamp keeps the usual verification path.
+
+Only a recipe ordered behind the coordinator may use these rows. It checks
+the source and output pair, the component generation record, every member's
+source, digest and artifacts, and the providers' declaration and body
+contracts. A file identity includes its path, device, inode, size, mtime and
+ctime. This assumes a local filesystem with reliable change times. A member
+may advance its success stamp during verification, so only its lower bound
+against the bootstrap and context matters. The build tool still tracks
+external inputs through the coordinator's depfile.
+
+A missing, corrupt or outdated result sends the recipe through component
+resolution and the existing currency check. A successful lookup advances the
+same success stamp as that check. Recursive probes leave the stamp alone.
+Neither path changes the object or contracts when the component is current.
+
 ## A covered input has to be recognised however its path is spelled
 
 The generation token accounts for every in-context source, digest sidecar and sibling artifact

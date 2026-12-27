@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -76,20 +77,11 @@ class QccFreshBuildTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def test_group_edits(self):
-        """Four of the first twenty edits are in one cycle. The rest are separate components."""
+    def group_project(self):
         generator = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
         source = self.root / "source"
         build = self.root / "build"
         source.mkdir()
-        paths = [source / f"part{i:03}.qc" for i in range(224)]
-        for i, path in enumerate(paths):
-            # A ring of eight mutual dependencies with a wide fan-out.
-            peer = (i + 1) % 8 if i < 8 else 0
-            include = "%include part001.qc\n" if i == 0 else ""
-            path.write_text(f"{include}class Part{i} {{\n"
-                            f"    int use(Part{peer} x) {{ return x.result(); }}\n"
-                            f"    int result() {{ return {i}; }}\n}}\n")
         helpers = "\n".join(f'set(QORE_QCC_{helper.upper().replace("-", "_")}_HELPER '
                             f'"{(ROOT / "tools" / ("qore-qo-" + helper)).as_posix()}")' for helper in HELPERS)
         (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
@@ -115,6 +107,93 @@ add_dependencies(objects qore_qcc_Probe_incremental_plan)
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 self.assertEqual(0, result.returncode, result.stdout[-3000:])
             return result.stdout
+
+        return source, build, rebuild
+
+    def test_member_result(self):
+        """One planner pass answers the member recipes, until a relevant input changes."""
+        source, build, rebuild = self.group_project()
+        paths = [source / f"part{i}.qc" for i in range(5)]
+        for i, peer in enumerate((1, 0, 0, 2, 3)):
+            paths[i].write_text(f"class Part{i} {{ int use(Part{peer} x) {{ return x.result(); }} "
+                                f"int result() {{ return {i}; }} }}\n")
+        rebuild()
+        scripts = build / "scripts"
+        objects = [build / "qo" / (source_id(str(p.resolve())) + ".qo") for p in paths]
+        scc = build / "qo" / ".qcc-scc"
+        stamp = scc / ".qcc-batch-bootstrap.stamp"
+        table = scc / ".qcc-incremental-plan.stamp"
+        context = scripts / ".qcc-context"
+        graph = scripts / ".qcc-context.graph-snapshot.json"
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.assertFalse(table.read_bytes())
+            return
+        self.assertTrue(table.read_text().startswith("current-v1 "))
+
+        def current(i, expected, output=None):
+            p = subprocess.run([self.qcc, "--plan-current", context, graph, stamp, table, paths[i],
+                                output or objects[i]], env=self.env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, timeout=30)
+            self.assertEqual(expected, p.returncode == 0 and p.stdout.strip() == "current", (i, p.stdout))
+
+        def recipe(i, fast):
+            marker = self.root / ("lookup-" + str(i))
+            wrapper = self.root / "count-qore"
+            wrapper.write_text('#!/bin/sh\n: > "$LOOKUP"\nexec "$REAL_QORE" "$@"\n')
+            wrapper.chmod(0o700)
+            env = dict(self.env, QORE_QCC_PLAN_TOOL=str(self.qcc), QORE_QCC_PREREQUISITES_ORDERED="1",
+                       QORE_QCC_GRAPH_SNAPSHOT=str(graph), QORE_QCC_BATCH_BOOTSTRAP_STAMP=str(stamp),
+                       QORE_QCC_QORE_EXECUTABLE=str(wrapper), REAL_QORE=str(self.qore), LOOKUP=str(marker))
+            p = subprocess.run([ROOT / "tools/qore-qo-incremental", objects[i], paths[i], scripts / "qcc-single.sh"],
+                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertEqual(0, p.returncode, p.stdout)
+            self.assertEqual(not fast, marker.exists())
+
+        for i in range(len(paths)):
+            current(i, True)
+        current(1, False, objects[0])
+        recipe(0, True)
+        current(1, True)  # validation of a peer only advanced its success stamp
+        original = table.read_bytes()
+        table.write_bytes(original[:-1])
+        current(0, False)
+        recipe(1, False)
+        table.write_bytes(original)
+        current(0, True)
+        # Replacing one artifact invalidates the entire component, even at the
+        # same size and with the original mtime restored.
+        index = Path(str(objects[1]) + ".idx.json")
+        old = index.stat()
+        index.write_bytes(index.read_bytes())
+        os.utime(index, ns=(old.st_atime_ns, old.st_mtime_ns))
+        current(0, False)
+        current(4, True)
+        Path(str(objects[0]) + ".declaration-contract.stamp").touch()
+        current(2, False)
+        current(4, True)
+        # A local generation transition is independent of unrelated members.
+        paths[3].touch()
+        current(3, False)
+        current(4, True)
+        graph.touch()
+        current(4, False)
+        rebuild()
+        current(4, True)
+        context.touch()
+        current(4, False)
+        recipe(4, False)
+
+    def test_group_edits(self):
+        """Four of the first twenty edits are in one cycle. The rest are separate components."""
+        source, build, rebuild = self.group_project()
+        paths = [source / f"part{i:03}.qc" for i in range(224)]
+        for i, path in enumerate(paths):
+            # A ring of eight mutual dependencies with a wide fan-out.
+            peer = (i + 1) % 8 if i < 8 else 0
+            include = "%include part001.qc\n" if i == 0 else ""
+            path.write_text(f"{include}class Part{i} {{\n"
+                            f"    int use(Part{peer} x) {{ return x.result(); }}\n"
+                            f"    int result() {{ return {i}; }}\n}}\n")
 
         def snapshot():
             return {p.name: (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest())

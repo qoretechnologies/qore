@@ -27,6 +27,7 @@ source_order_tool=$6
 incremental_tool=$7
 batch_bootstrap_tool=$8
 stale_file=
+plan_tmp=
 
 run_source_order() {
     if [ -n "${QORE_QCC_QORE_EXECUTABLE:-}" ] \
@@ -38,8 +39,11 @@ run_source_order() {
 }
 
 cleanup() {
+    if [ -n "$plan_tmp" ]; then
+        rm -f "$plan_tmp"
+    fi
     if [ -n "$stale_file" ]; then
-        rm -f "$stale_file" "$stale_file.rows" "$stale_file.keys" \
+        rm -f "$stale_file" "$stale_file.before" "$stale_file.accepted" "$stale_file.rows" "$stale_file.keys" \
             "$stale_file.order" "$stale_file.components" "$stale_file.pending" \
             "$stale_file.preload"
     fi
@@ -182,10 +186,34 @@ freeze_graph() {
     echo "$0: scheduling against dependency graph $frozen"
 }
 
+# Bracket the planner's authoritative read. When anything moved across
+# it publish an empty stamp, so the member uses the ordinary verifier.
+plan_state() {
+    [ -n "${QORE_QCC_PLAN_TOOL:-}" ] && "$QORE_QCC_PLAN_TOOL" --plan-state \
+        "$context" "$graph_snapshot" "$bootstrap_stamp" 2>/dev/null
+}
+
+finish_plan() {
+    record_external_inputs || exit 1
+    plan_tmp=$(mktemp "$plan_stamp.tmp.XXXXXX")
+    if ! { [ -s "$stale_file.before" ] && [ -s "$stale_file.accepted" ] \
+            && "$QORE_QCC_PLAN_TOOL" --plan-finish "$context" "$graph_snapshot" "$bootstrap_stamp" \
+                "$stale_file.before" "$stale_file.accepted" > "$plan_tmp" 2>/dev/null; }; then
+        : > "$plan_tmp"
+    fi
+    mv -f "$plan_tmp" "$plan_stamp"
+    plan_tmp=
+}
+
 write_stale_plan() {
+    : > "$stale_file.accepted"
+    plan_state > "$stale_file.before" || : > "$stale_file.before"
     (
         QORE_QCC_GRAPH_SNAPSHOT=$graph_snapshot
         export QORE_QCC_GRAPH_SNAPSHOT
+        if [ -s "$stale_file.before" ]; then
+            export QORE_QCC_PLAN_ROWS="$stale_file.accepted"
+        fi
         run_source_order --scc-source-stale --rebuild-closure --all-members \
             --batch-stamp "$bootstrap_stamp" "$context"
     ) > "$stale_file"
@@ -386,8 +414,7 @@ escalate_to_group_batch() {
         report_stale_components || :
         exit 1
     fi
-    record_external_inputs || exit 1
-    touch "$plan_stamp"
+    finish_plan
     exit 0
 }
 
@@ -429,8 +456,7 @@ while :; do
     freeze_graph || exit 1
     write_stale_plan
     if [ "$stale_count" -eq 0 ]; then
-        record_external_inputs || exit 1
-        touch "$plan_stamp"
+        finish_plan
         exit 0
     fi
 
