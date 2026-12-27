@@ -1742,6 +1742,9 @@ std::string QoreOnnxModel::normalizeProviderName(const std::string& name) {
     if (lname == "webgpu" || lname == "webgpuexecutionprovider") {
         return "WebGpuExecutionProvider";
     }
+    if (lname == "dnnl" || lname == "dnnlexecutionprovider") {
+        return "DnnlExecutionProvider";
+    }
     // any other provider of the runtime, such as "XNNPACK" for "XnnpackExecutionProvider"
     for (const auto& provider : getAvailableOnnxProviders()) {
         std::string lprovider = provider;
