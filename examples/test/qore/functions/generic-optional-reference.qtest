@@ -20,6 +20,9 @@ class GenericOptionalReferenceTest inherits QUnit::Test {
     constructor() : Test("GenericOptionalReference", "1.0") {
         addTestCase("optional method argument and return", \methodTest());
         addTestCase("optional function argument and return", \functionTest());
+        addTestCase("reference to a hash member", \memberTest());
+        addTestCase("nested and union targets", \nestedTest());
+        addTestCase("required reference argument", \requiredTest());
         set_return_value(main());
     }
 
@@ -41,5 +44,33 @@ class GenericOptionalReferenceTest inherits QUnit::Test {
         assertEq(8, takeOptional<reference<*int>>(\v));
         assertEq(8, takeOptional<reference<*int>>(\v, NOTHING));
         assertEq(NOTHING, noValue<reference<*int>>());
+    }
+
+    memberTest() {
+        hash<string, *int> h = ("key": 2);
+        OptionalArg<reference<*int>> c();
+        assertEq(7, c.take(\h.key));
+        assertEq(8, takeOptional<reference<*int>>(\h.key, \h.key));
+        # qore#10312 covers x = value through a supplied *T parameter in both a generic
+        # function and a method, with a local variable or a hash member as the target.
+    }
+
+    nestedTest() {
+        OptionalArg<reference<*list<*int>>> nested();
+        assertEq(7, nested.take());
+        assertEq(NOTHING, nested.absent());
+        OptionalArg<reference<*union<int, string>>> either();
+        assertEq(7, either.take());
+        assertEq(NOTHING, either.absent());
+    }
+
+    requiredTest() {
+        Program p(PO_NEW_STYLE);
+        try {
+            p.parse("sub required(reference<*int> x) {} sub probe() { required(); }", "required-reference");
+            fail("accepted a missing required reference");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.desc =~ /expects reference.*but call supplies nothing/, ex.desc);
+        }
     }
 }
