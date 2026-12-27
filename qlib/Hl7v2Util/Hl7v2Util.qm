@@ -326,6 +326,16 @@ printf("%s defines %d segments\n", summary.version, summary.counts.segments);
       @ref Hl7v2Util::hl7v2_build_oru_r01() "hl7v2_build_oru_r01()" and the schema generators accept typed hashes that
       do not declare every member that they look for; they refused them with \c INVALID-MEMBER
       (<a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
+    - the options of the validation methods of @ref Hl7v2Util::Hl7v2Schema "Hl7v2Schema" and of the constructors of the
+      read and schema providers can be typed hashes that do not declare every option
+      (<a href="https://github.com/qoretechnologies/qore/issues/10260">issue 10260</a>)
+    - the record type of the write provider (@ref Hl7v2Util::Hl7v2WriteRecordDataType "Hl7v2WriteRecordDataType")
+      accepts the records that the provider writes; it refused all of them, as all its fields were mandatory
+      (<a href="https://github.com/qoretechnologies/qore/issues/10260">issue 10260</a>)
+    - @ref Hl7v2Util::Hl7v2XmlSchemaPackageGenerator "Hl7v2XmlSchemaPackageGenerator" reads XML schemas without
+      top-level \c complexType or \c simpleType declarations, and gives a field element without documentation its
+      default name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10260">issue 10260</a>)
 
     Version 1.3
     - a schema of a remote location is cached for the process-wide TLS verification mode that it is read in

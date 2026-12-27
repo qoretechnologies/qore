@@ -223,6 +223,8 @@ public class Hl7v2WriteTypedRecordTest inherits QUnit::Test {
     recordTypeTest() {
         hash<string, AbstractDataField> fields = new Hl7v2WriteDataProvider({"path": path}).getCreateRecordType();
         assertEq(("delimiters", "fields", "message", "segments", "tag"), sort(keys fields));
+        # a record has only one of the forms
+        assertEq((), (map $1.getName(), fields.iterator(), $1.isMandatory()));
         AbstractDataField field = fields.delimiters;
         assertFalse(field.isMandatory());
         hash<Hl7v2DelimiterInfo> info = Hl7v2WriteTypedRecordTest::parse(Custom).delimiters;
