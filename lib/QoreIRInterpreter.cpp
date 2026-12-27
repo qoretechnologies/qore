@@ -8812,7 +8812,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_execute_inline_body_in_call_program_con
     QoreFunctionCallProgramContextHelper call_ctx(exec_pgm, nullptr);
     return QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
-        nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+        nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, direct_params);
 }
 
 //! Gives the parameter type error of an inlined call of a function, a closure or a method the outcome of the AST
@@ -8965,7 +8965,7 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
                 direct_params)
             : QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
                 nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
-                nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+                nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, direct_params);
         if (ok && !(xsink && *xsink)) {
             acceptInterpreterIRReturnType(sig, inst->cached_return_type, nullptr, ir_return_value, xsink);
         }
@@ -9460,7 +9460,7 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     }
     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
-        nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+        nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, direct_params);
     // the return value is checked in the callee's frame, before its parameters and the arguments that the caller gave
     // are released, as the AST interpreter checks it in the return statement (qore#7762)
     if (ok && !(xsink && *xsink)) {
@@ -9914,7 +9914,7 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
             METHV_const(uvb->getAbstractFunctionVariant())->getClassPriv(), xsink);
         ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
             nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
-            nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+            nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, direct_params);
         if (ok && !(xsink && *xsink)) {
             acceptInterpreterIRReturnType(sig, inst->cached_return_type, nullptr, ir_return_value, xsink);
         }
@@ -10278,7 +10278,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     const IRDirectParams* direct_params = use_direct_params ? &dp : nullptr;
     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
-        nullptr, uvb->getDebugEntryStatementBlock(), uvb->pgm, false, direct_params);
+        nullptr, uvb->getDebugEntryStatementBlock(), uvb->pgm, direct_params);
     // the return value is checked in the callee's frame, before its parameters and the arguments that the caller gave
     // are released, as the AST interpreter checks it in the return statement (qore#7762)
     if (ok && !(xsink && *xsink)) {
@@ -12539,7 +12539,7 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
     // makes no debugger events (qore#9827)
     QoreIRInterpreter::execute(*handler.handler_ir, rv, obe_xsink, nullptr, nullptr, nullptr,
                                &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements,
-                               dbg_pgm ? dbg_pgm : getProgram(), false, nullptr, parent_slot_cache, true);
+                               dbg_pgm ? dbg_pgm : getProgram(), nullptr, parent_slot_cache, true);
     int flow = qore_ir_take_handler_flow();
     // the request of the handler that ran this one goes on, unless a value that this run handed over to the same
     // function replaced it (see qore_ir_handler_return(), qore#7625)
@@ -14560,7 +14560,7 @@ QORE_IR_DISPATCH_NO_LOOP_ALIGN QORE_IR_DISPATCH_FUNCTION_ALIGN
 bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
         std::vector<std::string>* cleanup_log, const std::vector<QoreValue>* args,
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
-        const LocalVar* excluded_selfid, const StatementBlock* statements, QoreProgram* pgm, bool suppress_guard_deopt,
+        const LocalVar* excluded_selfid, const StatementBlock* statements, QoreProgram* pgm,
         const IRDirectParams* direct_params, std::vector<QoreValue>* parent_slot_cache, bool handler_frame) {
 #ifdef QORE_MANAGE_STACK
     if (check_stack(xsink)) {
@@ -23425,54 +23425,10 @@ load_local_done:
                     func.guard_profiles[guard_inst->guard_id].record(value);
                 }
                 if (!guardPredicate(inst->opcode, value, guard_inst->type_info)) {
-                    if (guard_inst->deopt_target && !suppress_guard_deopt) {
-                        // Guard type check failed — fall back to AST execution.
-                        // Don't raise an exception; returning false without setting
-                        // xsink tells evalTiered() to re-execute via AST.
-                        const char* guard_type = "Unknown";
-                        switch (inst->opcode) {
-                            case QoreIROpcode::GuardInt: guard_type = "GuardInt"; break;
-                            case QoreIROpcode::GuardFloat: guard_type = "GuardFloat"; break;
-                            case QoreIROpcode::GuardType: guard_type = "GuardType"; break;
-                            case QoreIROpcode::GuardNotNothing: guard_type = "GuardNotNothing"; break;
-                            default: break;
-                        }
-                        printd(2, "QoreIRInterpreter::execute() guard failed (%s) for '%s' "
-                            "— falling back to AST\n", guard_type, func.name.c_str());
-                        static constinit QoreLazyValue<bool> debug_guard_setting([]() -> bool {
-                            QoreEnvironmentValue debug_env_holder("QORE_IR_DEBUG");
-                            const char* debug_env = debug_env_holder.c_str();
-                            return debug_env && strstr(debug_env, "guard");
-                        });
-                        const bool debug_guard = debug_guard_setting.get();
-                        if (debug_guard) {
-                            qore_stderr_printf("[IR-GUARD-FAILED] execute() returning false (deopt) for '%s'\n",
-                                    func.name.c_str());
-                            qore_stderr_printf("                   Guard: %s, Value: %s\n", guard_type, value.getTypeName());
-                            if (guard_inst->type_info) {
-                                qore_stderr_printf("                   Expected: %s\n", QoreTypeInfo::getName(guard_inst->type_info));
-                            }
-                            fflush(stderr);
-                        } else {
-                            qore_stderr_printf("[IR-EXEC] execute() returning false (IR deopt triggered) for '%s' (guard: %s, value: %s)\n",
-                                    func.name.c_str(), guard_type, value.getTypeName());
-                            if (guard_inst->type_info) {
-                                qore_stderr_printf("           expected type: %s\n", QoreTypeInfo::getName(guard_inst->type_info));
-                            }
-                            fflush(stderr);
-                        }
-                        // Fire on_block_exit handlers before cleanup — guards may fire
-                        // after side-effecting code (e.g., Mutex::lock() + on_exit
-                        // Mutex::unlock()); without this, on_exit handlers are orphaned
-                        // and resources like mutexes remain locked.
-                        unwindForException();
-                        cleanupLocalCaches();
-                        return exitAfterUnwind();
-                    }
-                    // No deopt target, or top-level code (suppress_guard_deopt) —
-                    // guard failure is handled silently; continue execution with the
-                    // current value. For top-level code, deopt would re-execute the
-                    // entire block, duplicating side effects (I/O, mutations).
+                    // the code continues with the value as it is: the interpreter never gives a run up to be made again
+                    // in the AST interpreter, which would do again what the run has done already, and no lowering makes
+                    // a guard that has a target for it (qore#9381)
+                    assert(!guard_inst->deopt_target);
                 }
                 ++ip;
                 break;

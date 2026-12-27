@@ -2697,9 +2697,13 @@ static std::unique_ptr<QoreIRInstruction> readGuard(
         uint16_t opcode_raw, QoreIRBasicBlock* exc_target,
         const std::vector<QoreIRValue>& operands, uint32_t result_id,
         AOTInstReadCtx& ctx) {
+    // no lowering makes a guard with a target for a failed check, and the interpreter has no code for one: the function
+    // is refused, as another malformed instruction is (qore#9381)
+    if (QoreAOTBinaryReader::readU16(ctx.ptr) != 0xFFFF) {
+        ctx.error = "a guard has a target for a failed check";
+        return nullptr;
+    }
     auto* gi = new QoreIRGuardInstruction(static_cast<QoreIROpcode>(opcode_raw));
-    uint16_t deopt_idx = QoreAOTBinaryReader::readU16(ctx.ptr);
-    gi->deopt_target = ctx.resolveBlock(deopt_idx);
     const char* type_path = ctx.reader.readStringRef(ctx.ptr);
     gi->guard_id = QoreAOTBinaryReader::readU32(ctx.ptr);
     if (type_path && *type_path) {

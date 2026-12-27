@@ -1927,11 +1927,8 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
         // the native frames that were running when it attached is kept for them (issue #6602)
         qore_jit_clear_deopt_request();
     } else {
-        // suppress_guard_deopt=true: top-level code must not deopt on
-        // guard failure because re-executing the entire block from the
-        // beginning would duplicate side effects (I/O, mutations).
         ok = QoreIRInterpreter::execute(*ir_func, ir_return_value, xsink, nullptr,
-            nullptr, nullptr, &pre_instantiated, nullptr, this, pgm, true);
+            nullptr, nullptr, &pre_instantiated, nullptr, this, pgm);
     }
 
     // Uninstantiate nested locals after JIT execution (reverse order)
