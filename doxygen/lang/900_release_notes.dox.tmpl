@@ -545,6 +545,12 @@
     code that relied on the wait must catch the error and connect again (see @ref socket_unix_backlog_full;
     <a href="https://github.com/qoretechnologies/qore/issues/9342">issue 9342</a>).
 
+    @par Missing Constant Values
+    An @ref constant_missing_value "untyped constant initializer" that returns \c NOTHING, for example when a key
+    is missing from a <tt>hash&lt;auto&gt;</tt>, now raises \c CONSTANT-INITIALIZER-ERROR at parse commit or
+    compiled startup unless its type permits that result explicitly
+    (<a href="https://github.com/qoretechnologies/qore/issues/10189">issue 10189</a>).
+
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
     are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion

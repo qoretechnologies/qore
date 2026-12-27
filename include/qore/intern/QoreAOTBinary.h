@@ -906,7 +906,8 @@ constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
 //!        of map, select, foldl, foldr and of a streaming operator that another operator consumes, and the native code
 //!        of an image calls qore_rt_check_element_limits() for them; the record's layout is unchanged; a v59
 //!        reader would take the points for unknown ones, and refuses a v60 image by its version first (qore#10192)
-//!      - bit 0x04 of the flag byte of a constant (see QORE_AOT_CONST_FLAG_PENDING) is reserved for qore#10189
+//!      - bit 0x04 of the flag byte of a constant (QORE_AOT_CONST_FLAG_UNTYPED_INIT) records that its
+//!        untyped initializer must produce a value even when evaluated again at startup (qore#10189)
 //! The shared format version for the changes of the AOT9 batch (see v60 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT9_VERSION = 60;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
@@ -1122,6 +1123,10 @@ constexpr uint16_t QORE_AOT_CONST_EXPLICIT_TYPE_VERSION = 32;
 constexpr uint8_t QORE_AOT_CONST_FLAG_PENDING = 0x01;
 //! Bit of the pending flag byte of a constant: the constant has an explicit declared type (see v32 above)
 constexpr uint8_t QORE_AOT_CONST_FLAG_EXPLICIT_TYPE = 0x02;
+//! First format version that distinguishes untyped initializers from optional ones (qore#10189).
+constexpr uint16_t QORE_AOT_CONST_UNTYPED_INIT_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
+//! Bit of the pending flag byte: a value is required from the untyped initializer at startup.
+constexpr uint8_t QORE_AOT_CONST_FLAG_UNTYPED_INIT = 0x04;
 //! First format version whose user variant signatures can carry declared functional domains (see v33 above).
 constexpr uint16_t QORE_AOT_DECLARED_DOMAIN_VERSION = 33;
 //! First format version whose LOCAL_VARREF expressions of parameter defaults can name a top-level local (see v34 above).
@@ -1271,6 +1276,7 @@ static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERS
     && QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
     "the format changes of the AOT7 batch share one format version (v58)");
 static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
+    && QORE_AOT_CONST_UNTYPED_INIT_VERSION == QORE_AOT_BATCH_AOT9_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT9_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
     "the format changes of the AOT9 batch share one format version (v60), which the reader requires");
@@ -4623,6 +4629,7 @@ class QoreAOTBinaryDeserializer {
         QoreAOTStringRef type_path;
         uint8_t access;
         bool pending_init = false;  //!< init-func has not yet populated the value
+        bool untyped_init = false;  //!< the initializer must yield a value (#10189)
         bool explicit_type = true;  //!< the constant has an explicit declared type (format v32, #5925)
         //! Serialized value payload. Class constants are registered as shells
         //! before this blob is deserialized so nested VT_CONST_REF entries can

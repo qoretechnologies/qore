@@ -24,6 +24,15 @@ const *string LABEL = NOTHING;
 # const int Bad = "not an int";  # PARSE-TYPE-ERROR
     @endcode
 
+    @anchor constant_missing_value
+    If a constant has no declared type and the initializer has type \c auto or an unknown type, an initializer
+    that evaluates to \c NOTHING at parse commit raises \c CONSTANT-INITIALIZER-ERROR naming the constant.
+    If no value is a valid result, declare an or-nothing type, for example
+    \c "const *int Limit = lookup(Config);". A literal \c NOTHING or a function with an or-nothing return
+    type needs no such declaration. A conditional expression such as \c "f() ? 1 : NOTHING" can still have
+    type \c auto, so declare the optional type in that case too. Compiled programs and modules repeat the
+    check at startup, when the result can differ from the one seen by \c qcc.
+
     The explicit type is resolved when the constant is initialized at parse commit, like an inferred type, so it can
     name a @ref hashdecl "hashdecl" or @ref qore_classes "class" declared later in the same source or module.
 

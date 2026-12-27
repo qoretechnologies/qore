@@ -12611,7 +12611,8 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
                     // at register time).
                     // and, from format v32, QORE_AOT_CONST_FLAG_EXPLICIT_TYPE (#5925)
                     writer.writeU8((ce->hasInitExpr() ? QORE_AOT_CONST_FLAG_PENDING : 0)
-                        | (ce->hasExplicitType() ? QORE_AOT_CONST_FLAG_EXPLICIT_TYPE : 0));
+                        | (ce->hasExplicitType() ? QORE_AOT_CONST_FLAG_EXPLICIT_TYPE : 0)
+                        | (ce->hasUntypedInit() ? QORE_AOT_CONST_FLAG_UNTYPED_INIT : 0));
                     if (ce->hasInitExpr()) {
                         // Class constants with init expressions get NOTHING placeholder
                         [[maybe_unused]] bool placeholder_ok = writer.writeValue(QoreValue());
@@ -12909,7 +12910,8 @@ static bool writeConstantsSection(QoreAOTBinaryWriter& writer, const AOTSerializ
         // references from sibling `.qo`s defer evaluation.
         // and, from format v32, QORE_AOT_CONST_FLAG_EXPLICIT_TYPE (#5925)
         writer.writeU8((ce->hasInitExpr() ? QORE_AOT_CONST_FLAG_PENDING : 0)
-            | (ce->hasExplicitType() ? QORE_AOT_CONST_FLAG_EXPLICIT_TYPE : 0));
+            | (ce->hasExplicitType() ? QORE_AOT_CONST_FLAG_EXPLICIT_TYPE : 0)
+            | (ce->hasUntypedInit() ? QORE_AOT_CONST_FLAG_UNTYPED_INIT : 0));
         if (ce->hasInitExpr()) {
             // Constants with init expressions will be initialized at runtime
             // by their lowered init function — serialize NOTHING as placeholder
@@ -19328,6 +19330,8 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
                 pcc.access = caccess;
                 pcc.pending_init = (cpending != 0);
                 pcc.explicit_type = cexplicit_type;
+                pcc.untyped_init = reader.getHeader().version >= QORE_AOT_CONST_UNTYPED_INIT_VERSION
+                    && (cflags & QORE_AOT_CONST_FLAG_UNTYPED_INIT);
                 pcc.value_blob = std::move(value_blob);
                 if (preload_parse_constant_values) {
                     pcc.parse_value_blob = std::move(parse_value_blob);
@@ -20064,6 +20068,7 @@ bool QoreAOTBinaryDeserializer::registerClassConstantShells(std::string& error) 
             if (ce) {
                 ce->loc = getBlobLocation();
                 ce->explicit_type = pcc.explicit_type;
+                ce->untyped_init = pcc.untyped_init;
                 // Every class constant shell starts without its serialized value.
                 // Keep it pending so sibling constants that refer forward do not
                 // resolve to the placeholder value installed by addUserConstant().
@@ -21263,6 +21268,8 @@ bool QoreAOTBinaryDeserializer::registerNamespaceConstantShells(std::string& err
             ns_list[ns_idx]->markMayHaveUserExports();
         }
         ce->explicit_type = explicit_type;
+        ce->untyped_init = reader.getHeader().version >= QORE_AOT_CONST_UNTYPED_INIT_VERSION
+            && (flags & QORE_AOT_CONST_FLAG_UNTYPED_INIT);
 
         ce->aot_shell_pending = true;
         if (pending) {

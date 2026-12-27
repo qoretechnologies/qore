@@ -279,7 +279,7 @@ uint64_t qore_next_constant_init_seq() {
 ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, QoreValue val, const QoreTypeInfo* ti,
         bool n_pub, bool n_init, bool n_builtin, ClassAccess n_access, QoreParseTypeInfo* pti)
         : loc(loc), name(n), typeInfo(ti), parseTypeInfo(pti), val(val), in_init(false), pub(n_pub),
-        init(n_init), builtin(n_builtin), explicit_type(ti || pti), has_init_expr(false),
+        init(n_init), builtin(n_builtin), explicit_type(ti || pti), untyped_init(false), has_init_expr(false),
         saved_val_set(false), aot_shell_pending(false), external_stub(false), external_stub_dependent(false),
         delayed_init(false), aot_parse_shell_value_set(false), runtime_dependent(false), mod_imported(false),
         // a constant created already initialized -- every builtin -- is finished now; one that still has to
@@ -310,6 +310,7 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
         typeInfo(old.typeInfo.get()), user_code(old.user_code),
         in_init(false), pub(old.pub), init(true), builtin(old.builtin),
         explicit_type(old.explicit_type),
+        untyped_init(old.untyped_init),
         has_init_expr(old.has_init_expr),
         saved_val_set(false),
         aot_shell_pending(false),
@@ -573,6 +574,11 @@ void ConstantEntry::del(ExceptionSink* xsink) {
 
 int ConstantEntry::convertRuntimeValue(QoreValue& value, ExceptionSink* xsink) const {
     if (!explicit_type) {
+        if (untyped_init && value.isNothing()) {
+            xsink->raiseException("CONSTANT-INITIALIZER-ERROR", "an untyped initializer returned NOTHING; "
+                "declare an or-nothing type if the value is optional (while initializing constant '%s')", name.c_str());
+            return -1;
+        }
         return 0;
     }
     ExceptionSink conv_xsink;
@@ -712,6 +718,7 @@ void ConstantEntry::makeExternalStubDeclaration() {
     delayed_init = false;
     init_failed = false;
     init_failure.reset();
+    untyped_init = false;
     has_init_expr = false;
     aot_shell_pending = false;
     external_stub = true;
@@ -885,6 +892,9 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
     saved_val = val.takeIfNode();
     saved_val_set = true;
+    // Publication replaces the inferred type with the type of the value. Preserve the rule of the expression
+    // for a compiled initializer, whose value may be different at startup (qore#10189).
+    untyped_init = !explicit_type && !QoreTypeInfo::hasType(typeInfo);
     has_init_expr = true;
     delayed_init.store(true, std::memory_order_release);
     val = new RuntimeConstantRefNode(loc, this);
@@ -1292,6 +1302,11 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
                     QoreTypeInfo::acceptAssignment(typeInfo, "<constant>", *new_val, &xsink, semantic_policy);
                 }
             } else {
+                // A literal NOTHING and an expression with an optional type both declare that absence is valid.
+                if (untyped_init && new_val->isNothing()) {
+                    xsink.raiseException("CONSTANT-INITIALIZER-ERROR", "an untyped initializer returned NOTHING; "
+                        "declare an or-nothing type if the value is optional");
+                }
                 // a date has the type of its subtype, as a date literal does (issue #5722)
                 new_type = QoreTypeInfo::getKnownValueType(*new_val);
             }

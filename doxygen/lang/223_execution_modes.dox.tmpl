@@ -691,9 +691,10 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     or subtract an integer as a timeout in milliseconds to or from a date, as in the source, and has a second word of
     required features in its header (68 bytes); version 59 can record the type of a cast to a class with type
     parameters in its type arguments; in version 60, map and select take a buffer as one value, and iterate the
-    elements of a slice of a buffer, as in the interpreter, and compiled code
+    elements of a slice of a buffer, as in the interpreter, compiled code
     has the checks of the limits of sandboxed code between the elements of operators (see
-    @ref sandbox_interrupt_check_points).
+    @ref sandbox_interrupt_check_points), and it records which untyped constant initializers must
+    produce a value at startup.
 
     Common \c qcc options:
 
@@ -736,7 +737,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --code-frames|Report the parse errors and warnings of the compiled code as code frames on stderr (also with the environment variable \c QORE_CODE_FRAMES)
     |\c --dump-info|Inspect embedded AOT metadata without executing code
     |\c --dump-symbols|Include an nm-like symbol table in dump output
-    |\c --dump-sections|Include object and AOT section tables in dump output
+    |\c --dump-sections|Include object and AOT section tables and the count of untyped constant initializers in dump output
 
     @subsection qcc_modules Compiling Modules
 

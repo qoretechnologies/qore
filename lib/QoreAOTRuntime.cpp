@@ -16113,6 +16113,12 @@ static int executeInitFunctions(
                 printd(0, "AOT init: '%s' remained unresolved after %d rounds; last exception: %s: %s%s\n",
                     descriptors[di].name.c_str(), 32, last_error[di].c_str(), last_desc[di].c_str(),
                     last_error_pending[di] ? " (pending)" : "");
+                // An unfinished dependency can yield NOTHING during a retry. Once retries are exhausted,
+                // fail the script at startup even if it never reads the constant (qore#10189).
+                if (script_load && failure_sink && !*failure_sink && !last_error_pending[di]
+                        && last_error[di] == "CONSTANT-INITIALIZER-ERROR") {
+                    failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
+                }
                 if (first_any_err_di == descriptors.size()) {
                     first_any_err_di = di;
                 }

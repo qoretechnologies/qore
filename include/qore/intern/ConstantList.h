@@ -280,6 +280,7 @@ public:
         pub : 1,          // public constant (modules only)
         builtin : 1,      // builtin vs user
         explicit_type : 1, // constant has an explicit declared type
+        untyped_init : 1, // neither the constant nor its delayed initializer has a declared type (#10189)
         has_init_expr : 1, // had a delayed-eval init expression (for AOT)
         external_stub : 1, // qcc --stub declaration; value is supplied by the runtime host
         external_stub_dependent : 1, // initializer references an external stub constant
@@ -661,6 +662,11 @@ public:
     //! Returns true if this constant had a delayed-eval init expression
     DLLLOCAL bool hasInitExpr() const {
         return has_init_expr;
+    }
+
+    //! Returns true if the initializer must produce a value, also when run from compiled code
+    DLLLOCAL bool hasUntypedInit() const {
+        return untyped_init;
     }
 
     //! Returns true if this constant has an explicit declared type
