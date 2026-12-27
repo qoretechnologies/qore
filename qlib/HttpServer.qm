@@ -14804,8 +14804,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns @ref True if a call of a handler raised an error because the handler was deleted meanwhile
-    /** The object is no value any more when its deletion has begun, so an error of an object of the handler that was
-        deleted, with the handler still there, is not taken for it
+    /** The object is no value any more once its destructor has returned, which is before a call or a use of a member is
+        refused; the error of another deleted object, with the handler still there, is not taken for it
     */
     private:internal static bool isHandlerDeleted(*AbstractHttpSocketHandlerInterface h, hash<ExceptionInfo> ex) {
         return !h && ex.err == "OBJECT-ALREADY-DELETED";
