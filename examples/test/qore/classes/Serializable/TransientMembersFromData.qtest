@@ -1,0 +1,380 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class TransientMembersFromDataTest
+
+#! A class with transient members with and without an initializer
+class TmdBase inherits Serializable {
+    public {
+        int kept = 1;
+        transient int with_default = 10;
+        transient *int without_default;
+    }
+
+    private:internal {
+        transient *int hidden;
+        transient int shared_name = 20;
+    }
+
+    *int getHidden() {
+        return hidden;
+    }
+
+    int getBaseSharedName() {
+        return shared_name;
+    }
+}
+
+#! A subclass with a member of its own that has the name of a private:internal transient member of the base class
+class TmdSub inherits TmdBase {
+    public {
+        int sub_kept = 2;
+    }
+
+    private:internal {
+        int shared_name = 30;
+    }
+
+    setSharedName(int i) {
+        shared_name = i;
+    }
+
+    int getSubSharedName() {
+        return shared_name;
+    }
+}
+
+#! A base class with a private:internal member
+class TmdPlainBase inherits Serializable {
+    private:internal {
+        int name = 1;
+    }
+
+    setBaseName(int i) {
+        name = i;
+    }
+
+    int getBaseName() {
+        return name;
+    }
+}
+
+#! A subclass with a transient member that has the name of the private:internal member of the base class
+class TmdTransientSub inherits TmdPlainBase {
+    private:internal {
+        transient int name = 5;
+    }
+
+    int getSubName() {
+        return name;
+    }
+}
+
+#! A class that reads its data itself
+class TmdReader inherits Serializable {
+    public {
+        int i = 1;
+        transient *int t;
+        transient *hash<auto> given;
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        given = members;
+        i = members.i;
+        t = members.t;
+    }
+}
+
+#! A class without public members, whose data can have other names
+class TmdOther inherits Serializable {
+    private {
+        int i = 1;
+        transient *int t;
+    }
+
+    auto getValue(string name) {
+        return self{name};
+    }
+}
+
+#! An object that is used by other code
+class TmdItem inherits Serializable {
+    public {
+        int id = 0;
+    }
+
+    private {
+        transient *int state;
+    }
+
+    int getState() {
+        return state ?? -1;
+    }
+}
+
+#! A base class that does not know the transient members of the classes below
+class TmdTop inherits Serializable {
+    public {
+        int top = 1;
+    }
+}
+
+class TmdLow inherits TmdTop {
+    public {
+        transient *int late;
+        transient int late_default = 10;
+    }
+}
+
+class TmdSide inherits Serializable {
+    public {
+        int side = 1;
+    }
+}
+
+class TmdBoth inherits TmdLow, TmdSide {
+    public {
+        int both = 1;
+    }
+}
+
+#! A class that inherits a member that it cannot access, and a subclass with a transient member of the same name
+class TmdMiddle inherits TmdPlainBase {
+    public {
+        int middle = 1;
+    }
+}
+
+class TmdBelowMiddle inherits TmdMiddle {
+    public {
+        transient *int name;
+    }
+}
+
+#! A class that writes the value of a transient member, but does not read its data itself
+class TmdWriter inherits Serializable {
+    public {
+        int i = 1;
+        transient int t = 10;
+    }
+
+    private:internal hash<auto> serializeMembers(*hash<auto> members) {
+        return {"i": i, "t": t};
+    }
+}
+
+#! A class whose members and transient member can refer to the same values
+class TmdHolder inherits Serializable {
+    public {
+        *TmdItem item;
+        *list<auto> l1;
+        *list<auto> l2;
+        transient *TmdItem other_item;
+        transient *list<auto> other_list;
+    }
+}
+
+#! Verifies that data give no value to a transient member of a class that does not read its data itself
+class TransientMembersFromDataTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TransientMembersFromData", "1.0", \ARGV) {
+        addTestCase("values for transient members are not used", \valueTest());
+        addTestCase("transient members of a base class", \baseClassTest());
+        addTestCase("transient members in the data of a class that does not have them", \otherClassTest());
+        addTestCase("a class that writes transient members", \writerTest());
+        addTestCase("a name that is transient in one class only", \sameNameTest());
+        addTestCase("data that Qore writes", \ownDataTest());
+        addTestCase("a class that reads its data itself", \readerTest());
+        addTestCase("a name that the class does not declare", \unknownNameTest());
+        addTestCase("values that other members refer to as well", \sharedValueTest());
+        addTestCase("data of another Program, used by restricted code", \otherProgramTest());
+        set_return_value(main());
+    }
+
+    #! Returns the data of an object, with the given values added for one class of it
+    private static hash<SerializationInfo> makeData(Serializable obj, string cls, hash<auto> values) {
+        hash<SerializationInfo> rv = Serializable::serializeToData(obj);
+        rv._index{rv._data._index}._class_data{cls} += values;
+        return rv;
+    }
+
+    valueTest() {
+        TmdBase obj = Serializable::deserialize(makeData(new TmdBase(), "TmdBase",
+            {"kept": 5, "with_default": 6, "without_default": 7, "hidden": 8}));
+        assertEq(5, obj.kept);
+        assertEq(10, obj.with_default, "the initializer gives the value");
+        assertNothing(obj.without_default, "no initializer: no value");
+        assertNothing(obj.getHidden());
+        # a value that the member would not accept is not used either
+        obj = Serializable::deserialize(makeData(new TmdBase(), "TmdBase", {"without_default": "text"}));
+        assertEq(1, obj.kept);
+        assertNothing(obj.without_default);
+    }
+
+    baseClassTest() {
+        # in the data of the base class
+        TmdSub obj = Serializable::deserialize(makeData(new TmdSub(), "TmdBase",
+            {"kept": 5, "without_default": 7, "hidden": 8}));
+        assertEq(5, obj.kept);
+        assertEq(2, obj.sub_kept);
+        assertNothing(obj.without_default);
+        assertNothing(obj.getHidden());
+        # in the data of the subclass: members that it can access, and one that it cannot
+        obj = Serializable::deserialize(makeData(new TmdSub(), "TmdSub",
+            {"sub_kept": 6, "with_default": 9, "without_default": 7, "hidden": 8}));
+        assertEq(6, obj.sub_kept);
+        assertEq(10, obj.with_default);
+        assertNothing(obj.without_default);
+        assertNothing(obj.getHidden());
+    }
+
+    otherClassTest() {
+        # in the data of the base class of the class that declares the member
+        TmdBoth obj = Serializable::deserialize(makeData(new TmdBoth(), "TmdTop",
+            {"top": 5, "late": 7, "late_default": 8}));
+        assertEq(5, obj.top);
+        assertNothing(obj.late);
+        assertEq(10, obj.late_default);
+        # in the data of another base class of the object
+        obj = Serializable::deserialize(makeData(new TmdBoth(), "TmdSide",
+            {"side": 6, "late": 7, "late_default": 8}));
+        assertEq(6, obj.side);
+        assertNothing(obj.late);
+        assertEq(10, obj.late_default);
+        # members that are not transient are set as before
+        assertEq(1, obj.top);
+        assertEq(1, obj.both);
+        # in the data of a class that inherits another member with the name, which it cannot access
+        TmdBelowMiddle below();
+        below.setBaseName(2);
+        below = Serializable::deserialize(makeData(below, "TmdMiddle", {"middle": 5, "name": 7}));
+        assertEq(5, below.middle);
+        assertNothing(below.name);
+        assertEq(2, below.getBaseName());
+    }
+
+    writerTest() {
+        TmdWriter obj();
+        obj.i = 5;
+        obj.t = 6;
+        obj = Serializable::deserialize(obj.serialize());
+        assertEq(5, obj.i);
+        assertEq(10, obj.t);
+    }
+
+    sameNameTest() {
+        # transient in the base class only
+        TmdSub obj();
+        obj.setSharedName(31);
+        obj = Serializable::deserialize(makeData(obj, "TmdBase", {"shared_name": 21}));
+        assertEq(31, obj.getSubSharedName());
+        assertEq(20, obj.getBaseSharedName());
+        # transient in the subclass only
+        TmdTransientSub child();
+        child.setBaseName(2);
+        hash<SerializationInfo> info = Serializable::serializeToData(child);
+        info._index{info._data._index}._class_data.TmdTransientSub = {"name": 6};
+        child = Serializable::deserialize(info);
+        assertEq(2, child.getBaseName());
+        assertEq(5, child.getSubName());
+    }
+
+    ownDataTest() {
+        TmdSub obj();
+        obj.kept = 5;
+        obj.sub_kept = 6;
+        obj.with_default = 7;
+        obj.without_default = 8;
+        obj.setSharedName(9);
+        foreach auto data in ((obj.serialize(), Serializable::serializeToData(obj))) {
+            TmdSub rest = Serializable::deserialize(data);
+            assertEq(5, rest.kept);
+            assertEq(6, rest.sub_kept);
+            assertEq(9, rest.getSubSharedName());
+            assertEq(10, rest.with_default);
+            assertNothing(rest.without_default);
+            assertEq(20, rest.getBaseSharedName());
+        }
+    }
+
+    readerTest() {
+        TmdReader obj = Serializable::deserialize(makeData(new TmdReader(), "TmdReader", {"i": 2, "t": 3}));
+        assertEq({"i": 2, "t": 3}, obj.given);
+        assertEq(2, obj.i);
+        assertEq(3, obj.t);
+    }
+
+    unknownNameTest() {
+        TmdOther obj = Serializable::deserialize(makeData(new TmdOther(), "TmdOther",
+            {"i": 2, "t": 3, "other": 4}));
+        assertEq(2, obj.getValue("i"));
+        assertNothing(obj.getValue("t"));
+        assertEq(4, obj.getValue("other"));
+    }
+
+    #! values that a transient member and other members refer to in the data are complete in the other members
+    sharedValueTest() {
+        TmdHolder obj();
+        obj.item = new TmdItem();
+        obj.item.id = 3;
+        list<auto> l = (1, "two", {"three": 3});
+        obj.l1 = l;
+        obj.l2 = l;
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        hash<auto> data = info._index{info._data._index}._class_data.TmdHolder;
+        info._index{info._data._index}._class_data.TmdHolder += {
+            "other_item": data.item,
+            "other_list": data.l1,
+        };
+        TmdHolder rest = Serializable::deserialize(info);
+        assertEq(3, rest.item.id);
+        assertEq(-1, rest.item.getState());
+        assertEq(l, rest.l1);
+        assertEq(l, rest.l2);
+        assertNothing(rest.other_item);
+        assertNothing(rest.other_list);
+    }
+
+    #! the data come from a Program whose version of the class has no transient member
+    otherProgramTest() {
+        Program sender(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        sender.parse("%modern
+class TmdItem inherits Serializable {
+    public {
+        int id = 0;
+    }
+
+    private {
+        *int state;
+    }
+
+    constructor(int id, int state) {
+        self.id = id;
+        self.state = state;
+    }
+}
+
+binary sub get_result() {
+    return Serializable::serialize({\"item\": new TmdItem(1, 2)});
+}
+", "sender");
+        # the result is read here, and code that is restricted from the file system uses the object in it
+        hash<auto> result = Serializable::deserialize(sender.callFunction("get_result"));
+        assertTrue(result.item instanceof TmdItem);
+        assertEq(1, result.item.id);
+        Program user(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        user.parse("%modern
+hash<auto> sub map_record(hash<auto> rec) {
+    return {\"id\": rec.item.id, \"state\": rec.item.getState()};
+}
+", "user");
+        assertEq({"id": 1, "state": -1}, user.callFunction("map_record", result));
+    }
+}

@@ -1610,6 +1610,31 @@ int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationCon
     return 0;
 }
 
+//! Returns true if the member that is set for a name in the data of a class of an object is declared transient
+/** @param cls the class whose data have the name; its own member or the one that it inherits decides
+    @param obj_cls the class of the object: decides if \a cls has no member with the name or cannot access it, as the
+    member is then found there when it is set; a member that can be used only in the class that declares it is not found
+    from another class
+    @param name the name in the data
+
+    A member that a class inherits does not have the flag, which is read from the class that declares the member
+*/
+static bool qore_is_transient_member(const qore_class_private& cls, const qore_class_private& obj_cls,
+        const char* name) {
+    const QoreMemberInfo* mi = cls.members.find(name);
+    if (!mi || mi->access == Inaccessible) {
+        const QoreMemberInfo* obj_mi = obj_cls.members.find(name);
+        if (obj_mi && obj_mi->access <= Private) {
+            mi = obj_mi;
+        }
+    }
+    if (mi && !mi->local()) {
+        const qore_class_private* decl = mi->getClass();
+        mi = decl ? decl->members.find(name) : nullptr;
+    }
+    return mi && mi->getTransient();
+}
+
 int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink) const {
     assert(xsink);
     const auto [first, last] = members.localRange();
@@ -2259,6 +2284,11 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                                     : "code restricted from a functional domain that a lent object is lent for",
                                     cmhi.getKey(), mcls.getName());
                                 return QoreValue();
+                            }
+                            // the class gives a transient member its value, not the data
+                            if (!deserializeMembers && qore_is_transient_member(*mcls_priv,
+                                    *qore_class_private::get(cls), cmhi.getKey())) {
+                                continue;
                             }
                             ValueHolder vh(deserializeData(cmhi.get(), context, xsink), xsink);
                             if (*xsink) {
