@@ -66344,6 +66344,46 @@ static QoreValue f_dbg_sandbox_foreign_code_call(const QoreListNode* params, Run
     return call->invoke(nullptr, xsink);
 }
 
+//! Returns which listings have a module for code that a Program compiled and that runs in the current one
+/** Qore code enters the Program that compiled it, so a test cannot make such a call with Qore code (qore#9004)
+
+    @return a hash with \c hash, \c list (the listings of the modules) and \c mask (the lookup of
+    get_module_parse_option_mask())
+*/
+static QoreValue f_dbg_foreign_code_module_listed(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    QoreStringValueHelper name(get_param_value(params, 1));
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreCallParseOptionsOverride o;
+    o.code_pgm = *pgm;
+    RuntimeParseOptionsOverrideHelper foreign_po(o);
+    QoreProgram* current = rc.getProgram();
+    ReferenceHolder<QoreHashNode> modules(QMM.getModuleHash(current), xsink);
+    ReferenceHolder<QoreListNode> l(QMM.getModuleList(current), xsink);
+    bool in_list = false;
+    ConstListIterator li(*l);
+    while (li.next()) {
+        const QoreValue entry = li.getValue();
+        if (entry.getType() != NT_HASH) {
+            continue;
+        }
+        QoreStringValueHelper entry_name(entry.get<const QoreHashNode>()->getKeyValue("name"));
+        if (**entry_name == name->c_str()) {
+            in_list = true;
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("hash", modules->existsKey(name->c_str()), xsink);
+    rv->setKeyValue("list", in_list, xsink);
+    rv->setKeyValue("mask", QMM.isListed(current, name->c_str()), xsink);
+    return rv.release();
+}
+
 //! Returns the number of active barriers of library code on the current thread that could not be recorded
 static QoreValue f_dbg_module_init_barrier_unrecorded(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -67918,6 +67958,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_foreign_code_call", f_dbg_sandbox_foreign_code_call, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_foreign_code_module_listed", f_dbg_foreign_code_module_listed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "name");
     qns.addBuiltinVariant("dbg_module_init_barrier_unrecorded", f_dbg_module_init_barrier_unrecorded, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_module_init_barrier_call", f_dbg_module_init_barrier_call, QCF_NO_FLAGS,
