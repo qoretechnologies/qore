@@ -9624,6 +9624,10 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     returns \c 1 without submitting headers, so the caller can fall back to handler-thread
     streaming.
 
+    If the socket is used by an I/O thread, the call waits for that thread to submit the response.  A
+    \c THREAD-CANCELLED exception from this wait does not mean that the response was not submitted: the caller must not
+    send another response on the stream.
+
     @param stream_id the HTTP/2 stream ID
     @param status_code the HTTP status code
     @param headers optional response headers
@@ -9660,7 +9664,8 @@ int Socket::submitHttp2StreamingResponseWithStream(int stream_id, int status_cod
     The operation ends when the frames and the data that were given to the session have been written; streams may stay
     open.  While the peer's flow-control window holds data back, the operation waits for the peer.  If the peer closes
     the connection when only such data is left, the operation ends without an exception, and the data is not sent; if
-    other output is outstanding, an \c HTTP2-ERROR exception is raised.
+    other output is outstanding, a step of the operation raises an exception: \c SOCKET-SEND-ERROR if the write fails,
+    \c HTTP2-ERROR if the peer has closed the connection.
     The operation does not read the @ref Qore::InputStream "InputStream" of a response (see
     @ref submitHttp2StreamingResponseWithStream()).
 
