@@ -103,7 +103,7 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
         addTestCase("static initializers that sandboxed code has run", \staticInitTest(), True);
         addTestCase("static initializers that code with parse options has run", \staticInitTest(), False);
         addTestCase("a registration that static initializers reach", \staticInitReadTest());
-        addTestCase("a module that restricted code loads by its path has no worker", \restrictedModuleTest());
+        addTestCase("restricted code is refused the static initializers without a worker", \restrictedReaderTest());
         addTestCase("sandboxed code makes no deferred registration", \governedRegistrationTest());
         addTestCase("a worker whose sandbox cannot be determined delivers changes", \undeterminedDeliveryTest());
         set_return_value(main());
@@ -552,51 +552,47 @@ public class NestedDeferredRegistrationTest inherits QUnit::Test {
         assertNeq(NestedRuns::seen{outer + "-reg"}, NestedRuns::seen{outer + "-init"});
     }
 
-    #! The module's own code is restricted then, so that a worker could not run a job either and would leave it to a
-    #! further thread: there is none, and a reader gets an error at once
-    restrictedModuleTest() {
+    #! Without a catalog worker, restricted code that needs the static initializers is refused, and they don't run
+    /** In a child process, as this one has initializers and a worker of its own
+    */
+    restrictedReaderTest() {
         string dir = make_tmp_dir("nested-deferred-");
         on_exit remove_tree(dir);
-        # the module path has the other modules, but not this one
-        mkdir(dir + "/lib");
         string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
-        Dir d();
-        d.chdir(qlib);
-        map symlink(qlib + "/" + $1, dir + "/lib/" + $1), d.list(), $1 !~ /^DataProvider(\.|$)/;
-        # the binary modules that this process loaded, also those of the default module path; a compiled user module of
-        # qlib is there already
-        map symlink($1.filename, dir + "/lib/" + basename($1.filename)), get_module_hash().iterator(),
-            !$1.builtin && !$1.user && $1.filename =~ /\.qmod$/ && basename($1.filename) !~ /^DataProvider\./
-                && !hlstat(dir + "/lib/" + basename($1.filename));
-        list<string> path = (dir + "/lib",)
-            + (map $1, (ENV.QORE_MODULE_DIR ?? "").split(PathSep), $1.val() && !is_dir($1 + "/DataProvider"));
         File f();
         f.open2(dir + "/restricted.q", O_CREAT | O_WRONLY | O_TRUNC);
         f.write(sprintf("%%modern
 %%no-child-restrictions
-Program p(PO_NEW_STYLE | PO_NO_NETWORK);
-p.parse(\"%%requires %s/DataProvider
+%%prepend-module-path %s
+%%requires reflection
+%%requires DataProvider
 our int runs = 0;
-auto sub test() {
-    DataProvider::registerStaticInitializer(sub () { ++runs; });
+DataProvider::checkStaticInit();
+# the process has no worker, as when code that may not create its capability loaded the module first
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+starter.setValue();
+DataProvider::registerStaticInitializer(sub () { ++runs; });
+Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+p.parse(\"%%requires DataProvider
+string sub test() {
     try {
         DataProvider::checkStaticInit();
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
+    return 'no error';
 }
-int sub get_runs() { return runs; }
 \", \"restricted\");
-p.run();
-printf(\"%%y %%d\\n\", p.callFunction(\"test\"), p.callFunction(\"get_runs\"));
+printf(\"%%s %%d\\n\", p.callFunction(\"test\"), runs);
+DataProvider::checkStaticInit();
+printf(\"host: %%d\\n\", runs);
 ", qlib));
         f.close();
         # stderr can have warnings of the module loader
-        int rc = system(sprintf("QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR='%s' '%s' '%s' > '%s' 2> '%s'",
-            path.join(PathSep), TestInterpreter::qore_interpreter(), dir + "/restricted.q", dir + "/out",
-            dir + "/err"));
+        int rc = system(sprintf("'%s' '%s' > '%s' 2> '%s'", TestInterpreter::qore_interpreter(),
+            dir + "/restricted.q", dir + "/out", dir + "/err"));
         assertEq(0, rc, ReadOnlyFile::readTextFile(dir + "/err"));
-        assertEq("\"DATA-PROVIDER-LAZY-INIT-ERROR\" 0", trim(ReadOnlyFile::readTextFile(dir + "/out")));
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR 0\nhost: 1", trim(ReadOnlyFile::readTextFile(dir + "/out")));
     }
 
     #! A registration that an initializer reaches through sandboxed code runs on a host thread, while the thread that it
