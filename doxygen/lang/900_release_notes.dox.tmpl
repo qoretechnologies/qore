@@ -1608,6 +1608,11 @@
     error and retries that file at the next poll, and an @ref ftppollererrors "FtpPoller" or \c SftpPoller after the
     \c "error_delay", instead of stopping polling; code that relied on the stop must call \c stop() itself.
 
+    @par FtpPoller Writes Only Files With Plain Names to local_dir, and Transfers Files of Size 0
+    With the \c "local_dir" option, an @ref ftppollerentries "FtpPoller" skips a file whose name is not a plain file
+    name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an
+    empty local file; see @ref ftppollerv2_10.
+
     @par date() Raises an Exception for Text After a Date or Time
     @ref Qore::date(string) "date(string)" and @ref Qore::TimeZone::date(string) "TimeZone::date(string)" raise
     \c INVALID-DATE for text after a date or time other than white space, a zone designator, \c UTC, \c GMT or the
@@ -4405,6 +4410,8 @@
         (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
         \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - with the \c "local_dir" option, only files with plain file names are written to the local directory, and a
+        file of size 0 is transferred as any other file (see @ref ftppollerv2_10)
       - see @ref ftppollerv2_4, @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 
     - @ref ftppollerutilintro "FtpPollerUtil" module

@@ -137,6 +137,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         #! optional override reply for SIZE as {"code": int, "msg": string} (qore#9356)
         *hash<auto> size_reply_override;
 
+        #! names listed as regular files in addition to the files of the directory (see setListedNames())
+        list<string> listed_names = ();
+        #! the text before each name in the answers to NLST (see setNlstPrefix())
+        string nlst_prefix = "";
         const PollInterval = 250ms;
     }
 
@@ -221,6 +225,16 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     */
     setListFormat(string fmt) {
         list_format = fmt;
+    }
+
+    #! Lists the given names as regular files too, in the answers to \c NLST and \c MLSD; no such files need to exist
+    setListedNames(list<string> names) {
+        listed_names = names;
+    }
+
+    #! Puts the given text before each name in the answers to \c NLST, as a server that answers with paths does
+    setNlstPrefix(string prefix) {
+        nlst_prefix = prefix;
     }
 
     #! Calls the given code with each command that a client sends, before the command is executed
@@ -710,6 +724,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     string result;
                     if (mlsd) {
                         map result += machineEntry($1.name, $1), files;
+                        map result += sprintf("Type=file;Size=1;Perm=r; %s\r\n", $1), listed_names;
                     } else if (long_list) {
                         switch (list_format) {
                             case "dos":
@@ -726,7 +741,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                                 break;
                         }
                     } else {
-                        map result += $1.name + "\r\n", files;
+                        map result += nlst_prefix + $1.name + "\r\n", files;
+                        map result += $1 + "\r\n", listed_names;
                     }
                     # an empty directory has an empty listing
                     data.send(result ?? "");
