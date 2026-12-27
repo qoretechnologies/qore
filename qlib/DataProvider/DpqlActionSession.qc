@@ -112,6 +112,8 @@ public const DpqlPreservesSandboxDenials = True;
     applications and applications listed in a host-configured provider index (\c QORE_PROVIDER_INDEX_DIR) are
     resolved; when no provider index is configured, sandboxed code does not load data provider modules on demand,
     and an unloaded application raises \c CONTEXT-ERROR explaining that its module is not loaded.
+
+    @note A session has one context and is not made for use by several threads at the same time.
 */
 public class DpqlActionSession {
     public {
@@ -255,9 +257,10 @@ public class DpqlActionSession {
         already-registered applications or applications listed in a host-configured provider index; without a
         configured index, sandboxed code does not load data provider modules on demand and raises \c CONTEXT-ERROR.
 
-        If \c dpql-set-context ends with an error, the session keeps the context that it had.  This includes a record
-        with a field whose type needs too many type descriptions; see
-        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".
+        If \c dpql-set-context ends with an error before the context is changed, the session keeps the context that it
+        had.  This includes a record with a field whose type needs too many type descriptions; see
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  An error in the
+        deletion of the old provider is raised after the change: the session has the new context then.
     */
     hash<auto> handleAction(string action, *hash<auto> args) {
         switch (action) {
@@ -944,10 +947,42 @@ public class DpqlActionSession {
 
     #! Returns the description of a field; an error, except the denial of a sandbox or policy, names the field
     private static hash<auto> getNamedFieldInfo(string name, AbstractDataField field) {
-        on_error rethrow $1.err, dp_is_sandbox_denial_error($1.err)
-            ? $1.desc
-            : sprintf("%s (field %y)", $1.desc, name), $1.arg;
-        return field.getInfo();
+        try {
+            return field.getInfo();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!dp_is_sandbox_denial_error(ex.err)) {
+                *string desc = DpqlActionSession::getFieldErrorText(ex.desc, name);
+                if (desc) {
+                    rethrow ex.err, desc, ex.arg;
+                }
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns the description of an error as text with the name of the field
+    /** @param desc the description of the error, which is not always a string
+        @param name the name of the field
+
+        @return the text, or @ref nothing if the description cannot be written as valid text
+    */
+    private static *string getFieldErrorText(auto desc, string name) {
+        string field = AbstractDataProvider::getErrorName(name);
+        if (!exists desc) {
+            return sprintf("the field cannot be described (field %s)", field);
+        }
+        try {
+            string text = desc.typeCode() == NT_STRING
+                ? sprintf("%s (field %s)", desc, field)
+                : sprintf("%y (field %s)", desc, field);
+            if (text.isEncodingValid()) {
+                return text;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+        }
     }
 
     private list<hash<auto>> getFieldInfoList(*hash<string, AbstractDataField> field_map) {
