@@ -28,8 +28,17 @@ class ParseFirstExceptionOnlyTest inherits QUnit::Test {
         string output = backquote(sprintf("'%s' '%s' 2>&1", replace(native, "'", "'\\''"),
             replace(tmp.path, "'", "'\\''")), \rc);
         assertEq(0, rc, output);
-        # one of the two errors of a file is skipped, and is counted
-        assertTrue(output =~ /^1 exception\(s\) skipped$/m, output);
+        # two files have two errors each: one of them is skipped, and is counted; no other file has a skipped error
+        string file = "";
+        string skipped = "";
+        foreach string line in (output.split("\n")) {
+            if (line.equalPartial("file: ")) {
+                file = line.substr(6);
+            } else if (line =~ /skipped/) {
+                skipped += file + ": " + line + "\n";
+            }
+        }
+        assertEq("two.q: 1 exception(s) skipped\nconstant.q: 1 exception(s) skipped\n", skipped, output);
         assertTrue(output =~ /^PASS: /m, output);
     }
 }

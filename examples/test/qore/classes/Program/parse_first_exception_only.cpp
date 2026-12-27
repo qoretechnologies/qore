@@ -43,6 +43,8 @@ static std::string write_file(const std::string& dir, const char* name, const ch
 
 //! parses a file and requires the given number of exceptions
 static void parse(QoreProgram& pgm, const std::string& path, unsigned exceptions, const char* what) {
+    // names the file that the next "exception(s) skipped" line on stderr belongs to
+    std::fprintf(stderr, "file: %s\n", path.substr(path.rfind('/') + 1).c_str());
     ExceptionSink xsink;
     pgm.parseFile(path.c_str(), &xsink, nullptr, 0, true);
     unsigned found = count_exceptions(xsink);
@@ -69,6 +71,13 @@ static void run(const std::string& dir) {
     parse(**pgm, write_file(dir, "option.q", "int sub c1() { return gettid(); }\n"), 1,
         "a file with a call that the parse options do not allow");
     require(!pgm->existsFunction("c1"), "the file with the refused call is committed");
+
+    // the evaluation of the constant fails before the function is initialized, whose error is skipped
+    parse(**pgm, write_file(dir, "constant.q", "const E0 = 1 / 0;\nint sub e1() { return no_such_4(); }\n"), 1,
+        "a file with a constant whose evaluation fails and a parse error");
+    const QoreNamespace* ns = nullptr;
+    require(!pgm->findNamespaceConstant("E0", ns) && !pgm->existsFunction("e1"),
+        "the file with the constant is committed");
 
     parse(**pgm, write_file(dir, "good.q", "int sub d1() { return 5; }\n"), 0, "a file without errors");
     require(pgm->existsFunction("d1"), "the file without errors is not committed");
