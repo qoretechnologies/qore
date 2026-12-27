@@ -1600,6 +1600,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
             "${_qore_qcc_subset_script}"
             "${_qore_qcc_bootstrap_stamp}"
             "${_qore_qcc_bootstrap_stamp}.d"
+            "${_qore_qcc_bootstrap_stamp}.d.inputs"
             # Dates the group's last shared parse for the frozen dependency
             # graph; see the batch bootstrap helper.
             "${_qore_qcc_bootstrap_stamp}.publication"

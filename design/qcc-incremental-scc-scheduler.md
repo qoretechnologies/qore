@@ -1432,6 +1432,37 @@ The depfile edge still names the whole stamp. That is harmless: the stamp is cov
 never compared by mtime (invariant 15), so a recipe the build tool reaches for it only verifies
 the component against the token.
 
+## Reusing a group after trailing comments
+
+A group parse sees sibling bodies that a standalone compile against preloaded
+declarations may never see. Even a comment edit can then change a member's
+imports and compile contract if it is rebuilt on its own. Before estimating
+the consumer closure, the first pass asks the locked batch compiler whether
+the previous group parse still applies.
+
+The optional file beside the bootstrap depfile, with suffix `.inputs`, records
+source sizes and content hashes in command order, followed by the qcc manifest
+of the group and its ordered source and output paths. The manifest covers the
+compiler, options, inputs, depfiles, objects, indexes and all four contracts.
+A member's own source digest is checked through the source bytes instead.
+The planner never uses a timestamp to prove equality.
+
+For a non-embedding build, qcc accepts only an unchanged source prefix followed
+by complete blank lines or ordinary printable ASCII `# ` comment lines at EOF.
+This leaves all existing source locations and contract inputs intact. The raw
+source hash still changes. Before writing, qcc verifies the original metadata
+checksum and hash in each affected object and the fused aggregate, computes
+the new identities and checks the updated records with the binary reader.
+The aggregate uses the same include stripping and source order as the compiler.
+Only affected objects and their usual sidecars are published. The planner
+checks the graph again against the resulting contracts.
+
+If the proof fails, exit 79 from the private refresh request returns control
+to the existing planner. A missing member depfile can make a cycle appear to
+be independent files, so the planner selects a shared parse in that case.
+Publication errors remain build failures. General body and declaration edits
+still use the existing compilation and propagation rules.
+
 ## A pass walks one level of the closure, not the whole closure
 
 A pass compiles the stale set it was planned from. Compiling a component rewrites

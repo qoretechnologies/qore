@@ -54,6 +54,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <limits>
+#include <charconv>
 #include <map>
 #include <memory>
 #include <set>
@@ -10606,6 +10607,193 @@ static int link_script_objects_to_executable(const std::string& output,
     return 0;
 }
 
+// A full parse can lower a function differently from a compile against preloaded
+// declarations. Keep the provenance of the full parse, including the objects it
+// produced. A standalone compile, a moved edge or a missing sidecar voids it.
+// Sources are recorded separately so the caller can prove an append against the
+// exact previous bytes. The regular qcc manifest covers options and environment.
+static bool batch_context(const QCCBuildManifest& batch, const std::vector<std::string>& objects,
+        const char* argv0, std::string& context) {
+    QCCBuildManifest group = batch;
+    group.kind = "object-group";
+    group.output = group.depfile = depfile_path;
+    group.inputs.clear();
+    if (batch_script_aggregate_output) {
+        group.inputs.emplace_back(batch_script_aggregate_output);
+        group.aggregate_symbol = batch_script_aggregate_symbol;
+    }
+    if (source_symbol_manifest_path) {
+        group.inputs.emplace_back(source_symbol_manifest_path);
+    }
+    if (depfile_source_content_map_path) {
+        group.inputs.emplace_back(depfile_source_content_map_path);
+    }
+    std::string order;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        const auto& object = objects[i];
+        std::string source = canonical_existing_path(batch.inputs[i]);
+        order += source + "\n" + object + "\n";
+        auto digest = depfile_source_content_stamps.find(source);
+        for (const char* suffix : {"", ".d", ".idx.json", ".source.manifest.json", ".content.stamp",
+                ".compile-contract.stamp", ".declaration-contract.stamp",
+                ".body-contract.stamp", ".aggregate-contract.stamp"}) {
+            std::string path = object + suffix;
+            if (!is_file(path)) {
+                return false;
+            }
+            group.inputs.push_back(std::move(path));
+        }
+        std::vector<std::string> inputs;
+        // These two records are absent for members with no such imports.
+        group.inputs.push_back(object + AOTBodyContractImportsSuffix);
+        group.inputs.push_back(object + AOTLoadRequiresSuffix);
+        read_make_depfile_inputs(object + ".d", inputs);
+        for (const auto& input : inputs) {
+            if (digest == depfile_source_content_stamps.end() || digest->second != input) {
+                group.inputs.push_back(input);
+            }
+        }
+    }
+    std::string error;
+    if (!build_qcc_manifest_content(group, argv0, context, error, true)) {
+        return false;
+    }
+    context += order;
+    return true;
+}
+
+// Only additional complete, ordinary comment lines after the old EOF qualify.
+// No whitespace folding, source-hash normalization or change to the object format.
+static bool appended_comments(const std::string& text, size_t offset) {
+    if (!offset || offset >= text.size() || text.back() != '\n'
+            || (text[offset - 1] != '\n' && text[offset] != '\n')) {
+        return false;
+    }
+    while (offset < text.size()) {
+        size_t end = text.find('\n', offset);
+        if (end != offset && text.compare(offset, 2, "# ")) {
+            return false;
+        }
+        for (; offset < end; ++offset) {
+            if (text[offset] < ' ' || text[offset] > '~' || text[offset] == '\\') {
+                return false;
+            }
+        }
+        ++offset;
+    }
+    return true;
+}
+
+// The native code, locations and contract inputs are unchanged. Only the raw
+// source identity and the checksum that covers it move in a non-embedding build.
+// Require a single verified metadata record and its exact original source hash.
+static bool refresh_fragment(const std::string& path, uint64_t before, uint64_t after,
+        std::string& bytes) {
+    std::vector<AOTDumpMetadataBlob> blobs;
+    std::set<std::string> seen;
+    collect_object_metadata_quiet(path.c_str(), blobs, seen);
+    if (blobs.size() != 1 || !read_file(path.c_str(), bytes)) {
+        return false;
+    }
+    const auto& blob = blobs.front().bytes;
+    QoreAOTBinaryReader reader;
+    std::string error;
+    if (!reader.open(blob.data(), blob.size(), error)
+            || reader.getHeader().source_hash != before
+            || !(reader.getHeader().flags & QORE_AOT_FLAG_METADATA_CHECKSUM)) {
+        return false;
+    }
+    std::string_view metadata(reinterpret_cast<const char*>(blob.data()), blob.size());
+    size_t pos = bytes.find(metadata);
+    if (pos == std::string::npos || bytes.find(metadata, pos + 1) != std::string::npos) {
+        return false;
+    }
+    auto put = [&](size_t at, uint64_t value) {
+        for (unsigned i = 0; i < 8; ++i) {
+            bytes[pos + at + i] = static_cast<char>(value >> (8 * i));
+        }
+    };
+    put(44, after); // QoreAOTBinaryWriter::finalize, bytes 44-51
+    size_t length = blob.size() - QORE_AOT_METADATA_CHECKSUM_SIZE;
+    put(length, XXH64(bytes.data() + pos, length, 0));
+    QoreAOTBinaryReader check;
+    return check.open(reinterpret_cast<const uint8_t*>(bytes.data() + pos), blob.size(), error)
+        && check.getHeader().source_hash == after;
+}
+
+static std::string batch_sources_record(const QCCBuildManifest& batch) {
+    std::string record;
+    for (const auto& source : batch.inputs) {
+        auto entry = batch.input_snapshots->find(canonical_existing_path(source));
+        if (entry == batch.input_snapshots->end() || !entry->second.exists) {
+            return {};
+        }
+        const auto& fp = entry->second;
+        record += std::to_string(fp.size) + " " + std::to_string(fp.hash) + "\n";
+    }
+    return record;
+}
+
+static bool plan_batch_refresh(const QCCBuildManifest& batch, const std::vector<std::string>& objects,
+        const char* argv0, const std::string& receipt, std::map<size_t, std::string>& edits,
+        std::string& aggregate) {
+    std::string old, context;
+    if (!read_file(receipt.c_str(), old)) {
+        return false;
+    }
+    size_t pos = 0;
+    uint64_t old_hash = 0, new_hash = 0;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        const auto& source = batch.inputs[i];
+        std::string path = canonical_existing_path(source);
+        auto entry = batch.input_snapshots->find(path);
+        if (entry == batch.input_snapshots->end()) {
+            return false;
+        }
+        const auto& fp = entry->second;
+        uint64_t size, hash;
+        auto number = [&](uint64_t& value, char delimiter) {
+            const char* end = old.data() + old.size();
+            auto result = std::from_chars(old.data() + pos, end, value);
+            if (result.ec != std::errc() || result.ptr == end || *result.ptr != delimiter) {
+                return false;
+            }
+            pos = result.ptr - old.data() + 1;
+            return true;
+        };
+        if (!fp.exists || !number(size, ' ') || !number(hash, '\n') || size > fp.size) {
+            return false;
+        }
+        if (size == fp.size && hash == fp.hash && !batch_script_aggregate_output) {
+            continue;
+        }
+        std::string text;
+        if (!read_file(path.c_str(), text) || !qcc_file_fingerprint_equal(fp, qcc_content_fingerprint(text))
+                || XXH64(text.data(), size, 0) != hash) {
+            return false;
+        }
+        if (size != fp.size && (!appended_comments(text, size)
+                || !refresh_fragment(objects[i], hash, fp.hash, edits[i]))) {
+            return false;
+        }
+        if (batch_script_aggregate_output) {
+            if (text.find("%include") != std::string::npos) {
+                // The batch replaces include directives with empty lines.
+                // No directive can occur in the proved suffix.
+                size_t suffix = text.size() - size;
+                text = qore_aot_strip_include_directives(text);
+                size = text.size() - suffix;
+            }
+            old_hash = XXH64(text.data(), size, XXH64(path.data(), path.size(), old_hash));
+            new_hash = XXH64(text.data(), text.size(), XXH64(path.data(), path.size(), new_hash));
+        }
+    }
+    return !edits.empty() && batch_context(batch, objects, argv0, context)
+        && old.compare(pos, std::string::npos, context) == 0
+        && (!batch_script_aggregate_output
+            || refresh_fragment(batch_script_aggregate_output, old_hash, new_hash, aggregate));
+}
+
 int main(int argc, char** argv) {
     qore_ensure_standard_fds();
 
@@ -11659,53 +11847,94 @@ int main(int argc, char** argv) {
             ? batch_script_aggregate_symbol : "";
         std::vector<QoreAOTSourceFingerprint> observed_source_fingerprints;
         std::vector<std::string> dep_module_files;
-        qore_aot_set_module_dep_sink(&dep_module_files);
-        bool ok = QoreAOT::compileScriptFilesBatch(
-            batch_sources, batch_output_dir, PO_DEFAULT, error,
-            opt_level, target_triple, include_source,
-            load_modules, stub_files, parse_defines,
-            parse_option_flags, nullptr, true, depfile_dir_ptr,
-            batch_build_sidecars,
-            batch_script_aggregate_output ? &aggregate_output_arg : nullptr,
-            batch_script_aggregate_symbol ? &aggregate_symbol_arg : nullptr,
-            script_aggregate_native_registers,
-            batch_script_aggregate_output ? &aggregate_compiled_count : nullptr,
-            &observed_source_fingerprints,
-            // A batch over PART of a group resolves its remaining cross-member
-            // references against these; a whole-group batch is given none,
-            // because every declaration it needs is in the same parse.
-            script_lib_dirs,
-            // And it needs to know which source provides each symbol, for the
-            // same reason the per-file path does: a declaration this parse makes
-            // can also arrive through a sibling's object.
-            batch_source_symbol_arg);
-        qore_aot_set_module_dep_sink(nullptr);
-        if (!ok) {
-            fprintf(stderr, "error: %s\n", error.c_str());
-            int batch_rc = QoreAOT::lastCompileFailedInPreload() ? QCC_EXIT_PRELOAD_FAILED : 1;
-            qore_cleanup();
-            return batch_rc;
-        }
-        std::sort(dep_module_files.begin(), dep_module_files.end());
-        dep_module_files.erase(std::unique(dep_module_files.begin(),
-            dep_module_files.end()), dep_module_files.end());
-        if (!extend_qcc_input_snapshots(batch_input_manifest,
-                dep_module_files, error)) {
-            fprintf(stderr, "error: %s\n", error.c_str());
-            qore_cleanup();
-            return 1;
-        }
-        if (depfile_path) {
-            if (!write_depfile_list(depfile_path,
-                    qcc_depfile_target(batch_input_manifest.output),
-                    dep_module_files)
-                    || !rewrite_depfile_source_content_stamps(depfile_path,
-                        qcc_depfile_target(batch_input_manifest.output), error)) {
-                if (!error.empty()) {
+        QoreEnvironmentValue locked("QORE_QCC_LOCKED_BATCH");
+        QoreEnvironmentValue probe("QORE_QCC_REFRESH_BATCH");
+        const bool cache_group = batch_build_sidecars && depfile_path && depfile_dir
+            && depfile_declaration_contract_stamps && !include_source && script_lib_dirs.empty()
+            && locked.c_str() && !strcmp(locked.c_str(), "1");
+        std::string receipt = cache_group ? std::string(depfile_path) + ".inputs" : "";
+        std::map<size_t, std::string> edits;
+        std::string aggregate;
+        bool refresh = probe.c_str() && !strcmp(probe.c_str(), "1");
+        if (refresh) {
+            if (cache_group) {
+                read_make_depfile_inputs(depfile_path, dep_module_files);
+            }
+            if (!cache_group || !extend_qcc_input_snapshots(batch_input_manifest, dep_module_files, error)
+                    || !plan_batch_refresh(batch_input_manifest, batch_objects, argv[0],
+                    receipt, edits, aggregate)) {
+                qore_cleanup();
+                return 79;
+            }
+            for (const auto& edit : edits) {
+                if (!write_generated_file_if_changed(batch_objects[edit.first], edit.second, error)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
+                    qore_cleanup();
+                    return 1;
                 }
+            }
+            if (!aggregate.empty() && !write_generated_file_if_changed(
+                    batch_script_aggregate_output, aggregate, error)) {
+                fprintf(stderr, "error: %s\n", error.c_str());
                 qore_cleanup();
                 return 1;
+            }
+            printf("qcc: refreshed source metadata for %zu of %zu objects without parsing the group\n",
+                edits.size(), batch_objects.size());
+            if (verbose) {
+                for (const auto& edit : edits) {
+                    printf("qcc: reused batch lowering for %s\n", batch_sources[edit.first].c_str());
+                }
+            }
+        } else {
+            qore_aot_set_module_dep_sink(&dep_module_files);
+            bool ok = QoreAOT::compileScriptFilesBatch(
+                batch_sources, batch_output_dir, PO_DEFAULT, error,
+                opt_level, target_triple, include_source,
+                load_modules, stub_files, parse_defines,
+                parse_option_flags, nullptr, true, depfile_dir_ptr,
+                batch_build_sidecars,
+                batch_script_aggregate_output ? &aggregate_output_arg : nullptr,
+                batch_script_aggregate_symbol ? &aggregate_symbol_arg : nullptr,
+                script_aggregate_native_registers,
+                batch_script_aggregate_output ? &aggregate_compiled_count : nullptr,
+                &observed_source_fingerprints,
+                // A batch over PART of a group resolves its remaining cross-member
+                // references against these; a whole-group batch is given none,
+                // because every declaration it needs is in the same parse.
+                script_lib_dirs,
+                // And it needs to know which source provides each symbol, for the
+                // same reason the per-file path does: a declaration this parse makes
+                // can also arrive through a sibling's object.
+                batch_source_symbol_arg);
+            qore_aot_set_module_dep_sink(nullptr);
+            if (!ok) {
+                fprintf(stderr, "error: %s\n", error.c_str());
+                int batch_rc = QoreAOT::lastCompileFailedInPreload() ? QCC_EXIT_PRELOAD_FAILED : 1;
+                qore_cleanup();
+                return batch_rc;
+            }
+            std::sort(dep_module_files.begin(), dep_module_files.end());
+            dep_module_files.erase(std::unique(dep_module_files.begin(),
+                dep_module_files.end()), dep_module_files.end());
+            if (!extend_qcc_input_snapshots(batch_input_manifest,
+                    dep_module_files, error)) {
+                fprintf(stderr, "error: %s\n", error.c_str());
+                qore_cleanup();
+                return 1;
+            }
+            if (depfile_path) {
+                if (!write_depfile_list(depfile_path,
+                        qcc_depfile_target(batch_input_manifest.output),
+                        dep_module_files)
+                        || !rewrite_depfile_source_content_stamps(depfile_path,
+                            qcc_depfile_target(batch_input_manifest.output), error)) {
+                    if (!error.empty()) {
+                        fprintf(stderr, "error: %s\n", error.c_str());
+                    }
+                    qore_cleanup();
+                    return 1;
+                }
             }
         }
         if (!capture_qcc_observed_source_snapshots(batch_input_manifest,
@@ -11734,6 +11963,9 @@ int main(int argc, char** argv) {
             const char* saved_declaration_contract_stamp_path =
                 declaration_contract_stamp_path;
             for (size_t i = 0; i < batch_objects.size(); ++i) {
+                if (refresh && !edits.count(i)) {
+                    continue;
+                }
                 if (i && !(i % 100)
                         && qcc_check_cancel(
                             "qcc batch compile-contract sidecar emission")) {
@@ -11791,13 +12023,16 @@ int main(int argc, char** argv) {
                 }
             }
             AOTCompileContractProviderMap batch_contract_providers;
-            if (!build_aot_compile_contract_provider_map(batch_objects,
+            if (!refresh && !build_aot_compile_contract_provider_map(batch_objects,
                     batch_contract_providers, error)) {
                 fprintf(stderr, "error: %s\n", error.c_str());
                 qore_cleanup();
                 return 1;
             }
             for (size_t i = 0; i < batch_objects.size(); ++i) {
+                if (refresh && !edits.count(i)) {
+                    continue;
+                }
                 if (i && !(i % 100)
                         && qcc_check_cancel("qcc batch sidecar emission")) {
                     fprintf(stderr, "error: cancelled during batch sidecar emission\n");
@@ -11833,39 +12068,39 @@ int main(int argc, char** argv) {
                 declaration_contract_stamp_path =
                     declaration_contract_stamp.c_str();
 
-                if (!add_aot_import_provider_depfile_inputs(object, depfile,
+                if (!refresh && !add_aot_import_provider_depfile_inputs(object, depfile,
                         object + ".stamp", error)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
                     qore_cleanup();
                     return 1;
                 }
-                if (!rewrite_aot_compile_contract_depfile(object,
+                if (!refresh && !rewrite_aot_compile_contract_depfile(object,
                         {batch_output_dir}, depfile, object + ".stamp",
                         error, &batch_contract_providers)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
                     qore_cleanup();
                     return 1;
                 }
-                if (!rewrite_aot_declaration_contract_depfile(object,
+                if (!refresh && !rewrite_aot_declaration_contract_depfile(object,
                         {batch_output_dir}, depfile, object + ".stamp",
                         error, &batch_contract_providers)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
                     qore_cleanup();
                     return 1;
                 }
-                if (!add_aot_body_contract_depfile_inputs(object,
+                if (!refresh && !add_aot_body_contract_depfile_inputs(object,
                         {batch_output_dir}, depfile, object + ".stamp",
                         error, &batch_contract_providers)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
                     qore_cleanup();
                     return 1;
                 }
-                if (!write_aot_load_requires(object, error)) {
+                if (!refresh && !write_aot_load_requires(object, error)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
                     qore_cleanup();
                     return 1;
                 }
-                if (!rewrite_depfile_source_content_stamps(depfile,
+                if (!refresh && !rewrite_depfile_source_content_stamps(depfile,
                         object + ".stamp", error)) {
                     fprintf(stderr, "error: %s\n", error.c_str());
                     qore_cleanup();
@@ -11960,6 +12195,17 @@ int main(int argc, char** argv) {
             fprintf(stderr, "error: %s\n", error.c_str());
             qore_cleanup();
             return qcc_finish_error_exit(input_result);
+        }
+        if (cache_group) {
+            std::string context;
+            std::string sources = batch_sources_record(batch_input_manifest);
+            if (!sources.empty() && batch_context(batch_input_manifest, batch_objects, argv[0], context)) {
+                if (!write_generated_file_if_changed(receipt, sources + context, error)) {
+                    fprintf(stderr, "error: %s\n", error.c_str());
+                    qore_cleanup();
+                    return 1;
+                }
+            }
         }
         qore_cleanup();
         return 0;

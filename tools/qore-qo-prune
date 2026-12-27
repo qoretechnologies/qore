@@ -40,6 +40,7 @@ const QO_SUFFIXES = (
 */
 const SCRIPT_FILES = (
     ".qcc-batch-bootstrap.stamp": True,
+    ".qcc-batch-bootstrap.stamp.d.inputs": True,
     ".qcc-batch-bootstrap.stamp.d": True,
     # Dates the group's last shared parse for the frozen dependency graph. It is
     # a separate file because the stamp beside it is also the build tool's
@@ -237,7 +238,7 @@ bool sub abandoned_qcc_file(string path, string name, hash<string, bool> known) 
         return exists known{path + DirSep + m[0]} && writer_gone(m[1]);
     }
     # write_generated_file_if_changed() keeps mkostemp's random suffix as well as the writer PID.
-    m = name =~ x/\A\.(.+\.qo\..+)\.tmp\.([1-9][0-9]*)\.[A-Za-z0-9]{6}\z/s;
+    m = name =~ x/\A\.(.+\.qo(?:\..+)?|\.qcc-batch-bootstrap\.stamp\.d\.inputs)\.tmp\.([1-9][0-9]*)\.[A-Za-z0-9]{6}\z/s;
     if (m) {
         return exists known{path + DirSep + m[0]} && writer_gone(m[1]);
     }

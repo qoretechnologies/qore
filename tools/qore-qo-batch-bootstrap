@@ -378,6 +378,19 @@ adopt_member_stamps() {
     fi
 }
 
+# A metadata refresh must use the same lock as a parse. Never accept a
+# plan that was overtaken while waiting for the group.
+if [ -n "${QORE_QCC_REFRESH_PLAN:-}" ]; then
+    if [ "$lock_waited" = true ]; then
+        exit 79
+    fi
+    subset_keys=$(mktemp "${TMPDIR:-/tmp}/qore-qo-refresh-keys.XXXXXX")
+    awk -F '\t' '$1 != "rebuild-closure" && NF >= 5 {print $2}' "$QORE_QCC_REFRESH_PLAN" | sort -u > "$subset_keys"
+    QORE_QCC_REFRESH_BATCH=1 sh "$batch_script" || exit $?
+    run_source_order --scc-publish-set "$context" "$subset_keys"
+    exit 0
+fi
+
 #! Compiles the components the plan names, in one parse, and publishes them.
 #  Everything the parse does not compile is preloaded from the object directory
 #  as sibling `.qo` declarations, which is what makes a partial parse cost what
