@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.52
+%requires(reexport) RestClient >= 2.53
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.36";
+    version = "1.37";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -252,6 +252,13 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_37 Version 1.37
+    - a new login is not lost if the thread is stopped after the token server has answered: it is reported to the
+      \c update_options callback, and the client goes on with it; a request with a refresh token is finished before the
+      thread ends (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
+    - the \c update_options callback is called after the threads that wait for the login can go on
 
     @subsection restclientio_v1_36 Version 1.36
     - requests that are refused at the same time share one new token, requests that wait for a first login share it,
@@ -667,6 +674,14 @@ thread_local *hash<auto> rest_io_other_origin_copy;
 /** Each request in progress has an entry, which is empty if the caller gave the request its own header (qore#9980)
 */
 thread_local *hash<string, list<string>> rest_io_logins;
+
+#! The answers of token servers that the current thread processes: client -> the options that the login has changed so
+#! far (opts), the number of tokens given to the client when it started (given), and the kept answer (kept), if it is
+#! one
+thread_local *hash<string, hash<auto>> rest_io_login_answers;
+
+#! The clients for which the current thread reports a login later -> number of holds (see holdLoginReport())
+thread_local *hash<string, int> rest_io_report_holds;
 
 #! The copy with another validator that copyWithValidator() is making on the thread, through the virtual copyWithUrl()
 /** \c src: the client that is copied; \c validator: the validator of the copy; \c done: set by the first
@@ -1627,6 +1642,28 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             transient int login_renewals = 0;
             #! The answer of the token server that ended the last renewal, if it was an error (keys: err, desc, arg)
             transient *hash<auto> login_renewal_error;
+            #! The answer of the token server whose login was not completed, as the thread was stopped (qore#10057)
+            /** Keys: \c answer and \c time; the next request of the client completes the login
+            */
+            transient *hash<auto> kept_login;
+            #! Options that the processing of an answer found and that were not reported, as the answer was dropped
+            /** They have no login options; the next login reports them, as the subclasses do not find them again
+            */
+            transient *hash<auto> login_found_opts;
+
+            #! The options to report to the \c update_options callback when the renewal has ended
+            transient *hash<auto> login_report;
+            #! The threads that added options to \c login_report: only these report them
+            transient *hash<string, bool> login_report_tids;
+            #! The number of tokens given to the client by other code than the processing of an answer
+            transient int tokens_given = 0;
+
+            #! The number of refresh tokens given in the same way
+            transient int refresh_tokens_given = 0;
+            #! True while a thread reports options
+            transient bool login_reporting = False;
+            #! Guards \c kept_login, \c tokens_given and the members for the report; never held while other code runs
+            transient Mutex login_report_lock();
 
             # --- Alt token signer for proxy-based OAuth2 ---
 
@@ -5438,6 +5475,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 login_renewal_tid = gettid();
                 login_answer_tid = 0;
             }
+            # after the other threads can go on (the exit handlers run in reverse order)
+            on_exit reportLogin();
             bool renewed = False;
             *hash<auto> error;
             # cleanup, which completes on a cancelled thread too (a cancellation is raised again at each cancellation
@@ -5453,6 +5492,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 oauth2_refreshing = False;
                 oauth2_cond.broadcast();
             });
+            # a login that a stopped thread left is completed first (qore#10057)
+            if (why != "new" && completeKeptLogin()) {
+                return;
+            }
             # another thread can have done it while this one waited
             if (why == "login") {
                 if (getToken().val()) {
@@ -5482,6 +5525,362 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
                 rethrow;
             }
+        }
+
+        #! Makes a token request and gives the client the login of its answer
+        /** If the thread is stopped (it is cancelled, or its %Program is interrupted or reaches a limit) after the
+            answer has been received, the login is not lost: a new refresh token is set and reported to the \c
+            update_options callback with the rest of a renewed login before the thread ends, and the next request of the
+            client completes the login without another token request (qore#10057).
+
+            @param single_use @ref True if the server can accept the request only once, as it has a refresh token: a
+            request that has been started is then finished, within the time limit of the client, before a stop of the
+            thread takes effect, as only its answer can replace the refresh token.  A client without a time limit has no
+            such protection.
+            @param request the code that makes the request and returns the answer
+
+            @return the login response
+
+            @since RestClientIo 1.37
+        */
+        private hash<auto> runTokenRequest(bool single_use, code<hash<auto> ()> request) {
+            *hash<auto> answer;
+            bool renewed = getToken().val();
+            *string old_refresh_token;
+            {
+                AutoReadLock al(config_lock);
+                old_refresh_token = refresh_token;
+            }
+            bool started = startLoginAnswer();
+            on_exit if (started) {
+                endLoginAnswer();
+            }
+            on_error defer_thread_cancel(sub (string err) {
+                if (answer) {
+                    keepLogin(answer, renewed, old_refresh_token, err);
+                }
+            }, $1.err);
+            # The deferral is as long as the token request, which its time limit bounds, and it holds no lock and waits
+            # for no other thread that uses the client
+            code<nothing ()> run = sub () { answer = request(); };
+            if (single_use && getTimeout() > 0) {
+                defer_thread_cancel(run);
+            } else {
+                run();
+            }
+            if (started) {
+                # an answer that was kept before is older: this login was requested with login(), for example; what
+                # else the client found with it, and with other answers that it dropped, is not found again
+                AutoLock al(login_report_lock);
+                *hash<auto> older = remove kept_login;
+                keepFoundOptions(older.opts);
+                if (login_found_opts) {
+                    rest_io_login_answers{get_object_unique_hash(self)}.opts = login_found_opts;
+                }
+            }
+            return gotOAuth2LoginInfo(answer);
+        }
+
+        #! Keeps what the client cannot get again from an answer of the token server that was not processed
+        /** Called with thread cancellation deferred; it makes no requests
+
+            @param answer the answer
+            @param renewed @ref True if the client had a token before the token request
+            @param old_refresh_token the refresh token that the client had before the token request
+            @param err the error that ended the processing: if the thread was stopped, the next request goes on with it;
+            after another error, which the answer can cause again, the next request acquires another token
+        */
+        private:internal keepLogin(hash<auto> answer, bool renewed, *string old_refresh_token, string err) {
+            if (answer.OAuth.typeCode() == NT_HASH) {
+                answer = answer.OAuth;
+            }
+            bool stopped = RestClient::RestClient::LoginStopErrors{err} ?? False;
+            bool replaced = False;
+            *hash<auto> current = rest_io_login_answers{get_object_unique_hash(self)};
+            {
+                AutoLock al(login_report_lock);
+                if (tokens_given != current.given) {
+                    # other code gave the client a token meanwhile, which replaces the one of the answer
+                    replaced = True;
+                    keepFoundOptions(current.opts);
+                } else if (!stopped) {
+                    remove kept_login;
+                    keepFoundOptions(current.opts);
+                } else if (current.kept) {
+                    # with the time of the answer, and the lifetime that the server gave
+                    kept_login = current.kept + {"opts": current.opts};
+                } else {
+                    kept_login = {"answer": answer, "time": now_us(), "opts": current.opts};
+                }
+            }
+            if (refresh_tokens_given != current.given_refresh) {
+                # the refresh token too
+                return;
+            }
+            if (update_options && (*hash<auto> new_opts = getAnswerOptions(answer, stopped && renewed && !replaced,
+                    old_refresh_token))) {
+                addLoginReport(new_opts);
+            }
+            # the server can have invalidated the refresh token that the client had
+            if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()) {
+                AutoWriteLock al(config_lock);
+                refresh_token = answer.refresh_token;
+            }
+        }
+
+        #! Returns the options with the login of an answer that was not processed
+        /** A subclass whose options for the login have other names overrides this method, which makes no requests
+
+            @param answer the answer of the token server, which has not been checked
+            @param renewed @ref False returns only a new refresh token: without the rest of the first login, which can
+            give the client its URL, for example, the other options would not be usable
+            @param old_refresh_token the refresh token that the client had before the token request
+
+            @since RestClientIo 1.37
+        */
+        private *hash<auto> getAnswerOptions(hash<auto> answer, bool renewed, *string old_refresh_token) {
+            *string cur_token_type;
+            {
+                AutoReadLock al(config_lock);
+                cur_token_type = token_type_val;
+            }
+            # the first values are strings, so the hash must not take their narrow type
+            hash<auto> rv = {};
+            if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()
+                    && answer.refresh_token != old_refresh_token) {
+                rv.oauth2_refresh_token = answer.refresh_token;
+            }
+            if (renewed && answer.access_token.typeCode() == NT_STRING && answer.access_token.val()) {
+                rv.token = answer.access_token;
+                if (answer.token_type.typeCode() == NT_STRING && answer.token_type.lwr() != cur_token_type.lwr()) {
+                    rv.token_type = answer.token_type;
+                }
+                if (answer.hasKey("expires_in") && answer.expires_in.intp()) {
+                    rv.oauth2_token_expiry = now_us() + seconds(answer.expires_in);
+                }
+            }
+            return rv ? rv : NOTHING;
+        }
+
+        #! Returns @ref True if the current thread processes an answer of the token server for this client
+        private:internal bool isProcessingLogin() {
+            return rest_io_login_answers && exists rest_io_login_answers{get_object_unique_hash(self)};
+        }
+
+        #! Starts the record of an answer that the current thread gets or processes, unless there is one
+        /** @return @ref True if the record was started
+        */
+        private:internal bool startLoginAnswer(*hash<auto> kept) {
+            if (isProcessingLogin()) {
+                return False;
+            }
+            # values of any type are stored in it
+            hash<auto> answer = {};
+            answer.given = tokens_given;
+            answer.given_refresh = refresh_tokens_given;
+            answer.opts = kept.opts;
+            answer.kept = kept;
+            rest_io_login_answers{get_object_unique_hash(self)} = answer;
+            return True;
+        }
+
+        #! Ends the record started by startLoginAnswer()
+        private:internal endLoginAnswer() {
+            remove rest_io_login_answers{get_object_unique_hash(self)};
+            if (!rest_io_login_answers) {
+                remove rest_io_login_answers;
+            }
+        }
+
+        #! Adds options to those that the answer which this thread processes has changed, and returns them all
+        private:internal hash<auto> keepLoginOptions(hash<auto> new_opts) {
+            string id = get_object_unique_hash(self);
+            if (!isProcessingLogin()) {
+                return new_opts;
+            }
+            hash<auto> opts = {};
+            opts += rest_io_login_answers{id}.opts;
+            opts += new_opts;
+            rest_io_login_answers{id}.opts = opts;
+            return opts;
+        }
+
+        #! Notes options that the processing of a dropped answer found, for the report of the next login
+        /** Called with \c login_report_lock held
+        */
+        private:internal keepFoundOptions(*hash<auto> opts) {
+            if (opts) {
+                hash<auto> found = {};
+                found += login_found_opts;
+                found += opts - RestClient::RestClient::LoginTokenOptions
+                    - RestClient::RestClient::LoginRefreshTokenOptions;
+                login_found_opts = found;
+            }
+        }
+
+        #! Removes the login options from the report that waits for a callback, as other code gives the client a token
+        /** Called with \c login_report_lock held
+
+            @param refresh_token_given @ref True if the other code gives a refresh token too
+        */
+        private:internal removeReportedLogin(bool refresh_token_given) {
+            if (!login_report) {
+                return;
+            }
+            login_report -= RestClient::RestClient::LoginTokenOptions;
+            if (refresh_token_given) {
+                login_report -= RestClient::RestClient::LoginRefreshTokenOptions;
+            }
+            if (!login_report) {
+                remove login_report;
+            }
+        }
+
+        #! Returns the options to report without those that other code has replaced since the login was requested
+        /** Called with \c login_report_lock held
+        */
+        private:internal hash<auto> removeReplacedOptions(hash<auto> new_opts) {
+            if (!isProcessingLogin()) {
+                return new_opts;
+            }
+            hash<auto> answer = rest_io_login_answers{get_object_unique_hash(self)};
+            if (tokens_given != answer.given) {
+                new_opts -= RestClient::RestClient::LoginTokenOptions;
+            }
+            if (refresh_tokens_given != answer.given_refresh) {
+                new_opts -= RestClient::RestClient::LoginRefreshTokenOptions;
+            }
+            return new_opts;
+        }
+
+        #! Completes the login of an answer that was received before, if there is one
+        /** The answer is kept until this has ended, or has failed with an error of its own: if the thread is stopped
+            again, the next request goes on with it
+
+            @return @ref True if a login was completed
+        */
+        private bool completeKeptLogin() {
+            *hash<auto> kept = kept_login;
+            if (!kept || !startLoginAnswer(kept)) {
+                return False;
+            }
+            on_exit endLoginAnswer();
+            int given = tokens_given;
+            # the server gave the lifetime when it sent the answer
+            if (kept.answer.hasKey("expires_in") && kept.answer.expires_in.intp()) {
+                kept.answer.expires_in = max(1, kept.answer.expires_in.toInt()
+                    - get_duration_seconds(now_us() - kept.time));
+            }
+            runTokenRequest(False, hash<auto> sub () { return kept.answer; });
+            defer_thread_cancel(sub () {
+                {
+                    # the token is as old as the answer: it can be renewed when the server refuses it (see
+                    # MinimumTokenRefresh)
+                    AutoWriteLock al(config_lock);
+                    if (token_timestamp > kept.time) {
+                        token_timestamp = kept.time;
+                    }
+                }
+                AutoLock al(login_report_lock);
+                # unless other code gave the client a token meanwhile
+                if (tokens_given == given) {
+                    remove kept_login;
+                }
+            });
+            return True;
+        }
+
+        #! Adds options to the report of the login, which is made now, or when the renewal of this thread ends
+        /** Options that other code has replaced since the login was requested are left out
+
+            @param new_opts the options
+            @param processed @ref True if the answer was processed: \a new_opts has all the options that were found
+            with it and with answers that were dropped before
+        */
+        private:internal addLoginReport(hash<auto> new_opts, bool processed = False) {
+            defer_thread_cancel(sub () {
+                AutoLock al(login_report_lock);
+                if (processed && isProcessingLogin()) {
+                    remove login_found_opts;
+                }
+                *hash<auto> opts = removeReplacedOptions(new_opts);
+                if (!opts) {
+                    return;
+                }
+                login_report += opts;
+                login_report_tids{gettid().toString()} = True;
+            });
+            reportLoginNow();
+        }
+
+        #! Reports a login unless this thread does it later: at the end of its renewal, or of holdLoginReport()
+        private:internal reportLoginNow() {
+            if ((!oauth2_refreshing || login_renewal_tid != gettid())
+                    && !(rest_io_report_holds && rest_io_report_holds{get_object_unique_hash(self)})) {
+                reportLogin();
+            }
+        }
+
+        #! Holds back the report of a login that this thread gets, until releaseLoginReport() is called
+        /** For a subclass that holds a lock of its own while it logs in: the \c update_options callback is called when
+            the threads that wait for this lock can go on
+
+            @since RestClientIo 1.37
+        */
+        private holdLoginReport() {
+            string id = get_object_unique_hash(self);
+            rest_io_report_holds{id} = (rest_io_report_holds{id} ?? 0) + 1;
+        }
+
+        #! Ends a holdLoginReport() call, and reports the login
+        /** @since RestClientIo 1.37
+        */
+        private releaseLoginReport() {
+            string id = get_object_unique_hash(self);
+            if (rest_io_report_holds{id} > 1) {
+                --rest_io_report_holds{id};
+                return;
+            }
+            remove rest_io_report_holds{id};
+            reportLoginNow();
+        }
+
+        #! Reports the options that a login has changed to the \c update_options callback
+        /** With thread cancellation deferred: the callback is the only place where a refresh token outlives the client
+            (qore#10057).  A login is reported by the thread that got it, so that its request does not end before that.
+            One thread reports at a time, and it also reports what others add meanwhile: they do not wait for a callback
+            of another thread, and the callback never gets an older login after a newer one.
+        */
+        private:internal reportLogin() {
+            if (!login_report) {
+                return;
+            }
+            defer_thread_cancel(sub () {
+                string tid = gettid().toString();
+                bool reporter = False;
+                while (True) {
+                    *hash<auto> new_opts;
+                    {
+                        AutoLock al(login_report_lock);
+                        if (!login_report || login_reporting || !(reporter || login_report_tids{tid})) {
+                            return;
+                        }
+                        reporter = True;
+                        remove login_report_tids;
+                        new_opts = remove login_report;
+                        login_reporting = True;
+                    }
+                    on_exit {
+                        AutoLock al(login_report_lock);
+                        login_reporting = False;
+                    }
+                    try {
+                        update_options(new_opts);
+                    } catch (hash<ExceptionInfo> ex) {
+                        log(LoggerLevel::ERROR, "Error updating options: %s", log_get_masked_exception_summary(ex));
+                    }
+                }
+            });
         }
 
         #! Returns True if the response matches the configured body-level auth error pattern
@@ -8412,7 +8811,15 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets a token for authentication
-        /** @param token_type the token type (e.g., "Bearer")
+        /** A token that is set while another thread gets a login from the token server replaces this login: the client
+            goes on with the token that was set here, and the \c update_options callback does not get the token of the
+            login.  Its refresh token is used and reported, unless a refresh token was set here too, as the server can
+            have invalidated the earlier one.
+
+            @note a subclass that reimplements this method and sends the token in a form of its own takes it from
+            @ref getToken() after the call of this method, and not from \a token, which the client may not use
+
+            @param token_type the token type (e.g., "Bearer")
             @param token the access token
             @param new_refresh_token an optional refresh token
             @param token_expiry an optional token expiry timestamp
@@ -8421,7 +8828,32 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (token_type == "bearer") {
                 token_type = "Bearer";
             }
+            AutoLock kept_lock(login_report_lock);
             AutoWriteLock al(config_lock);
+            bool use_token = True;
+            if (isProcessingLogin()) {
+                # other code can have given the client a token since the login was requested
+                hash<auto> answer = rest_io_login_answers{get_object_unique_hash(self)};
+                use_token = tokens_given == answer.given;
+                if (refresh_tokens_given != answer.given_refresh) {
+                    remove new_refresh_token;
+                }
+            } else {
+                # an answer that was not processed, or is being processed by another thread, is older
+                ++tokens_given;
+                if (new_refresh_token) {
+                    ++refresh_tokens_given;
+                }
+                *hash<auto> kept = remove kept_login;
+                keepFoundOptions(kept.opts);
+                removeReportedLogin(new_refresh_token.val());
+            }
+            if (new_refresh_token) {
+                self.refresh_token = new_refresh_token;
+            }
+            if (!use_token) {
+                return;
+            }
             token_type_val = token_type;
             token_val = token;
             if (token_api_key_header_val.val()) {
@@ -8430,9 +8862,6 @@ rest.addSensitiveHeaders("Qorus-Token");
                 headers{token_api_key_header_val} = token;
             } else {
                 headers += {"authorization": sprintf("%s %s", token_type, token)};
-            }
-            if (new_refresh_token) {
-                self.refresh_token = new_refresh_token;
             }
             if (token_expiry) {
                 setTokenExpiryIntern(token_expiry);
@@ -8893,7 +9322,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 has_token = token_val.val();
                 has_custom_token = custom_token_auth.val();
             }
-            if (!has_token && ((grant_type && grant_type != "none") || has_custom_token)) {
+            if ((kept_login && !isProcessingLogin())
+                    || (!has_token && ((grant_type && grant_type != "none") || has_custom_token))) {
                 renewLogin("login");
             }
         }
@@ -9360,8 +9790,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 AutoReadLock al(config_lock);
                 grant_type = oauth2_grant_type;
             }
-            hash<auto> resp = doOAuth2TokenRequest(getOAuth2LoginInfo(grant_type));
-            return gotOAuth2LoginInfo(resp);
+            hash<auto> login = getOAuth2LoginInfo(grant_type);
+            return runTokenRequest(False, hash<auto> sub () { return doOAuth2TokenRequest(login); });
         }
 
         #! Acquires a new OAuth2 token (via refresh or re-login)
@@ -9380,8 +9810,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 has_custom_token = custom_token_auth.val();
             }
             if (has_refresh) {
-                hash<auto> resp = doOAuth2TokenRequest(getOAuth2RefreshInfo());
-                return gotOAuth2LoginInfo(resp);
+                hash<auto> login = getOAuth2RefreshInfo();
+                return runTokenRequest(True, hash<auto> sub () { return doOAuth2TokenRequest(login); });
             }
             if (has_custom_token) {
                 return customGetTokenIntern();
@@ -9579,9 +10009,11 @@ rest.addSensitiveHeaders("Qorus-Token");
                 token_text = parsed;
             }
 
-            return gotOAuth2LoginInfo({
-                "token_type": "Bearer",
-                "access_token": token_text,
+            return runTokenRequest(False, hash<auto> sub () {
+                return {
+                    "token_type": "Bearer",
+                    "access_token": token_text,
+                };
             });
         }
 
@@ -9612,14 +10044,17 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (login_answer_tid == gettid()) {
                 login_answer_tid = 0;
             }
-            *hash<auto> new_opts = update_options ? getUpdateOptionsAfterLogin(h) : NOTHING;
+            *hash<auto> new_opts;
+            if (update_options && (new_opts = getUpdateOptionsAfterLogin(h))) {
+                # if the thread is stopped below, the changed options are reported when the login has been completed:
+                # they are not found again, as the client and its subclasses compare them with members that they change
+                new_opts = keepLoginOptions(new_opts);
+            }
             setOAuth2LoginInfo(h);
+            # with those of an earlier attempt to process the answer
+            new_opts = rest_io_login_answers{get_object_unique_hash(self)}.opts ?? new_opts;
             if (update_options && new_opts) {
-                try {
-                    update_options(new_opts);
-                } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::ERROR, "Error updating options: %s", log_get_masked_exception_summary(ex));
-                }
+                addLoginReport(new_opts, True);
             }
             return h;
         }

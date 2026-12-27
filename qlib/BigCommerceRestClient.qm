@@ -35,13 +35,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.12
+%requires(reexport) RestClient >= 2.53
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 %requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -100,6 +100,10 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_5 BigCommerceRestClient v1.5
+    - the store of a login whose thread was stopped is set when the next request completes the login (see
+      @ref restclient_token_state; <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
 
     @subsection bigcommercerestclientv1_4 BigCommerceRestClient v1.4
     - the \c oauth2_* options that the caller gives to the connection are used instead of being replaced
@@ -375,14 +379,14 @@ BigCommerceRestClient bc({
 
         # Replace Authorization with X-Auth-Token (BigCommerce requirement)
         # In Qore, headers += {"key": NOTHING} removes the key
-        addDefaultHeaders({"X-Auth-Token": h.access_token, "Authorization": NOTHING});
+        addDefaultHeaders({"X-Auth-Token": token, "Authorization": NOTHING});
 
         # Extract store_hash from context field (e.g., "stores/g5cd38")
         *string store_hash = BigCommerceRestClientBase::getStoreHashFromContext(h.context);
         if (store_hash) {
-            if (in_oauth2_auth) {
-                # the URL is set to the token URL during the login request and restored afterwards, so the store
-                # is set when the login request has completed; see oauth2Auth()
+            if (in_oauth2_auth || isCompletingLogin()) {
+                # the path of the URL is restored when the login has been processed, so the store is set afterwards;
+                # see oauth2Auth() and completeLogin()
                 pending_store_hash = store_hash;
             } else {
                 setStore(store_hash);
@@ -404,10 +408,18 @@ BigCommerceRestClient bc({
             on_exit in_oauth2_auth = False;
             rv = RestClient::oauth2Auth(login, \info, refresh);
         }
-        if (*string store_hash = remove pending_store_hash) {
-            setStore(store_hash);
-        }
+        completeLogin();
         return rv;
+    }
+
+    #! Sets the store of the last login, if its token response had one
+    /** @since %BigCommerceRestClient 1.5
+    */
+    private completeLogin() {
+        if (pending_store_hash) {
+            setStore(pending_store_hash);
+            remove pending_store_hash;
+        }
     }
 
     #! Sets the URL for the given store and updates the saved constructor options

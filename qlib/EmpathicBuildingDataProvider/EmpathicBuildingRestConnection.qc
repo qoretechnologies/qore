@@ -102,7 +102,11 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
 
             # get a new token with the refresh token
             try {
-                return gotOAuth2LoginInfo(doHaltianTokenRefreshRequest(\info), True);
+                hash<auto> request_info = info ?? {};
+                on_exit info = request_info;
+                return runTokenRequest(True, hash<auto> sub () {
+                    return doHaltianTokenRefreshRequest(\request_info);
+                }, True);
             } catch (hash<ExceptionInfo> ex) {
                 if (refreshTokenInvalid(ex, info) && username.val() && password.val()) {
                     debug("");
@@ -157,6 +161,28 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
             rv.refresh_token = remove rv.oauth2_refresh_token;
         }
         return rv - "oauth2_token_expiry";
+    }
+
+    #! Returns the options with the login of an answer that was not processed, with the names of this client's options
+    /** @since %EmpathicBuildingDataProvider 1.15
+    */
+    private *hash<auto> getAnswerOptions(hash<auto> answer, bool renewed, *string old_refresh_token) {
+        return EmpathicBuildingRestClient::getHaltianOptions(answer,
+            RestClient::getAnswerOptions(answer, renewed, old_refresh_token));
+    }
+
+    #! Returns the options for a login with the names of the options of the Haltian clients
+    static *hash<auto> getHaltianOptions(hash<auto> answer, *hash<auto> new_opts) {
+        *string new_refresh_token = remove new_opts.oauth2_refresh_token;
+        if (exists new_refresh_token) {
+            new_opts.refresh_token = new_refresh_token;
+        }
+        # "token" is preferred to "access_token"
+        if (new_opts.token && answer.token.typeCode() == NT_STRING && answer.token.val()) {
+            new_opts.token = answer.token;
+        }
+        remove new_opts.oauth2_token_expiry;
+        return new_opts ? new_opts : NOTHING;
     }
 
     #! Returns the deserialized response body of a Haltian token refresh request
@@ -385,12 +411,17 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         if (getToken() || !canLogin()) {
             return;
         }
-        AutoLock al(login_lock);
-        # another thread may have logged in while this one waited
-        if (getToken()) {
-            return;
+        # the login is reported when the lock has been released
+        holdLoginReport();
+        on_exit releaseLoginReport();
+        {
+            AutoLock al(login_lock);
+            # another thread may have logged in while this one waited
+            if (getToken()) {
+                return;
+            }
+            acquireTokenLocked();
         }
-        acquireTokenLocked();
     }
 
     #! Returns @ref True if a new token can be acquired after an HTTP 401 response
@@ -405,23 +436,28 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         @param hdr the prepared headers of the rejected request, with lowercase names
     */
     private refreshTokenForRequest(*hash<auto> hdr) {
-        AutoLock al(login_lock);
-        if (isLoginReplaced(hdr)) {
-            return;
-        }
+        # the login is reported when the lock has been released
+        holdLoginReport();
+        on_exit releaseLoginReport();
         {
-            AutoReadLock crl(config_lock);
-            string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
-            # Compare with the token actually sent, not the token current when the response arrived.
-            # A late rejection of an old token must not invalidate another request's retry.
-            # A request with a header of its own does not tell anything about the client's token, which is replaced
-            # unless it was acquired just before.
-            if (headers{header}.val() && headers{header} != hdr{header}
-                    && (now_us() - token_timestamp) < RestClient::RestClient::MinimumTokenRefresh) {
+            AutoLock al(login_lock);
+            if (isLoginReplaced(hdr)) {
                 return;
             }
+            {
+                AutoReadLock crl(config_lock);
+                string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
+                # Compare with the token actually sent, not the token current when the response arrived.
+                # A late rejection of an old token must not invalidate another request's retry.
+                # A request with a header of its own does not tell anything about the client's token, which is replaced
+                # unless it was acquired just before.
+                if (headers{header}.val() && headers{header} != hdr{header}
+                        && (now_us() - token_timestamp) < RestClient::RestClient::MinimumTokenRefresh) {
+                    return;
+                }
+            }
+            acquireTokenLocked();
         }
-        acquireTokenLocked();
     }
 
     #! Acquires a new token
@@ -429,16 +465,21 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
     */
     private hash<auto> getNewTokenIntern() {
         *string old_token = getToken();
-        AutoLock al(login_lock);
-        # use a token acquired by another thread while this one waited
-        *string token = getToken();
-        if (token.val() && token != old_token) {
-            return {
-                "token_type": getTokenType(),
-                "access_token": token,
-            };
+        # the login is reported when the lock has been released
+        holdLoginReport();
+        on_exit releaseLoginReport();
+        {
+            AutoLock al(login_lock);
+            # use a token acquired by another thread while this one waited
+            *string token = getToken();
+            if (token.val() && token != old_token) {
+                return {
+                    "token_type": getTokenType(),
+                    "access_token": token,
+                };
+            }
+            return acquireTokenLocked();
         }
-        return acquireTokenLocked();
     }
 
     #! Logs in with the Haltian login API
@@ -502,6 +543,14 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         return new_opts;
     }
 
+    #! Returns the options with the login of an answer that was not processed, with the names of this client's options
+    /** @since EmpathicBuildingDataProvider 1.15
+    */
+    private *hash<auto> getAnswerOptions(hash<auto> answer, bool renewed, *string old_refresh_token) {
+        return EmpathicBuildingRestClient::getHaltianOptions(answer,
+            RestClientIo::getAnswerOptions(answer, renewed, old_refresh_token));
+    }
+
     #! Returns @ref True if a token can be acquired
     private bool canLogin() {
         if (login_username.val() && login_password.val()) {
@@ -515,6 +564,13 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
     /** @return the login or token refresh response
     */
     private hash<auto> acquireTokenLocked() {
+        # a login that a stopped thread left
+        if (completeKeptLogin()) {
+            return {
+                "token_type": getTokenType(),
+                "access_token": getToken(),
+            };
+        }
         *string current_refresh_token;
         {
             AutoReadLock al(config_lock);
@@ -529,9 +585,11 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
                 "token is set";
         }
         try {
-            return gotOAuth2LoginInfo(doTokenRequest(EmpathicBuildingRestClient::TokenRefreshUriPath, {
-                "refresh_token": current_refresh_token,
-            }));
+            return runTokenRequest(True, hash<auto> sub () {
+                return doTokenRequest(EmpathicBuildingRestClient::TokenRefreshUriPath, {
+                    "refresh_token": current_refresh_token,
+                });
+            });
         } catch (hash<ExceptionInfo> ex) {
             # log in if the refresh token is not accepted
             if (have_login && ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 401) {

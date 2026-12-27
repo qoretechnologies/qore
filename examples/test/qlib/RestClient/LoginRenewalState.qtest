@@ -334,8 +334,10 @@ class LoginRenewalStateTest inherits QUnit::Test {
         RecordingServer api();
         api.valid = "token-2";
         run(api, sub (string api_url) {
+            # a request with a refresh token is finished also if the thread is stopped (see StoppedLoginRenewal.qtest)
             object client = getClient(cls, api_url, {"oauth2_token_url": url + "/token",
-                "oauth2_token_expiry": now_us() - 1m});
+                "oauth2_token_expiry": now_us() - 1m, "oauth2_grant_type": "client_credentials",
+                "oauth2_refresh_token": NOTHING});
             Queue first();
             int tid = background sub () { first.push(get(client)); }();
             assertEq(0, held.waitForZero(30s));

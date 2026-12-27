@@ -1,0 +1,540 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation, program interrupts and wall time limits during loopback HTTP requests
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# A thread that renews the login of a REST client is stopped: the new login is kept and reported (qore#10057)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires EmpathicBuildingDataProvider
+%requires json
+
+%exec-class StoppedLoginRenewalTest
+
+#! Accepts each refresh token once
+class OneTimeServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the number of the token request before it is answered
+        *code<nothing(int)> on_token;
+        #! The token that the API accepts
+        string valid = "none";
+        #! The refresh token that is accepted next
+        string refresh = "refresh-0";
+        #! The refresh tokens of the requests
+        list<string> refresh_tokens = ();
+        #! The tokens of the API requests
+        list<string> tokens = ();
+        #! The content type, the login and the body of the requests that a client makes for a login
+        list<string> setups = ();
+    }
+
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json = {"Content-Type": MimeTypeJson};
+        if (cx.url.path =~ /token$/) {
+            *string given = parse_uri_query("?" + body.toString()).params.refresh_token;
+            int n;
+            {
+                AutoLock al(m);
+                refresh_tokens += given ?? "none";
+                n = refresh_tokens.size();
+                if (exists given && given != refresh) {
+                    return makeResponse(400, make_json({"error": "invalid_grant"}), json);
+                }
+                valid = "token-" + n;
+                refresh = "refresh-" + n;
+            }
+            if (on_token) {
+                on_token(n);
+            }
+            return makeResponse(200, make_json({"access_token": "token-" + n, "token_type": "bearer",
+                "refresh_token": "refresh-" + n, "expires_in": 3600}), json);
+        }
+        AutoLock al(m);
+        if (cx.url.path =~ /setup$/) {
+            setups += sprintf("%s|%s|%s", regex_subst(hdr."content-type", ";.*$", ""), hdr.authorization ?? "-",
+                body.toString());
+            return makeResponse(200, make_json({"ok": True}), json);
+        }
+        string token = hdr.authorization.substr(7);
+        tokens += token;
+        return token == valid
+            ? makeResponse(200, make_json({"ok": True}), json)
+            : makeResponse(401, make_json({"error": "invalid_token"}), json);
+    }
+}
+
+#! Does more for a login: the options of the report have a value that is found only once
+class SetupClient inherits RestClient::RestClient {
+    public {
+        *code<nothing()> on_setup;
+        string account = "none";
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh) {
+        *hash<auto> rv = RestClient::getUpdateOptionsAfterLogin(h, refresh);
+        if (account == "none") {
+            rv.account = account = "acct";
+        }
+        return rv;
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (on_setup) {
+            on_setup();
+        }
+        RestClient::setOAuth2LoginInfo(h);
+    }
+
+    #! Returns the time from which the age of the token counts
+    date getTokenTime() {
+        return token_timestamp;
+    }
+}
+
+#! As SetupClient
+class SetupClientIo inherits RestClientIo::RestClientIo {
+    public {
+        *code<nothing()> on_setup;
+        string account = "none";
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts + {"skip_login": True}) {
+    }
+
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+        *hash<auto> rv = RestClientIo::getUpdateOptionsAfterLogin(h);
+        if (account == "none") {
+            rv.account = account = "acct";
+        }
+        return rv;
+    }
+
+    private setOAuth2LoginInfo(hash<auto> h) {
+        if (on_setup) {
+            on_setup();
+        }
+        RestClientIo::setOAuth2LoginInfo(h);
+    }
+
+    #! Returns the time from which the age of the token counts
+    date getTokenTime() {
+        return token_timestamp;
+    }
+}
+
+class StoppedLoginRenewalTest inherits QUnit::Test {
+    private {
+        const Clients = ("RestClient", "RestClientIo");
+        const SetupClients = ("SetupClient", "SetupClientIo");
+
+        #! The ways to stop a thread, and the exceptions that they raise
+        const Stops = {
+            "cancel": "THREAD-CANCELLED",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "limit": "SANDBOX-TIMEOUT",
+        };
+
+        #! The wall time limit in milliseconds: it must not expire before the server has the token request
+        const WallLimitMs = 6000;
+
+        const SandboxCode = "%modern
+auto sub request(object client) {
+    return client.hasCallableMethod('restGet') ? client.restGet('api').body : client.get('api').body;
+}
+";
+    }
+
+    constructor() : QUnit::Test("StoppedLoginRenewal", "1.0") {
+        foreach string cls in (Clients + ("EmpathicBuildingRestClient", "EmpathicBuildingRestClientIo")) {
+            foreach string stop in (keys Stops) {
+                addTestCase(sprintf("%s: %s while the token server has the request", cls, stop), \renewalTest(),
+                    (cls, stop));
+            }
+        }
+        foreach string cls in (Clients) {
+            addTestCase(cls + ": cancelled in the update_options callback", \callbackTest(), cls);
+            addTestCase(cls + ": the callback can wait for another request", \callbackRequestTest(), cls);
+            addTestCase(cls + ": a token set after the stop", \setTokenTest(), cls);
+            addTestCase(cls + ": a request without a refresh token is not finished first", \unfinishedTest(),
+                (cls, {"oauth2_refresh_token": NOTHING, "oauth2_grant_type": "client_credentials"}));
+            addTestCase(cls + ": a request without a time limit is not finished first", \unfinishedTest(),
+                (cls, {"timeout": 0}));
+        }
+        foreach string cls in (SetupClients) {
+            addTestCase(cls + ": cancelled while a renewed login is set up", \setupTest(), cls);
+            addTestCase(cls + ": cancelled while a first login is set up", \firstSetupTest(), cls);
+            addTestCase(cls + ": an error while a renewed login is set up", \setupErrorTest(), cls);
+        }
+        addTestCase("RestClient: the last report has the last login", \reportOrderTest());
+        addTestCase("RestClient: requests of a subclass for a login that is completed later", \setupRequestTest());
+        foreach string cls in (SetupClients) {
+            addTestCase(cls + ": the age of the token of a login that is completed later", \tokenAgeTest(), cls);
+        }
+        set_return_value(main());
+    }
+
+    renewalTest(string cls, string stop) {
+        OneTimeServer server();
+        Counter held(1);
+        Counter release(1);
+        server.on_token = sub (int n) {
+            if (n == 1) {
+                held.dec();
+                release.waitForZero();
+            }
+        };
+        Queue reports();
+        run(server, sub (string url) {
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+            }
+            object client = getClient(cls, url, reports);
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            if (stop == "limit") {
+                sm.setWallTimeLimit(WallLimitMs);
+            }
+            p.setSandboxManager(sm);
+            p.parse(SandboxCode, "request");
+            Queue results();
+            date start = now_us();
+            int tid = background sub () {
+                try {
+                    results.push(p.callFunction("request", client));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+                clear_thread_cancel();
+            }();
+            assertEq(0, held.waitForZero(60s), "the server has the token request");
+            switch (stop) {
+                case "cancel": cancel_thread(tid); break;
+                case "interrupt": sm.requestInterrupt(); break;
+                case "limit":
+                    # the limit is a time
+                    assertLt(milliseconds(WallLimitMs), now_us() - start, "the limit was not reached before");
+                    usleep(milliseconds(WallLimitMs + 500) - (now_us() - start));
+                    break;
+            }
+            assertTrue(results.empty(), "the request is finished first");
+            release.dec();
+            assertEq(Stops{stop}, results.get(60s), "the thread ends");
+            assertEq(1, reports.size(), "one report");
+            hash<auto> report = reports.get();
+            assertEq("token-1", report.token);
+            assertEq("refresh-1", report.oauth2_refresh_token ?? report.refresh_token);
+            assertEq(cls =~ /^Emp/ ? "refresh_token" : "oauth2_refresh_token",
+                (select keys report, $1 =~ /refresh/)[0]);
+            assertEq({"ok": True}, request(client), "the client has the new login");
+        });
+        assertEq(("refresh-0",), server.refresh_tokens, "one token request");
+        assertEq("token-1", server.tokens.last());
+    }
+
+    callbackTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Counter entered(1);
+            Counter release(1);
+            Queue stored();
+            object client = getClient(cls, url, NOTHING, {"update_options": sub (hash<auto> opts) {
+                entered.dec();
+                release.waitForZero();
+                # a cancellation point
+                usleep(1ms);
+                stored.push(opts.oauth2_refresh_token);
+            }});
+            Queue results();
+            int tid = start(client, results);
+            assertEq(0, entered.waitForZero(60s));
+            cancel_thread(tid);
+            release.dec();
+            assertEq("THREAD-CANCELLED", results.get(60s));
+            assertEq(1, stored.size(), "the callback has stored the login");
+            assertEq("refresh-1", stored.get());
+        });
+    }
+
+    callbackRequestTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            object client;
+            Queue other();
+            client = getClient(cls, url, NOTHING, {"update_options": sub (hash<auto> opts) {
+                background sub () { other.push(request(client)); }();
+                other.push(other.get(30s));
+            }});
+            assertEq({"ok": True}, request(client));
+            assertEq({"ok": True}, other.get(30s), "the other request does not wait for the callback");
+            # the callback refers to the client
+            client.setToken("Bearer", "none");
+            remove client;
+        });
+        assertEq(1, server.refresh_tokens.size());
+    }
+
+    setTokenTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = stopRenewal(cls, url, server, reports);
+            client.setToken("Bearer", "own", NOTHING, now_us() + 1h);
+            server.valid = "own";
+            assertEq({"ok": True}, request(client));
+        });
+        assertEq("own", server.tokens.last(), "the token that was set later is used");
+    }
+
+    unfinishedTest(string cls, hash<auto> opts) {
+        OneTimeServer server();
+        Counter held(1);
+        Counter release(1);
+        server.on_token = sub (int n) {
+            held.dec();
+            release.waitForZero();
+        };
+        run(server, sub (string url) {
+            on_exit release.dec();
+            object client = getClient(cls, url, NOTHING, opts);
+            if (opts.timeout === 0) {
+                if (client instanceof RestClientIo) {
+                    # the option of this client cannot give it: 0 is the default there
+                    client.getConnectionManager().setRequestTimeout(0);
+                }
+                assertEq(0, client.getTimeout(), "no time limit");
+            }
+            Queue results();
+            int tid = start(client, results);
+            assertEq(0, held.waitForZero(60s));
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", results.get(60s), "the thread ends without the answer");
+        });
+    }
+
+    setupTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = stopSetup(cls, url, reports, {"oauth2_token_expiry": now_us() - 1m});
+            assertEq(1, reports.size());
+            assertEq({"token": "token-1", "oauth2_refresh_token": "refresh-1"},
+                reports.get(){"token", "oauth2_refresh_token"}, "the login is reported before the thread ends");
+            assertEq({"ok": True}, request(client));
+            assertEq(1, reports.size());
+            assertEq("acct", reports.get().account, "the rest is reported when the login has been completed");
+        });
+        assertEq(("refresh-0",), server.refresh_tokens, "the next request completes the login");
+        assertEq(("token-1",), server.tokens);
+    }
+
+    firstSetupTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = stopSetup(cls, url, reports, {"token": NOTHING, "oauth2_refresh_token": NOTHING,
+                "oauth2_grant_type": "client_credentials", "oauth2_token_expiry": NOTHING});
+            assertEq(1, reports.size());
+            assertEq({"oauth2_refresh_token": "refresh-1"}, reports.get(), "only what cannot be requested again");
+            assertEq({"ok": True}, request(client));
+            assertEq(1, reports.size());
+            hash<auto> report = reports.get();
+            assertEq("token-1", report.token);
+            assertTrue(report.oauth2_token_expiry > now_us() + 50m);
+        });
+        assertEq(("none",), server.refresh_tokens, "the next request completes the login");
+    }
+
+    setupErrorTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            object client = getClient(cls, url, reports);
+            client.on_setup = sub () {
+                remove client.on_setup;
+                throw "SETUP-ERROR", "error";
+            };
+            Queue results();
+            start(client, results);
+            # RestClientIo returns the answer to the request if the renewal fails
+            assertEq(cls == "SetupClient" ? "SETUP-ERROR" : "REST-RESPONSE-ERROR", results.get(60s));
+            assertEq(1, reports.size());
+            assertEq({"oauth2_refresh_token": "refresh-1"}, reports.get(), "the refresh token was used up");
+            assertEq({"ok": True}, request(client));
+            assertEq("refresh-2", reports.get(30s).oauth2_refresh_token);
+        });
+        assertEq(("refresh-0", "refresh-1"), server.refresh_tokens, "the next request has the new refresh token");
+    }
+
+    reportOrderTest() {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Counter entered(1);
+            Counter release(1);
+            Queue reports();
+            RestClient client = getClient("RestClient", url, NOTHING, {"update_options": sub (hash<auto> opts) {
+                if (entered.getCount()) {
+                    entered.dec();
+                    release.waitForZero();
+                }
+                reports.push(opts.oauth2_refresh_token);
+            }});
+            Queue results();
+            background sub () { results.push(client.getNewToken().access_token); }();
+            entered.waitForZero();
+            assertEq("token-2", client.getNewToken().access_token, "does not wait for the callback");
+            assertTrue(reports.empty());
+            release.dec();
+            assertEq("token-1", results.get(60s));
+            assertEq(("refresh-1", "refresh-2"), (reports.get(30s), reports.get(30s)));
+        });
+    }
+
+    #! returns a client whose renewal was cancelled while the token server had the request
+    private object stopRenewal(string cls, string url, OneTimeServer server, Queue reports) {
+        Counter held(1);
+        Counter release(1);
+        server.on_token = sub (int n) {
+            held.dec();
+            release.waitForZero();
+        };
+        object client = getClient(cls, url, reports);
+        Queue results();
+        int tid = start(client, results);
+        assertEq(0, held.waitForZero(60s));
+        cancel_thread(tid);
+        release.dec();
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq("refresh-1", reports.get(30s).oauth2_refresh_token);
+        remove server.on_token;
+        return client;
+    }
+
+    #! returns a client whose thread was cancelled when it had the answer and set the login up
+    #! the requests are the same whether the login is stopped or not
+    setupRequestTest() {
+        foreach bool stopped in (False, True) {
+            OneTimeServer server();
+            run(server, sub (string url) {
+                Queue reports();
+                hash<auto> opts = {"data": "json"};
+                object client = stopped
+                    ? stopSetup("SetupClient", url, reports, opts)
+                    : getClient("SetupClient", url, reports, opts);
+                client.on_setup = sub () {
+                    remove client.on_setup;
+                    client.put("setup", {"a": "b"});
+                };
+                assertEq({"ok": True}, request(client));
+                assertEq("json", client.getSerialization());
+            });
+            assertEq(("application/x-www-form-urlencoded|-|a=b",), server.setups, stopped ? "stopped" : "not stopped");
+            assertEq(("refresh-0",), server.refresh_tokens);
+        }
+    }
+
+    #! it is the age of the answer, so that a token that the server refuses can be renewed
+    tokenAgeTest(string cls) {
+        OneTimeServer server();
+        run(server, sub (string url) {
+            Queue reports();
+            date before = now_us();
+            object client = stopSetup(cls, url, reports, {"oauth2_token_expiry": now_us() - 1m});
+            date stopped = now_us();
+            assertEq({"ok": True}, request(client));
+            assertGe(before, client.getTokenTime());
+            assertLe(stopped, client.getTokenTime());
+        });
+        assertEq(("token-1",), server.tokens);
+    }
+
+    private object stopSetup(string cls, string url, Queue reports, hash<auto> opts) {
+        object client = getClient(cls, url, reports, opts);
+        Counter entered(1);
+        Counter never(1);
+        client.on_setup = sub () {
+            remove client.on_setup;
+            entered.dec();
+            never.waitForZero();
+        };
+        Queue results();
+        int tid = start(client, results);
+        assertEq(0, entered.waitForZero(60s));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", results.get(60s), "the setup is not finished first");
+        return client;
+    }
+
+    #! makes a request in a thread; returns its TID
+    private static int start(object client, Queue results) {
+        return background sub () {
+            try {
+                results.push(request(client));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+            clear_thread_cancel();
+        }();
+    }
+
+    private static auto request(object client) {
+        return client instanceof RestClientIo ? client.restGet("api").body : client.get("api").body;
+    }
+
+    private static object getClient(string cls, string url, *Queue reports, *hash<auto> opts) {
+        hash<auto> h = {};
+        h += {
+            "url": url,
+            "token": "given",
+        };
+        if (reports) {
+            h.update_options = sub (hash<auto> new_opts) { reports.push(new_opts); };
+        }
+        if (cls =~ /^Emp/) {
+            h.refresh_token = "refresh-0";
+            return cls =~ /Io$/
+                ? new EmpathicBuildingRestClientIo(h + opts)
+                : new EmpathicBuildingRestClient(h + opts, True);
+        }
+        h += {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_auth_url": url + "/auth",
+            "oauth2_redirect_url": url + "/redirect",
+            "oauth2_token_url": url + "/token",
+            "oauth2_refresh_token": "refresh-0",
+        } + opts;
+        switch (cls) {
+            case "SetupClient": return new SetupClient(h);
+            case "SetupClientIo": return new SetupClientIo(h);
+            case "RestClientIo": return new RestClientIo(h + {"skip_login": True});
+        }
+        return new RestClient(h, True);
+    }
+
+    private run(OneTimeServer handler, code c) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        c(sprintf("http://127.0.0.1:%d", port));
+    }
+}

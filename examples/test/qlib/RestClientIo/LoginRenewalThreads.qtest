@@ -54,7 +54,9 @@ class TokenServer inherits AbstractHttpRequestHandler {
         *string auth = hdr.authorization;
         if (cx.url.path == "oauth/token") {
             int n;
-            string given = parse_uri_query("?" + string(body)).params.refresh_token ?? "none";
+            # "ticket": an argument of a request without a refresh token
+            *hash<auto> params = parse_uri_query("?" + string(body)).params;
+            string given = params.refresh_token ?? params.ticket ?? "none";
             {
                 AutoLock al(m);
                 n = ++token_requests;
@@ -203,7 +205,10 @@ class LoginRenewalThreadsTest inherits QUnit::Test {
                     release.dec();
                 }
             }
-            object client = getClient(cls, url, {"oauth2_token_expiry": now_us() - 1m});
+            # a request with a refresh token is finished also if the thread is stopped (see StoppedLoginRenewal.qtest):
+            # this one has no refresh token
+            object client = getClient(cls, url, {"oauth2_token_expiry": now_us() - 1m, "oauth2_refresh_token": NOTHING,
+                "oauth2_grant_type": "client_credentials", "oauth2_token_args": {"ticket": "refresh-0"}});
             Queue results();
             int tid = background sub () { results.push(request(client)); }();
             assertEq(0, held.waitForZero(30s));

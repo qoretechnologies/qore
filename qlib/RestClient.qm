@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.52";
+    version = "2.53";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -296,9 +296,18 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - a renewal that ends without an answer of the token server, because its thread was cancelled, for example, is no
       result for the others: the next one renews the token
     - a header that the caller gives a request is not replaced by a token that another thread got
-    - the \c update_options callback is called once for each renewal, before the requests that wait for it go on: it
-      must not wait for a request of another thread with the same client
+    - the \c update_options callback is called once for each renewal, after the requests that wait for it can go on
     - a poll operation makes its own token request, also when others have been refused with the same token
+
+    A new login is not lost if the thread that requests it is stopped (it is cancelled, or its %Program is interrupted
+    or reaches a limit): a token request with a refresh token, which the server can accept only once, is finished within
+    the time limit of the client (a client without a time limit has no such protection), and the \c update_options
+    callback gets the new login, before the stop takes effect.  If the thread is stopped while a client of a service
+    makes more requests for the login, the next request of the client completes it without another token request; for a
+    first login that was not completed, the callback gets only a refresh token.  As the callback runs with the stop of
+    the thread deferred, it should only store the options.  Code of a %Program without thread control rights has no such
+    protection: if its callback is stopped before it has stored the options, they are not reported again (<a
+    href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>).
 
     This also applies to @ref restclientiointro "RestClientIo".
 
@@ -407,6 +416,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_53 RestClient v2.53
+    - a new login is not lost if the thread is stopped after the token server has answered: it is reported to the
+      \c update_options callback, and the client goes on with it; a request with a refresh token is finished before the
+      thread ends (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
+    - the \c update_options callback is called after the threads that wait for the login can go on
+    - a token that is set with @ref RestClient::RestClient::setToken() "RestClient::setToken()" while another thread
+      gets a login replaces this login, which is not reported then
+      (<a href="https://github.com/qoretechnologies/qore/issues/10057">issue 10057</a>)
 
     @section restclientv2_52 RestClient v2.52
     - threads that use one client share one renewal of its OAuth2 or custom token, which is reported once to the
@@ -1374,6 +1393,11 @@ bool sub rest_target_needs_pre_encoded_send(RestClient::RestClient rc, string pa
     which copyWithSettings() must return
 */
 thread_local *hash<auto> rest_settings_copy;
+
+#! The answers of token servers that the current thread processes: client -> the options that the login has changed so
+#! far (opts), the number of tokens given to the client when it started (given), and the kept answer (kept), if it is
+#! one
+thread_local *hash<string, hash<auto>> rest_client_login_answers;
 
 #! The copy that copyWithSettings(False) is making on the thread, through the virtual copyWithUrl()
 /** \c src: the client that is copied; \c min_copy_seq: the number before those of the clients constructed during the
@@ -6732,6 +6756,16 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             "STACK-LIMIT-EXCEEDED": True,
         };
 
+        #! The options with a token, its type and its lifetime that a login reports to the \c update_options callback
+        /** @since %RestClient 2.53
+        */
+        const LoginTokenOptions = ("token", "token_type", "oauth2_token_expiry");
+
+        #! The options with a refresh token that a login reports, which have another name in some clients
+        /** @since %RestClient 2.53
+        */
+        const LoginRefreshTokenOptions = ("oauth2_refresh_token", "refresh_token");
+
         #! A token is renewed 10 minutes before it expires, or halfway through its lifetime if that is shorter
         /** see @ref getTokenRefreshTime() */
         const Oauth2TokenRefreshWindow = 10m;
@@ -6843,6 +6877,42 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! The number of renewals of the login that have ended (count) and the answer of the token server that ended the
         #! last one, if it was an error (error: err, desc, arg); one value, as it is read without the lock
         transient hash<auto> login_result = {"count": 0};
+
+        #! The answer of the token server whose login was not completed, as the thread was stopped (qore#10057)
+        /** Keys: \c answer, \c refresh, \c time, \c in_state (see runInTokenRequestState()), \c ds (see
+            runWithSerialization()), \c opts (the options that it has changed so far) and \c processed (only
+            completeLogin() has not been called); the next request of the client completes the login
+        */
+        transient *hash<auto> kept_login;
+
+        #! The number of tokens given to the client by other code than the processing of an answer
+        transient int tokens_given = 0;
+
+        #! The number of refresh tokens given in the same way
+        transient int refresh_tokens_given = 0;
+
+        #! Options that the processing of an answer found and that were not reported, as the answer was dropped
+        /** They have no login options; the next login reports them, as the subclasses do not find them again
+        */
+        transient *hash<auto> login_found_opts;
+
+        #! The options to report to the \c update_options callback when the token request has ended
+        transient *hash<auto> login_report;
+
+        #! The threads that added options to \c login_report: only these report them, and not one that waited for them
+        transient *hash<string, bool> login_report_tids;
+
+        #! True while a thread reports options
+        transient bool login_reporting = False;
+
+        #! Guards \c kept_login, \c tokens_given and the members for the report; never held while other code runs
+        transient Mutex login_report_lock();
+
+        #! The thread that holds \c token_request_gate, or 0
+        transient int token_gate_tid = 0;
+
+        #! How often the thread holds \c token_request_gate
+        transient int token_gate_depth = 0;
 
         #! The origins that a server gave the client (see @ref setServerGivenURL()), as origin keys (qore#9124)
         transient *hash<string, bool> server_given_origins;
@@ -9534,32 +9604,73 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     }
 
     #! Sets a token for authentication
-    /** @since %RestClient 2.0
+    /** A token that is set while another thread gets a login from the token server replaces this login: the client
+        goes on with the token that was set here, and the \c update_options callback does not get the token of the
+        login.  Its refresh token is used and reported, unless a refresh token was set here too, as the server can have
+        invalidated the earlier one.
+
+        @note a subclass that reimplements this method and sends the token in a form of its own takes it from
+        @ref getToken() after the call of this method, and not from \a token, which the client may not use
+
+        @since %RestClient 2.0
     */
     setToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         if (token_type == "bearer") {
             token_type = "Bearer";
         }
-        self.token_type = token_type;
-        self.token = token;
-        addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+        bool use_token = True;
+        {
+            AutoLock al(login_report_lock);
+            if (isProcessingLogin()) {
+                # other code can have given the client a token since the login was requested
+                hash<auto> answer = rest_client_login_answers{get_object_unique_hash(self)};
+                use_token = tokens_given == answer.given;
+                if (refresh_tokens_given != answer.given_refresh) {
+                    remove refresh_token;
+                }
+            } else {
+                # an answer that was not processed, or is being processed by another thread, is older
+                ++tokens_given;
+                if (refresh_token) {
+                    ++refresh_tokens_given;
+                }
+                *hash<auto> kept = remove kept_login;
+                keepFoundOptions(kept.opts);
+                removeReportedLogin(refresh_token.val());
+            }
+            if (refresh_token) {
+                self.refresh_token = refresh_token;
+            }
+            if (use_token) {
+                self.token_type = token_type;
+                self.token = token;
+                if (token_expiry) {
+                    setTokenExpiry(token_expiry);
+                } else if (oauth2_token_expiry_hint) {
+                    setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
+                } else {
+                    # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
+                    remove oauth2_token_expiry;
+                    remove oauth2_token_refresh_time;
+                }
+            }
+        }
+        # addDefaultHeaders() can be overridden, so it is called without the lock; if another thread has set a token
+        # meanwhile, the header gets this one
+        while (use_token) {
+            addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+            AutoLock al(login_report_lock);
+            if (self.token == token && self.token_type == token_type) {
+                break;
+            }
+            token = self.token;
+            token_type = self.token_type;
+        }
         if (rest_client_token_requests) {
             string id = get_object_unique_hash(self);
             if (rest_client_token_requests{id}.no_login) {
                 remove rest_client_token_requests{id}.no_login;
             }
-        }
-        if (refresh_token) {
-            self.refresh_token = refresh_token;
-        }
-        if (token_expiry) {
-            setTokenExpiry(token_expiry);
-        } else if (oauth2_token_expiry_hint) {
-            setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
-        } else {
-            # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
-            remove oauth2_token_expiry;
-            remove oauth2_token_refresh_time;
         }
     }
 
@@ -9894,7 +10005,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             throw "AUTH-CONFIG-ERROR", "Not all of 'oauth2_grant_type', 'oauth2_token_url', 'oauth2_client_id' are "
                 "set; also custom token refresh options are not set; cannot request a new token";
         }
-        return getNewTokenIntern();
+        return finishLogin(hash<auto> sub () { return getNewTokenIntern(); });
     }
 
     #! Sets up a custom token refresh request
@@ -10006,7 +10117,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "token_type": "Bearer",
             "access_token": resp.body,
         };
-        return gotOAuth2LoginInfo(rv, refresh);
+        return runTokenRequest(False, hash<auto> sub () { return rv; }, refresh);
     }
 
     #! Gets a new token using the refresh token
@@ -10016,8 +10127,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private hash<auto> refreshTokenIntern(*reference<hash<auto>> info) {
         # the refresh token is read when no other token request runs: it can be accepted only once
-        token_request_gate.enter();
-        on_exit token_request_gate.exit();
+        enterTokenRequestGate();
+        on_exit exitTokenRequestGate();
         # get a new token with the refresh token; gotOAuth2LoginInfo() reports it
         return oauth2Auth(getOAuth2RefreshInfo(), \info, True);
     }
@@ -10367,18 +10478,25 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "token_type (type %y) and access_token (type %y); keys in the response: %s", oauth2_grant_type,
                 h.token_type.type(), h.access_token.type(), describeTokenResponseKeys(h));
         }
-        *hash<auto> new_opts = update_options ? getUpdateOptionsAfterLogin(h, refresh) : NOTHING;
+        *hash<auto> new_opts;
+        if (update_options && (new_opts = getUpdateOptionsAfterLogin(h, refresh))) {
+            # if the thread is stopped below, the changed options are reported when the login has been completed: they
+            # are not found again, as the subclasses compare them with members that they change
+            new_opts = keepLoginOptions(new_opts);
+        }
         *string old_token_type = token_type;
         # set the token
         setOAuth2LoginInfo(h);
+        # with those of an earlier attempt to process the answer
+        new_opts = rest_client_login_answers{get_object_unique_hash(self)}.opts ?? new_opts;
         if (update_options && refresh && token) {
             # a renewal is reported once, with the whole login, also where an option has not changed (qore#9980)
             new_opts = getLoginOptions(old_token_type) + new_opts;
         }
-        if (update_options && new_opts) {
-            doUpdateOptions(self, new_opts);
-        }
         token_timestamp = now_us();
+        if (update_options && new_opts) {
+            addLoginReport(new_opts, True);
+        }
         return h;
     }
 
@@ -11107,8 +11225,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private int enterTokenRequest() {
-        token_request_gate.enter();
+        enterTokenRequestGate();
+        on_error exitTokenRequestGate();
         int max_redirects = getMaxRedirects();
+        on_error setMaxRedirects(max_redirects);
         setMaxRedirects(0);
         suspendResponseLimitForToken();
         return max_redirects;
@@ -11132,7 +11252,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             throw "RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS", "another thread's token request is in progress on this "
                 "client; the non-blocking token request does not wait for it and can be started again when it ends";
         }
+        ++token_gate_depth;
+        token_gate_tid = gettid();
+        on_error exitTokenRequestGate();
         int max_redirects = getMaxRedirects();
+        on_error setMaxRedirects(max_redirects);
         setMaxRedirects(0);
         suspendResponseLimitForToken();
         return max_redirects;
@@ -11159,7 +11283,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # the loop ends with an exception in a cancelled thread; the entry then goes with the request around it
         on_exit {
             setMaxRedirects(max_redirects);
-            token_request_gate.exit();
+            exitTokenRequestGate();
         }
         if (rest_client_response_limit_stack) {
             string id = get_object_unique_hash(self);
@@ -11171,6 +11295,85 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 }
             }
         }
+    }
+
+    #! Takes the lock of the token requests of the client
+    private:internal enterTokenRequestGate() {
+        token_request_gate.enter();
+        ++token_gate_depth;
+        token_gate_tid = gettid();
+    }
+
+    #! Releases the lock of the token requests of the client, and then reports the login that they acquired
+    /** The report is made when the threads that wait for the login can go on: the callback can take any time
+    */
+    private:internal exitTokenRequestGate() {
+        if (--token_gate_depth) {
+            token_request_gate.exit();
+            return;
+        }
+        token_gate_tid = 0;
+        token_request_gate.exit();
+        reportLogin();
+    }
+
+    #! Adds options to the report of the login, which is made now, or when the token request of this thread ends
+    /** Options that other code has replaced since the login was requested are left out
+
+        @param new_opts the options
+        @param processed @ref True if the answer was processed: \a new_opts has all the options that were found with it
+        and with answers that were dropped before
+    */
+    private:internal addLoginReport(hash<auto> new_opts, bool processed = False) {
+        defer_thread_cancel(sub () {
+            AutoLock al(login_report_lock);
+            if (processed && isProcessingLogin()) {
+                remove login_found_opts;
+            }
+            *hash<auto> opts = removeReplacedOptions(new_opts);
+            if (!opts) {
+                return;
+            }
+            login_report += opts;
+            login_report_tids{gettid().toString()} = True;
+        });
+        if (token_gate_tid != gettid()) {
+            reportLogin();
+        }
+    }
+
+    #! Reports the options that a login has changed to the \c update_options callback
+    /** With thread cancellation deferred: the callback is the only place where a refresh token outlives the client
+        (qore#10057).  A login is reported by the thread that got it, so that its request does not end before that.  One
+        thread reports at a time, and it also reports what others add meanwhile: they do not wait for a callback of
+        another thread, and the callback never gets an older login after a newer one.
+    */
+    private:internal reportLogin() {
+        if (!login_report) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            string tid = gettid().toString();
+            bool reporter = False;
+            while (True) {
+                *hash<auto> new_opts;
+                {
+                    AutoLock al(login_report_lock);
+                    if (!login_report || login_reporting || !(reporter || login_report_tids{tid})) {
+                        return;
+                    }
+                    reporter = True;
+                    remove login_report_tids;
+                    new_opts = remove login_report;
+                    login_reporting = True;
+                }
+                on_exit {
+                    AutoLock al(login_report_lock);
+                    login_reporting = False;
+                }
+                doUpdateOptions(self, new_opts);
+            }
+        });
     }
 
     #! Raises the error with which the token server answered the last renewal, if that ended since a request started
@@ -11233,14 +11436,378 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param renewals the number of ended renewals when the request was started
     */
     private:internal renewLogin(*string auth, int renewals) {
-        token_request_gate.enter();
-        on_exit token_request_gate.exit();
+        enterTokenRequestGate();
+        on_exit exitTokenRequestGate();
         if (exists auth ? isLoginReplaced(auth) : !requiresRefresh()) {
+            return;
+        }
+        if (hasKeptLogin()) {
+            hash<auto> kept_info = {};
+            runLogin(\completeKeptLogin(), \kept_info);
             return;
         }
         throwRenewalError(renewals);
         hash<auto> info = {};
         runLogin(\getNewTokenIntern(), \info);
+    }
+
+    #! Makes a token request and gives the client the login of its answer
+    /** If the thread is stopped (it is cancelled, or its %Program is interrupted or reaches a limit) after the answer
+        has been received, the login is not lost: a new refresh token is set and reported to the \c update_options
+        callback with the rest of a renewed login before the thread ends, and the next request of the client completes
+        the login without another token request (qore#10057).
+
+        @param single_use @ref True if the server can accept the request only once, as it has a refresh token: a request
+        that has been started is then finished, within the time limit of the client, before a stop of the thread takes
+        effect, as only its answer can replace the refresh token.  A client without a time limit has no such protection.
+        @param request the code that makes the request and returns the answer
+        @param refresh see @ref gotOAuth2LoginInfo()
+
+        @return the login response
+
+        @since %RestClient 2.53
+    */
+    private hash<auto> runTokenRequest(bool single_use, code<hash<auto> ()> request, *bool refresh) {
+        *hash<auto> answer;
+        bool renewed = token.val();
+        *string old_refresh_token = refresh_token;
+        bool started = startLoginAnswer();
+        on_exit if (started) {
+            endLoginAnswer();
+        }
+        on_error defer_thread_cancel(sub (string err) {
+            if (answer) {
+                keepLogin(answer, refresh, renewed, old_refresh_token, err);
+            }
+        }, $1.err);
+        # The deferral is as long as the token request, which its time limit bounds, and it waits for no thread of the
+        # client: the request has the lock of the token requests already
+        code<nothing ()> run = sub () { answer = request(); };
+        if (single_use && getTimeout() > 0) {
+            defer_thread_cancel(run);
+        } else {
+            run();
+        }
+        if (started) {
+            # an answer that was kept before is older: this login was requested with login(), for example; what else
+            # the client found with it, and with other answers that it dropped, is not found again
+            AutoLock al(login_report_lock);
+            *hash<auto> older = remove kept_login;
+            keepFoundOptions(older.opts);
+            if (login_found_opts) {
+                rest_client_login_answers{get_object_unique_hash(self)}.opts = login_found_opts;
+            }
+        }
+        return useLoginResponse(answer, refresh);
+    }
+
+    #! Keeps what the client cannot get again from an answer of the token server that was not processed
+    /** Called with thread cancellation deferred; it makes no requests
+
+        @param answer the answer
+        @param refresh see @ref gotOAuth2LoginInfo()
+        @param renewed @ref True if the client had a token before the token request
+        @param old_refresh_token the refresh token that the client had before the token request
+        @param err the error that ended the processing: if the thread was stopped, the next request goes on with it;
+        after another error, which the answer can cause again, the next request acquires another token
+    */
+    private:internal keepLogin(hash<auto> answer, *bool refresh, bool renewed, *string old_refresh_token,
+            string err) {
+        if (answer.OAuth.typeCode() == NT_HASH) {
+            answer = answer.OAuth;
+        }
+        bool stopped = LoginStopErrors{err} ?? False;
+        string id = get_object_unique_hash(self);
+        *hash<auto> current = rest_client_login_answers{id};
+        bool replaced = False;
+        {
+            AutoLock al(login_report_lock);
+            if (tokens_given != current.given) {
+                # other code gave the client a token meanwhile, which replaces the one of the answer
+                replaced = True;
+                keepFoundOptions(current.opts);
+            } else if (!stopped) {
+                remove kept_login;
+                keepFoundOptions(current.opts);
+            } else if (current.kept) {
+                # with the time of the answer, and the lifetime that the server gave
+                kept_login = current.kept + {"opts": current.opts};
+            } else {
+                *hash<auto> state = rest_client_token_requests{id};
+                kept_login = {
+                    "answer": answer,
+                    "refresh": refresh,
+                    "time": now_us(),
+                    "in_state": exists state.validator,
+                    "ds": state.ds,
+                    "opts": current.opts,
+                };
+            }
+        }
+        if (refresh_tokens_given != current.given_refresh) {
+            # the refresh token too
+            return;
+        }
+        if (update_options && (*hash<auto> new_opts = getAnswerOptions(answer, stopped && renewed && !replaced,
+                old_refresh_token))) {
+            addLoginReport(new_opts);
+        }
+        # the server can have invalidated the refresh token that the client had
+        if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()) {
+            refresh_token = answer.refresh_token;
+        }
+    }
+
+    #! Returns the options with the login of an answer that was not processed
+    /** A subclass whose options for the login have other names overrides this method, which makes no requests
+
+        @param answer the answer of the token server, which has not been checked
+        @param renewed @ref False returns only a new refresh token: without the rest of the first login, which can give
+        the client its URL, for example, the other options would not be usable
+        @param old_refresh_token the refresh token that the client had before the token request
+
+        @since %RestClient 2.53
+    */
+    private *hash<auto> getAnswerOptions(hash<auto> answer, bool renewed, *string old_refresh_token) {
+        # the first values are strings, so the hash must not take their narrow type
+        hash<auto> rv = {};
+        if (answer.refresh_token.typeCode() == NT_STRING && answer.refresh_token.val()
+                && answer.refresh_token != old_refresh_token) {
+            rv.oauth2_refresh_token = answer.refresh_token;
+        }
+        if (renewed && answer.access_token.typeCode() == NT_STRING && answer.access_token.val()) {
+            rv.token = answer.access_token;
+            if (answer.token_type.typeCode() == NT_STRING && answer.token_type.lwr() != token_type.lwr()) {
+                rv.token_type = answer.token_type;
+            }
+            if (answer.hasKey("expires_in") && answer.expires_in.intp()) {
+                rv.oauth2_token_expiry = now_us() + seconds(answer.expires_in);
+            }
+        }
+        return rv ? rv : NOTHING;
+    }
+
+    #! Returns @ref True if the client has the answer of a login that was not completed, which this thread can complete
+    private:internal bool hasKeptLogin() {
+        return kept_login && !isProcessingLogin();
+    }
+
+    #! Returns @ref True if the current thread processes an answer of the token server for this client
+    private:internal bool isProcessingLogin() {
+        return rest_client_login_answers && exists rest_client_login_answers{get_object_unique_hash(self)};
+    }
+
+    #! Returns @ref True if the current thread completes a login whose token request was made for an earlier request
+    /** A subclass that finishes a login after the token request does it in @ref completeLogin() then
+
+        @since %RestClient 2.53
+    */
+    private bool isCompletingLogin() {
+        return rest_client_login_answers
+            && exists rest_client_login_answers{get_object_unique_hash(self)}.kept;
+    }
+
+    #! Starts the record of an answer that the current thread gets or processes, unless there is one
+    /** @return @ref True if the record was started
+    */
+    private:internal bool startLoginAnswer(*hash<auto> kept) {
+        if (isProcessingLogin()) {
+            return False;
+        }
+        # values of any type are stored in it
+        hash<auto> answer = {};
+        answer.given = tokens_given;
+        answer.given_refresh = refresh_tokens_given;
+        answer.opts = kept.opts;
+        answer.kept = kept;
+        rest_client_login_answers{get_object_unique_hash(self)} = answer;
+        return True;
+    }
+
+    #! Ends the record started by startLoginAnswer()
+    private:internal endLoginAnswer() {
+        remove rest_client_login_answers{get_object_unique_hash(self)};
+        if (!rest_client_login_answers) {
+            remove rest_client_login_answers;
+        }
+    }
+
+    #! Adds options to those that the answer which this thread processes has changed, and returns them all
+    private:internal hash<auto> keepLoginOptions(hash<auto> new_opts) {
+        string id = get_object_unique_hash(self);
+        if (!isProcessingLogin()) {
+            return new_opts;
+        }
+        hash<auto> opts = {};
+        opts += rest_client_login_answers{id}.opts;
+        opts += new_opts;
+        rest_client_login_answers{id}.opts = opts;
+        return opts;
+    }
+
+    #! Notes options that the processing of a dropped answer found, for the report of the next login
+    /** Called with \c login_report_lock held
+    */
+    private:internal keepFoundOptions(*hash<auto> opts) {
+        if (opts) {
+            hash<auto> found = {};
+            found += login_found_opts;
+            found += opts - LoginTokenOptions - LoginRefreshTokenOptions;
+            login_found_opts = found;
+        }
+    }
+
+    #! Removes the login options from the report that waits for a callback, as other code gives the client a token
+    /** Called with \c login_report_lock held
+
+        @param refresh_token_given @ref True if the other code gives a refresh token too
+    */
+    private:internal removeReportedLogin(bool refresh_token_given) {
+        if (!login_report) {
+            return;
+        }
+        login_report -= LoginTokenOptions;
+        if (refresh_token_given) {
+            login_report -= LoginRefreshTokenOptions;
+        }
+        if (!login_report) {
+            remove login_report;
+        }
+    }
+
+    #! Returns the options to report without those that other code has replaced since the login was requested
+    /** Called with \c login_report_lock held
+    */
+    private:internal hash<auto> removeReplacedOptions(hash<auto> new_opts) {
+        if (!isProcessingLogin()) {
+            return new_opts;
+        }
+        hash<auto> answer = rest_client_login_answers{get_object_unique_hash(self)};
+        if (tokens_given != answer.given) {
+            new_opts -= LoginTokenOptions;
+        }
+        if (refresh_tokens_given != answer.given_refresh) {
+            new_opts -= LoginRefreshTokenOptions;
+        }
+        return new_opts;
+    }
+
+    #! Runs a login that was not started by a request
+    /** If the thread is stopped when the client has the new token, but before the end of the login, the next request of
+        the client calls @ref completeLogin()
+
+        @param login the code that acquires the login
+
+        @return the return value of the code
+
+        @since %RestClient 2.53
+    */
+    private hash<auto> finishLogin(code<hash<auto> ()> login) {
+        *string old_token = token;
+        int given = tokens_given;
+        on_error keepUnfinishedLogin($1.err, old_token, given);
+        return login();
+    }
+
+    #! Notes that the client has a new token, but that the thread was stopped before the end of the login
+    /** The next request of the client then calls @ref completeLogin()
+
+        @param err the error that ended the login; nothing is done if the thread was not stopped
+        @param old_token the token of the client before the login
+        @param given the number of tokens that other code had given to the client before the login
+    */
+    private:internal keepUnfinishedLogin(string err, *string old_token, int given) {
+        if (!LoginStopErrors{err}) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            AutoLock al(login_report_lock);
+            if (token !== old_token && tokens_given == given && !kept_login) {
+                kept_login = {"processed": True};
+            }
+        });
+    }
+
+    #! Forgets the answer of a login that was not completed, for a client that is logged out
+    /** @return the token in it, which the client has not used
+
+        @since %RestClient 2.53
+    */
+    private *string dropKeptLogin() {
+        AutoLock al(login_report_lock);
+        *hash<auto> kept = remove kept_login;
+        return kept.answer.access_token.typeCode() == NT_STRING ? kept.answer.access_token : NOTHING;
+    }
+
+    #! Completes the login of an answer that was received before; called with \c token_request_gate held
+    /** The answer is kept until this has ended, or has failed with an error of its own: if the thread is stopped again,
+        the next request goes on with it
+    */
+    private:internal completeKeptLogin(reference<hash<auto>> info) {
+        *hash<auto> kept = kept_login;
+        if (!kept || !startLoginAnswer(kept)) {
+            return;
+        }
+        on_exit endLoginAnswer();
+        int given = tokens_given;
+        code<nothing (bool)> update = sub (bool done) {
+            defer_thread_cancel(sub () {
+                AutoLock al(login_report_lock);
+                # unless other code gave the client a token meanwhile
+                if (kept_login && tokens_given == given) {
+                    if (done) {
+                        remove kept_login;
+                    } else {
+                        kept_login = {"processed": True};
+                    }
+                }
+            });
+        };
+        on_error if (!LoginStopErrors{$1.err}) {
+            update(True);
+        }
+        if (!kept.processed) {
+            processKeptLogin(kept);
+            update(False);
+        }
+        completeLogin();
+        update(True);
+    }
+
+    #! Processes an answer that was received before
+    private:internal processKeptLogin(hash<auto> kept) {
+        # the server gave the lifetime when it sent the answer
+        if (kept.answer.hasKey("expires_in") && kept.answer.expires_in.intp()) {
+            kept.answer.expires_in = max(1, kept.answer.expires_in.toInt()
+                - get_duration_seconds(now_us() - kept.time));
+        }
+        # the processing can change the URL of the client and make requests, as after the token request
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
+        code<hash<auto> ()> complete = hash<auto> sub () {
+            return runTokenRequest(False, hash<auto> sub () { return kept.answer; }, kept.refresh);
+        };
+        # the requests that a subclass makes for the login are made as they would have been with the token request
+        if (kept.in_state) {
+            runInTokenRequestState(complete);
+        } else if (kept.ds) {
+            runWithSerialization(kept.ds, complete);
+        } else {
+            complete();
+        }
+        # the token is as old as the answer: it can be renewed when the server refuses it (see MinimumTokenRefresh)
+        if (token_timestamp > kept.time) {
+            token_timestamp = kept.time;
+        }
+    }
+
+    #! Called when a login has been completed whose token request was made for an earlier request
+    /** A subclass that does more after a login than @ref gotOAuth2LoginInfo() does, such as setting the URL of the
+        client, does it here too.  If the thread is stopped before this has ended, the next request calls it again
+
+        @since %RestClient 2.53
+    */
+    private completeLogin() {
     }
 
     #! Acquires a login with \c token_request_gate held and keeps its result for the requests that wait for it
@@ -11249,6 +11816,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private:internal runLogin(code login, reference<hash<auto>> info) {
         *string old_token = token;
+        int given = tokens_given;
         *hash<auto> error;
         on_exit {
             login_result = {"count": login_result.count + 1, "error": error};
@@ -11263,6 +11831,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         || (ex.err == "OAUTH2-SEALED-ERROR" && ex.arg.status_code))) {
                 error = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
             }
+            keepUnfinishedLogin(ex.err, old_token, given);
             rethrow;
         }
     }
@@ -12401,7 +12970,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private hash<auto> oauth2Auth(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
         # a request with sealed credentials is made by them, with a client of their own (qoretechnologies/qore#7248)
         if (sealed_creds) {
-            return gotOAuth2LoginInfo(sealed_creds.requestToken(login, getProxyURL()), refresh);
+            return runTokenRequest(login.refresh_token.val(), hash<auto> sub () {
+                return sealed_creds.requestToken(login, getProxyURL());
+            }, refresh);
         }
         # the token request does not follow redirects, and the changes of the client's state are serialized with the
         # other token requests (see @ref restclient_token_redirects)
@@ -12428,9 +12999,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # after any wait for another thread's request, and before the rest of the client's state is changed
         checkOwnTokenRequest(login);
 
-        # the request does not change the client, which other threads use meanwhile: it has a neutral validator, as it
-        # is not one of the schema, and is sent URL-encoded with a URL of its own; the requests that a subclass makes
-        # for its login have this validator and serialization too (qore#9980)
+        return runInTokenRequestState(hash<auto> sub () {
+            return oauth2AuthInState(login, \info, refresh);
+        });
+    }
+
+    #! Runs code that makes a token request, or processes its answer, with the settings of a token request
+    /** The settings apply to the calling thread: the code does not change the client, which other threads use
+        meanwhile. A token request has a neutral validator, as it is not one of the schema, and is sent URL-encoded with
+        a URL of its own; the requests that a subclass makes for its login have this validator and serialization too
+        (qore#9980)
+    */
+    private:internal hash<auto> runInTokenRequestState(code<hash<auto> ()> c) {
         string id = get_object_unique_hash(self);
         *hash<auto> outer_request = rest_client_token_requests{id};
         on_exit {
@@ -12462,6 +13042,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
         });
 
+        return c();
+    }
+
+    #! Makes the token request with the settings of @ref runInTokenRequestState()
+    private:internal hash<auto> oauth2AuthInState(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
         # use oauth2_alt_token_url if it's set
         string oauth2_token_url = oauth2_alt_token_url ?? self.oauth2_token_url;
         bool is_url = oauth2_token_url =~ /^https?:\/\//i;
@@ -12478,27 +13063,40 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # other code can read it at any time (qore#9741)
             hash<auto> signed_info = info ?? {};
             on_exit info = signed_info;
-            return useLoginResponse(doOAuth2LoginRequestIntern("/", login, \signed_info, oauth2_token_url,
-                token_client, as), refresh);
+            return runTokenRequest(login.refresh_token.val(), hash<auto> sub () {
+                return doOAuth2LoginRequestIntern("/", login, \signed_info, oauth2_token_url, token_client, as);
+            }, refresh);
         }
         if (is_url) {
             token_client = getOtherOriginTokenClient(getURL(), oauth2_token_url, True);
         }
-        return useLoginResponse(token_client
-            ? doOAuth2LoginRequestIntern("/", login, \info, oauth2_token_url, token_client)
-            : doOAuth2LoginRequest(is_url ? get_http_request_target(oauth2_token_url) : oauth2_token_url, login, \info,
-                is_url ? oauth2_token_url : NOTHING), refresh);
+        hash<auto> request_info = info ?? {};
+        on_exit info = request_info;
+        return runTokenRequest(login.refresh_token.val(), hash<auto> sub () {
+            return token_client
+                ? doOAuth2LoginRequestIntern("/", login, \request_info, oauth2_token_url, token_client)
+                : doOAuth2LoginRequest(is_url ? get_http_request_target(oauth2_token_url) : oauth2_token_url,
+                    login, \request_info, is_url ? oauth2_token_url : NOTHING);
+        }, refresh);
     }
 
     #! Sets the login of the client from the response to a token request
     /** If the login fails after the client has got the new token (a subclass makes other requests for it, for example),
-        the client keeps the token that it had, so that the next request tries again
+        the client keeps the token that it had, so that the next request tries again; it also keeps a token that other
+        code has given to it meanwhile
     */
     private:internal hash<auto> useLoginResponse(hash<auto> resp, *bool refresh) {
+        int given = tokens_given;
         *string old_token = token;
-        on_error if (old_token.val()) token = old_token;
         *string old_auth = headers.Authorization;
-        on_error if (old_auth.val()) headers.Authorization = old_auth;
+        on_error if (tokens_given == given) {
+            if (old_token.val()) {
+                token = old_token;
+            }
+            if (old_auth.val()) {
+                headers.Authorization = old_auth;
+            }
+        }
         return gotOAuth2LoginInfo(resp, refresh);
     }
 
@@ -12954,10 +13552,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         server answered
     */
     private checkLogin(*reference<hash<auto>> info) {
-        if (needsLogin()) {
+        if (hasKeptLogin() || needsLogin()) {
             int renewals = rest_client_logins{get_object_unique_hash(self)}.renewals ?? login_result.count;
-            token_request_gate.enter();
-            on_exit token_request_gate.exit();
+            enterTokenRequestGate();
+            on_exit exitTokenRequestGate();
+            if (hasKeptLogin()) {
+                hash<auto> kept_info = {};
+                runLogin(\completeKeptLogin(), \kept_info);
+            }
             # another thread can have logged in while this one waited, or got the answer of the token server
             if (!needsLogin()) {
                 return;

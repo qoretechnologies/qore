@@ -504,6 +504,15 @@ class SalesforceExpiredTokenTest inherits QUnit::Test {
             assertEq(i.key, err);
             assertEq(1, org.getRefreshes(), i.key);
 
+            if (i.key == "THREAD-CANCELLED") {
+                # the client has the answer of the token server already: this request does not check the login first,
+                # and when the old token is refused, the login is completed with that answer
+                rc.askServer();
+                assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data"), i.key);
+                assertEq(1, org.getRefreshes(), i.key + ": no other token request");
+                continue;
+            }
+
             org.reset(Expired."403 JSON");
             # the client still has the old token, which the server rejects
             rc.askServer();
