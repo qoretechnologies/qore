@@ -1,0 +1,79 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# CatalogOwnerRollbackFixture.qm runs the code that CatalogOwnerRollback.qtest gives for the initialization of the
+# modules that it makes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module CatalogOwnerRollbackFixture {
+    version = "1.0";
+    desc = "runs the code of a test in the initialization of the modules that the test makes";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Keeps the initialization code of the modules that the test makes
+public class CatalogOwnerRollbackFixture {
+    private:internal {
+        static Mutex lck();
+        static hash<string, code> hooks = {};
+    }
+
+    #! Sets the code that the initialization of a module runs
+    static setHook(string module_name, code hook) {
+        AutoLock al(lck);
+        hooks{module_name} = hook;
+    }
+
+    #! Runs the code set for a module; called in the initialization of the module
+    static runHook(string module_name) {
+        code hook = CatalogOwnerRollbackFixture::getHook(module_name);
+        hook();
+    }
+
+    private:internal static code getHook(string module_name) {
+        AutoLock al(lck);
+        return hooks{module_name};
+    }
+}
+
+#! The data provider of the actions that the test runs
+public class CatalogOwnerRollbackProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "CatalogOwnerRollbackProvider",
+            "supports_request": True,
+        };
+    }
+
+    constructor(*hash<auto> options) {
+    }
+
+    string getName() {
+        return "CatalogOwnerRollbackProvider";
+    }
+
+    *string getDesc() {
+        return "answers a request with its text";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        return sprintf("answer to %s", req);
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return AbstractDataProviderType::get(StringType);
+    }
+
+    private *AbstractDataProviderType getResponseTypeImpl() {
+        return AbstractDataProviderType::get(StringType);
+    }
+}

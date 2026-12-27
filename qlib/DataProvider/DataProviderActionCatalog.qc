@@ -2262,6 +2262,18 @@ public class DataProviderActionCatalog {
         #! Maps actions to the modules that define them: app -> action -> module path -> module name
         static hash<string, hash<string, hash<string, string>>> actionmodmap = {};
 
+        #! The modules that registered an app, or actions of it, now or for later: app -> module path -> True
+        /** An empty path stands for the registrations that belong to no module.  Maintained for the apps that are not
+            dynamic, under the catalog lock: the rollback of a failed module load removes what the module contributed,
+            and the app with the last of them (see rollbackContributor())
+        */
+        static hash<string, hash<string, bool>> app_contributors = {};
+
+        #! The actions that a registration belonging to no module made or repeated: app -> action -> True
+        /** Such an action stays when a module that registered it as well is rolled back (see rollbackContributor())
+        */
+        static hash<string, hash<string, bool>> unowned_actions = {};
+
         #! File API map: app -> file API info
         static hash<string, hash<DataProviderFileApiInfo>> app_fileapimap = {};
 
@@ -2501,6 +2513,7 @@ public class DataProviderActionCatalog {
             "governed": DataProviderActionCatalog::isGoverned(),
         };
         expected_initialization_map{app}{action} = True;
+        DataProviderActionCatalog::addContributor(app, owner);
         DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app,
             action);
         ++catalog_revision;
@@ -2618,6 +2631,7 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
         } else {
             lazyactionmap{app} = (registration,);
         }
+        DataProviderActionCatalog::addContributor(app, owner);
         ++catalog_revision;
     }
 
@@ -4273,6 +4287,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         would decide the declarations of a name that it does not own; modules register their apps in their
         initialization, which no sandbox governs (see @ref dataprovider_external_io)
 
+        Several modules can register the same application with the same definition, and actions for it.  If the load of
+        one of them fails and is rolled back (see @ref DataProvider::ImplicitModuleTransaction::rollback()
+        "ImplicitModuleTransaction::rollback()"), the application stays registered as long as another module, or code
+        that belongs to no module, has registered it or an action of it; the actions and the deferred initializations
+        that only the failed module registered are removed.  A
+        @ref DataProvider::DataProviderAppInfo::disable_generic_api_call "disable_generic_api_call" option that the
+        failed module added stays in effect, and the application keeps the definition that it was registered with (its
+        description, logo and connection scheme), also if the failed module gave it.  Dynamic applications are not
+        rolled back.
+
         @param app the application to register
 
         @throw APP-ERROR missing or invalid attributes, app already registered
@@ -4346,12 +4370,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                             ++catalog_revision;
                         }
                     }
+                    DataProviderActionCatalog::addContributor(app.name, owner);
                     # OR-merge the disable_generic_api_call opt-out: if EITHER caller sets the
                     # flag, the cached app stays opted out (the more-restrictive wins). This
                     # makes the dedupe path order-independent — without it, a duplicate
                     # registration that adds the opt-out flag would be silently lost if a
                     # previous registration didn't have it, and the framework-injected
                     # make-api-call action would remain registered against the caller's intent.
+                    # The opt-out stays if the load of the module that adds it fails later.
                     bool incoming_disable = app.disable_generic_api_call ?? False;
                     bool existing_disable = existing_app.disable_generic_api_call ?? False;
                     if (incoming_disable && !existing_disable) {
@@ -4363,39 +4389,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         # undo that registration now that the caller has signalled the opt-out
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
-                            int removed_code = app_actionmap{app.name}{mac_name}.action_code;
-                            DataProviderActionCatalog::keepUntilUnlocked(remove app_actionmap{app.name}{mac_name});
-                            DataProviderActionCatalog::keepUntilUnlocked(
-                                remove top_actionmap{app.name + "/" + mac_name});
-                            DataProviderActionCatalog::setOptionsGeneration(app.name, mac_name, False);
-                            DataProviderActionCatalog::keepUntilUnlocked(
-                                remove completed_registrations{app.name}{mac_name});
-                            DataProviderActionCatalog::keepUntilUnlocked(
-                                remove resolved_output_type_callbacks{app.name}{mac_name});
-                            remove actionmodmap{app.name}{mac_name};
-                            if (existing_app.scheme && smap{existing_app.scheme}) {
-                                DataProviderActionCatalog::keepUntilUnlocked(smap{existing_app.scheme});
-                                smap{existing_app.scheme} = map $1, smap{existing_app.scheme},
-                                    $1.action != mac_name;
-                            }
-                            # recompute the corresponding capability flag (supports_apis for
-                            # DPAT_API): if no remaining action on this app carries the same
-                            # action_code, clear the flag so the cached app metadata doesn't lie
-                            # about the app's capabilities
-                            *string cap_flag = ActionCodeFlagMap{removed_code};
-                            if (cap_flag) {
-                                bool still_has = False;
-                                foreach hash<DataProviderActionInfo> remaining in
-                                        (app_actionmap{app.name}.values()) {
-                                    if (remaining.action_code == removed_code) {
-                                        still_has = True;
-                                        break;
-                                    }
-                                }
-                                if (!still_has) {
-                                    appcache{app.name}{cap_flag} = False;
-                                }
-                            }
+                            DataProviderActionCatalog::removeAction(app.name, mac_name);
                         }
                     }
                     DataProviderActionCatalog::clearSuccessfulInitializationState(
@@ -4425,16 +4419,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             # after its declarations are recorded, so that no check sees the module neither pending nor decided
             DataProviderSandboxState::clearAppPending(app.name);
 
-            # Register a module-init rollback so that a failed module load automatically undoes this
-            # registration. This is only meaningful inside a module-load transaction (see
-            # DataProvider::tryLoad(), which brackets load_module() with savepoint()/commit()/
-            # rollback()). Dynamic apps are registered at runtime - outside any such transaction -
-            # and are removed explicitly via deregisterDynamicApp(), so a rollback closure for them
-            # is never drained and would leak on the thread_local ImplicitModuleTransaction list;
-            # skip it for dynamic apps.
-            if (!app.dynamic) {
-                ImplicitModuleTransaction::add(sub () { DataProviderActionCatalog::deregisterApp(app.name); });
-            }
+            DataProviderActionCatalog::addContributor(app.name, owner);
 
             # decide whether to auto-register the framework-injected "Make an API call" action for
             # this app. Positive REST detection: inject iff the connection scheme's `cls` inherits
@@ -4938,6 +4923,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove app_sandbox_state{name};
         remove appmodmap{name};
         remove actionmodmap{name};
+        remove app_contributors{name};
+        remove unowned_actions{name};
         remove pending_generic_api_call_apps{name};
         if (!app) {
             if (had_unmaterialized_state) {
@@ -5738,6 +5725,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (owner.firstKey().val()) {
             actionmodmap{action.app}{action.action}{owner.firstKey()} = owner.firstValue();
         }
+        DataProviderActionCatalog::addActionContributor(action, owner);
         # add to scheme map
         if (app.scheme) {
             if (!smap{app.scheme}) {
@@ -5768,6 +5756,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 ++catalog_revision;
             }
         }
+        DataProviderActionCatalog::addActionContributor(action, owner);
         # the failure of a callback of the registered action that ran again now is retained as for its first
         # registration, replacing the failure retained before, without a new catalog revision if it failed the
         # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
@@ -6657,14 +6646,19 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static removeExternalIoModuleApp(string app) {
         foreach string module_name in (keys external_io_module_apps) {
-            if (!exists external_io_module_apps{module_name}{app}) {
-                continue;
-            }
-            remove external_io_module_apps{module_name}{app};
-            if (!external_io_module_apps{module_name}) {
-                remove external_io_module_apps{module_name};
-                DataProviderSandboxState::setModuleUncontrolled(module_name, False);
-            }
+            DataProviderActionCatalog::removeExternalIoModuleAppFor(app, module_name);
+        }
+    }
+
+    #! Removes an app from @ref external_io_module_apps for one module; the catalog lock is held
+    private:internal static removeExternalIoModuleAppFor(string app, string module_name) {
+        if (!exists external_io_module_apps{module_name}{app}) {
+            return;
+        }
+        remove external_io_module_apps{module_name}{app};
+        if (!external_io_module_apps{module_name}) {
+            remove external_io_module_apps{module_name};
+            DataProviderSandboxState::setModuleUncontrolled(module_name, False);
         }
     }
 
@@ -9206,11 +9200,157 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return failure;
     }
 
-    #! Deregisters an app and all its actions if an exception occurs during the other module's initialization
-    private:internal static *bool deregisterApp(string name) {
+    #! Records that a module contributes to an app and adds the rollback of what it contributes
+    /** The first contribution of each module, and the first one that belongs to no module, adds one closure to the
+        module-load transaction (see ImplicitModuleTransaction::add()), which undoes all contributions of the module
+        to the app if its load fails.
+
+        Dynamic apps are registered at runtime, outside any module-load transaction, and are removed explicitly with
+        deregisterDynamicApp(): no closure is added for them, as it would never be drained.
+
+        The catalog lock is held
+
+        @param name the name of the app; an app that is not registered is ignored
+        @param owner the module of the registration (see registrationOwner())
+    */
+    private:internal static addContributor(string name, *hash<string, string> owner) {
+        if (!appcache{name} || appcache{name}.dynamic) {
+            return;
+        }
+        string path = owner.firstKey() ?? "";
+        if (app_contributors{name}{path}) {
+            return;
+        }
+        app_contributors{name}{path} = True;
+        # the closure is for this registration of the app only, not for a later one of the same name
+        int serial = app_serials{name};
+        ImplicitModuleTransaction::add(sub () {
+            DataProviderActionCatalog::rollbackContributor(name, serial, path);
+        });
+    }
+
+    #! Records that a module contributes an action to an app (see addContributor()); the catalog lock is held
+    private:internal static addActionContributor(hash<DataProviderActionInfo> action, *hash<string, string> owner) {
+        # the action that the framework adds belongs to the app: it has the owners of the app
+        if (action.action == AbstractDataProvider::GenericApiCallActionName) {
+            return;
+        }
+        DataProviderActionCatalog::addContributor(action.app, owner);
+        if (!owner.firstKey().val() && !appcache{action.app}.dynamic) {
+            unowned_actions{action.app}{action.action} = True;
+        }
+    }
+
+    #! Removes what a module contributed to an app if an exception occurs during the module's initialization
+    /** The app stays as long as another module contributes to it, or a registration that belongs to no module; without
+        any, it is deregistered with all its actions.  If it stays, what the module alone registered is removed: its
+        actions and its pending registrations.
+
+        @param name the name of the app
+        @param serial the registration of the app that the module contributed to
+        @param path the path of the module; empty for the registrations that belong to no module
+    */
+    private:internal static rollbackContributor(string name, int serial, string path) {
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
 
-        return deregisterAppIntern(name);
+        DataProviderActionCatalog::waitForPublication(name);
+        if (app_serials{name} !== serial || !app_contributors{name}{path}) {
+            return;
+        }
+        remove app_contributors{name}{path};
+        if (!app_contributors{name}) {
+            DataProviderActionCatalog::deregisterAppIntern(name);
+            return;
+        }
+
+        ++catalog_revision;
+        # the actions that only this module registered
+        if (path == "") {
+            foreach string action in (keys unowned_actions{name}) {
+                if (!actionmodmap{name}{action}) {
+                    DataProviderActionCatalog::removeAction(name, action);
+                }
+            }
+            remove unowned_actions{name};
+        } else {
+            foreach string action in (keys actionmodmap{name}) {
+                if (!exists actionmodmap{name}{action}{path}) {
+                    continue;
+                }
+                remove actionmodmap{name}{action}{path};
+                if (actionmodmap{name}{action}) {
+                    continue;
+                }
+                remove actionmodmap{name}{action};
+                if (!unowned_actions{name}{action} && action != AbstractDataProvider::GenericApiCallActionName) {
+                    DataProviderActionCatalog::removeAction(name, action);
+                }
+            }
+            if (!actionmodmap{name}) {
+                remove actionmodmap{name};
+            }
+            if (*string module_name = remove appmodmap{name}{path}) {
+                if (!appmodmap{name}) {
+                    remove appmodmap{name};
+                } else if (inlist(module_name, appmodmap{name}.values())) {
+                    # another file of a module with this name still registers the app
+                    module_name = NOTHING;
+                }
+                if (module_name) {
+                    DataProviderActionCatalog::removeExternalIoModuleAppFor(name, module_name);
+                }
+            }
+        }
+        # the registrations that the module made for later
+        foreach string action in (keys initactionmap{name}) {
+            if ((initactionmap{name}{action}.module_context ?? "") == path) {
+                DataProviderActionCatalog::removePendingAction(name, action);
+                remove expected_initialization_map{name}{action};
+            }
+        }
+        if (exists expected_initialization_map{name} && !expected_initialization_map{name}) {
+            remove expected_initialization_map{name};
+        }
+        if (lazyactionmap{name}) {
+            DataProviderActionCatalog::keepUntilUnlocked(lazyactionmap{name});
+            list<hash<auto>> keep = select lazyactionmap{name}, ($1.module_context ?? "") != path;
+            if (keep) {
+                lazyactionmap{name} = keep;
+            } else {
+                remove lazyactionmap{name};
+            }
+        }
+    }
+
+    #! Removes one action of an app that stays registered; the catalog lock is held
+    /** What is removed is released when the lock is released (see keepUntilUnlocked())
+    */
+    private:internal static removeAction(string app, string action) {
+        *hash<DataProviderActionInfo> info = remove app_actionmap{app}{action};
+        if (!info) {
+            return;
+        }
+        DataProviderActionCatalog::keepUntilUnlocked(info);
+        DataProviderActionCatalog::keepUntilUnlocked(remove top_actionmap{app + "/" + action});
+        DataProviderActionCatalog::setOptionsGeneration(app, action, False);
+        DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{app}{action});
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{app}{action});
+        remove resolve_output_types{app}{action};
+        remove lazy_action_regs{app}{action};
+        remove actionmodmap{app}{action};
+        remove unowned_actions{app}{action};
+        DataProviderActionCatalog::clearSuccessfulInitializationState(app, action);
+        *string scheme = appcache{app}.scheme;
+        if (scheme && smap{scheme}) {
+            DataProviderActionCatalog::keepUntilUnlocked(smap{scheme});
+            smap{scheme} = map $1, smap{scheme}, $1.app != app || $1.action != action;
+        }
+        # if no remaining action of the app has the same action code, the app does not have the capability any more
+        if (*string cap_flag = ActionCodeFlagMap{info.action_code}) {
+            if (!(map True, app_actionmap{app}.iterator(), $1.action_code == info.action_code)) {
+                appcache{app}{cap_flag} = False;
+            }
+        }
     }
 
     #! Deregisters an app and all its actions if an exception occurs during the other module's initialization
@@ -9250,6 +9390,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove app_sandbox_state{name};
         remove appmodmap{name};
         remove actionmodmap{name};
+        remove app_contributors{name};
+        remove unowned_actions{name};
         remove pending_generic_api_call_apps{name};
         if (actions) {
             foreach hash<DataProviderActionInfo> daction in (actions.values()) {
