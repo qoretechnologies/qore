@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class SwitchCaseValueCommitTest
+
+#! Tests switch cases that use a constant whose value is computed when the parse is committed
+/** Such a case value is computed when the parse is committed, after the constants, or earlier if code that the commit
+    runs matches the case.
+
+    The script prints for each source the result of the parse, the number of calls of the initializer in the parse, the
+    result of the switch statements, and the number of calls after they have run.
+*/
+class SwitchCaseValueCommitTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-switch-case-value-commit-");
+
+        const ExpectedOutput = "plain: [\"one\", \"num\", \"next\", \"str\", \"col\", \"none\"]
+int: [\"one\", \"num\", \"next\", \"none\"]
+string: [\"one\", \"str\", \"next\", \"none\"]
+operators: [\"negative\", \"num\", \"larger\", \"large\", \"small\"]
+enum: [\"red\", \"green\", \"col\"]
+plain: parsed, 1, [1, 0], 1
+plain, refused: PARSE-EXCEPTION, 0
+operator: parsed, 1, [0, 1], 1
+operator, refused: PARSE-EXCEPTION, 0
+string: parsed, 1, [1, 0], 1
+string, refused: PARSE-EXCEPTION, 0
+expression: parsed, 1, [0, 1], 1
+expression, refused: PARSE-EXCEPTION, 0
+converted: parsed, 1, [1, 0], 1
+converted, refused: PARSE-EXCEPTION, 0
+method: parsed, 1, [1, 0], 1
+method, refused: PARSE-EXCEPTION, 0
+closure: parsed, 1, [1, 0], 1
+closure, refused: PARSE-EXCEPTION, 0
+static method: parsed, 1, [1, 0], 1
+static method, refused: PARSE-EXCEPTION, 0
+class constants: parsed, 1, [1, 2, 3, 0], 1
+class constants, refused: PARSE-EXCEPTION, 0
+initializer: parsed, 1, [1, 0], 1
+initializer, refused: PARSE-EXCEPTION, 0
+once: parsed, 1, [2, 1], 1
+once, refused: PARSE-EXCEPTION, 0
+threads: parsed, 1, [[1, 1], 0], 1
+threads, refused: PARSE-EXCEPTION, 0
+enum member: parsed, 0, [1, 0], 0
+error: DIVISION-BY-ZERO, 0, DIVISION-BY-ZERO, 0
+constant fails: FAILS, 0, FAILS, 0
+own class: parsed, 0, [1, 0], 0
+own class, parsed by another one: parsed, [1, 0]
+no class, parsed by a class: PRIVATE-MEMBER, PRIVATE-MEMBER
+constant switch value: parsed, 1, 1, 1
+duplicate: PARSE-EXCEPTION, 1, 1, 1
+two duplicates: PARSE-EXCEPTION, 1, 1, 1
+operators, no duplicate: parsed, 1, 1, 1
+rollback: PARSE-EXCEPTION, 0
+next parse: [0, 1], 1
+warning: NON-EXHAUSTIVE-SWITCH: D
+no warning: none
+disabled: none
+";
+    }
+
+    constructor() : QUnit::Test("switch case value at the commit", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/switch-case-value-commit.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode, sub () {
+                check(mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

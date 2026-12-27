@@ -613,9 +613,18 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
         // case
         const CaseNode* target = nullptr;
         bool constant = !sexp.needsEval();
+        // a constant value can match a case whose value the commit computes
+        bool pending = false;
         if (constant) {
             ExceptionSink xsink;
             for (const CaseNode* w = ss->getCases(); w; w = w->next) {
+                // the value of a case that the commit computes is not known yet, and is not computed here
+                if (w->hasPendingValue()) {
+                    pending = true;
+                    constant = false;
+                    target = nullptr;
+                    break;
+                }
                 if (!w->isDefault() && w->matches(sexp, &xsink)) {
                     target = w;
                     break;
@@ -629,7 +638,7 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
                 xsink.clear();
                 constant = false;
                 target = nullptr;
-            } else if (!target) {
+            } else if (constant && !target) {
                 for (const CaseNode* w = ss->getCases(); w; w = w->next) {
                     if (w->isDefault()) {
                         target = w;
@@ -652,7 +661,7 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
         qore_reach_e no_match;
         if (constant) {
             no_match = target ? QR_NO : dispatched;
-        } else if (ss->noMatchIsPossible()) {
+        } else if (!pending && ss->noMatchIsPossible()) {
             no_match = dispatched;
         } else {
             no_match = qcr_min(dispatched, QR_MAYBE);

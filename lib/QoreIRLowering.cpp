@@ -145,6 +145,7 @@
 #include <qore/intern/BreakStatement.h>
 #include <qore/intern/ContinueStatement.h>
 #include <qore/intern/SwitchStatement.h>
+#include <qore/intern/qore_aot_deps.h>
 #include <qore/intern/CaseNodeWithOperator.h>
 #include <qore/intern/CaseNodeRegex.h>
 #include <qore/intern/TryStatement.h>
@@ -4470,11 +4471,11 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             }
         }
         // Check if case value is an integer constant
-        if (node->val.getType() != NT_INT) {
+        if (node->getValue().getType() != NT_INT) {
             use_switch_int = false;
             break;
         }
-        int_cases.push_back({node->val.getAsBigInt(), cases[i].block});
+        int_cases.push_back({node->getValue().getAsBigInt(), cases[i].block});
     }
 
     // Use SwitchInt if all conditions are met
@@ -4578,11 +4579,11 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             break;
         }
         // Check if case value is a string constant
-        if (node->val.getType() != NT_STRING) {
+        if (node->getValue().getType() != NT_STRING) {
             use_switch_string = false;
             break;
         }
-        QoreStringValueHelper str(node->val);
+        QoreStringValueHelper str(node->getValue());
         // the lookup treats a case's bytes as ASCII characters, so a case in an encoding in which they are other
         // characters (such as UTF-7 "+-" for "+", or ISO646-FR 0x5c for U+00E7) is in the comparison chain
         if (!qore_encoding_private::get(*str->getEncoding())->isAsciiIdentical() || !str->isDataAscii()
@@ -4664,7 +4665,8 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
                 inst->exception_target = exception_stack.back();
             }
             match_value = inst->result;
-        } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node)) {
+        } else if (auto* op_case = dynamic_cast<const CaseNodeWithOperator*>(node);
+                op_case && (!node->hasPendingValue() || qore_aot_is_compiler_process())) {
             // the case matches when value OP x is true as the condition of an if statement: its comparison is
             // lowered as the condition of an if statement, with the switch value as its left operand (qore#6252)
             const QoreValue& cmp = op_case->getComparison();
@@ -4705,7 +4707,9 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             }
         } else {
             // Use SwitchCaseMatch which calls CaseNode::matches(),
-            // matching the AST switch statement behavior.
+            // matching the AST switch statement behavior.  This is also a case with an operator in code that is
+            // lowered before the commit has computed the value of the case: matches() computes it once.  The code
+            // that qcc writes has no case node, so it has the comparison with the expression
             auto* inst = builder.createSwitchCaseMatch(node, switch_val, node->loc);
             if (!exception_stack.empty()) {
                 inst->exception_target = exception_stack.back();
@@ -9590,6 +9594,13 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
             return QoreIRValue();
         }
         return switch_case_value;
+    }
+    // the right operand of such a comparison whose value the commit computes: its value, or its expression in qcc,
+    // if the value needs a constant that another source file initializes
+    if (expr.hasNode()) {
+        if (auto* n = dynamic_cast<const QoreDeferredCaseValueNode*>(expr.getInternalNode())) {
+            return lowerExpression(n->getValueOrExp(), error);
+        }
     }
     const std::string& registry_error = getIRExprRegistryValidationError();
     if (!registry_error.empty()) {
@@ -15215,7 +15226,7 @@ static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const q
             return true;
         }
         for (const CaseNode* c = s->getCases(); c; c = c->next) {
-            if (qore_ir_expr_may_write_locals(c->val, locals) || qore_ir_block_may_write_locals(c->code, locals)) {
+            if (qore_ir_expr_may_write_locals(c->getValue(), locals) || qore_ir_block_may_write_locals(c->code, locals)) {
                 return true;
             }
         }

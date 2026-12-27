@@ -26,28 +26,36 @@ class ClassConstantConstructionTest inherits QUnit::Test {
         return "'" + replace(arg, "'", "'\\''") + "'";
     }
 
-    # A switch case forces the constant before the inherited overloads are resolved (qore#7424).
-    private checkEarly(string command, int expected_status) {
-        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command);
-        assertEq(expected_status, result.rc, result.out);
-        assertTrue(result.out.find("ILLEGAL-CLASS-INSTANTIATION: cannot instantiate 'Combined' class") >= 0,
-            result.out);
-        assertTrue(result.out.find("uncommitted changes") >= 0, result.out);
-    }
-
-    private checkValue(string command) {
+    private checkValue(string command, string expected = "Combined\n") {
         hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command);
         assertEq(0, result.rc, result.out);
-        assertEq("Combined\n", result.out, command);
+        assertEq(expected, result.out, command);
+    }
+
+    # The value of a switch case that uses the constant is computed when the class has been committed, after the
+    # constants (qore#7424).
+    private checkCase(string command) {
+        checkValue(command, "matched\n");
     }
 
     private testModes() {
         foreach string mode in (ExecModeHarness::ExecModes) {
             string cmd = quote(TestInterpreter::qore_interpreter()) + " --exec-mode=" + mode;
-            checkEarly(cmd + " --define=EARLY_CASE " + source, 2);
-            checkEarly(cmd + " --define=EARLY_CASE --define=NESTED_AMBIENT_CASE " + source, 2);
+            checkCase(cmd + " --define=CASE_VALUE " + source);
+            checkCase(cmd + " --define=CASE_VALUE --define=NESTED_AMBIENT_CASE " + source);
             checkValue(cmd + " " + source);
         }
+    }
+
+    # compiles the fixture and returns the command that runs the executable
+    private string compile(string cmd, string exe) {
+        if (is_file(exe)) {
+            unlink(exe);
+        }
+        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(cmd + " " + source);
+        assertEq(0, result.rc, result.out);
+        assertTrue(is_file(exe), "the executable exists");
+        return quote(exe);
     }
 
     private testQcc() {
@@ -56,15 +64,11 @@ class ClassConstantConstructionTest inherits QUnit::Test {
         foreach int opt in ((0, 3)) {
             string exe = sprintf("%s/probe-%d", dir, opt);
             string cmd = sprintf("%s -O%d -o %s", quote(TestInterpreter::require_qcc_compiler()), opt, quote(exe));
-            checkEarly(cmd + " --define=EARLY_CASE " + source, 1);
-            assertFalse(is_file(exe), "qcc rejected the early construction");
+            checkValue(compile(cmd, exe));
+            checkCase(compile(cmd + " --define=CASE_VALUE", exe));
             # also after a case whose code has a switch with a case on a date literal without a zone, which qcc
             # evaluates when it is matched (qore#8045)
-            checkEarly(cmd + " --define=EARLY_CASE --define=NESTED_AMBIENT_CASE " + source, 1);
-            assertFalse(is_file(exe), "qcc rejected the early construction after the nested switch");
-            hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(cmd + " " + source);
-            assertEq(0, result.rc, result.out);
-            checkValue(quote(exe));
+            checkCase(compile(cmd + " --define=CASE_VALUE --define=NESTED_AMBIENT_CASE", exe));
         }
     }
 }

@@ -689,6 +689,7 @@ struct pgmloc_vec_t : public std::vector<QoreProgramLocation*> {
     }
 };
 
+class SwitchStatement;
 class qore_program_private;
 
 #ifdef DEBUG
@@ -10441,6 +10442,34 @@ public:
 
     DLLLOCAL int initDeferredCode();
 
+    //! Returns true if a switch case that needs evaluation is evaluated when the parse is committed
+    /** An expression and a closure that is initialized after the commit have no commit of their own
+    */
+    DLLLOCAL bool defersCaseValues() const {
+        return code_pending && !expression_mode && !QoreDeferredCodeInitHelper::isCommitted(this);
+    }
+
+    //! adds a switch statement with case values that the commit of the pending code computes; returns its key
+    DLLLOCAL std::pair<uint64_t, uint64_t> deferSwitch(SwitchStatement* s) {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        std::pair<uint64_t, uint64_t> key(commit_serial, deferred_switch_count++);
+        deferred_switches.emplace(key, s);
+        return key;
+    }
+
+    //! removes a switch statement that is deleted before the commit
+    DLLLOCAL void removeDeferredSwitch(const std::pair<uint64_t, uint64_t>& key) {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        deferred_switches.erase(key);
+    }
+
+    //! computes the case values of the switch statements that were added with the given commit serial
+    DLLLOCAL void commitDeferredSwitches(uint64_t serial);
+
     //! Makes the missing return check of the variant wait for the end of the initialization of the code of the
     //! parse, if the parse is initializing it; returns true if the check waits (issue #5940)
     DLLLOCAL bool deferMissingReturnCheck(const UserVariantBase* uvb) {
@@ -10534,7 +10563,13 @@ private:
     // for deferred code initialization while parsing constants
     typedef std::set<DeferredCodeObject*> dset_t;
     dset_t dset;
-    //! the lock of dset
+    //! the switch statements with case values that the commit computes, by the commit serial of their parse and in the
+    //! order of their parse initialization
+    typedef std::map<std::pair<uint64_t, uint64_t>, SwitchStatement*> deferred_switch_map_t;
+    deferred_switch_map_t deferred_switches;
+    //! the second part of the next key of deferred_switches
+    uint64_t deferred_switch_count = 0;
+    //! the lock of dset and deferred_switches
     std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)

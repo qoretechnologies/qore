@@ -3271,7 +3271,7 @@ static void collectLocalsFromStatementBlock(const StatementBlock* block,
             collectLocalsFromExpr(switch_stmt->getSwitchExp(), ast_locals,
                     unknown_node_found);
             for (const CaseNode* cn = switch_stmt->getCases(); cn; cn = cn->next) {
-                collectLocalsFromExpr(cn->val, ast_locals, unknown_node_found);
+                collectLocalsFromExpr(cn->getValue(), ast_locals, unknown_node_found);
                 collectLocalsFromStatementBlock(cn->code, ast_locals, unknown_node_found);
             }
             continue;

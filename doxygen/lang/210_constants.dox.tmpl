@@ -41,8 +41,8 @@ const *string LABEL = NOTHING;
     the type of a member has an initialization expression that is not a value, the value is converted when the parse is
     committed, like the evaluation of an initializer that is an expression: an error in the conversion is reported by
     the parse, but the code that was parsed is committed. The value of a member of an @ref enums "enum" of the same
-    parse cannot use such a constant. A case expression of a @ref switch "switch statement" is evaluated when it is
-    parsed: if it uses such a constant of the same parse, the value is converted then.
+    parse cannot use such a constant. A case expression of a @ref switch "switch statement" can: it is evaluated
+    @ref switch_case_values "when the parse is committed".
 
     The names in a @ref closure "closure" in the value of a constant are resolved in the
     @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the

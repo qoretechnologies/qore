@@ -4044,9 +4044,9 @@ static std::unique_ptr<QoreIRInstruction> readMakeHashConstKeys(
 
 static bool writeSwitchCaseMatch(AOTInstWriteCtx& ctx) {
     auto* scm = static_cast<const QoreIRSwitchCaseMatchInstruction*>(ctx.inst);
-    if (scm->case_node && scm->case_node->val) {
+    if (scm->case_node && scm->case_node->getValue()) {
         ctx.writer.writeU8(1);  // has_val
-        if (!ctx.writeExpr(ctx.writer, scm->case_node->val)) {
+        if (!ctx.writeExpr(ctx.writer, scm->case_node->getValue())) {
             return false;
         }
     } else {
