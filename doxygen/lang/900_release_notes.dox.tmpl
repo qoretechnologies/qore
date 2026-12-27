@@ -3987,6 +3987,9 @@
 
     - @ref csvutilintro "CsvUtil" module
       - the write provider opens its output with the first record (see @ref csvutil_v1_16)
+      - fixed the writers, which refused a record that is a typed hash (@ref hashdecl "hashdecl") with
+        \c INVALID-MEMBER (see @ref csvutil_v1_17_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
       - fixed the record type of CSV data with field definitions in a sandboxed Program that cannot use reflection
         (see @ref csvutil_v1_17_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
