@@ -4172,7 +4172,8 @@ static inline bool qore_compiled_code_strict_args() {
     constant is first read: qore#6189, and those of source code, evaluated when the declaring code is committed or
     when a constant is first read: qore#6205), never around the evaluation of code on behalf of a caller: a variant resolved
     when code is evaluated is checked against the options in effect for that evaluation, including the restrictions
-    of the Program it runs in.
+    of the Program it runs in.  Trusted build calls (SandboxManager::createTrustedBuildCall()) use the separate
+    QoreTrustedBuildParseOptionsHelper below instead.
 */
 class LoadTimeParseOptionsHelper {
 public:
@@ -4183,6 +4184,51 @@ public:
 
     DLLLOCAL LoadTimeParseOptionsHelper(const LoadTimeParseOptionsHelper&) = delete;
     DLLLOCAL LoadTimeParseOptionsHelper& operator=(const LoadTimeParseOptionsHelper&) = delete;
+
+private:
+    QoreParseOptions old_po;
+    QoreParseOptions old_mask;
+    QoreParseOptions old_value;
+    bool old_replace;
+    QoreParseOptions old_caller_restrictions;
+    uint64_t old_caller_restrictions_gen;
+    const QoreProgram* old_module_pgm;
+    qore_program_id_t old_app_pgm_id;
+    bool old_sandboxed;
+    bool old_reflection_app;
+    const QoreProgram* old_override_pgm;
+    const QoreProgram* old_code_pgm;
+};
+
+//! Suspends an outer caller's runtime parse options override for the duration of a trusted build
+/** Used only in SandboxBoundCallReference::callElevated() when entering a trusted build capability
+    (SandboxManager::createTrustedBuildCall(), paired with QoreModuleInitSandboxBarrierHelper(QoreTrustedBuildTag)).
+    Unlike LoadTimeParseOptionsHelper (which is restricted to AOT loading and module initialization), this helper
+    explicitly governs the body of a trusted build:
+    - A trusted build runs for the Program that registered the capability (@p trusted_program), not for the outer
+      caller's sandbox, application or module-call parse options override; its arguments and parameter conversions
+      run before callElevated() under the caller's own sandbox and parse options.
+    - Sandboxed code cannot reach this helper by its own choice: SandboxManager::createTrustedBuildCall() refuses
+      creation whenever a restricting sandbox governs the creator, the creator is restricted, or the callback has
+      restricted provenance or belongs to a restricted Program.
+    - Caller code invoked by the trusted build restores its own restrictions on entry: caller closures and user-class
+      methods enter the caller's Program (setting td->runtime_po_state.po and RuntimeConfig::po to the caller Program's
+      parse options with override_mask clear, setting current_pgm to the caller Program for its application ID, and
+      re-enabling runtime_module_call_inherits_caller_restrictions() for sandboxed caller code calling modules);
+      sandboxed closures and objects push QoreSandboxProvenanceHelper above the build barrier; builtin call references
+      created by restricted code check their captured creator parse options; and tasks or threads started with a
+      caller closure re-enter the caller's Program and push its provenance when invoking that closure.
+    - The destructor restores every saved field of td->runtime_po_state on both normal return and exception unwind.
+*/
+class QoreTrustedBuildParseOptionsHelper {
+public:
+    //! sets td->runtime_po_state.po to the parse options of @p trusted_program and suspends any caller override
+    DLLLOCAL explicit QoreTrustedBuildParseOptionsHelper(const QoreProgram& trusted_program);
+    //! restores the outer caller's runtime parse options and override
+    DLLLOCAL ~QoreTrustedBuildParseOptionsHelper();
+
+    DLLLOCAL QoreTrustedBuildParseOptionsHelper(const QoreTrustedBuildParseOptionsHelper&) = delete;
+    DLLLOCAL QoreTrustedBuildParseOptionsHelper& operator=(const QoreTrustedBuildParseOptionsHelper&) = delete;
 
 private:
     QoreParseOptions old_po;

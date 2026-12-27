@@ -37,7 +37,13 @@ Checked in this order; every refusal raises an exception and runs nothing:
 
 1. The context is used in the Program that captured it, else `CALL-CONTEXT-ERROR`: one module's context is not a
    capability of another.
-2. If the running code has restrictions (`qore_call_context_private::hasRestrictions()`: a restricted functional
+2. If a module initialization or trusted build barrier (`QoreModuleInitSandboxBarrierHelper`, checked with
+   `qore_runtime_under_library_init_barrier()`) is active on the current thread, a context with a sandbox,
+   restrictions, or an application is refused with `PERMISSION-DENIED`: the barrier stops sandbox lookups before
+   the thread's inherited sandbox context, so applying such a context directly under the barrier would run work
+   without its sandbox.  A task (`AsyncIoController::submitTask()`, `ThreadPool`) or `background` thread started
+   from the build has no barrier on its own thread and applies the context normally.
+3. If the running code has restrictions (`qore_call_context_private::hasRestrictions()`: a restricted functional
    domain in the options, the caller restrictions, the lent-to restrictions, the override's caller restrictions or
    domain values, or the override's `sandboxed` flag), a sandbox (`QoreSandboxCapture::isSandboxed()`), or runs for an
    application, the context must have:
@@ -50,20 +56,20 @@ Checked in this order; every refusal raises an exception and runs nothing:
    `PO_SYSTEM_OPS` (`PO_IN_MODULE`, a tag of module Programs).  Code without restrictions, a sandbox or an application
    (a trusted worker) can run work in any context: the context only adds restrictions, a sandbox and an application
    to it.  A context never removes a restriction or replaces a sandbox or an application of the running code.
-3. The application of the context, if any, is a registered Program whose data destruction has not started
+4. The application of the context, if any, is a registered Program whose data destruction has not started
    (`qore_program_private::getReferencedProgram()`, `dataDestructionStarted()`), else `CALL-CONTEXT-ERROR`; the
    reference is held until the code has returned and the context has been restored.
-4. The context is installed (see below).
-5. The code is checked as code that a `MODULE_OWNED` builtin runs for its caller in another thread
+5. The context is installed (see below).
+6. The code is checked as code that a `MODULE_OWNED` builtin runs for its caller in another thread
    (`qore_check_module_owned_code()`, `qore_check_thread_callable()`), against the restrictions of the context: the code
    of a restricted submitter is not run with the privileges of the module.
-6. The code runs with its arguments (`ProgramCallContextHelper` of the code's Program, as `call_function()`).
+7. The code runs with its arguments (`ProgramCallContextHelper` of the code's Program, as `call_function()`).
 
 `with_call_context()` is in the `THREAD_CONTROL` domain and flagged `MODULE_OWNED`; `get_call_context()` has no
 domain, as capturing grants nothing.
 
-Rules 1 to 4 are implemented once, in `QoreCallContextScope` (`include/qore/intern/QC_CallContext.h`), which the
-C++ API uses too; rules 5 and 6 in `qore_call_context_private::run()`.
+Rules 1 to 5 are implemented once, in `QoreCallContextScope` (`include/qore/intern/QC_CallContext.h`), which the
+C++ API uses too; rules 6 and 7 in `qore_call_context_private::run()`.
 
 ## Installation and restore order
 
@@ -74,11 +80,11 @@ are restored in the reverse order by their destructors, also when the code raise
 |---|---|
 | `QoreModuleCleanupDelegateHelper` | (not a cleanup task) |
 | `QoreThreadRuntimeParseOptionsHelper` | `QoreThreadRuntimeParseOptionsHelper` |
-| `ProgramThreadCountContextHelper` (the task's Program) | `with_call_context()`: none (the code runs in the current Program); the C++ API: `ProgramThreadCountContextHelper` of the Program of the context if the thread does not run in it (see below); the references of the application (rule 3) and of that Program are held, declared before the helpers |
+| `ProgramThreadCountContextHelper` (the task's Program) | `with_call_context()`: none (the code runs in the current Program); the C++ API: `ProgramThreadCountContextHelper` of the Program of the context if the thread does not run in it (see below); the references of the application (rule 4) and of that Program are held, declared before the helpers |
 | `SandboxScope` | `QoreSandboxCaptureHelper` (the public helper over the same scope) |
 | `QoreCallerProgramScope` | `QoreCallerProgramScope` |
 
-Contexts nest: an inner `with_call_context()` is checked against the context that the outer one installed (rule 2),
+Contexts nest: an inner `with_call_context()` is checked against the context that the outer one installed (rule 3),
 and restores it when it returns.
 
 A thread that code started in a context inherits the context's restrictions and sandbox (`captureForThread()`), but

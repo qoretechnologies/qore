@@ -4852,6 +4852,12 @@ private:
         if (*xsink) {
             return QoreValue();
         }
+        // a trusted build runs for trusted_program under its construction barrier, not under an outer caller's
+        // module override or application; caller code called back by the build restores its own restrictions on entry
+        std::optional<QoreTrustedBuildParseOptionsHelper> build_po;
+        if (build && trusted_program) {
+            build_po.emplace(*trusted_program);
+        }
         // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
         // after that Program is entered, so only code that runs directly in it is relieved
         QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);

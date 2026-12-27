@@ -196,6 +196,18 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
         }
     }
 
+    // a context with a sandbox, restrictions or an application cannot be applied directly while a module
+    // initialization or trusted build barrier is active on the thread: the barrier hides the thread's inherited
+    // sandbox context from visit_thread_sandbox_stack() and runtime_module_call_inherits_caller_restrictions(), so
+    // applying such a context directly inside the barrier would run work without its sandbox; hand the context to a
+    // worker thread or task (which has no barrier) instead
+    if (qore_runtime_under_library_init_barrier()
+            && (c.restricted() || c.runtime_po.override.app_pgm_id)) {
+        xsink->raiseException("PERMISSION-DENIED", "cannot apply a call context with a sandbox, restrictions or an "
+            "application while a module initialization or trusted build barrier is active on the thread");
+        return -1;
+    }
+
     // code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
     // context that adds to them: the same sandbox and application, with all of its restrictions; a context never
     // removes a restriction or replaces a sandbox or an application of the running code (code without them, a trusted
