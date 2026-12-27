@@ -5633,6 +5633,9 @@ hash<auto> h = get_local_vars(0);
     @throw DEBUGGING the frame is in, or past the frames of, a Program that does not allow debugging (see
     @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
 
+    @note In \c ir, \c jit and \c tiered modes the hash can omit local variables unless the inspected %Program
+    has @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER".  See @ref exec_mode_locals for the rules.
+
     @note A function, method or closure compiled with @ref qcc_tool "qcc" (AOT) keeps local variables in native
     code: a call that AOT-compiled code makes directly to it has no frame of its own, for which this function raises
     \c AOT-FRAME-ERROR instead of returning the variables of another frame, and in the frame of a call made otherwise,
@@ -5667,7 +5670,10 @@ set_local_var_value(0, "var", 1);
     @throw AOT-FRAME-ERROR the frame, or a frame before it, is a call that @ref exec_mode_aot "AOT-compiled" code made
     directly to an AOT-compiled function, which has no frame of its own, or the AOT-compiled code of the frame keeps
     the variable in native code, which would not see the value (see @ref aot_local_variables) (since %Qore 3.0)
-    @throw UNKNOWN-VARIABLE the given local variable is not present in the current stack frame, or the variable name contains a NUL character (since %Qore 3.0)
+    @throw UNKNOWN-VARIABLE the given local variable is absent from the requested frame, or the variable name
+    contains a NUL character (since %Qore 3.0).  In \c ir, \c jit and \c tiered modes a variable in scope can be
+    absent unless the inspected %Program has @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER" (see
+    @ref exec_mode_locals).
 
     @note
     - other exceptions could be raised when making the assignment such as incompatible type exceptions
