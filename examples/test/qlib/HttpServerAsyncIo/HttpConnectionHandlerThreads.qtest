@@ -848,7 +848,8 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         events = map {$1: new Queue()}, ("wait", "start", "leave", "refuse", "release", "arrive", "session",
             "ready", "run", "close", "prepared", "gone", "swept");
         hash<string, Queue> ev = events;
-        HttpAsyncSocketIoController::dbgSetRequestPlaceHook(sub (string event, string conn, int taken, int waiting) {
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetRequestPlaceHook",
+            sub (string event, string conn, int taken, int waiting) {
             ev{event}.push({"taken": taken, "waiting": waiting});
             if (event === hook_event) {
                 remove hook_event;
@@ -860,7 +861,8 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
                 }
             }
         });
-        on_exit HttpAsyncSocketIoController::dbgSetRequestPlaceHook();
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController",
+            "dbgSetRequestPlaceHook");
         hook_errors = new Queue();
         {
             # the reason if the test then waits for an event in vain
@@ -2630,10 +2632,12 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
     private stopTest() {
         hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit) + startWaiting(Limit);
         Queue draining();
-        HttpAsyncSocketIoController::dbgSetDrainSnapshotHook(sub (HttpAsyncSocketIoController c) {
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDrainSnapshotHook",
+            sub (HttpAsyncSocketIoController c) {
             draining.push(True);
         });
-        on_exit HttpAsyncSocketIoController::dbgSetDrainSnapshotHook();
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController",
+            "dbgSetDrainSnapshotHook");
         Counter done = inBackground(sub () { server.stop(); });
         draining.get(HangGuard);
         finish(h);

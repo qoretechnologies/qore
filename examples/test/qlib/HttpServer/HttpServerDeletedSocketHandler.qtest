@@ -73,6 +73,8 @@ class DeletableHandler inherits AbstractHttpSocketHandler {
         Counter release(1);
         #! called at the start of the closing handshake
         *code<nothing()> closing;
+        #! called at the start of the wait for the end of the connections
+        *code<nothing()> waiting;
     }
 
     private {
@@ -102,6 +104,11 @@ class DeletableHandler inherits AbstractHttpSocketHandler {
 
     waitForConnectionsClosed(date deadline, *softstring lid) {
         calls.note("closed " + tag);
+        if (waiting) {
+            waiting();
+            # raises an exception if the handler was deleted, as any use of its members in the wait does
+            calls.note("waited " + tag);
+        }
     }
 
     private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
@@ -213,6 +220,11 @@ public class HttpServerDeletedSocketHandlerTest inherits QUnit::Test {
         addTestCase("the server stops", \testServerStop());
         addTestCase("the listener stops", \testListenerStop());
         addTestCase("deleted in the closing handshake", \testDeletedInHandshake());
+        foreach string how in ("closing", "waiting") {
+            map addTestCase(sprintf("deleted in its own call, %s: the %s stops", how, $1), \testDeletedInCall(),
+                (how, $1)), ("server", "listener");
+        }
+        addTestCase("an error of another deleted object", \testOtherDeletedObject());
         addTestCase("the listener is deleted in its stop", \testDeletedListener());
 
         set_return_value(main());
@@ -238,6 +250,46 @@ public class HttpServerDeletedSocketHandlerTest inherits QUnit::Test {
         s.handlers.a.closing = sub () { s.deleteHandler(); };
         checkStop(s, sub () { s.server.stopListenerID(s.id); },
             ("closing a", "closing c", "closed a", "closed c", "stop a", "stop c"));
+    }
+
+    #! A handler that is deleted while the server calls it is left out as well; the error of its method is not logged
+    testDeletedInCall(string how, string what) {
+        DeletedHandlerServer s(True);
+        on_exit { s.end(); s.server.stop(); }
+        if (how == "closing") {
+            s.handlers.b.closing = sub () { s.deleteHandler(); };
+        } else {
+            s.handlers.b.waiting = sub () { s.deleteHandler(); };
+        }
+        list<string> expected = ("closing a", "closing b", "closing c", "closed a");
+        if (how == "waiting") {
+            expected += "closed b";
+        }
+        expected += ("closed c", "stop a", "stop c");
+        checkStop(s, sub () {
+            if (what == "server") {
+                s.server.stop();
+            } else {
+                s.server.stopListenerID(s.id);
+            }
+        }, expected);
+        # "error closing dedicated connections", "error waiting for dedicated connections to close"
+        assertEq((), s.log.get("dedicated connections"), "the stop logs no error for the deleted handler");
+    }
+
+    #! An error of an object that the handler uses is logged, as the handler itself is still there
+    testOtherDeletedObject() {
+        DeletedHandlerServer s(True);
+        on_exit { s.end(); s.server.stop(); }
+        s.handlers.b.closing = sub () {
+            Counter c();
+            delete c;
+            c.inc();
+        };
+        assertEq(("closing a", "closing b", "closing c", "closed a", "closed b", "closed c", "stop a", "stop b",
+            "stop c"), s.stop(sub () { s.server.stopListenerID(s.id); }), "the calls that the handlers got");
+        assertEq("", s.ended.get(60s), "the stop has ended");
+        assertEq(1, s.log.get("error closing dedicated connections").size(), "the error is logged");
     }
 
     #! The stop goes on with the handlers that it read when it started

@@ -14804,6 +14804,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
     }
 
+    #! Returns @ref True if a call of a handler raised an error because the handler was deleted meanwhile
+    /** The object is no value any more once its destructor has returned, which is before a call or a use of a member is
+        refused; the error of another deleted object, with the handler still there, is not taken for it
+    */
+    private:internal static bool isHandlerDeleted(*AbstractHttpSocketHandlerInterface h, hash<ExceptionInfo> ex) {
+        return !h && ex.err == "OBJECT-ALREADY-DELETED";
+    }
+
     #! Closes the connections of dedicated socket handlers with their protocol's closing handshake
     /** All the handlers start the handshake on their connections, then the latest of their deadlines is waited for,
         so the wait is at most one handshake timeout in total.  A handler that was deleted, also one that is deleted
@@ -14826,6 +14834,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     deadline = d;
                 }
             } catch (hash<ExceptionInfo> ex) {
+                if (HttpListener::isHandlerDeleted(h, ex)) {
+                    continue;
+                }
                 if (log_error) {
                     log_error("error closing dedicated connections: %s", log_get_masked_exception_summary(ex));
                 }
@@ -14841,6 +14852,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             try {
                 h.waitForConnectionsClosed(deadline, lid);
             } catch (hash<ExceptionInfo> ex) {
+                if (HttpListener::isHandlerDeleted(h, ex)) {
+                    continue;
+                }
                 if (log_error) {
                     log_error("error waiting for dedicated connections to close: %s",
                         log_get_masked_exception_summary(ex));

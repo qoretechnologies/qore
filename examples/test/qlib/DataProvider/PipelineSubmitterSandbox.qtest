@@ -263,6 +263,11 @@ class Tenant {
 }
 
 public class PipelineSubmitterSandboxTest inherits QUnit::Test {
+    private {
+        #! the number of threads before the first test case
+        int start_threads = num_threads();
+    }
+
     constructor() : Test("PipelineSubmitterSandbox", "1.0") {
         addTestCase("records in a pipeline of the host", \hostPipelineTest());
         addTestCase("records in a pipeline of a sandbox", \tenantPipelineTest());
@@ -598,7 +603,7 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
                 bool fan_out = thread > 0;
                 int waits = thread ?: 1;
                 string label = sprintf("pipeline of the host: %y, fan-out: %y, thread %d", by_host, fan_out, waits);
-                int before = num_threads();
+                int before = threadsAtStart();
                 Recorder rec();
                 Tenant owner();
                 Tenant other();
@@ -625,6 +630,14 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
                 waitThreads(before, label + ": no thread is left while the pipeline exists");
             }
         }
+    }
+
+    #! returns the number of threads without those of a test case
+    /** A thread that gave its result to an earlier test case can still be ending, and must not be counted
+    */
+    private int threadsAtStart() {
+        waitThreads(start_threads, "the threads of the earlier test cases have ended");
+        return start_threads;
     }
 
     #! waits until the threads have ended
@@ -676,7 +689,7 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
 
     #! a queue has one thread for all submissions of a run, which ends with the run
     threadCountTest() {
-        int before = num_threads();
+        int before = threadsAtStart();
         Recorder rec();
         Tenant t();
         DataProviderPipeline p = make_pipeline(rec, {"callback": True});
