@@ -72,7 +72,8 @@ constants such as `File::readTextFile(get_script_dir() + "/app-logo.svg")` to be
 The exception has strict boundaries:
 
 - only `QSEC_READ` access is permitted;
-- the module's file or directory must exist: without it, no directory is taken for the module's;
+- the module's file or directory must exist: without it, no directory is taken for the module's. A module in a compiled
+  program has the path of its source when it was built: if that exists on the host, it is the module's directory;
 - both the module directory and target are canonicalized, so `..` traversal and symlinks cannot escape the module directory;
 - write, create, delete, execute, and network operations remain governed by the importing program's sandbox;
 - the capability ends when module initialization ends; ordinary module functions and methods always inherit the caller's

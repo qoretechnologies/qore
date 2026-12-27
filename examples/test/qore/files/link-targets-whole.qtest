@@ -89,6 +89,9 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         addTestCase("a policy follows a relative target that is long with its directory", \longRelativeTargetTest());
         addTestCase("a policy follows a link with a long relative name", \longRelativeNameTest());
         addTestCase("a policy follows a link after a missing directory and ..", \foldedLinkTest());
+        addTestCase("a check in a deep directory", \deepDirectoryTest());
+        addTestCase("a check of a long name can be cancelled", \cancelTest());
+        addTestCase("a check leaves no descriptor open", \openDescriptorTest());
         addTestCase("a check without free descriptors", \noDescriptorTest());
         addTestCase("a Dir object without a path has the current directory", \currentDirTest());
         set_return_value(main());
@@ -384,6 +387,83 @@ list<hash<DirStatInfo>> sub list_info(string path) {
             allowed + "/" + strmul("n", 300));
         # many of them, in a name that the system takes
         assertTrue(sandbox.callFunction("may_create", allowed + "/" + strmul("m/../", 700) + "new"), "700 times");
+    }
+
+    deepDirectoryTest() {
+        requireLongTargets();
+        # more names than this do not fit in a path that the system takes
+        int levels = (3600 - allowed.size()) / 2;
+        list<string> dirs = map allowed + strmul("/d", $1), xrange(1, levels);
+        on_exit map rmdir($1), reverse(dirs);
+        map mkdir($1), dirs;
+        string deep = dirs.last();
+        assertTrue(is_dir(deep), "the deep directory exists");
+        string link = deep + "/out";
+        symlink(outside + "/missing", link);
+        on_exit unlink(link);
+
+        date start = now_us();
+        assertTrue(sandbox.callFunction("may_create", deep + "/m/n"), "two missing names");
+        assertTrue(sandbox.callFunction("may_create", deep + "/m/../n"), "a missing name and ..");
+        assertFalse(sandbox.callFunction("may_create", link), "a link that leads out");
+        assertFalse(sandbox.callFunction("may_create", deep + "/m/../out/n"), "a link that leads out after ..");
+        assertTrue(sandbox.callFunction("may_create", deep + strmul("/..", 100) + "/m/n"), "up again");
+        # each level costs the same: a look at all levels above for each one took many seconds here
+        assertLt(10s, now_us() - start, sprintf("%d levels", levels));
+    }
+
+    #! Checks a name in a scope that is cancelled already
+    private bool checkCancelled(string path) {
+        CancellationScope scope();
+        on_exit scope.release();
+        scope.cancel();
+        return sandbox.callFunction("may_create", path);
+    }
+
+    cancelTest() {
+        requireLongTargets();
+        string name = allowed + "/" + strmul("m/../", 700) + "new";
+        # nothing but the resolution of a long name asks for a cancellation on the way
+        assertTrue(checkCancelled(allowed + "/m/n"), "a short name");
+        assertThrows("THREAD-CANCELLED", \checkCancelled(), name);
+        assertTrue(sandbox.callFunction("may_create", name), "not cancelled");
+    }
+
+    #! Returns the number of open descriptors
+    private int countDescriptors() {
+        Dir d();
+        d.chdir("/dev/fd");
+        return d.list().size();
+    }
+
+    openDescriptorTest() {
+        requireLongTargets();
+        if (!is_dir("/dev/fd")) {
+            testSkip("the system does not list the open descriptors");
+        }
+        string file = allowed + DirSep + "file";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY);
+        f.close();
+        string ring = allowed + DirSep + "ring";
+        symlink("missing/../ring", ring);
+        mkdir(allowed + DirSep + "sub");
+        on_exit {
+            unlink(file);
+            unlink(ring);
+            rmdir(allowed + DirSep + "sub");
+        }
+        int before = countDescriptors();
+        for (int i = 0; i < 20; ++i) {
+            assertTrue(sandbox.callFunction("may_create", allowed + "/sub/m/../../sub/m/n"));
+            assertTrue(sandbox.callFunction("may_create", file + "/m/n"), "below a file");
+            assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), file + "/../m/n");
+            assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), ring);
+            assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"),
+                allowed + "/sub/" + strmul("n", 300) + "/m");
+            assertThrows("THREAD-CANCELLED", \checkCancelled(), allowed + "/sub/" + strmul("m/../", 700) + "new");
+        }
+        assertEq(before, countDescriptors());
     }
 
     noDescriptorTest() {
