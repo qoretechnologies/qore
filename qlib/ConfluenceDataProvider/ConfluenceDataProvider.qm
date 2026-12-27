@@ -40,7 +40,7 @@
 module ConfluenceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Confluence Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -283,6 +283,11 @@ printf("%d pages\n", all.size());
     @endcode
 
     @section confluencedataproviderrelnotes Release Notes
+
+    @subsection confluencedataproviderv1_2 ConfluenceDataProvider v1.2
+    - conditions on the dates of tasks take dates: a number is no longer sent as epoch milliseconds, and an update with
+      a number is refused; a search with ">=" no longer returns a task that is less than a millisecond earlier
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @subsection confluencedataproviderv1_1 ConfluenceDataProvider v1.1
     - the actions of the module are registered in one list with
