@@ -143,7 +143,7 @@ public class MewsRestTableDataProvider inherits MewsRestDataProviderBase {
     constructor(*hash<auto> options, hash<MewsTableApiConfig> config) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         self.config = config;
-        rest = MewsRestDataProvider::getRestConnection(copts);
+        initRestClient(MewsRestDataProvider::getRestConnection(copts));
         setRecordTypeIntern();
     }
 

@@ -52,6 +52,19 @@ public class MewsRestDataProviderBase inherits DataProvider::AbstractDataProvide
             Swagger schema validator installed
     */
     constructor(RestClient::AbstractRestClient rest, *SwaggerDataProvider::SwaggerDataProvider sdp) {
+        initRestClient(rest, sdp);
+    }
+
+    #! Sets the REST client and the Swagger data provider; called by every constructor that has a client
+    /** @param rest the Mews-flavored REST client
+        @param sdp an optional pre-built SwaggerDataProvider (defaults to one constructed from the Swagger schema of
+        the client)
+
+        @throw MEWS-CLIENT-ERROR if \a rest is not a Mews-flavored client or has no Swagger schema validator installed
+
+        @since MewsRestDataProvider 1.5
+    */
+    private initRestClient(RestClient::AbstractRestClient rest, *SwaggerDataProvider::SwaggerDataProvider sdp) {
         if (!(rest instanceof MewsRestClient::MewsRestClientBase)) {
             throw "MEWS-CLIENT-ERROR", sprintf("expected a MewsRestClient or MewsRestClientIo "
                 "instance; got %y instead", rest.className());
