@@ -760,10 +760,11 @@ public class GoogleDriveDataProviderTest inherits QUnit::Test {
             ResumableChunkSize * 2), rest2b.requests[3].hdr."Content-Range",
             "the chunk after it still declares the real total");
 
-        # ... and a chunk Drive acknowledges nothing of must fail rather than be retried forever
+        # ... and a chunk Drive acknowledges nothing of is sent once more, and then fails rather than being retried
+        # forever
         FakeGoogleRestClientIo rest2c();
         rest2c.bodies = ({}, {}, {});
-        rest2c.statuses = (200, 308, 308);
+        rest2c.statuses = (200, 308, 308, 308);
         rest2c.resp_headers = (
             {"location": "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=U3"},
             {}, {},
@@ -773,6 +774,7 @@ public class GoogleDriveDataProviderTest inherits QUnit::Test {
             prov2c.put("stalled.bin", NOTHING, binary(strmul("z", ResumableChunkSize * 2)),
                 MimeTypeOctetStream);
         });
+        assertEq(3, rest2c.requests.size(), "the session and the same chunk twice");
 
         # an intermediate chunk answered with a 2xx cannot be taken for progress: Drive was told the total is
         # unknown, so it cannot have completed the upload, and continuing would drop the rest of the content
