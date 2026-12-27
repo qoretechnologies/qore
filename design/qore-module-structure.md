@@ -355,6 +355,14 @@ more than one "type" of content — split it into topical subpages.
   to Doxygen documentation comments, not application descriptions.
   Run `python3 doxygen/check-rendered-refs.py <documentation-root>...` after building to catch
   raw references and Markdown markup throughout the rendered pages, including subpages.
+- Never write an unpaired backtick in a documentation comment, also not in `<tt>` or after `\c`: name the
+  character in words. Doxygen takes it for the start of a code span even with `MARKDOWN_SUPPORT = NO`, reads over
+  the end of the comment looking for its end, and drops the documented class or method with only a warning.
+  `python3 doxygen/check-rendered-refs.py --sources <source file>...` finds them (in the
+  `check-module-release-notes` CI job for all sources), and with `--doxyfile <Doxyfile> <html directory>` it fails
+  when a class, hashdecl, enum or group of the `*.dox.h` input has no documentation (in the `docs-lang*` targets).
+  Doxygen never removes the pages of an earlier run, so the HTML directory must be empty before the run that is
+  checked, as the `docs-lang*` targets make it.
 - Keep `@ref` and `@subpage` outside `@htmlonly` blocks: Doxygen copies those
   blocks literally, leaving raw commands in the page without a warning. Keep
   quoted reference labels on one physical line for Doxygen 1.9 compatibility.
