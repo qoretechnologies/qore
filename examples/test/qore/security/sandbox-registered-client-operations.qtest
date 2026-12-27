@@ -48,12 +48,15 @@ class HoldHandler inherits AbstractHttpRequestHandler {
         Queue entered();
         #! releases one held request for each value
         Queue release();
+        #! gets a value for each request that has taken its release
+        Queue released();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (cx.raw_path != "/ok") {
             entered.push(cx.raw_path);
             release.get(HangGuard);
+            released.push(True);
         }
         return makeResponse(200, "ok", {"Content-Type": "text/plain"});
     }
@@ -157,7 +160,7 @@ string sub register(string key) {
             assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code, proto);
             assertAccepted(mgr, proto + ": an idle connection");
             # a request whose response has not started
-            on_exit env.handler.release.push(True);
+            on_exit releaseHeld(env);
             HttpClientStreamHandle stream = mgr.acquireStream(env.url);
             stream.startStreaming("GET", "/hold-" + proto);
             assertEq("/hold-" + proto, env.handler.entered.get(HangGuard));
@@ -399,7 +402,7 @@ string sub register(string key) {
             foreach bool host_notifier in (True, False) {
                 int sid = op.submitRequestStreaming("GET", "/hold-events", {"host": "127.0.0.1"}, NOTHING,
                     new Channel(4), 100);
-                on_exit env.handler.release.push(True);
+                on_exit releaseHeld(env);
                 waitEntered(env, "/hold-events");
                 Queue q();
                 EventNotifier n = host_notifier
@@ -520,6 +523,12 @@ string sub register(string key) {
         string k = sprintf("q9868-%d-%d", ++key_seq, getpid());
         reg_keys{k} = True;
         return k;
+    }
+
+    #! releases the held request and waits until it has taken the release, which the next request could take otherwise
+    private static releaseHeld(hash<auto> env) {
+        env.handler.release.push(True);
+        env.handler.released.get(HangGuard);
     }
 
     #! waits until the handler has the given request; a request that was canceled before can come first
