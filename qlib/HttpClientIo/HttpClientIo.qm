@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.45";
+    version = "1.46";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_46 Version 1.46
+    - a stream listener that sandboxed code registers is called on a worker for sandboxed code, so that a listener that
+      waits does not hold up the other streams of a shared connection
 
     @subsection httpclientio_v1_45 Version 1.45
     - closing a connection manager in a task of the I/O controller no longer waits for the steps of its connection races
