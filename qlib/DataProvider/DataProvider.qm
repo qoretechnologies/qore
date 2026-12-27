@@ -1627,8 +1627,19 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     - @ref DataProvider::DataProvider::serializeExpressionToJson() "serializeExpressionToJson()" and
       @ref DataProvider::DataProvider::deserializeExpressionFromJson() "deserializeExpressionFromJson()" throw
       \c EXPRESSION-SERIALIZE-ERROR and \c EXPRESSION-DESERIALIZE-ERROR
-    - a search, update or delete whose expression is checked by the data provider throws
+    - a search, update or delete whose expression is checked by the data provider, and the methods that verify,
+      prepare, split or translate an expression, give its type, or filter a block of columns with it, throw
       \c DATA-PROVIDER-EXPRESSION-ERROR
+
+    @ref DataProvider::AbstractDataProvider::evalGenericExpression() "AbstractDataProvider::evalGenericExpression()" is
+    called for each record and does not count the levels: it expects an expression that has been prepared or verified.
+    Other code can check an expression with
+    @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()".
+
+    An expression in a list argument counts as well, one level below the expression that has the list. A list argument has
+    no level of its own; each list inside another list has one.  The parser counts the levels of an expression and the
+    brackets of a literal separately and this check adds them, so that a text near both limits can be read and then be
+    refused.
 
     @section dpql_round_trip Round-Trip Conversion
 
@@ -2402,7 +2413,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       refused with \c INVALID-FUNCTION-ACCESS
       (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
     - an expression can have at most 128 levels (@ref DataProvider::DpqlMaxExpressionLevels "DpqlMaxExpressionLevels"),
-      in a DPQL text and in an expression given as a hash; one with more is refused (see @ref dpql_levels)
+      in a DPQL text and in an expression given as a hash; one with more is refused (see @ref dpql_levels).  Among them
+      are a chain of more than 128 \c -, <tt>/</tt> or <tt>%</tt>, and a saved condition with more than 128 parts if
+      each <tt>&&</tt> or <tt>||</tt> in it has only two arguments, one of which is the rest of the condition; as one
+      <tt>&&</tt> or <tt>||</tt> with all parts, it has one level
     - a chain of \c + or \c * without parentheses is now one expression with all of its operands, as a chain of
       <tt>&&</tt> or <tt>||</tt> was already: <tt>\@a + \@b + \@c</tt> has three arguments; before, it was a \c + with
       another \c + as its first argument.  The result is the same

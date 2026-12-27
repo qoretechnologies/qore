@@ -669,8 +669,19 @@ An expression has at most 128 levels (`DpqlMaxExpressionLevels`), counted in the
 can also have at most 128 function calls and pairs of parentheses inside each other, and 128 negations, prefix operators
 and wildcards. The two are counted separately, so that every expression with 128 levels can be written as text and read
 again, also when its operators need parentheses. `DpqlParser` counts while it reads, so that a text with more is refused
-(`DPQL-E015`) before the stack is used for it; expressions given as hashes are checked by `DpqlParser::checkLevels()`,
-which reads them level by level, before a method that calls itself for each level.
+(`DPQL-E015`) before the stack is used for it. Expressions given as hashes are checked by `DpqlParser::checkLevels()`,
+which doesn't call itself, where they come in: `serializeDpqlExpression()`, `serializeExpressionToJson()`,
+`deserializeExpressionFromJson()`, `verifyExpression()`, `prepareExpression()`, `splitPushdownableExpression()`,
+`expressionPushdownable()`, `translateFieldReferences()`, `ExpressionTypes::getType()`, the filters of
+`ColumnarExpressionFilter`, and the `populate` expression of a column in a `Schema` file. A method that calls itself for
+each level does so in a private method, so that the levels are counted once. Expressions in list arguments count too, one
+level below the owner of the list, and each list inside another list has a level. The parser counts the levels of an
+expression and the brackets of a literal separately and the check adds them, so a text near both limits can be read and
+then be refused.
+
+`evalGenericExpression()` runs for each record and doesn't count again: it expects an expression that has been prepared or
+verified. `SqlUtil`'s own methods (`getExpressionArg()`, `getExpressionIntern()`) don't count either when code gives a
+`Table` a typed expression hash directly.
 
 A chain of `||`, `&&`, `+` or `*` without parentheses is one expression with all of its operands, so that its length is
 not limited. `-`, `/` and `%` take two arguments: each of them, and each change between operators, is a level.

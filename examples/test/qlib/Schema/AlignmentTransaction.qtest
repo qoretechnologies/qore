@@ -22,6 +22,7 @@ class AlignmentTransactionTest inherits QUnit::Test {
         addTestCase("caller can commit alignment", \commitAlignment());
         addTestCase("default alignment still commits", \defaultCommit());
         addTestCase("populate expressions bind their values", \populateExpressionValues());
+        addTestCase("a populate expression has a limited number of levels", \populateExpressionLevels());
         addTestCase("independently committing migrations are rejected before mutation", \rejectCommittingMigrations());
         addTestCase("caller retains ownership after alignment failure", \failureOwnership());
         addTestCase("populate names its columns as the database requires", \populateColumnNames());
@@ -97,6 +98,33 @@ class AlignmentTransactionTest inherits QUnit::Test {
             "populate": {"field": "unit\\.price"}}}));
         assertThrows("POPULATE-ERROR", "the populate field \"unit\\\\.price\" cannot be named as a column",
             \v3.alignWithInfo(), (True, -1, False));
+    }
+
+    #! A populate expression can have 128 levels; one with more is refused before anything reads its levels
+    private populateExpressionLevels() {
+        AbstractDatasource ds = datasource();
+        on_exit ds.rollback();
+        hash<auto> columns();
+        columns.amount = {"type": "int"};
+        Schema::DataSchema v1(ds, populateDefinition("1.0", columns));
+        v1.alignWithInfo(True, -1, False);
+        new SqlUtil::Table(ds, "inventory").insert({"id": 1, "order": "first", "amount": 5});
+        ds.commit();
+
+        hash<auto> exp = {"exp": "+", "args": ({"field": "amount"}, 1)};
+        for (int i = 1; i < 128; ++i) {
+            exp = {"exp": "+", "args": (exp, 1)};
+        }
+        columns += {"next": {"type": "int", "populate": exp}};
+        Schema::DataSchema v2(ds, populateDefinition("2.0", columns));
+        v2.alignWithInfo(True, -1, False);
+        assertEq(133, new SqlUtil::Table(ds, "inventory").selectRow().next);
+
+        columns.next -= "populate";
+        columns += {"other": {"type": "int", "populate": {"exp": "+", "args": (exp, 1)}}};
+        Schema::DataSchema v3(ds, populateDefinition("3.0", columns));
+        assertThrows("POPULATE-ERROR", "too many levels: at most 128 expressions", \v3.alignWithInfo(),
+            (True, -1, False));
     }
 
     #! A populated column, and the column it is populated from, are named as the database requires them: reserved

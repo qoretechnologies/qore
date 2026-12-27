@@ -40,9 +40,13 @@ public class ColumnarExpressionFilter {
 
         @return a filtered DataFrame block
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
+
         @since DataProvider 3.5
     */
     static auto filterDataFrame(auto df, hash<DataProviderExpression> expr) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", expr);
         return filterDataFrameExpression(df, expr);
     }
 
@@ -52,9 +56,13 @@ public class ColumnarExpressionFilter {
 
         @return a filtered ColumnarResult block
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
+
         @since DataProvider 3.5
     */
     static auto filterBufferColumns(auto records, hash<DataProviderExpression> expr) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", expr);
         *auto mask = buildBufferMask(records, expr);
         if (exists mask) {
             return records.filter(mask);

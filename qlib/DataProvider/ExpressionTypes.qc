@@ -160,6 +160,9 @@ public class ExpressionTypes {
 
         @return the type, or @ref nothing if the type is only known when the expression is evaluated
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.58)
+
         @par Example:
         @code{.py}
 # float
@@ -167,6 +170,13 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
         @endcode
     */
     static *AbstractDataProviderType getType(auto arg, *hash<string, AbstractDataField> fields,
+            *hash<string, hash<DataProviderExpressionInfo>> expmap) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", arg);
+        return ExpressionTypes::getTypeIntern(arg, fields, expmap);
+    }
+
+    #! Returns the type of an argument whose levels have been checked
+    private static *AbstractDataProviderType getTypeIntern(auto arg, *hash<string, AbstractDataField> fields,
             *hash<string, hash<DataProviderExpressionInfo>> expmap) {
         switch (arg.typeCode()) {
             case NT_STRING:
@@ -400,7 +410,7 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
     private static *AbstractDataProviderType getExpressionType(hash<DataProviderExpression> exp,
             *hash<string, AbstractDataField> fields, *hash<string, hash<DataProviderExpressionInfo>> expmap) {
         if (exp.exp == DP_EXPR_VALUE) {
-            return exp.args.lsize() == 1 ? ExpressionTypes::getType(exp.args[0], fields, expmap) : NOTHING;
+            return exp.args.lsize() == 1 ? ExpressionTypes::getTypeIntern(exp.args[0], fields, expmap) : NOTHING;
         }
         if (ConditionOperators{exp.exp}) {
             return AbstractDataProviderTypeMap."bool";
@@ -427,12 +437,12 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
             return;
         }
         if (info.return_type_first_arg) {
-            return exp.args ? ExpressionTypes::getType(exp.args[0], fields, expmap) : NOTHING;
+            return exp.args ? ExpressionTypes::getTypeIntern(exp.args[0], fields, expmap) : NOTHING;
         }
         if (info.return_type_arg_priority && exp.args) {
             hash<string, bool> given = {};
             foreach auto arg in (exp.args) {
-                *string kind = ExpressionTypes::getKind(ExpressionTypes::getType(arg, fields, expmap));
+                *string kind = ExpressionTypes::getKind(ExpressionTypes::getTypeIntern(arg, fields, expmap));
                 if (!kind || kind == "numeric") {
                     # the type is known only when the argument is evaluated
                     return;
@@ -496,7 +506,7 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
             return ExpressionTypes::combine(cast<hash<DataProviderExpression>>(arg), fields, expmap,
                 \nested_mismatch);
         }
-        return ExpressionTypes::getKind(ExpressionTypes::getType(arg, fields, expmap));
+        return ExpressionTypes::getKind(ExpressionTypes::getTypeIntern(arg, fields, expmap));
     }
 
     #! Returns the type of a key of a value, if the type of the value describes the field
@@ -505,7 +515,7 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
         if (exp.args.lsize() != 2 || exp.args[1].typeCode() != NT_STRING) {
             return;
         }
-        *AbstractDataProviderType type = ExpressionTypes::getType(exp.args[0], fields, expmap);
+        *AbstractDataProviderType type = ExpressionTypes::getTypeIntern(exp.args[0], fields, expmap);
         return type ? ExpressionTypes::known(type.getFieldType(exp.args[1])) : NOTHING;
     }
 
@@ -515,7 +525,7 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
         if (exp.args.lsize() != 2 || exp.args[1].typeCode() != NT_INT) {
             return;
         }
-        *AbstractDataProviderType type = ExpressionTypes::getType(exp.args[0], fields, expmap);
+        *AbstractDataProviderType type = ExpressionTypes::getTypeIntern(exp.args[0], fields, expmap);
         return type && type.isList() ? ExpressionTypes::known(type.getElementType()) : NOTHING;
     }
 
@@ -530,9 +540,9 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
             *hash<string, AbstractDataField> fields, *hash<string, hash<DataProviderExpressionInfo>> expmap) {
         if (exp.args.lsize() == 2) {
             *hash<string, AbstractDataField> item_fields = ExpressionTypes::getWildcardItemFields(exp,
-                ExpressionTypes::getType(exp.args[0], fields, expmap));
+                ExpressionTypes::getTypeIntern(exp.args[0], fields, expmap));
             if (item_fields) {
-                if (*AbstractDataProviderType type = ExpressionTypes::getType(exp.args[1], item_fields, expmap)) {
+                if (*AbstractDataProviderType type = ExpressionTypes::getTypeIntern(exp.args[1], item_fields, expmap)) {
                     return new ListDataType(type);
                 }
             }
@@ -602,4 +612,12 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
         return type && type.hasType() ? type : NOTHING;
     }
 }
+}
+
+# Gives the types of the parts of an expression to the module's own code, which has checked the levels of the expression
+class CheckedExpressionTypes inherits ExpressionTypes {
+    static *AbstractDataProviderType getType(auto arg, *hash<string, AbstractDataField> fields,
+            *hash<string, hash<DataProviderExpressionInfo>> expmap) {
+        return ExpressionTypes::getTypeIntern(arg, fields, expmap);
+    }
 }
