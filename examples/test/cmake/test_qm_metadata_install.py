@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
 
 
-def module_source(name, file_class):
-    """Returns the files of a user module named name with a file Same.qc that declares the class file_class"""
+def module_source(name, file_class, file_name="Same.qc"):
+    """Returns the files of a user module named name with a file file_name that declares the class file_class"""
     return {
         f"{name}.qm": f'''module {name} {{
     version = "1.0";
@@ -38,7 +38,7 @@ def module_source(name, file_class):
     license = "MIT";
 }}
 ''',
-        "Same.qc": f"public class {name}::{file_class} {{\n    public {{\n        int value = 1;\n    }}\n}}\n",
+        file_name: f"public class {name}::{file_class} {{\n    public {{\n        int value = 1;\n    }}\n}}\n",
     }
 
 
@@ -59,8 +59,12 @@ class QmMetadataInstallTest(unittest.TestCase):
             self.assertEqual(0, result.returncode, f"{command}:\n{outputs[-1]}")
         return outputs[0]
 
-    def install(self, root, external, layout=None, modules=("FirstFixture", "SecondFixture"), fail=False):
-        """Configures, builds and installs a project with the user modules; returns (metadata dir, configure output)"""
+    def install(self, root, external, layout=None, modules=("FirstFixture", "SecondFixture"), fail=False,
+                file_names=None):
+        """Configures, builds and installs a project with the user modules; returns (metadata dir, configure output)
+
+        file_names gives the name of the second file by module, if it is not Same.qc
+        """
         qore = build_tool(ROOT, "qore")
         build_dir = qore.parent
         module_dirs = [*sorted((build_dir / "modules").glob("*/")), ROOT / "qlib"]
@@ -68,7 +72,8 @@ class QmMetadataInstallTest(unittest.TestCase):
         for module in modules:
             path = source / "qlib" / module
             path.mkdir(parents=True)
-            for name, text in module_source(module, CLASSES[module]).items():
+            for name, text in module_source(module, CLASSES[module],
+                                              (file_names or {}).get(module, "Same.qc")).items():
                 (path / name).write_text(text)
         env_list = ";".join([f"QORE_MODULE_DIR={':'.join(map(str, module_dirs))}", "QORE_INCLUDE_DIR=",
                              f"LD_LIBRARY_PATH={build_dir}", f"DYLD_LIBRARY_PATH={build_dir}"])
@@ -142,6 +147,13 @@ endforeach()
             self.assertEqual(["FirstFixture.qm.meta.json", "Same.qc.meta.json"],
                              sorted(path.name for path in meta.iterdir()))
             self.assertNotIn("replaces that of", output)
+
+    def test_external_user_modules_flat_case(self):
+        """Names that differ in case only are one file on a file system that ignores the case: there is a warning"""
+        with tempfile.TemporaryDirectory(prefix="qore-qm-metadata-") as directory:
+            _, output = self.install(Path(directory), True, file_names={"SecondFixture": "same.qc"})
+            self.assertIn("the API metadata same.qc.meta.json of user module SecondFixture replaces that of user "
+                          "module FirstFixture", " ".join(output.split()))
 
     def test_external_user_modules_flat_explicit(self):
         with tempfile.TemporaryDirectory(prefix="qore-qm-metadata-") as directory:

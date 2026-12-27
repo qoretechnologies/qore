@@ -1,8 +1,10 @@
 #!/bin/sh
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 # The API metadata of the builtin API, of the standard library user modules and of the bundled binary modules is
 # installed, each user module's in a directory of its own (two modules with a file of the same name each keep theirs),
 # and every file is JSON that Qore reads.
 set -eu
+unset QORE_MODULE_DIR QORE_MODULE_DIR_ONLY QORE_INCLUDE_DIR QORE_LIBDIR LD_LIBRARY_PATH
 meta=${QORE_API_METADATA_DIR:-/usr/share/qore/metadata}
 for dir in core core-qlib json; do
     test -d "$meta/$dir" || { echo "missing $meta/$dir" >&2; exit 1; }

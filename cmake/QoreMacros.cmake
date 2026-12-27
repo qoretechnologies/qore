@@ -4615,7 +4615,8 @@ MACRO (QORE_USER_MODULE _module_file)
             endif()
             # in a directory of the module's own, as in the build: files of the same name in different modules
             # (ServerSentEventConnection.qc of ServerSentEventClient and ServerSentEventHandler) replaced each other
-            # in one directory; the readers (QoreApiMetadata::QppDocIndex) search the subdirectories
+            # in one directory; QoreApiMetadata::QppDocIndex searches the subdirectories (it indexes the metadata that
+            # qpp writes only, not that of module sources)
             install(FILES ${_um_qm_meta_files}
                 DESTINATION ${QORE_METADATA_DIR}/${QORE_QM_METADATA_SUBDIR}/${f}
                 COMPONENT ${QORE_QM_SOURCE_INSTALL_COMPONENT})
@@ -4906,9 +4907,10 @@ endfunction()
 # packages expect it (Debian: usr/share/qore/metadata/<module>/; RPM: %{_datadir}/qore/metadata/<module>/*.meta.json).
 # Files of the same name in two user modules replace each other there, and the configuration warns of them.  Set
 # QORE_EXTERNAL_USER_MODULE_METADATA_LAYOUT to "per-module" before the calls to install the metadata of each user
-# module into ${QORE_METADATA_DIR}/<binary module>/<user module>/ instead (the readers of the metadata,
-# QoreApiMetadata::QppDocIndex and qls, search the subdirectories); the module's package file lists must then name the
-# subdirectories.  QORE_HAVE_EXTERNAL_USER_MODULE_METADATA_LAYOUT is TRUE with a QoreMacros that has the variable.
+# module into ${QORE_METADATA_DIR}/<binary module>/<user module>/ instead (QoreApiMetadata::QppDocIndex, which qls
+# uses, searches the subdirectories; it indexes the metadata that qpp writes only, not that of module sources); the
+# module's package file lists must then name the subdirectories.  QORE_HAVE_EXTERNAL_USER_MODULE_METADATA_LAYOUT is
+# TRUE with a QoreMacros that has the variable.
 #
 # Example (a module that imports Java classes of a jar that the target my-provider-jar generates):
 #     set(QORE_QMOD_COMPILE_ENV_MyDataProvider "QORE_JNI_CLASSPATH=${CMAKE_BINARY_DIR}/my-provider.jar")
@@ -5114,11 +5116,13 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
                 get_property(_ext_meta_seen GLOBAL PROPERTY QORE_EXTERNAL_METADATA_FILES_${_external_module_name})
                 foreach(_ext_meta_file ${_ext_qm_meta_files})
                     get_filename_component(_ext_meta_base ${_ext_meta_file} NAME)
+                    # names that differ in case only are one file on a file system that ignores the case
+                    string(TOLOWER "${_ext_meta_base}" _ext_meta_key)
                     foreach(_ext_meta_prev ${_ext_meta_seen})
                         string(REPLACE "|" ";" _ext_meta_prev_parts "${_ext_meta_prev}")
                         list(GET _ext_meta_prev_parts 0 _ext_meta_prev_base)
                         list(GET _ext_meta_prev_parts 1 _ext_meta_prev_module)
-                        if(_ext_meta_prev_base STREQUAL _ext_meta_base)
+                        if(_ext_meta_prev_base STREQUAL _ext_meta_key)
                             message(WARNING "qore_external_user_module(): the API metadata ${_ext_meta_base} of user "
                                 "module ${f} replaces that of user module ${_ext_meta_prev_module} in "
                                 "${_ext_meta_dest}; set QORE_EXTERNAL_USER_MODULE_METADATA_LAYOUT to per-module to "
@@ -5126,7 +5130,7 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
                         endif()
                     endforeach()
                     set_property(GLOBAL APPEND PROPERTY QORE_EXTERNAL_METADATA_FILES_${_external_module_name}
-                        "${_ext_meta_base}|${f}")
+                        "${_ext_meta_key}|${f}")
                 endforeach()
             elseif(QORE_EXTERNAL_USER_MODULE_METADATA_LAYOUT STREQUAL "per-module")
                 set(_ext_meta_dest ${QORE_METADATA_DIR}/${_external_module_name}/${f})

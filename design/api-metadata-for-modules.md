@@ -400,7 +400,9 @@ the variable, so a module can require it or fall back:
         ...
 ```
 
-The readers search the subdirectories (`QoreApiMetadata::QppDocIndex::buildFromDirectory()`).
+`QoreApiMetadata::QppDocIndex::buildFromDirectory()`, which `qls` uses, searches the subdirectories.
+It indexes the metadata that `qpp` writes only; that of module sources, which
+`qore-extract-qm-metadata` writes in another format (with the key `data`), is not indexed.
 In the Debian, Ubuntu and RPM packages the directory is in `qore-stdlib`; a binary module's
 package installs its own directory.  The files do not depend on the
 architecture or the configuration of the build: `qpp` gets no `-D` definitions in the build, so
@@ -410,9 +412,9 @@ code, not evaluated), and the metadata of user modules is extracted from their s
 A package upgrade removes the files of the old layout (the package manager removes the files of
 the old package that the new one does not have).  An installation from the build tree
 (`cmake --install`, `make install`) over one with the old flat `core-qlib/` leaves the old
-files beside the new subdirectories, and the readers, which search the subdirectories too, find
-both; remove `share/qore/metadata/core-qlib/*.meta.json` (only the files directly in the
-directory) before such an installation.
+files beside the new subdirectories, and a program that reads all files finds both; remove
+`share/qore/metadata/core-qlib/*.meta.json` (only the files directly in the directory) before
+such an installation.
 
 The `QORE_METADATA_DIR` CMake variable points to this root directory and is exported
 via `QoreConfig.cmake` so external modules can discover it.
