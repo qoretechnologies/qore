@@ -2479,6 +2479,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the soft and mandatory types of the types of hashdecls keep optional members optional, and the "or nothing" type
       accepts @ref nothing; all of them keep the tags, the default value and the constraints
       (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
+    - a discovery does not report the applications and actions that a module registered for later as missing
+      if its initialization failed; see
+      @ref DataProvider::DataProviderActionCatalog::beginDiscovery() "DataProviderActionCatalog::beginDiscovery()"
 
     @section dataprovider_v3_63 DataProvider v3.63
     - the removal of an application, by the rollback of a failed module load or with
@@ -2533,6 +2536,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - sandboxed code sets the handler of blocked items of a watch
       (@ref DataProvider::AbstractOrderedWatchDataProvider::setWatchItemBlockedHandler()
       "AbstractOrderedWatchDataProvider::setWatchItemBlockedHandler()") only if its sandbox created the watch
+||||||| 046c1b1512
 
     @section dataprovider_v3_54 DataProvider v3.54
     - the check of a value against a string type takes fewer steps when the value is a string

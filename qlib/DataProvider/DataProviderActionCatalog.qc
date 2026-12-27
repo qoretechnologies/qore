@@ -1257,6 +1257,9 @@ hashdecl DataProviderDiscoveryStateInfo {
     *int inventory_revision;
     hash<string, bool> base_expected_keys;
     hash<string, bool> expected_keys;
+    # the keys of base_expected that only pending registrations gave -> the name of the module that made the last one,
+    # empty if no module did; they are not expected any more if the initialization of the module fails
+    hash<string, string> declared_keys;
     *hash<string, bool> app_scope;
 }
 
@@ -2200,9 +2203,10 @@ public class DataProviderActionCatalog {
 
         #! Declared pending identities retained until the exact identity succeeds or is explicitly deregistered
         /** An empty action key represents the app itself. This registry makes a pending initializer that returns
-            without registering or throwing remain visible to later discovery generations.
+            without registering or throwing remain visible to later discovery generations.  The value is the name of
+            the module that made the registration, empty if no module did.
         */
-        static hash<string, hash<string, bool>> expected_initialization_map = {};
+        static hash<string, hash<string, string>> expected_initialization_map = {};
 
         #! Apps whose deferred initializer returned without registering the app or raising an error
         /** Their pending declaration is kept for discovery (\c expected_initialization_map), but no application
@@ -2379,7 +2383,10 @@ public class DataProviderActionCatalog {
 
         If the initialization of the module that registers the pending app fails, the pending app is dropped: \a init is
         not run any more, and the name can be registered again.  What \a init registered for the app and the module, if
-        it ran before, is removed by the rollback of the module load, or when \a init ends after the failure.
+        it ran before, is removed by the rollback of the module load, or when \a init ends after the failure.  The app
+        is not expected any more in a discovery either (see beginDiscovery()).  This does not apply to a module that
+        is loaded as a private module, nor to what \a init registers when \a module_context names another module: it
+        belongs to that module.
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
@@ -2445,10 +2452,10 @@ public class DataProviderActionCatalog {
         if (owner.firstKey().val()) {
             DataProviderSandboxState::setAppPending(owner.firstValue(), app, True);
         }
-        expected_initialization_map{app}{""} = True;
+        string registrant_name = initmap{app}.registrant.firstValue() ?? "";
+        expected_initialization_map{app}{""} = registrant_name;
         remove unregistered_init_map{app};
-        DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app,
-            NOTHING);
+        DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app, NOTHING, registrant_name);
         ++catalog_revision;
     }
 
@@ -2520,10 +2527,10 @@ public class DataProviderActionCatalog {
             "governed": DataProviderActionCatalog::isGoverned(),
             "registrant": DataProviderActionCatalog::addPendingRegistrant(app),
         };
-        expected_initialization_map{app}{action} = True;
+        string registrant_name = initactionmap{app}{action}.registrant.firstValue() ?? "";
+        expected_initialization_map{app}{action} = registrant_name;
         DataProviderActionCatalog::addContributor(app, owner);
-        DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app,
-            action);
+        DataProviderActionCatalog::addOpenDiscoveryExpectedIdentity(app, action, registrant_name);
         ++catalog_revision;
     }
 
@@ -3629,6 +3636,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         foreach hash<DataProviderDiscoveryExpectedIdentityInfo> identity in (
                 normalized) {
             string key = identity.app + "/" + (identity.action ?? "");
+            # the caller expects it, whatever happens to a pending registration
+            remove state.declared_keys{key};
             if (!state.base_expected_keys{key}) {
                 state.base_expected_keys{key} = True;
                 state.base_expected += identity;
@@ -3800,6 +3809,12 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
         @param apps optional exact application scope for pending identities registered while the session is open
         @return an opaque open-session handle
 
+        The pending registrations (see registerPendingApp() and registerPendingAppAction()) are expected as well, also
+        those made while the session is open, unless the initialization of the module that made them fails.  What
+        \a expected, addDiscoveryExpectedInventory() or a producer inventory gives stays expected in any case.  The
+        catalog does not report the failure of the load of a module; the code that loads the module does that with
+        reportDiscoveryFailure().
+
         @throw INVALID-ARGUMENT-ERROR if an expected identity is empty or malformed
 
         @since %DataProvider 3.8
@@ -3825,7 +3840,9 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
         }, normalized.iterator();
         *hash<string, bool> app_scope = apps
             ? map {$1: True}, apps.iterator() : NOTHING;
+        hash<string, string> declared_keys = {};
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        hash<string, hash<auto>> modules = expected_initialization_map ? get_module_hash() : {};
         foreach string declared_app in (sort(keys
                 expected_initialization_map)) {
             if (app_scope && !app_scope{declared_app}) {
@@ -3834,8 +3851,10 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
             foreach string declared_action in (sort(keys
                     expected_initialization_map{declared_app})) {
                 string key = declared_app + "/" + declared_action;
-                if (!expected_keys{key}) {
+                string registrant_name = expected_initialization_map{declared_app}{declared_action};
+                if (!expected_keys{key} && !modules{registrant_name}.init_failed) {
                     expected_keys{key} = True;
+                    declared_keys{key} = registrant_name;
                     hash<DataProviderDiscoveryExpectedIdentityInfo> identity
                         = <DataProviderDiscoveryExpectedIdentityInfo>{
                             "app": declared_app,
@@ -3864,6 +3883,7 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
                 ? NOTHING : discovery_inventory_revision,
             "base_expected_keys": expected_keys,
             "expected_keys": expected_keys,
+            "declared_keys": declared_keys,
             "app_scope": app_scope,
         };
         return session;
@@ -3900,16 +3920,27 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
     }
 
     #! Adds one pending registration identity to every applicable open discovery session
+    /** @param app the name of the app
+        @param action the name of the action, if any
+        @param registrant_name the name of the module that makes the registration, empty if no module does
+    */
     private:internal static addOpenDiscoveryExpectedIdentity(string app,
-            *string action) {
+            *string action, string registrant_name) {
         string identity_key = app + "/" + (action ?? "");
         foreach hash<auto> entry in (discovery_map.pairIterator()) {
             hash<DataProviderDiscoveryStateInfo> state = entry.value;
-            if ((state.app_scope && !state.app_scope{app})
-                    || state.base_expected_keys{identity_key}) {
+            if (state.app_scope && !state.app_scope{app}) {
+                continue;
+            }
+            if (state.base_expected_keys{identity_key}) {
+                # registered for later again; what the caller expects is not in declared_keys
+                if (exists state.declared_keys{identity_key}) {
+                    discovery_map{entry.key}.declared_keys{identity_key} = registrant_name;
+                }
                 continue;
             }
             state.base_expected_keys{identity_key} = True;
+            state.declared_keys{identity_key} = registrant_name;
             hash<DataProviderDiscoveryExpectedIdentityInfo> identity
                 = <DataProviderDiscoveryExpectedIdentityInfo>{
                     "app": app,
@@ -3924,6 +3955,28 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
             }
             discovery_map{entry.key} = state;
         }
+    }
+
+    #! Returns the identities that are expected when a discovery is sealed
+    /** An identity that only a pending registration gave is not expected if the initialization of the module that made
+        the registration failed, unless it is registered.  What the caller or a producer inventory expects stays
+        expected.  The catalog lock is held
+
+        @param state the state of the discovery
+
+        @return the identities
+    */
+    private:internal static list<hash<DataProviderDiscoveryExpectedIdentityInfo>> getExpectedIdentities(
+            hash<DataProviderDiscoveryStateInfo> state) {
+        if (!state.declared_keys) {
+            return state.expected;
+        }
+        hash<string, hash<auto>> modules = get_module_hash();
+        hash<string, bool> dropped = map {$1.key: True}, state.declared_keys.pairIterator(),
+            modules{$1.value}.init_failed;
+        dropped -= map $1.app + "/" + ($1.action ?? ""), state.producer_expected;
+        return map $1, state.expected, !dropped{$1.app + "/" + ($1.action ?? "")}
+            || ($1.action ? exists app_actionmap{$1.app}{$1.action} : exists appcache{$1.app});
     }
 
     #! Validates and coalesces exact discovery identities
@@ -4108,7 +4161,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove discovery_map{generation_key};
 
         list<hash<DataProviderDiscoveryExpectedIdentityInfo>> expected
-            = state.expected;
+            = DataProviderActionCatalog::getExpectedIdentities(state);
         list<hash<DataProviderDiscoveryFailureInfo>> failures
             = state.failures + state.inventory_failures;
         if (exists state.snapshot_revision
