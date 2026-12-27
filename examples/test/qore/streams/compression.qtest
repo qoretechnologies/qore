@@ -338,6 +338,7 @@ public class CompressionStreamTest inherits QUnit::Test {
             COMPRESSION_ALG_BZIP2: Qore::bzip2(text),
             COMPRESSION_ALG_BROTLI: Qore::brotli(text),
             COMPRESSION_ALG_ZSTD: Qore::zstd(text),
+            COMPRESSION_ALG_LZ4: compressOutput(binary(text), COMPRESSION_ALG_LZ4, text.size()),
         };
         foreach hash<auto> i in (compressed.pairIterator()) {
             # output stream: the output of the data written is available before the stream is closed
@@ -376,6 +377,7 @@ public class CompressionStreamTest inherits QUnit::Test {
             COMPRESSION_ALG_BZIP2: Qore::bzip2(text),
             COMPRESSION_ALG_BROTLI: Qore::brotli(text),
             COMPRESSION_ALG_ZSTD: Qore::zstd(text),
+            COMPRESSION_ALG_LZ4: compressOutput(binary(text), COMPRESSION_ALG_LZ4, text.size()),
         };
         foreach hash<auto> i in (compressed.pairIterator()) {
             BinaryOutputStream bos();

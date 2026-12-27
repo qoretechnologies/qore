@@ -1155,9 +1155,21 @@ const COMPRESSION_ALG_BROTLI = str(CompressionTransforms::ALG_BROTLI);
  */
 const COMPRESSION_ALG_ZSTD = str(CompressionTransforms::ALG_ZSTD);
 
-//! Identifies the <a href="https://github.com/lz4/lz4">LZ4</a> compression algorithm
-/** @note LZ4 does not store the original size in the compressed data, so decompression requires either a
-    max_output_size parameter or knowledge of the original size.
+//! Identifies the <a href="https://github.com/lz4/lz4">LZ4</a> compression algorithm in the <a href="https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md">LZ4 frame format</a>
+/** This is the format of the \c lz4 command-line tool; it holds data of any size with a checksum.
+
+    The \a level argument of @ref Qore::get_compressor() "get_compressor()" is the acceleration factor for this
+    algorithm, as for @ref Qore::lz4() "lz4()": a value from @ref Qore::LZ4_MIN_ACCELERATION "LZ4_MIN_ACCELERATION"
+    (1, the best compression ratio and the default) to
+    @ref Qore::LZ4_MAX_ACCELERATION "LZ4_MAX_ACCELERATION" (65537, the fastest compression); any other value but
+    @ref Qore::COMPRESSION_LEVEL_DEFAULT "COMPRESSION_LEVEL_DEFAULT" raises \c LZ4-LEVEL-ERROR.
+
+    @note @ref Qore::lz4() "lz4()", @ref Qore::unlz4_to_binary() "unlz4_to_binary()" and
+    @ref Qore::unlz4_to_string() "unlz4_to_string()" use the LZ4 block format instead, which is a different format:
+    they do not read the data of a stream, and a stream does not read their data.
+
+    @note A stream decodes one LZ4 frame: any data after its end raises an exception, also another frame. A skippable
+    frame alone gives no data, and one before or after the frame with the data is refused in the same way.
 
     @since %Qore 3.0
  */
@@ -1969,8 +1981,9 @@ nothing unzstd_to_string() [flags=RUNTIME_NOOP] {
 //! Compresses the given data with the <a href="https://github.com/lz4/lz4">LZ4</a> algorithm and returns the compressed data as a binary
 /** Strings are compressed without the trailing null character.
 
-    @note LZ4 does not store the original size in the compressed data, so decompression requires either a
-    max_output_size parameter or knowledge of the original size.
+    @note The data is an LZ4 block, not an LZ4 frame (see @ref Qore::COMPRESSION_ALG_LZ4 "COMPRESSION_ALG_LZ4"
+    for the frame format). An LZ4 block does not store the original size in the compressed data, so decompression
+    requires either a max_output_size parameter or knowledge of the original size.
 
     @param data the data to compress
     @param acceleration the acceleration factor for faster compression at the cost of compression ratio, must be a value between 1 and 65537 inclusive, 1 = best compression ratio (default), higher values = faster compression but larger output. An invalid option passed to this argument will result in a \c LZ4-ACCELERATION-ERROR exception being raised.
@@ -1996,8 +2009,9 @@ binary lz4(string data, int acceleration = 1) [flags=NAMED_ARGS] {
 }
 
 //! Compresses the given data with the <a href="https://github.com/lz4/lz4">LZ4</a> algorithm and returns the compressed data as a binary
-/** @note LZ4 does not store the original size in the compressed data, so decompression requires either a
-    max_output_size parameter or knowledge of the original size.
+/** @note The data is an LZ4 block, not an LZ4 frame (see @ref Qore::COMPRESSION_ALG_LZ4 "COMPRESSION_ALG_LZ4"
+    for the frame format). An LZ4 block does not store the original size in the compressed data, so decompression
+    requires either a max_output_size parameter or knowledge of the original size.
 
     @param data the data to compress
     @param acceleration the acceleration factor for faster compression at the cost of compression ratio, must be a value between 1 and 65537 inclusive, 1 = best compression ratio (default), higher values = faster compression but larger output. An invalid option passed to this argument will result in a \c LZ4-ACCELERATION-ERROR exception being raised.
@@ -2030,8 +2044,10 @@ nothing lz4() [flags=RUNTIME_NOOP] {
 }
 
 //! Decompresses the given data with the <a href="https://github.com/lz4/lz4">LZ4</a> algorithm and returns the decompressed data as a binary object
-/** @note LZ4 does not store the original size in the compressed data, so either max_output_size must be provided,
-    or it will be estimated (which may fail for highly compressed data).
+/** @note The data must be an LZ4 block as made by @ref Qore::lz4() "lz4()", not an LZ4 frame (see
+    @ref Qore::COMPRESSION_ALG_LZ4 "COMPRESSION_ALG_LZ4" for the frame format). An LZ4 block does not store the
+    original size, so either max_output_size must be provided, or it will be estimated (which may fail for highly
+    compressed data).
 
     @param compressed_data the compressed data to decompress
     @param max_output_size the maximum size of the decompressed output (default: 0 = estimate from input size)
@@ -2059,8 +2075,10 @@ nothing unlz4_to_binary() [flags=RUNTIME_NOOP] {
 }
 
 //! Decompresses the given data with the <a href="https://github.com/lz4/lz4">LZ4</a> algorithm and returns the decompressed data as a string
-/** @note LZ4 does not store the original size in the compressed data, so either max_output_size must be provided,
-    or it will be estimated (which may fail for highly compressed data).
+/** @note The data must be an LZ4 block as made by @ref Qore::lz4() "lz4()", not an LZ4 frame (see
+    @ref Qore::COMPRESSION_ALG_LZ4 "COMPRESSION_ALG_LZ4" for the frame format). An LZ4 block does not store the
+    original size, so either max_output_size must be provided, or it will be estimated (which may fail for highly
+    compressed data).
 
     @param compressed_data the compressed data to decompress
     @param max_output_size the maximum size of the decompressed output (default: 0 = estimate from input size)

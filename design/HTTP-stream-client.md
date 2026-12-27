@@ -142,7 +142,7 @@ Automatic decompression is supported for:
 - `bzip2`
 - `br` (Brotli)
 - `zstd`
-- `lz4`
+- `lz4` (the LZ4 frame format)
 
 ## MCP Client Usage Examples
 

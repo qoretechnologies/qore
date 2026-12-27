@@ -37,12 +37,14 @@
 #include <brotli/encode.h>
 #include <brotli/decode.h>
 #include <zstd.h>
-#include <lz4.h>
+#include <lz4frame.h>
 
 #include "qore/Qore.h"
 #include "qore/intern/CompressionTransforms.h"
 #include "qore/intern/ql_compression.h"
 
+#include <memory>
+#include <new>
 #include <string>
 
 class CompressionErrorHelper {
@@ -644,111 +646,202 @@ private:
     bool finished;
 };
 
+//! Compresses data in the LZ4 frame format
+/** The LZ4 library needs an output buffer with room for all that it can hold back, so its output goes to a buffer of
+    this object first, from which it is written to the destination buffers of the calls of apply() as they have room.
+    Output is left in the buffer only when the destination buffer is full.
+*/
 class Lz4CompressTransform : public Transform {
 
 public:
-    Lz4CompressTransform(int64 acceleration, ExceptionSink *xsink) : acceleration(acceleration), initialized(true) {
-        // LZ4 acceleration: 1 (default) to higher values (faster but worse compression)
-        // We use it in reverse: level 1 = fast, higher = slower but better
-        // So acceleration 1 = best compression, higher = faster
+    Lz4CompressTransform(int64 acceleration, ExceptionSink *xsink) {
+        // LZ4 acceleration: 1 (default, best compression) to 65537 (fastest), as for lz4()
         if (acceleration == CompressionTransforms::LEVEL_DEFAULT) {
-            this->acceleration = 1;  // LZ4_ACCELERATION_DEFAULT
+            acceleration = 1;  // LZ4_ACCELERATION_DEFAULT
         } else if (acceleration < 1 || acceleration > 65537) {
             xsink->raiseException("LZ4-LEVEL-ERROR",
                 "acceleration must be between 1 - 65537 or -1 (value passed: " QLLD ")", acceleration);
-            initialized = false;
             return;
         }
+
+        // the frame API takes the acceleration as a level: 0 = an acceleration of 1, -1 = 2, etc
+        prefs.compressionLevel = 1 - static_cast<int>(acceleration);
+        // the checksum of the data is verified at the end of the frame
+        prefs.frameInfo.contentChecksumFlag = LZ4F_contentChecksumEnabled;
+
+        // room for the header, for the output of a part of the input with all data held back before, or for the end
+        buf_size = QORE_MAX(LZ4F_compressBound(PART_SIZE, &prefs), static_cast<size_t>(LZ4F_HEADER_SIZE_MAX));
+        buf.reset(new (std::nothrow) char[buf_size]);
+        if (!buf) {
+            xsink->outOfMemory();
+            return;
+        }
+
+        LZ4F_errorCode_t rc = LZ4F_createCompressionContext(&ctx, LZ4F_VERSION);
+        if (LZ4F_isError(rc)) {
+            ctx = nullptr;
+            xsink->raiseException("LZ4-ERROR", "failed to create the LZ4 compression context: %s",
+                LZ4F_getErrorName(rc));
+            return;
+        }
+        state = STATE_BEGIN;
     }
 
     ~Lz4CompressTransform() {
+        if (ctx) {
+            LZ4F_freeCompressionContext(ctx);
+        }
     }
 
     std::pair<int64, int64> apply(const void *src, int64 srcLen, void *dst, int64 dstLen, ExceptionSink *xsink) override {
-        // empty input writes nothing; the output is flushed at the end of the stream
-        if (src && !srcLen) {
+        if (state == STATE_ERROR) {
+            xsink->raiseException("LZ4-ERROR", "invalid LZ4 compression stream state");
             return std::make_pair(0, 0);
         }
-        if (!initialized) {
-            xsink->raiseException("LZ4-ERROR", "invalid LZ4 compressor state");
-            return std::make_pair(0, 0);
-        }
-
-        if (!src) {
-            // LZ4 doesn't have a separate flush - compression is done in one go
+        if (state == STATE_END && src && srcLen) {
+            xsink->raiseException("LZ4-ERROR", "cannot write to a finished LZ4 compression stream");
             return std::make_pair(0, 0);
         }
 
-        int compressed = LZ4_compress_fast(static_cast<const char*>(src),
-                                           static_cast<char*>(dst),
-                                           srcLen,
-                                           dstLen,
-                                           acceleration);
-
-        if (compressed == 0) {
-            xsink->raiseException("LZ4-ERROR", "LZ4 compression failed - destination buffer too small");
-            return std::make_pair(0, 0);
+        const char* in = static_cast<const char*>(src);
+        char* out = static_cast<char*>(dst);
+        int64 rc = 0;
+        int64 wc = drain(out, dstLen);
+        // more output is made only when all output made before has been written to the destination buffer; empty input
+        // only writes the output left in the buffer
+        while (pos == len && (src ? rc < srcLen : state != STATE_END)) {
+            size_t result;
+            if (state == STATE_BEGIN) {
+                result = LZ4F_compressBegin(ctx, buf.get(), buf_size, &prefs);
+            } else if (src) {
+                size_t part = QORE_MIN(static_cast<size_t>(srcLen - rc), PART_SIZE);
+                result = LZ4F_compressUpdate(ctx, buf.get(), buf_size, in + rc, part, nullptr);
+                rc += part;
+            } else {
+                result = LZ4F_compressEnd(ctx, buf.get(), buf_size, nullptr);
+            }
+            if (LZ4F_isError(result)) {
+                state = STATE_ERROR;
+                xsink->raiseException("LZ4-ERROR", "LZ4 compression failed: %s", LZ4F_getErrorName(result));
+                return std::make_pair(0, 0);
+            }
+            if (state == STATE_BEGIN) {
+                state = STATE_DATA;
+            } else if (!src) {
+                state = STATE_END;
+            }
+            pos = 0;
+            len = result;
+            wc += drain(out + wc, dstLen - wc);
         }
-
-        return std::make_pair(srcLen, compressed);
+        return std::make_pair(rc, wc);
     }
 
 private:
-    int acceleration;
-    bool initialized;
+    enum State {
+        //! nothing has been written; the header of the frame is next
+        STATE_BEGIN,
+        //! data can be written
+        STATE_DATA,
+        //! the end of the frame has been made
+        STATE_END,
+        STATE_ERROR
+    };
+
+    //! the size of the parts that the input is given to the LZ4 library in
+    static constexpr size_t PART_SIZE = 64 * 1024;
+
+    LZ4F_cctx* ctx = nullptr;
+    LZ4F_preferences_t prefs = {};
+    //! the output of the LZ4 library
+    std::unique_ptr<char[]> buf;
+    //! the size of \a buf
+    size_t buf_size = 0;
+    //! the offset of the first byte in \a buf not written yet
+    size_t pos = 0;
+    //! the end of the output in \a buf
+    size_t len = 0;
+    State state = STATE_ERROR;
+
+    //! Writes as much of the output in the buffer as fits to \a dst; returns the number of bytes written
+    int64 drain(char* dst, int64 dst_len) {
+        size_t n = QORE_MIN(len - pos, static_cast<size_t>(dst_len));
+        if (n) {
+            memcpy(dst, buf.get() + pos, n);
+            pos += n;
+        }
+        return static_cast<int64>(n);
+    }
 };
 
+//! Decompresses data in the LZ4 frame format
 class Lz4DecompressTransform : public Transform {
 
 public:
-    Lz4DecompressTransform(ExceptionSink *xsink) : finished(false), initialized(true) {
+    Lz4DecompressTransform(ExceptionSink *xsink) {
+        LZ4F_errorCode_t rc = LZ4F_createDecompressionContext(&ctx, LZ4F_VERSION);
+        if (LZ4F_isError(rc)) {
+            ctx = nullptr;
+            xsink->raiseException("LZ4-ERROR", "failed to create the LZ4 decompression context: %s",
+                LZ4F_getErrorName(rc));
+            return;
+        }
+        state = STATE_OK;
     }
 
     ~Lz4DecompressTransform() {
+        if (ctx) {
+            LZ4F_freeDecompressionContext(ctx);
+        }
     }
 
     std::pair<int64, int64> apply(const void *src, int64 srcLen, void *dst, int64 dstLen, ExceptionSink *xsink) override {
-        if (!initialized) {
-            xsink->raiseException("LZ4-ERROR", "invalid LZ4 decompressor state");
-            return std::make_pair(0, 0);
-        }
-
-        if (finished) {
+        if (state == STATE_END) {
             if (src && srcLen) {
+                state = STATE_ERROR;
                 xsink->raiseException("LZ4-ERROR", "Unexpected extra bytes at the end of compressed data stream");
             }
             return std::make_pair(0, 0);
         }
-
-        if (!src) {
-            // No more input, done
-            finished = true;
+        if (state != STATE_OK) {
+            xsink->raiseException("LZ4-ERROR", "invalid LZ4 decompression stream state");
             return std::make_pair(0, 0);
         }
 
-        // a block is decompressed as a whole, so empty input produces nothing
-        if (!srcLen) {
+        size_t in_len = src ? static_cast<size_t>(srcLen) : 0;
+        size_t out_len = static_cast<size_t>(dstLen);
+        // the lengths are set to the number of bytes read and written
+        size_t result = LZ4F_decompress(ctx, dst, &out_len, src ? src : "", &in_len, nullptr);
+        if (LZ4F_isError(result)) {
+            state = STATE_ERROR;
+            xsink->raiseException("LZ4-ERROR", "LZ4 decompression failed: %s", LZ4F_getErrorName(result));
             return std::make_pair(0, 0);
         }
 
-        int decompressed = LZ4_decompress_safe(static_cast<const char*>(src),
-                                               static_cast<char*>(dst),
-                                               srcLen,
-                                               dstLen);
-
-        if (decompressed < 0) {
-            xsink->raiseException("LZ4-ERROR", "LZ4 decompression failed - corrupted data or buffer too small");
+        // result == 0 means that the frame is completely decoded
+        if (!result) {
+            if (src && static_cast<int64>(in_len) < srcLen) {
+                state = STATE_ERROR;
+                xsink->raiseException("LZ4-ERROR", "Unexpected extra bytes at the end of compressed data stream");
+                return std::make_pair(0, 0);
+            }
+            state = STATE_END;
+        } else if (!src && !out_len) {
+            state = STATE_ERROR;
+            xsink->raiseException("LZ4-ERROR", "Unexpected end of compressed data stream");
             return std::make_pair(0, 0);
         }
 
-        // LZ4 consumes all input in one go
-        finished = true;
-        return std::make_pair(srcLen, decompressed);
+        return std::make_pair(static_cast<int64>(in_len), static_cast<int64>(out_len));
     }
 
 private:
-    bool finished;
-    bool initialized;
+    enum State {
+        STATE_OK, STATE_ERROR, STATE_END
+    };
+
+    LZ4F_dctx* ctx = nullptr;
+    State state = STATE_ERROR;
 };
 
 Transform *CompressionTransforms::getCompressor(const QoreStringNode *alg, int64 level, ExceptionSink *xsink) {
