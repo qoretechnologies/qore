@@ -1,0 +1,498 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The error of a refused streaming call does not wait for the end of an answer that the server keeps open: only a JSON
+# body is read, in the time left of the read, and the stream is cancelled.  The raw servers send the start of an answer
+# and nothing more, and then wait for the client to cancel the call, so an error that arrives has not waited for the
+# end.  The HTTP/3 server is an HttpServer whose handler does the same.
+# test-platform: macos - cancelled HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) client streams on sockets
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires Connect
+%requires ../../RawHttp2TestServer.qm
+%requires ../../TestCertificates.qm
+
+%exec-class ConnectRefusedBodyTest
+
+#! a bound that only guards against a hang
+const HangGuard = 30s;
+
+#! a message of a stream
+const Message = ConnectHelper::frameMessage(binary("{\"a\": 1}"));
+
+const JsonError = "{\"code\":\"unavailable\",\"message\":\"service down\"}";
+
+#! sends the start of an HTTP/3 answer and ends it only when the test opens the gate
+class OpenAnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue gate();
+        #! the end of the wait at the gate: True if the test opened it, False if the time ran out
+        Queue ended();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int sid = cx."header-info".stream_id;
+        int session_id = cx."header-info".session_id;
+        s.submitQuicResponseStreaming(session_id, sid, 202, {"content-type": "application/connect+json"});
+        try {
+            s.submitQuicStreamData(session_id, sid, Message, False);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client cancels the stream as soon as it has the status, which can be before the data is sent
+        }
+        bool opened = False;
+        try {
+            opened = gate.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        ended.push(opened);
+        try {
+            s.submitQuicStreamData(session_id, sid, binary(), True);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client has cancelled the stream
+        }
+        return <HttpResponseInfo>{"code": 202, "reply_sent": True};
+    }
+}
+
+#! a stream with the given items that counts its reads and cancels
+class FakeStream inherits HttpClientIo::Http1ClientStreamHandle {
+    public {
+        list<auto> items;
+        hash<auto> reply;
+        #! the timeouts of the reads
+        list<auto> timeouts();
+        int cancels = 0;
+        #! called for each read after the first one
+        *code on_read;
+        bool fail_cancel = False;
+        #! False if a read that does not wait finds nothing
+        bool arrived = True;
+        #! called for each look at the response
+        *code on_response;
+        #! the data sent
+        list<auto> sent();
+    }
+
+    constructor(hash<auto> response, list<auto> items) : HttpClientIo::Http1ClientStreamHandle(
+            new HttpClientIo::Http1ClientConnection({"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING,
+                1)) {
+        self.reply = response;
+        self.items = (response,) + items;
+    }
+
+    auto readData(*timeout timeout_ms) {
+        if (timeouts && on_read) {
+            on_read();
+        }
+        push timeouts, timeout_ms;
+        if (!timeout_ms && !arrived) {
+            return NOTHING;
+        }
+        return shift items;
+    }
+
+    *hash<auto> getResponse() {
+        if (on_response) {
+            on_response();
+        }
+        return reply;
+    }
+
+    sendData(data body, bool end_stream = False) {
+        push sent, body;
+    }
+
+    cancel() {
+        ++cancels;
+        if (fail_cancel) {
+            throw "TEST-CANCEL-ERROR", "the cancel failed";
+        }
+    }
+}
+
+class ConnectRefusedBodyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConnectRefusedBody", "1.0", \ARGV) {
+        foreach string protocol in ("h1", "h2") {
+            addTestCase(protocol + ": a stream with the status 202 that stays open", \openTest(),
+                (protocol, 202, "application/connect+json", Message, CONNECT_ERROR_UNKNOWN));
+            addTestCase(protocol + ": a text answer with the status 503 that stays open", \openTest(),
+                (protocol, 503, "text/plain", binary("wait"), CONNECT_ERROR_UNAVAILABLE));
+            addTestCase(protocol + ": a JSON answer with the status 503 that stays open", \openTest(),
+                (protocol, 503, "application/json", binary("{"), CONNECT_ERROR_UNAVAILABLE, 100ms));
+        }
+        addTestCase("h3: a stream with the status 202 that stays open", \openHttp3Test());
+        addTestCase("an ended answer to an open request", \openRequestTest());
+        addTestCase("a second read() after the error", \secondReadTest());
+        addTestCase("finish() after a body that cannot be read", \finishAfterFailedReadTest());
+        addTestCase("the media type of the body", \mediaTypeTest());
+        addTestCase("one limit for the whole body", \limitTest());
+        addTestCase("a body that has arrived when the time is over", \arrivedTest());
+        addTestCase("a repeated media type", \repeatedTypeTest());
+        addTestCase("a body over the size limit", \sizeTest());
+        addTestCase("a cancelled thread", \cancelledThreadTest(), False);
+        addTestCase("a cancelled thread when data came before the status", \cancelledThreadTest(), True);
+        addTestCase("no limit", \noLimitTest());
+        addTestCase("a cancel that fails", \failedCancelTest());
+        addTestCase("a body that cannot be read", \failedReadTest(), False);
+        addTestCase("a body that cannot be read when data came before the status", \failedReadTest(), True);
+        addTestCase("a status that cannot be read at first", \failedStatusTest());
+        addTestCase("finish() after a cancel that fails", \finishAfterFailedCancelTest());
+        set_return_value(main());
+    }
+
+    #! sends the start of an answer to the first request, and reports how the client ends the call
+    private static runServer(string protocol, *RawHttp2Listener srv, *Socket sock, int status, string content_type,
+            binary data, Queue ended) {
+        try {
+            if (srv) {
+                RawHttp2Connection conn = srv.accept(HangGuard);
+                on_exit conn.close();
+                int sid = conn.readRequest(HangGuard);
+                # ":status" (static name 8) and content-type (static name 31) as literals without indexing
+                conn.sendFrame(FrameHeaders, FlagEndHeaders, sid, parse_hex_string("0803") + binary(string(status))
+                    + parse_hex_string(sprintf("0f10%02x", content_type.size())) + binary(content_type));
+                conn.sendFrame(FrameData, 0, sid, data);
+                while (True) {
+                    hash<auto> f = conn.readFrame(HangGuard);
+                    if (f.type == FrameRstStream && f.stream_id == sid) {
+                        ended.push("cancelled");
+                        return;
+                    }
+                }
+            }
+            Socket s = sock.accept(HangGuard);
+            on_exit s.close();
+            hash<auto> hdr = s.readHTTPHeader(HangGuard);
+            s.recvBinary(hdr."content-length".toInt(), HangGuard);
+            # in one send: the client can close the connection as soon as it has the status
+            s.send(binary(sprintf("HTTP/1.1 %d Test\r\nContent-Type: %s\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n",
+                status, content_type, data.size())) + data + binary("\r\n"));
+            try {
+                s.recvBinary(1, HangGuard);
+                ended.push("data after the request");
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closes the connection of a cancelled HTTP/1.1 stream
+                ended.push(ex.err == "SOCKET-TIMEOUT" ? ex.err : "cancelled");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ended.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
+    #! read(), a second read() and finish() give the error of the status
+    private checkError(ConnectClientStream stream, string code, string message, *timeout timeout_ms) {
+        hash<ExceptionInfo> first = getError(stream, timeout_ms);
+        assertEq("CONNECT-ERROR", first.err, first.desc);
+        assertEq(code, first.arg.code);
+        assertEq(message, first.arg.message);
+        hash<ExceptionInfo> second = getError(stream, timeout_ms);
+        assertEq((first.err, first.desc, first.arg), (second.err, second.desc, second.arg), "a second read()");
+        assertEq((code, message), (stream.finish().error.code, stream.finish().error.message), "finish()");
+    }
+
+    private hash<ExceptionInfo> getError(ConnectClientStream stream, *timeout timeout_ms) {
+        try {
+            auto v = stream.read(timeout_ms);
+            # a short timeout can end before the status arrives
+            date end = now_us() + HangGuard;
+            while (!exists v && !stream.readsDone() && now_us() < end) {
+                v = stream.read(timeout_ms);
+            }
+            throw "TEST-NO-ERROR", sprintf("read() returned %y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    openTest(string protocol, int status, string content_type, binary data, string code, timeout to = HangGuard) {
+        *RawHttp2Listener srv;
+        *Socket sock;
+        string url;
+        if (protocol == "h2") {
+            srv = new RawHttp2Listener();
+            url = srv.getUrl();
+        } else {
+            sock = new Socket();
+            sock.bind("127.0.0.1:0", True);
+            sock.listen();
+            url = "http://127.0.0.1:" + sock.getSocketInfo().port;
+        }
+        on_exit {
+            if (srv) {
+                srv.close();
+            } else {
+                sock.close();
+            }
+        }
+        Queue ended();
+        background ConnectRefusedBodyTest::runServer(protocol, srv, sock, status, content_type, data, ended);
+        ConnectClient client(url, new JsonConnectCodec(), <ConnectClientOptions>{
+            "protocol": protocol,
+        });
+        on_exit client.shutdown();
+        ConnectClientStream stream = client.serverStream("S", "M", {"a": 1});
+        checkError(stream, code, "HTTP " + status, to);
+        # the client is still there: only a cancel ends the call
+        assertEq("cancelled", ended.get(HangGuard));
+    }
+
+    #! the read has no limit: the error comes while the handler still waits at the gate
+    openHttp3Test() {
+        OpenAnswerHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("open", handler);
+        server.waitForAsyncIo();
+        string url = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0, "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True}).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("POST", "/S/M", {"content-type": "application/connect+json"}, False, Message);
+        ConnectClientStream call(stream, new JsonConnectCodec(), True);
+        hash<ExceptionInfo> ex = getError(call, -1);
+        handler.gate.push(True);
+        assertTrue(handler.ended.get(HangGuard), "the answer was open when the error came");
+        assertEq(CONNECT_ERROR_UNKNOWN, ex.arg.code, ex.desc);
+        assertTrue(stream.isDone(), "the stream is cancelled");
+    }
+
+    #! the answer has ended, but the request has not: the stream is reset, and the error is the one of the status
+    openRequestTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        Queue ended();
+        background sub () {
+            try {
+                RawHttp2Connection conn = srv.accept(HangGuard);
+                on_exit conn.close();
+                int sid = 0;
+                while (True) {
+                    hash<auto> f = conn.readFrame(HangGuard);
+                    if (f.type == FrameHeaders) {
+                        sid = f.stream_id;
+                        conn.sendFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, sid,
+                            parse_hex_string("0803") + binary("503"));
+                    } else if (f.type == FrameRstStream && f.stream_id == sid) {
+                        ended.push("cancelled");
+                        return;
+                    } else if (f.type == FrameData && f.flags & FlagEndStream) {
+                        ended.push("the request was ended");
+                        return;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                ended.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        ConnectClient client(srv.getUrl(), new JsonConnectCodec(), <ConnectClientOptions>{
+            "protocol": "h2",
+        });
+        on_exit client.shutdown();
+        ConnectClientStream stream = client.clientStream("S", "M");
+        checkError(stream, CONNECT_ERROR_UNAVAILABLE, "HTTP 503", HangGuard);
+        assertEq("cancelled", ended.get(HangGuard));
+    }
+
+    #! a refused call does not look like the end of the messages when it is read again
+    secondReadTest() {
+        ConnectClientStream stream = getCall(fake("application/json", (binary(JsonError), {"end_stream": True})));
+        assertEq("service down", getError(stream, HangGuard).desc);
+        hash<ExceptionInfo> ex = getError(stream, HangGuard);
+        assertEq(("CONNECT-ERROR", "service down"), (ex.err, ex.desc));
+    }
+
+    #! a refused call does not look like a success after an exception of the read of its body
+    finishAfterFailedReadTest() {
+        FakeStream stream = fake("application/json", ());
+        stream.on_read = sub () { throw "TEST-READ-ERROR", "the read failed"; };
+        ConnectClientStream call(stream, new JsonConnectCodec(), True);
+        assertThrows("TEST-READ-ERROR", \call.read(), HangGuard);
+        assertEq(CONNECT_ERROR_UNAVAILABLE, call.finish().error.code);
+    }
+
+    private FakeStream fake(auto content_type, list<auto> items, int status = 503) {
+        return new FakeStream({"status_code": status, "headers": {"content-type": content_type}}, items);
+    }
+
+    #! a refused call whose body does not end
+    /** @param data_first the first item is a part of the body, and the status is only in the response of the stream
+    */
+    private FakeStream fakeOpen(bool data_first) {
+        FakeStream rv = fake("application/json", ());
+        if (data_first) {
+            rv.items = (binary("{"),);
+        }
+        return rv;
+    }
+
+    private ConnectClientStream getCall(FakeStream stream) {
+        return new ConnectClientStream(stream, new JsonConnectCodec(), True);
+    }
+
+    mediaTypeTest() {
+        foreach string ct in ("application/json", "Application/JSON; charset=utf-8", " application/json ;x=y") {
+            FakeStream stream = fake(ct, (binary(JsonError), {"end_stream": True}));
+            checkError(getCall(stream), CONNECT_ERROR_UNAVAILABLE, "service down", HangGuard);
+            assertEq(3, stream.timeouts.size(), ct);
+        }
+        foreach string ct in ("", "text/plain", "application/jsonx", "application/connect+json",
+            "text/plain; x=application/json") {
+            FakeStream stream = fake(ct, (binary(JsonError), {"end_stream": True}));
+            checkError(getCall(stream), CONNECT_ERROR_UNAVAILABLE, "HTTP 503", HangGuard);
+            assertEq(1, stream.timeouts.size(), ct + ": the body is not read");
+            assertEq(1, stream.cancels, ct + ": the stream is cancelled once");
+        }
+    }
+
+    #! a body that arrives in small parts ends the read at its limit; more load gives fewer parts, not more
+    limitTest() {
+        list<auto> parts = map binary(" "), xrange(1, 1000);
+        FakeStream stream = fake("application/json", parts + ({"end_stream": True},));
+        stream.on_read = sub () { usleep(10ms); };
+        stream.arrived = False;
+        checkError(getCall(stream), CONNECT_ERROR_UNAVAILABLE, "HTTP 503", 200ms);
+        assertLt(500, stream.timeouts.size(), "the parts after the limit are not read");
+        assertGe(1, stream.items.size());
+        assertEq(0, stream.timeouts.last(), "the last read takes only what has arrived");
+        for (int i = 1; i < stream.timeouts.size(); ++i) {
+            if (stream.timeouts[i] > stream.timeouts[i - 1]) {
+                fail(sprintf("the time left does not shrink: %y", stream.timeouts));
+            }
+        }
+        assertEq(1, stream.cancels);
+    }
+
+    #! a body that has arrived when the time of the read is over is used
+    arrivedTest() {
+        FakeStream stream = fake("application/json", (binary(JsonError.substr(0, 10)), binary(JsonError.substr(10)),
+            {"end_stream": True}));
+        stream.on_read = sub () { usleep(20ms); };
+        checkError(getCall(stream), CONNECT_ERROR_UNAVAILABLE, "service down", 1ms);
+        assertEq((1, 0, 0), stream.timeouts[0, 2, 3], "the reads after the limit do not wait");
+    }
+
+    #! the last value of a header that is sent more than once is used
+    repeatedTypeTest() {
+        foreach hash<auto> i in (
+            {"types": ("text/plain", "application/json"), "message": "service down", "reads": 3},
+            {"types": ("application/json", "text/plain"), "message": "HTTP 503", "reads": 1},
+        ) {
+            FakeStream stream = fake(i.types, (binary(JsonError), {"end_stream": True}));
+            checkError(getCall(stream), CONNECT_ERROR_UNAVAILABLE, i.message, HangGuard);
+            assertEq(i.reads, stream.timeouts.size());
+        }
+    }
+
+    #! a body over the size limit is not read further
+    sizeTest() {
+        FakeStream stream = fake("application/json", (binary(JsonError), binary(strmul(" ", 100)),
+            {"end_stream": True}));
+        checkError(new ConnectClientStream(stream, new JsonConnectCodec(), True, 100), CONNECT_ERROR_UNAVAILABLE,
+            "HTTP 503", HangGuard);
+        assertEq(1, stream.items.size(), "the item after the limit is not read");
+        assertEq(1, stream.cancels);
+    }
+
+    #! a thread that is cancelled while it reads the body gets its cancellation, and the stream is cancelled
+    cancelledThreadTest(bool data_first) {
+        Queue reading();
+        Queue never();
+        Queue result();
+        FakeStream stream = fakeOpen(data_first);
+        stream.on_read = sub () {
+            reading.push(True);
+            never.get(HangGuard);
+        };
+        ConnectClientStream call = getCall(stream);
+        int tid = background sub () {
+            string err = "no error";
+            try {
+                call.read(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            result.push(err);
+        }();
+        reading.get(HangGuard);
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard));
+        assertEq(1, stream.cancels);
+        checkError(call, CONNECT_ERROR_UNAVAILABLE, "HTTP 503", HangGuard);
+    }
+
+    #! a negative timeout sets no limit for the body either
+    noLimitTest() {
+        FakeStream stream = fake("application/json", (binary(JsonError.substr(0, 10)), binary(JsonError.substr(10)),
+            {"end_stream": True}));
+        checkError(getCall(stream), CONNECT_ERROR_UNAVAILABLE, "service down", -1);
+        assertEq((-1, -1, -1, -1), stream.timeouts);
+    }
+
+    failedCancelTest() {
+        FakeStream stream = fake("text/plain", ());
+        stream.fail_cancel = True;
+        ConnectClientStream call = getCall(stream);
+        *hash<ExceptionInfo> error;
+        try {
+            call.read(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("CONNECT-ERROR", error.err);
+        assertNothing(error.next, "the error of the cancel is not added");
+        assertEq(1, stream.cancels);
+        checkError(call, CONNECT_ERROR_UNAVAILABLE, "HTTP 503", HangGuard);
+    }
+
+    #! another exception of the read is raised, and the call has the error of its status after it
+    failedReadTest(bool data_first) {
+        FakeStream stream = fakeOpen(data_first);
+        stream.on_read = sub () { throw "TEST-READ-ERROR", "the read failed"; };
+        ConnectClientStream call = getCall(stream);
+        assertThrows("TEST-READ-ERROR", \call.read(), HangGuard);
+        assertEq(1, stream.cancels);
+        checkError(call, CONNECT_ERROR_UNAVAILABLE, "HTTP 503", HangGuard);
+    }
+
+    #! data comes before the status, and the look at the status fails: the next read looks again
+    failedStatusTest() {
+        FakeStream stream = fake("application/connect+json", (), 202);
+        stream.items = (Message, Message, Message);
+        stream.on_response = sub () {
+            remove stream.on_response;
+            throw "TEST-RESPONSE-ERROR", "the status cannot be read";
+        };
+        ConnectClientStream call = getCall(stream);
+        assertThrows("TEST-RESPONSE-ERROR", \call.read(), HangGuard);
+        checkError(call, CONNECT_ERROR_UNKNOWN, "HTTP 202", HangGuard);
+    }
+
+    #! the end of the messages is not sent on the stream of a refused call, also if it is still open
+    finishAfterFailedCancelTest() {
+        FakeStream stream = fake("text/plain", ());
+        stream.fail_cancel = True;
+        ConnectClientStream call(stream, new JsonConnectCodec());
+        assertFalse(stream.isDone());
+        assertThrows("CONNECT-ERROR", "HTTP 503", \call.read(), HangGuard);
+        assertEq(CONNECT_ERROR_UNAVAILABLE, call.finish().error.code);
+        assertEq((), stream.sent);
+    }
+}

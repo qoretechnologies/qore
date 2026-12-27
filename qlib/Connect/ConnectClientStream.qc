@@ -122,6 +122,9 @@ public class ConnectClientStream {
 
         #! The error of a message that was refused: the messages after it are not read
         *hash<ExceptionInfo> m_message_error;
+
+        #! Whether the server refused the call with an HTTP status; the error is in m_error then
+        bool m_refused = False;
     }
 
     #! Create a client stream
@@ -163,14 +166,16 @@ public class ConnectClientStream {
         `while (exists (*auto msg = stream.read()))`) rather than truthiness
 
         @throw CONNECT-STREAM-ERROR if a stream error occurs
-        @throw CONNECT-ERROR the server answered the request with an HTTP error status (\c arg is the
-        @ref ConnectErrorInfo)
+        @throw CONNECT-ERROR the server answered the request with an HTTP status other than 200 (\c arg is the
+        @ref ConnectErrorInfo); later calls raise the same error
         @throw CONNECT-MESSAGE-SIZE-ERROR a message exceeds a size limit
 
         @note
         - a message that cannot be read, for example if it exceeds a size limit, ends the messages: each later call of
           this method raises the same error until @ref finish() is called, which returns the error and cancels the
           stream; without this call, @ref cancel() ends the stream
+        - the body of an answer with an HTTP status other than 200 is read only in the time left of the read that got
+          the status: a Connect error that arrives later is not used, and the error of the status is raised instead
         - an empty message (a message without a value, such as \c null) is not returned: the next message is read
           instead
     */
@@ -182,6 +187,9 @@ public class ConnectClientStream {
     /** @param timeout_ms the read timeout; 0 reads only what has arrived already
     */
     private *auto readIntern(timeout timeout_ms) {
+        if (m_refused) {
+            throwRefused();
+        }
         if (m_reads_done) {
             return NOTHING;
         }
@@ -189,6 +197,8 @@ public class ConnectClientStream {
             throw m_message_error.err, m_message_error.desc, m_message_error.arg;
         }
 
+        # the body of a refused call is read in the time left of this read
+        int start = m_status_checked ? 0 : clock_get_monotonic_us();
         while (True) {
             # take the complete frames in the buffer up to the next message or the end-of-stream record; an empty
             # message has no value and is skipped
@@ -213,9 +223,11 @@ public class ConnectClientStream {
                 if (exists data.status_code && !m_status_checked) {
                     # the response headers precede the response body
                     m_status_checked = True;
-                    if (data.status_code >= 300) {
+                    # an answer to a streaming call has the status 200, also if the call fails after its start
+                    if (data.status_code != 200) {
                         m_reads_done = True;
-                        throwHttpError(data.status_code, timeout_ms, NOTHING, data.end_stream ?? False);
+                        throwHttpError(data.status_code, data.headers, start, timeout_ms, NOTHING,
+                            data.end_stream ?? False);
                     }
                 }
                 if (data.end_stream) {
@@ -243,11 +255,13 @@ public class ConnectClientStream {
 
             if (!m_status_checked) {
                 # the response hash of the stream has the status, whichever item it was returned with
+                *hash<auto> response = m_stream.getResponse();
+                # only now: if the call above raises an exception, the next read looks at the status
                 m_status_checked = True;
-                *int status = m_stream.getResponse().status_code;
-                if (status >= 300) {
+                *int status = response.status_code;
+                if (exists status && status != 200) {
                     m_reads_done = True;
-                    throwHttpError(status, timeout_ms, data, False);
+                    throwHttpError(status, response.headers, start, timeout_ms, data, False);
                 }
             }
 
@@ -345,8 +359,8 @@ public class ConnectClientStream {
                 m_error = m_error ?? m_write_error;
             }
         }
-        # nothing may end the messages of a cancelled call
-        if (!m_cancelled) {
+        # nothing may end the messages of a cancelled or refused call
+        if (!m_cancelled && !m_refused) {
             writesDone();
         }
 
@@ -421,24 +435,74 @@ public class ConnectClientStream {
         m_stream.cancel();
     }
 
-    #! Reads the error body of a response with an HTTP error status and throws it as a Connect error
+    #! Throws the error of a call that was answered with an HTTP status other than 200 and cancels its stream
     /** The server answers a request that it rejects before the stream starts (for example, an unknown method, or a
         request body over its size limit) with an HTTP error status and a JSON Connect error body instead of a
-        streaming response.
+        streaming response.  Only a body with the media type \c application/json is read: any other body, such as the
+        messages of a stream, cannot be a Connect error.
 
         @param status the HTTP status code of the response
-        @param timeout_ms the read timeout
+        @param headers the headers of the response
+        @param start the start of the read that got the response, in microseconds of the monotonic clock
+        @param timeout_ms the timeout of the read, which limits the read of the whole body; 0 takes only what has
+        arrived, and a negative value sets no limit
         @param initial_body response body data already read, if any
         @param ended @ref True if the end of the response has already been read
 
-        @throw CONNECT-ERROR always; \c arg is the @ref ConnectErrorInfo
+        @throw CONNECT-ERROR always, unless the read of the body raises another error; \c arg is the
+        @ref ConnectErrorInfo
     */
-    private throwHttpError(int status, timeout timeout_ms, *data initial_body, bool ended) {
+    private throwHttpError(int status, *hash<auto> headers, int start, timeout timeout_ms, *data initial_body,
+            bool ended) {
+        # later reads and finish() give this error, also if the body cannot be read
+        m_error = <ConnectErrorInfo>{
+            "code": ConnectError::errorForHttpStatus(status),
+            "message": sprintf("HTTP %d", status),
+        };
+        m_refused = True;
+        # the call is over: the server must not go on with its answer, nor wait for the rest of the request
+        on_exit {
+            try {
+                m_stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                # the error of the call is reported
+            }
+        }
+
+        # a header sent more than once arrives as a list; the last value is used, as in HttpClientIo
+        auto content_type = http_get_field(headers ?? {}, "content-type");
+        if (content_type.typeCode() == NT_LIST) {
+            content_type = content_type.last();
+        }
+        if (trim((content_type ?? "").split(";")[0] ?? "").lwr() == "application/json") {
+            *hash<ConnectErrorInfo> err = readErrorBody(start, timeout_ms, initial_body, ended);
+            if (err) {
+                m_error = err;
+            }
+        }
+        throwRefused();
+    }
+
+    #! Throws the error of a refused call
+    private throwRefused() {
+        throw "CONNECT-ERROR", m_error.message ?? m_error.code, m_error;
+    }
+
+    #! Reads the JSON body of a refused call; see throwHttpError()
+    /** @return the Connect error in the body, or @ref nothing if it has none
+    */
+    private *hash<ConnectErrorInfo> readErrorBody(int start, timeout timeout_ms, *data initial_body, bool ended) {
         binary body = exists initial_body ? binary(initial_body) : binary();
         while (!ended) {
+            timeout left = timeout_ms;
+            if (timeout_ms > 0) {
+                # whole milliseconds that have passed are taken off, so that the wait does not end before the limit;
+                # after the limit 0 takes what has arrived already
+                left = max(timeout_ms - (clock_get_monotonic_us() - start) / 1000, 0);
+            }
             auto data;
             try {
-                data = m_stream.readData(timeout_ms);
+                data = m_stream.readData(left);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-STREAM-CLOSED") {
                     break;
@@ -455,30 +519,21 @@ public class ConnectClientStream {
             # an error body is small; do not accumulate an arbitrarily large one, also when messages have no size
             # limit
             if (body.size() > (m_max_message_size > 0 ? m_max_message_size : CONNECT_DEFAULT_MAX_MESSAGE_SIZE)) {
-                body = binary();
-                break;
+                return NOTHING;
             }
         }
-
-        *hash<ConnectErrorInfo> err;
-        if (body) {
-            try {
-                err = ConnectError::parseError(body.toString("utf-8"));
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                    rethrow;
-                }
-                # not a Connect error body: the error is built from the HTTP status
+        if (!body) {
+            return NOTHING;
+        }
+        try {
+            return ConnectError::parseError(body.toString("utf-8"));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
             }
+            # not a Connect error body: the error is built from the HTTP status
         }
-        if (!err) {
-            err = <ConnectErrorInfo>{
-                "code": ConnectError::errorForHttpStatus(status),
-                "message": sprintf("HTTP %d", status),
-            };
-        }
-        m_error = err;
-        throw "CONNECT-ERROR", err.message ?? err.code, err;
+        return NOTHING;
     }
 
     #! Try to parse a complete Connect frame from the read buffer
