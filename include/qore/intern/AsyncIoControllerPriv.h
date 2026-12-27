@@ -730,6 +730,9 @@ struct QoreCallDispatchTypes {
         //! For DT_ON_COMPLETE: the exception of the result, converted for onComplete() where it runs (see
         //! AsyncIoHeldException), or empty
         AsyncIoExceptionRef op_ex;
+        //! For DT_CALLBACK: the place of a timer among the timers of its sandbox, kept until its callback has returned
+        //! (see QoreAsyncQueueSlot)
+        QoreAsyncQueueSlotPtr queue_slot;
         //! For DT_CONTINUE_POLL: read the operation's state after continuePoll() for its state events
         bool read_state = false;
         //! For DT_CONTINUE_POLL: call getAndClearDataReadyStreams() after a step that leaves the operation pending
@@ -1162,11 +1165,13 @@ public:
         @param args the argument list (referenced — ownership transferred, or nullptr)
         @param owner optional owner identifier for per-owner flush tracking (empty = untracked)
         @param sandbox_ctx the sandbox of the code that added the timer, which governs the callback
+        @param queue_slot the place of a timer among the timers of its sandbox; see AsyncWorkItem::queue_slot
     */
     DLLLOCAL void dispatchAsync(ResolvedCallReferenceNode* callback, QoreListNode* args,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
         AsyncIoRuntimeOptions runtime_po = AsyncIoRuntimeOptions(), qore_program_id_t app_pgm_id = 0,
-        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext(), int64_t timer_id = 0);
+        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext(), int64_t timer_id = 0,
+        QoreAsyncQueueSlotPtr queue_slot = nullptr);
 
     //! Dispatch continuePoll() asynchronously with result delivery back to I/O thread
     /** @param spop_obj the AbstractPollOperation object (referenced — ownership transferred)
@@ -3105,6 +3110,8 @@ private:
             application; see runtime_get_module_caller_app()
         */
         qore_program_id_t app_pgm_id = 0;
+        //! The place of a timer of sandboxed code among the timers of its sandbox; see QoreAsyncQueueSlot
+        QoreAsyncQueueSlotPtr queue_slot;
     };
 
     //! Authorization metadata for a timer that has fired on the I/O thread and been dispatched to a callback worker
@@ -4431,6 +4438,13 @@ public:
         an I/O thread that dispatches another timer; with @a fail = false, disarms any pending injection.
     */
     DLLLOCAL static void dbgFailNextTimerDispatch(bool fail = true);
+
+    //! Debug-only: adds a timer whose command cannot be queued, as if its memory could not be allocated
+    /** Called by the dbg_async_io_add_timer_no_memory() test hook
+
+        @return true if the error left no entry of the timer behind; false if there was no error, or an exception
+    */
+    DLLLOCAL bool dbgAddTimerNoMemory(QoreValue udata, ExceptionSink* xsink);
 
     //! Debug-only: waits until at least @p count timer callbacks are held; returns false if the wait timed out
     DLLLOCAL static bool dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms);

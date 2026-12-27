@@ -46,6 +46,7 @@ DLLLOCAL TypedHashDecl* init_hashdecl_FilesystemSecurityConfigInfo(QoreNamespace
 DLLLOCAL TypedHashDecl* init_hashdecl_NetworkSecurityConfigInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_SandboxConfigInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_SandboxTimeZonePathInfo(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_SandboxAsyncQueueInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ImmediateCallerInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_SandboxNetworkFixture(QoreNamespace& ns);
 

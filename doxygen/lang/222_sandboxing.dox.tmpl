@@ -6287,6 +6287,35 @@ sm.setMemoryLimit(16 * 1024 * 1024);   # OK: tighter
 sm.setMemoryLimit(1024 * 1024 * 1024); # SANDBOX-ACCESS-ERROR
     @endcode
 
+    @subsection sandbox_async_queue_limits Limits for Waiting Tasks and Timers
+
+    The tasks and timers of the @ref Qore::AsyncIoController "async I/O controller" that wait for the code of a sandbox
+    are limited: a new sandbox can have 10000 waiting tasks and 10000 timers.  The host sets other limits, or none, with
+    @ref Qore::SandboxManager::setAsyncQueueLimits() "setAsyncQueueLimits()":
+
+    @code{.py}
+SandboxManager sm();
+sm.setAsyncQueueLimits(max_tasks: 100, max_timers: 1000);
+    @endcode
+
+    - @ref Qore::AsyncIoController::submitTask() "submitTask()", @ref Qore::AsyncIoController::addTimer(date, auto)
+      "addTimer()" and @ref Qore::AsyncIoController::addTimerDelay(date, auto) "addTimerDelay()" raise
+      \c SANDBOX-QUEUE-LIMIT when the limit is reached, also in the code of a module that acts for the sandboxed code
+    - a task counts until it starts, a timer until it is canceled or its code has returned; a timer whose
+      @ref Qore::Program "Program" was deleted counts until it is due
+    - the first timer that the code of a timer adds takes the place of this one: a timer that is always set again in its
+      own code is never refused
+    - what waits for a sandbox counts in every sandbox that governs the code, and in the sandboxes whose code created
+      these; the first limit that is reached refuses it
+    - the results of operations and the steps of poll operations are not limited
+    - a notification about a stream that calls the code of a sandbox needs a timer of this sandbox: when the sandbox has
+      as many timers as its limit allows, the code is called with the next notification, so the last data of a stream
+      can remain without one
+    - restricted code can lower the limits of a sandbox that it has, and never raise or remove them; a sandbox that it
+      creates has no higher limits than its own
+
+    @ref Qore::SandboxManager::getAsyncQueueLimits() "getAsyncQueueLimits()" returns the limits and what waits.
+
     @section sandbox_interrupt Safe Code Interruption
 
     The interrupt mechanism allows safely stopping sandboxed code that is stuck in loops

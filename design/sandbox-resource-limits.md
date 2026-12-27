@@ -34,6 +34,28 @@ thread), [thread-sandbox-inheritance.md](thread-sandbox-inheritance.md) (which t
 | Nested memory limits | every ancestor with a limit is charged | as for time: an inner sandbox cannot use more than its caller was given |
 | Limits of a sandbox that sandboxed code creates (qore#9420) | capped at the code's own: a new manager (constructor, `copy()`, presets) starts with each missing or looser limit set to the cap, and a looser limit or none is refused with `SANDBOX-ACCESS-ERROR` | the enclosing limits hold anyway; the cap keeps the limits that a sandbox reports the ones that hold. The cap of each kind is the tightest of the call budgets of the thread (`QoreSandboxBudgetStack::tightenLimitCaps()`) and of the manager that the code's threads count against (`qore_sandbox_limit_caps()`); trusted code is not capped |
 
+## Waiting tasks and timers
+
+`SandboxManager::setAsyncQueueLimits(max_tasks, max_timers)` limits the tasks and timers of the async I/O controller that
+wait for the code of a sandbox (10000 each for a new sandbox, 0 = none); beyond it, `submitTask()` and
+`addTimer*()` raise `SANDBOX-QUEUE-LIMIT`.  Only the work that the governed lane of the callback dispatcher runs is
+counted (see [async-socket-io.md](async-socket-io.md)): work of the host, also with a sandbox's policy only, is not.
+Completions, poll steps and releases are never refused, as the work that they end was accepted.
+
+- The limits and the counts live in the memory account of the manager (`QoreSandboxMemoryAccount`), which outlives the
+  manager as long as something counts in it.  Each pair is one atomic word: both limits are compared and set in one
+  step, and a count carries its fork generation, so that a child process starts at zero without a fork handler.
+- A `QoreAsyncQueueSlot` is one place.  It counts in the account of each governing sandbox and in those of the sandboxes
+  whose code created these, so that a sandbox gets no more places by creating others.  Its destructor gives the
+  place back, on every path: a canceled timer, a task that is dropped at a stop, an exception of the callback.
+- A task gives its place back when it starts; a timer keeps it until its callback has returned.  The first timer
+  that the callback adds for the same accounts takes the place over (`running_timer_slot`), so a timer that is
+  always set again is never refused, and no other thread can take the place between the two.  If the timer cannot be
+  added, the callback has the place again.
+- A refused task runs its cancel callback first, as at the end of the process (qore#7116).
+- The library handles the error where it would otherwise lose state: the polling connection monitor sets the timer of
+  the ping again, and the connection manager's races go on with the timeout of their watch operation.
+
 ## Phase 1: wall-time limit and reason codes
 
 ### API

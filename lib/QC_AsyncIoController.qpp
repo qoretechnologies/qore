@@ -1354,6 +1354,8 @@ static *LoggerInterfaceBase AsyncIoController::getLogger() {
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1419,6 +1421,8 @@ static int AsyncIoController::addTimer(date deadline, auto user_data)
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1482,6 +1486,8 @@ int timer_id = AsyncIoController::addTimerDelay(1s, sub () { checkConnection(); 
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1541,6 +1547,8 @@ int timer_id = AsyncIoController::addTimerDelay(30s, sub () { sendHeartbeat(); }
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled, or by work that the cleanup handed over after its deadline; see
     @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of timers; see
+    @ref sandbox_async_queue_limits
 
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller added a timer with code that is not
     its own, or with non-callable data
@@ -1683,6 +1691,8 @@ static nothing AsyncIoController::setTimerCallback(*code callback) [dom=NETWORK,
     @throw INVALID-FUNCTION-ACCESS module code running for a restricted caller submitted code that is not its own
     @throw ASYNC-IO-SHUTDOWN-ERROR called at the end of the process by the work of an operation that the module
     cleanup canceled; see @ref asynciocontroller_module_cleanup
+    @throw SANDBOX-QUEUE-LIMIT a sandbox that governs the caller has reached its limit of waiting tasks; the
+    cancel callback is run in the calling thread before this exception is raised; see @ref sandbox_async_queue_limits
 
     @note A task that a destructor or its work submits at the end of the process, when the modules are deleted, is
     waited for before the next module is deleted; see @ref asynciocontroller_module_cleanup

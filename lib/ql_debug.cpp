@@ -36977,6 +36977,25 @@ static QoreValue f_dbg_async_io_fail_next_timer_dispatch(const QoreListNode* par
     return QoreValue();
 }
 
+//! Debug-only: adds a timer to the global async I/O controller whose command cannot be queued, as if its memory could
+//! not be allocated
+/** @return True if the error left no entry of the timer behind, False if it did or if there was no error, NOTHING
+    without a controller
+*/
+static QoreValue f_dbg_async_io_add_timer_no_memory(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(xsink), xsink);
+    if (*xsink || !ctl_obj) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(static_cast<AsyncIoControllerPriv*>(
+        ctl_obj->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, xsink)), xsink);
+    if (*xsink || !ctrl) {
+        return QoreValue();
+    }
+    return ctrl->dbgAddTimerNoMemory(get_param_value(params, 0), xsink);
+}
+
 //! Debug-only: waits until at least the given number of timer callbacks are held; False if the wait timed out
 static QoreValue f_dbg_async_io_wait_held_timer_callbacks(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -69023,6 +69042,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_fail_next_timer_dispatch", f_dbg_async_io_fail_next_timer_dispatch,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QoreValue(true), "fail");
+    qns.addBuiltinVariant("dbg_async_io_add_timer_no_memory", f_dbg_async_io_add_timer_no_memory,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "callback");
     qns.addBuiltinVariant("dbg_http_send_bound_steps", f_dbg_http_send_bound_steps,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stall_ms",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "min_rate", bigIntTypeInfo, QORE_PARAM_NO_ARG, "window_ms",

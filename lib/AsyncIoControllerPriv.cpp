@@ -417,6 +417,12 @@ static thread_local const AsyncIoControllerPriv* current_continue_poll_controlle
 */
 static thread_local bool on_callback_worker = false;
 
+//! The place of the timer whose callback this thread runs among the timers of its sandbox, or nullptr
+/** Kept until the callback has returned, unless a timer that the callback adds takes it over: a timer that is set again
+    in its callback, as most of them are, is never refused, also if the sandbox has reached its limit
+*/
+static thread_local constinit QoreAsyncQueueSlotPtr* running_timer_slot = nullptr;
+
 //! A cancelByProgram() call in progress on this thread (see AsyncIoControllerPriv::stop())
 /** An abort() that cancelByProgram() runs can call stop(), which must not wait for the calls that it runs in
 */
@@ -1528,6 +1534,9 @@ struct AsyncIoDebugHeldTimers {
 
 //! One-shot fault injection for QoreCallDispatcher::dispatchAsync() (see dbgFailNextTimerDispatch(), qore#8925)
 static std::atomic<bool> dbg_fail_next_timer_dispatch{false};
+
+//! True while dbgAddTimerNoMemory() adds a timer on this thread
+static thread_local bool dbg_fail_timer_add = false;
 }
 
 void AsyncIoControllerPriv::dbgHoldTimerCallbacks(bool hold) {
@@ -1544,6 +1553,19 @@ void AsyncIoControllerPriv::dbgFailNextTimerHold() {
 
 void AsyncIoControllerPriv::dbgFailNextTimerDispatch(bool fail) {
     dbg_fail_next_timer_dispatch.store(fail, std::memory_order_release);
+}
+
+bool AsyncIoControllerPriv::dbgAddTimerNoMemory(QoreValue udata, ExceptionSink* xsink) {
+    dbg_fail_timer_add = true;
+    ON_BLOCK_EXIT([] () { dbg_fail_timer_add = false; });
+    try {
+        addTimerDelay(0, udata, xsink);
+    } catch (std::bad_alloc&) {
+        AutoLocker al(m);
+        // the entry of the timer would have the last ID
+        return !timer_info_map.count(next_ctrl_timer_id.load() - 1);
+    }
+    return false;
 }
 
 bool AsyncIoControllerPriv::dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms) {
@@ -3492,8 +3514,10 @@ void QoreCallDispatcher::dispatchOnCompleteAsync(QoreObject* spop_obj, QoreHashN
 
 void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, QoreListNode* args,
         const std::string& owner, AsyncIoSandboxContext sandbox_ctx, AsyncIoRuntimeOptions runtime_po,
-        qore_program_id_t app_pgm_id, AsyncIoSandboxContext release_ctx, int64_t timer_id) {
+        qore_program_id_t app_pgm_id, AsyncIoSandboxContext release_ctx, int64_t timer_id,
+        QoreAsyncQueueSlotPtr queue_slot) {
     AsyncWorkItem item{nullptr, nullptr, callback, args, DT_CALLBACK, nullptr, std::string()};
+    item.queue_slot = std::move(queue_slot);
     item.app_pgm_id = app_pgm_id;
     item.timer_id = timer_id;
     try {
@@ -5167,7 +5191,7 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                 }
                 return;
             }
-            async_item = async_queue.front();
+            async_item = std::move(async_queue.front());
             async_queue.pop_front();
             ++active_processing;
             // continuePoll dispatches are excluded from waitForIdle()/
@@ -5533,9 +5557,19 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                             qore_dbg_http_hold(QoreDbgHttpHoldPoint::TimerAfterClaim);
                         }
 #endif
+                        // the first timer that the callback adds for the same sandbox takes the place of this one
+                        struct TimerSlotScope {
+                            TimerSlotScope(QoreAsyncQueueSlotPtr* slot) {
+                                running_timer_slot = slot;
+                            }
+                            ~TimerSlotScope() {
+                                running_timer_slot = nullptr;
+                            }
+                        } slot_scope(is_timer ? &async_item.queue_slot : nullptr);
                         ValueHolder rv(async_item.callback->invoke(async_item.args, &work_xsink),
                             &work_xsink);
                     }
+                    async_item.queue_slot.reset();
                     break;
                 }
                 case DT_CONTINUE_POLL: {
@@ -6527,6 +6561,25 @@ int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedC
     if (checkForked("submitTask", xsink)) {
         return -1;
     }
+    // the task captures the sandbox of the calling code, which the place of the task is taken from; a task that the
+    // module cleanup or its work submits is waited for by the cleanup (qore#7027).  The task takes over the references
+    ThreadTaskHolder holder(new ThreadTask(*task_holder, *cancel_holder, true), xsink);
+    task_holder.release();
+    cancel_holder.release();
+    // the place of the task among those of its sandbox, which the limit of the sandbox can refuse
+    if (const QoreSandboxManager* sm = holder.get()->sandboxContext().manager) {
+        holder.get()->setQueueSlot(QoreAsyncQueueSlot::take(sm, QAQK_TASK, "submitTask", nullptr, xsink));
+    }
+    if (*xsink) {
+        // as for the refusal at the end of the process: the owner of the task is told with the cancel callback, so
+        // that it can balance a count of its tasks (qore#7116)
+        if (cancel) {
+            ExceptionSink cancel_xsink;
+            cancel->execValue(nullptr, &cancel_xsink).discard(&cancel_xsink);
+            xsink->assimilate(cancel_xsink);
+        }
+        return -1;
+    }
     ThreadPool* tp;
     {
         AutoLocker al(pool_mutex);
@@ -6555,9 +6608,7 @@ int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedC
     }
     // Safe to use tp outside the lock: stopThreadPool() is only called from deref() when
     // ROdereference() returns true (last reference), so no concurrent submitTask() is possible
-    // a task that the module cleanup or its work submits is waited for by the cleanup (qore#7027); the pool takes
-    // over the references
-    return tp->submit(task_holder.release(), cancel_holder.release(), xsink, true);
+    return tp->submit(holder, xsink);
 }
 
 void AsyncIoControllerPriv::stopThreadPool(ExceptionSink* xsink) {
@@ -10620,6 +10671,29 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
 
     // captured outside the lock: capturing resolves the sandbox through the thread's Program context
     AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context();
+    // the place of the timer among those of its sandbox: that of the timer whose callback adds it, or a new one, which
+    // the limit of the sandbox can refuse; the former goes back if the timer is not added
+    struct TimerSlotHolder {
+        QoreAsyncQueueSlotPtr slot;
+        QoreAsyncQueueSlotPtr* from = nullptr;
+
+        ~TimerSlotHolder() {
+            if (slot && from) {
+                *from = std::move(slot);
+            }
+        }
+    } slot_holder;
+    if (sandbox_ctx && sandbox_ctx->manager) {
+        const bool had_slot = running_timer_slot && *running_timer_slot;
+        slot_holder.slot = QoreAsyncQueueSlot::take(sandbox_ctx->manager, QAQK_TIMER, method, running_timer_slot,
+            xsink);
+        if (*xsink) {
+            return -1;
+        }
+        if (had_slot && !*running_timer_slot) {
+            slot_holder.from = running_timer_slot;
+        }
+    }
     // the options of the code that adds the timer, which its callback runs with (qore#6208); none are kept for code
     // that restricts nothing, as the callback worker runs with no options installed, which restrict nothing either,
     // so that adding a timer allocates nothing and takes no references for it
@@ -10672,13 +10746,36 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
         // Store user data under lock AFTER startIntern() — the exiting I/O thread's
         // cleanup iterates timer_info_map and discards entries for its thread; inserting
         // before startIntern() lets the exit cleanup destroy our callback while we wait
-        // for the old thread to finish, causing the timer to fire with no callback
-        TimerInfo tinfo;
+        // for the old thread to finish, causing the timer to fire with no callback.
+        // What can fail (std::bad_alloc) comes first: the entry holds no references and no place among the timers of
+        // its sandbox until the command is queued, and it is removed again if it is not, as it would never fire
+        struct EntryGuard {
+            std::unordered_map<int64_t, TimerInfo>& map;
+            int64_t id;
+            bool queued = false;
+
+            ~EntryGuard() {
+                if (!queued) {
+                    map.erase(id);
+                }
+            }
+        };
+        TimerInfo& tinfo = timer_info_map[id];
+        EntryGuard entry_guard{timer_info_map, id};
+        tinfo.owner = owner;
+#ifdef DEBUG
+        if (dbg_fail_timer_add) {
+            throw std::bad_alloc();
+        }
+#endif
+        target->cmdq.push(std::move(cmd));
+        entry_guard.queued = true;
+
+        // nothing below fails; the I/O thread looks at the entry under m
         tinfo.udata = udata.refSelf();
         if (cancel) {
             tinfo.cancel_cb = cancel->refRefSelf();
         }
-        tinfo.owner = owner;
         // the sandbox of the code that adds the timer governs its callback
         tinfo.sandbox_ctx = std::move(sandbox_ctx);
         tinfo.runtime_po = std::move(timer_po);
@@ -10686,9 +10783,7 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
         tinfo.cb_app_id = cb_app_id;
         tinfo.adder_gen = adder_gen;
         tinfo.app_pgm_id = app_pgm_id;
-        timer_info_map[id] = std::move(tinfo);
-
-        target->cmdq.push(std::move(cmd));
+        tinfo.queue_slot = std::move(slot_holder.slot);
         ++submit_seq;
         ++target->submit_seq;
         // notify() does not block; notifying under m keeps the context alive until it returns
@@ -12574,6 +12669,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             AsyncIoSandboxContext sandbox_ctx;
             AsyncIoRuntimeOptions runtime_po;
             qore_program_id_t cb_app_id;
+            QoreAsyncQueueSlotPtr queue_slot;
         };
         std::vector<TimerEvent> timer_events;
         //! the cancel callbacks of the timers that fired, released after the lock (qore#7116)
@@ -12657,7 +12753,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                             }
                             timer_events.push_back({tid_val, it->second.udata, std::move(it->second.owner),
                                 std::move(it->second.sandbox_ctx), std::move(it->second.runtime_po),
-                                it->second.cb_app_id});
+                                it->second.cb_app_id, std::move(it->second.queue_slot)});
                             timer_info_map.erase(it);
                         }
                     }
@@ -12766,7 +12862,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(code_ref.release(), args.release(),
                 is_code ? te.owner : std::string(), std::move(item_ctx),
                 is_code ? std::move(te.runtime_po) : cb_snapshot_po, is_code ? te.cb_app_id : 0,
-                std::move(release_ctx), te.id);
+                std::move(release_ctx), te.id, std::move(te.queue_slot));
 #ifdef DEBUG
             if (dbg_pause) {
                 dbgWaitAfterDelivery(DBG_PAUSE_DELIVERY);

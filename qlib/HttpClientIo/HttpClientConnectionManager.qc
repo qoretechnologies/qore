@@ -8090,11 +8090,12 @@ printf("%d connection(s) migrated\n", migrated);
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"); the watch operation submitted
             # above is canceled then, and its onComplete() takes the step of the race, which the safety timer only
-            # backs up (qore#7027)
-            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+            # backs up (qore#7027); if the sandbox of the manager has too many timers, the watch operation takes the
+            # step at its timeout as well
+            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR" && ex.err != "SANDBOX-QUEUE-LIMIT") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "background race safety timer not armed at the end of the process: %s",
+            log(LoggerLevel::DEBUG, "background race safety timer not armed: %s",
                 log_get_masked_exception_summary(ex));
             return;
         }
@@ -9647,11 +9648,12 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline; the
             # watch submitted above is canceled then, and its onComplete() takes the step (see
-            # heWatchBackgroundRace())
-            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+            # heWatchBackgroundRace()); if the sandbox of the manager has too many timers, the watch takes the step at
+            # its timeout as well
+            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR" && ex.err != "SANDBOX-QUEUE-LIMIT") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "async race safety timer not armed at the end of the process: %s",
+            log(LoggerLevel::DEBUG, "async race safety timer not armed: %s",
                 log_get_masked_exception_summary(ex));
             return;
         }

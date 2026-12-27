@@ -5534,6 +5534,14 @@ struct QoreSandboxLimitCaps {
     int64 stack_bytes = 0;
     //! the memory in bytes
     int64 memory_bytes = 0;
+    //! the waiting tasks and timers of the async I/O controller
+    /** Unlike the other limits, these are also set for trusted code that acts for code that is not trusted (see
+        qore_caller_is_untrusted())
+    */
+    int64 async_tasks = 0;
+    int64 async_timers = 0;
+    //! the accounts of the sandboxes that govern the code: the creators of a sandbox that it creates
+    QoreSandboxAccountList creators;
 };
 
 //! Returns the resource limits that the sandboxes that the calling code creates cannot exceed (qore#9420)
@@ -5548,8 +5556,9 @@ DLLLOCAL QoreSandboxLimitCaps qore_sandbox_limit_caps();
     that is not trusted cannot create a sandbox that reports looser limits than its own (qore#9420); each limit of \a sm
     that is unlimited or looser than its cap in \a caps is set to the cap.  The caller reads \a caps with
     qore_sandbox_limit_caps() before it creates \a sm, so that nothing is left to release if that throws; does not throw
+    \a sm takes over the creators in \a caps, as what waits for it in the async I/O controller counts in them too
 */
-DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps);
+DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, QoreSandboxLimitCaps& caps);
 
 //! Checks a resource limit that the calling code sets on a sandbox against the limit of the sandboxes that govern it
 /** Code that is not trusted cannot set a limit looser than its cap (qore_sandbox_limit_caps()): a value above the cap,
@@ -5581,6 +5590,7 @@ DLLLOCAL int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_z
 
 //! the type of SandboxManager::getTimeZonePathLimits() (qore#7566)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxTimeZonePathInfo;
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxAsyncQueueInfo;
 
 //! Checks that the code running on the current thread may change \a sm (issue #5659)
 /** Trusted code may change any sandbox manager; code that is not trusted (see qore_calling_code_is_untrusted()) may

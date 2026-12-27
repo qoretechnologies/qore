@@ -166,6 +166,11 @@
     that extend it and are loaded after it; a missing child is ignored and a broken one is reported without failing
     the parent; see @ref user_module_children "Child Modules".
 
+    @par Limits for Waiting Asynchronous Work of Sandboxed Code
+    @ref Qore::SandboxManager::setAsyncQueueLimits() "SandboxManager::setAsyncQueueLimits()" limits the tasks and
+    timers of the @ref Qore::AsyncIoController "AsyncIoController" that wait for sandboxed code, whose callbacks run on
+    workers of their own (see @ref sandbox_async_queue_limits).
+
     @par Rewriting the Chained Exceptions of a Rethrown Exception
     @ref Qore::set_exception_chain() "set_exception_chain()" replaces or removes the exceptions chained to the
     exception being handled before a @ref rethrow "rethrow", so that a masking boundary can mask them too; see

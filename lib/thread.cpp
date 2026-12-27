@@ -15126,6 +15126,15 @@ bool qore_calling_code_is_untrusted() {
 
 QoreSandboxLimitCaps qore_sandbox_limit_caps() {
     QoreSandboxLimitCaps caps;
+    if (qore_caller_is_untrusted()) {
+        QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+        if (governing) {
+            const QoreAsyncQueueInfo info = qore_sandbox_get_async_queue_info(governing.get());
+            caps.async_tasks = info.max_tasks;
+            caps.async_timers = info.max_timers;
+            caps.creators.add(governing.get());
+        }
+    }
     if (!qore_calling_code_is_untrusted()) {
         return caps;
     }
