@@ -396,6 +396,9 @@ sub run() {
     if (!greatest && !error) {
         error = "no exit block ran";
     }
-    # the limits of two calls into a sandbox from the same place differ by a few bytes
-    printf("%y|%y|%s\n", greatest > inner_limit + 1024, greatest > outer_limit + 1024, error);
+    # the limits of two calls into a sandbox from the same place differ by a few bytes; the limit of a destructor on its
+    # slice of the stack guard is exact, and a block in it gets only a few native frames more: it is registered with
+    # the stack that it gets from its own start
+    printf("%y|%y|%s\n", greatest > inner_limit + (what == "destructor" ? 0 : 1024), greatest > outer_limit + 1024,
+        error);
 }

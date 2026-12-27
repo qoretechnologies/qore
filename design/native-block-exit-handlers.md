@@ -227,8 +227,9 @@ The code of an exit block releases what the code before it took, so it must be a
     without a sandbox, as it is counted from where the block starts,
   - otherwise there is no step, and the block has only what is left: where the limit of another entry is in force, in
     code of a sandbox that the thread was in before the innermost entry (such a call makes no entry), beyond a
-    sandbox's limit in a trusted build or in a module's init closure (the innermost entry there carries a charge and
-    does not say whose limit is in force), where a deferred deletion has moved the sandbox's limit that is in force
+    sandbox's limit in code of a sandbox that a trusted build or a module's init closure calls (the innermost entry
+    there carries a charge and does not say whose limit is in force; the trusted code of the build has made no entry,
+    and gets the step as its caller would), where a deferred deletion has moved the sandbox's limit that is in force
     (`QoreElidedStackHelper`), and where a sandbox's stack is closed.
 
   A block also gets less than the step if one of the limits that hold is less than the step away.  The limits of the
