@@ -178,7 +178,44 @@ class TestGitLabNewIssueProvider inherits GitLabDataProvider::GitLabNewIssueData
     }
 }
 
-public class GitLabDataProviderTest inherits QUnit::Test {
+public #! A client for a service that filters projects by their last activity
+class ActivityRestClient inherits FakeGitLabRestClient {
+    public {
+        #! The projects
+        const Projects = (
+            {"id": 1, "last_activity_at": "2026-03-01T11:59:59.000Z"},
+            {"id": 2, "last_activity_at": "2026-03-01T11:59:59.999Z"},
+            {"id": 3, "last_activity_at": "2026-03-01T12:00:00.000Z"},
+            {"id": 4, "last_activity_at": "2026-03-01T12:00:00.001Z"},
+            {"id": 5, "last_activity_at": "2026-03-01T12:00:01.000Z"},
+        );
+
+        #! If the service includes a record exactly at the given time
+        bool inclusive;
+    }
+
+    constructor(bool inclusive) {
+        self.inclusive = inclusive;
+    }
+
+    private hash<RestClient::RestResponseInfo> record(string method, string path, auto body, *hash<auto> hdr) {
+        *date after = bound(path, "after");
+        *date before = bound(path, "before");
+        default_response = {"body": method != "GET" ? NOTHING : (select Projects,
+            (!after || date($1.last_activity_at) > after || (inclusive && date($1.last_activity_at) == after))
+            && (!before || date($1.last_activity_at) < before
+                || (inclusive && date($1.last_activity_at) == before)))};
+        return FakeGitLabRestClient::record(method, path, body, hdr);
+    }
+
+    #! Returns the time given with one of the options
+    *date bound(string path, string name) {
+        *list<*string> m = regex_extract(path, "[?&]last_activity_" + name + "=([^&]+)");
+        return m ? date(decode_url(m[0])) : NOTHING;
+    }
+}
+
+class GitLabDataProviderTest inherits QUnit::Test {
     public {
         #! The operations the TypeScript application this module replaces exported
         /** Every one of these must still be exported, because an existing workflow may call it.  The
@@ -299,6 +336,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
         addTestCase("dates in record tables", \recordTableDateTest());
+        addTestCase("the last activity of projects", \lastActivityTest());
         set_return_value(main());
     }
 
@@ -929,6 +967,70 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             assertTrue(i.value.data_dependent_options,
                 sprintf("%y resolves its options from the chosen table", i.key));
             assertTrue(i.value.data_provider_info.has_record);
+        }
+    }
+
+    # GitLab does not say if it includes a project exactly at the time given: the result is the same in both cases
+    private lastActivityTest() {
+        foreach bool inclusive in (False, True) {
+            ActivityRestClient rest(inclusive);
+            AbstractDataProvider table = (new GitLabDataProvider::GitLabDataProvider(rest)).getChildProviderEx(
+                GitLabDataProvider::GitLabDataProvider::TablesChildName).getChildProviderEx("projects");
+            foreach list<auto> i in ((
+                # condition, records, the time given for "after" and for "before"
+                ("@last_activity_at >= 2026-03-01T12:00:00Z", (3, 4, 5), 2026-03-01T11:59:59Z, NOTHING),
+                ("@last_activity_at <= 2026-03-01T12:00:00Z", (1, 2, 3), NOTHING, 2026-03-01T12:00:01Z),
+                ("@last_activity_at >= 2026-03-01T12:00:00Z && @last_activity_at <= 2026-03-01T12:00:00Z", (3,),
+                    2026-03-01T11:59:59Z, 2026-03-01T12:00:01Z),
+                ("@last_activity_at >= 2026-03-01T12:00:00.001Z", (4, 5), 2026-03-01T11:59:59.001Z, NOTHING),
+                # text with a time zone
+                ("@last_activity_at >= \"2026-03-01T14:00:00+02:00\"", (3, 4, 5), 2026-03-01T11:59:59Z, NOTHING),
+                # GitLab gets no bound: the condition is only evaluated here
+                ("@last_activity_at > 2026-03-01T12:00:00Z", (4, 5), NOTHING, NOTHING),
+                ("@last_activity_at < 2026-03-01T12:00:00Z", (1, 2), NOTHING, NOTHING),
+                ("@last_activity_at >= \"soon\"", (), NOTHING, NOTHING),
+            )) {
+                rest.reset();
+                string label = sprintf("%s, %s", i[0], inclusive ? "inclusive" : "exclusive");
+                assertEq(i[1], (map $1.id, table.searchRecords(DataProvider::parseDpqlExpression(i[0]))), label);
+                assertEq(1, rest.requests.size(), label);
+                assertEq(i[2], rest.bound(rest.last().path, "after"), label + ": after");
+                assertEq(i[3], rest.bound(rest.last().path, "before"), label + ": before");
+            }
+
+            # text that has the form of a date but is not one: GitLab gets no bound, a search finds nothing, and an
+            # update and a delete are refused before the first change
+            foreach string text in (("2026-02-30T12:00:00Z", "2026-13-01T12:00:00Z", "2026-03-01T25:00:00+01:00",
+                    "soon")) {
+                foreach string op in (">=", "<=") {
+                    hash<DataProvider::DataProviderExpression> cond = DataProvider::parseDpqlExpression(
+                        sprintf("@last_activity_at %s \"%s\"", op, text));
+                    string label = sprintf("%s %s, %s", op, text, inclusive ? "inclusive" : "exclusive");
+                    rest.reset();
+                    assertEq((), (map $1.id, table.searchRecords(cond)), label);
+                    assertEq(1, rest.requests.size(), label);
+                    assertNothing(rest.last().path =~ x/(last_activity_[a-z]+=)/, label + ": no bound");
+                    foreach bool update in (False, True) {
+                        rest.reset();
+                        assertThrows((update ? "UPDATE" : "DELETE") + "-RECORDS-ERROR",
+                            "WHERE-ERROR.*field \"last_activity_at\"", sub () {
+                                if (update) {
+                                    table.updateRecords({"name": "new"}, cond);
+                                } else {
+                                    table.deleteRecords(cond);
+                                }
+                            }, NOTHING, label);
+                        assertEq((), (map $1.method, rest.requests, $1.method != "GET"),
+                            label + ": nothing is changed");
+                    }
+                }
+            }
+
+            # only the records that fit are deleted
+            rest.reset();
+            assertEq(3, table.deleteRecords(DataProvider::parseDpqlExpression(
+                "@last_activity_at <= 2026-03-01T12:00:00Z")));
+            assertEq(("1", "2", "3"), (map ($1.path =~ x/([0-9]+)$/)[0], rest.requests, $1.method == "DELETE"));
         }
     }
 
