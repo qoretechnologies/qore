@@ -281,6 +281,11 @@ class DbTableReadHelper {
         }
         list<auto!> operands = ();
         foreach auto operand in (exp.args) {
+            # the fields of the items of a list are not columns
+            if (DpqlParser::isItemScopedArg(exp, $#)) {
+                push operands, operand;
+                continue;
+            }
             if (operand instanceof hash<DataProviderExpression>) {
                 operand = DbTableReadHelper::getNumberExpression(cast<hash<DataProviderExpression>>(operand),
                     get_type);
