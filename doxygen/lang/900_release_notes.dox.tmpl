@@ -5602,6 +5602,9 @@
     - a destructor that loads a module while its @ref Qore::Program "Program" is deleted no longer crashes the process
       or leaves the destructors of other variables out
       (<a href="https://github.com/qoretechnologies/qore/issues/9792">issue 9792</a>)
+    - @ref Qore::readlink() "readlink()" and the listings of @ref Qore::Dir "Dir" give the whole target of a symbolic
+      link longer than 1024 bytes, and a @ref Qore::Dir "Dir" object without a path has the current directory also when
+      its path is longer than that
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
