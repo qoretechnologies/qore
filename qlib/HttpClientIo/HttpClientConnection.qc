@@ -1451,45 +1451,56 @@ public class HttpClientConnectionView {
     does not own the manager gets no handle on the connection that it could close or lease while a request of another
     caller uses it.
 
+    If the caller waits for connections that its sandbox cannot decide on yet (see \c max_connections_per_host in
+    @ref HttpClientConnectionManagerOptions), the status is that of the wait: it is not ready while all of them are
+    still being made, and it never fails, as a connection of other code that fails is no failed attempt of the caller.
+
     Not constructible by other code (the constructor takes the token of this module).
 */
 public class HttpClientConnectionStatus {
     private:internal {
-        #! the connection
-        HttpClientConnection conn;
+        #! the connection, if the caller waits for one that it can use
+        *HttpClientConnection conn;
+        #! the wait for connections that the caller's sandbox cannot decide on yet (qore#10221)
+        *HttpClientUndecidedWait undecided;
     }
 
     #! Creates the status; reserved for the code of this module (HttpClientConnectionManager::acquireConnectionStatusAsync())
-    constructor(object access, HttpClientConnection conn) {
+    constructor(object access, *HttpClientConnection conn, *HttpClientUndecidedWait undecided) {
         HttpClientIoSocketAccess::check(access);
+        @assert(exists conn || exists undecided);
         self.conn = conn;
+        self.undecided = undecided;
     }
 
     #! Returns the protocol identifier: \c "h1", \c "h2" or \c "h3"
     string getProtocol() {
-        return conn.getProtocol();
+        return conn ? conn.getProtocol() : undecided.getProtocol();
     }
 
     #! Returns @ref True if the connection is ready for requests
+    /** For the wait for connections that the caller's sandbox cannot decide on yet, @ref True means only that the wait
+        has ended: one of them is made or has failed, and the caller acquires a connection again
+    */
     bool isReady() {
-        return conn.isReady();
+        return conn ? conn.isReady() : !undecided.isPending();
     }
 
     #! Returns @ref True if the connection is closed
     bool isClosed() {
-        return conn.isClosed();
+        return conn ? conn.isClosed() : False;
     }
 
     #! Returns @ref True if the connection failed: it is closed, or its poll operation recorded an error
     /** The poll operation's error is recorded before the connection is marked closed
     */
     bool failed() {
-        return conn.isClosed() || conn.getPollOperation().hasError();
+        return conn ? (conn.isClosed() || conn.getPollOperation().hasError()) : False;
     }
 
     #! Returns the error that the connection's poll operation recorded, if any
     *hash<auto> getError() {
-        return conn.getPollOperation().getError();
+        return conn ? conn.getPollOperation().getError() : NOTHING;
     }
 
     #! Returns the error of the TCP candidate that failed before the connection won their happy-eyeballs race, if any
@@ -1498,15 +1509,18 @@ public class HttpClientConnectionStatus {
         @since HttpClientIo 1.28
     */
     *hash<auto> getFailedLegError() {
-        return conn.getFailedLegError();
+        return conn ? conn.getFailedLegError() : NOTHING;
     }
 
     #! Returns @ref True if the connection is a candidate of a happy-eyeballs race of the given manager that is still unresolved
-    /** @param mgr the connection manager that gave the status; see
+    /** Also @ref True while the caller waits for connections that its sandbox cannot decide on yet: the notifier of
+        the acquisition is signaled when that ends
+
+        @param mgr the connection manager that gave the status; see
         @ref HttpClientConnectionManager::isUnresolvedRaceLeg()
     */
     bool isUnresolvedRaceLeg(HttpClientConnectionManager mgr) {
-        return mgr.isUnresolvedRaceLeg(conn);
+        return conn ? mgr.isUnresolvedRaceLeg(conn) : undecided.isPending();
     }
 
     #! Returns @ref True if the connection was a candidate of an async happy-eyeballs race that ended without it
@@ -1515,7 +1529,7 @@ public class HttpClientConnectionStatus {
         @since HttpClientIo 1.0
     */
     bool lostRace() {
-        return conn.lostRace();
+        return conn ? conn.lostRace() : False;
     }
 
     #! Returns the error of the async happy-eyeballs race of which the connection was a candidate, if the race failed
@@ -1524,7 +1538,7 @@ public class HttpClientConnectionStatus {
         @since HttpClientIo 1.0
     */
     *hash<ExceptionInfo> getRaceError() {
-        return conn.getRaceError();
+        return conn ? conn.getRaceError() : NOTHING;
     }
 }
 

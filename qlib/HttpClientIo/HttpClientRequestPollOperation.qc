@@ -273,6 +273,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         string state = ST_CONNECTING;
         #! The connection handed back by the last acquisition step
         *HttpClientConnection tracked;
+        #! the wait for connections that the starter's sandbox cannot decide on yet, if the last step gave one
+        *HttpClientUndecidedWait undecided;
         #! Failed connection attempts
         int failures = 0;
         #! The decisions to send the request again after a transport error; see HttpClientConnectionManager
@@ -869,10 +871,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     # (qore#9124)
                     bool verify_tls = mgr.verifiesRedirectTarget(rf);
                     *EventNotifier notifier;
+                    remove undecided;
                     {
                         HttpClientRequestScope scope(mgr, starter);
-                        notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked, verify_tls,
-                            alpn_h1_fallback_done);
+                        notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked, \undecided,
+                            verify_tls, alpn_h1_fallback_done);
                     }
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
@@ -1277,9 +1280,14 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Returns @ref True while the tracked connection is still connecting, or is a leg of an unresolved race
     /** The connection manager drives a happy-eyeballs race to its end and signals the operation's notifier then, so
-        a leg of a race that is still in flight is pending whether or not it has settled itself (qore#8913)
+        a leg of a race that is still in flight is pending whether or not it has settled itself (qore#8913).
+        Connections that the starter's sandbox cannot decide on yet are pending until one of them is made or has failed
+        (qore#10221).
     */
     private bool connectionPending() {
+        if (undecided && undecided.isPending()) {
+            return True;
+        }
         if (!exists tracked) {
             return False;
         }

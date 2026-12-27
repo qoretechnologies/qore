@@ -102,8 +102,9 @@ class HttpClientIoSocketAccess {
         this module's code acquires the connection for the request that such code makes with the manager, and keeps it
     */
     static *EventNotifier acquireConnectionAsync(HttpClientConnectionManager mgr, string url,
-            reference<*HttpClientConnection> conn_out, *bool verify_tls, bool alpn_h1_fallback) {
-        return mgr.acquireConnectionAsyncFor(token, url, \conn_out, verify_tls, alpn_h1_fallback);
+            reference<*HttpClientConnection> conn_out, reference<*HttpClientUndecidedWait> undecided_out,
+            *bool verify_tls, bool alpn_h1_fallback) {
+        return mgr.acquireConnectionAsyncFor(token, url, \conn_out, \undecided_out, verify_tls, alpn_h1_fallback);
     }
 
     #! Returns the authenticator that the manager keeps for a request, for the code that makes the request
@@ -180,8 +181,8 @@ class HttpClientIoSocketAccess {
     }
 
     #! Creates the status of a pooled connection for the code that waits for it (qore#7813)
-    static HttpClientConnectionStatus newStatus(HttpClientConnection conn) {
-        return new HttpClientConnectionStatus(token, conn);
+    static HttpClientConnectionStatus newStatus(*HttpClientConnection conn, *HttpClientUndecidedWait undecided) {
+        return new HttpClientConnectionStatus(token, conn, undecided);
     }
 
     #! Returns @ref True if the calling code is restricted and does not own the connection (qore#7570)
