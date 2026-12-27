@@ -48,6 +48,7 @@
 
 #include <functional>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <set>
@@ -1053,6 +1054,25 @@ public:
 
     DLLLOCAL int parseAddMethodToClass(const QoreProgramLocation* loc, const NamedScope& name,
             MethodVariantBase* qcmethod, bool static_flag);
+
+    //! Returns true if the class was declared by the code of a parse that is not committed yet
+    /** Such a declaration can still be removed, and its code may not be initialized: it is not copied into another
+        Program
+    */
+    DLLLOCAL bool isPendingClass(const char* name) const {
+        return std::find(pending_class_names.begin(), pending_class_names.end(), name) != pending_class_names.end();
+    }
+
+    //! as isPendingClass() for a hashdecl
+    DLLLOCAL bool isPendingHashDecl(const char* name) const {
+        return std::find(pending_hashdecl_names.begin(), pending_hashdecl_names.end(), name)
+            != pending_hashdecl_names.end();
+    }
+
+    //! as isPendingClass() for a global variable
+    DLLLOCAL bool isPendingGlobalVar(const char* name) const {
+        return std::find(pending_var_names.begin(), pending_var_names.end(), name) != pending_var_names.end();
+    }
 
     DLLLOCAL int checkImportFunction(const char* name, ExceptionSink* xsink) {
         //printd(5, "qore_ns_private::checkImportFunction(%s) this: %p\n", name, this);

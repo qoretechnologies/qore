@@ -5917,6 +5917,19 @@ public:
         return -1;
     }
 
+    //! Raises an exception if code of the Program is pending: a child Program would copy its declarations
+    /** A pending declaration can still be removed, and may not be initialized.  The same is refused in EvalCopyHolder
+        for ProgramControl::createEvalProgram()
+    */
+    DLLLOCAL static int checkNewChildProgram(QoreProgram& parent, ExceptionSink* xsink) {
+        if (!get(parent)->code_pending) {
+            return 0;
+        }
+        xsink->raiseException("PROGRAM-ERROR", "cannot create a child Program while the code of its parent has not "
+            "been committed; its code cannot be inherited");
+        return -1;
+    }
+
     //! Raises an exception if the Program cannot be parsed now, without starting a parse
     DLLLOCAL int checkParse(ExceptionSink* xsink) {
         AutoLocker al(plock);

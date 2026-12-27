@@ -5046,6 +5046,24 @@ void qore_program_private::runtimeImportSystemApi(ExceptionSink* xsink) {
     qore_root_ns_private::get(*RootNS)->rebuildAllIndexes();
 }
 
+//! Raises an exception if the thread cannot import declarations of the source Program now; called before the lookup
+/** Another thread than the one that holds the parse lock does not wait here until the code is committed.  What it finds
+    while code is pending could be removed by a rollback at any time, so it can import nothing.
+
+    @param pp the source Program
+    @param path the declaration to import
+    @param err the exception code of the import
+*/
+static int qore_check_import_source(const qore_program_private& pp, const char* path, const char* err,
+        ExceptionSink* xsink) {
+    if (!pp.code_pending || pp.parsingLocked()) {
+        return 0;
+    }
+    xsink->raiseException(err, "cannot import \"%s\" while the source Program has code that is not committed, in a "
+        "thread that does not hold its parse", qore_msg_text(path).c_str());
+    return -1;
+}
+
 void qore_program_private::importClass(ExceptionSink* xsink, qore_program_private& from_pgm, const char* path,
         const char* new_name, bool inject, q_setpub_t set_pub, bool reexport) {
     if (&from_pgm == this) {
@@ -5068,14 +5086,23 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         ProgramRuntimeParseAccessHelper rah(xsink, from_pgm.pgm);
         if (*xsink)
             return;
+        if (qore_check_import_source(from_pgm, path, "CLASS-IMPORT-ERROR", xsink)) {
+            return;
+        }
         c = qore_root_ns_private::runtimeFindClass(*from_pgm.RootNS, path, vns);
+        // a class that is not committed is not found, as a function is not; the thread that holds the parse lock writes
+        // the lists of pending names, and only it reads them here: for another thread nothing is pending (see
+        // qore_check_import_source())
+        if (c && from_pgm.parsingLocked() && vns->isPendingClass(c->getName())) {
+            c = nullptr;
+        }
 
         // resolve the injected target class for the imported copy (set via makeImportClass)
         if (inject && c) {
             const qore_ns_private* tcns = nullptr;
             const QoreClass* oc = qore_root_ns_private::runtimeFindClass(*from_pgm.RootNS,
                 new_name ? new_name : path, tcns);
-            if (oc) {
+            if (oc && !(from_pgm.parsingLocked() && tcns->isPendingClass(oc->getName()))) {
                 // A method reference can resolve names in its creator's Program. The builtin frame records
                 // the calling Program, provided a Qore call made it directly (see thread_capability_call_refusal()).
                 const QoreStackLocation* frame = get_runtime_stack_location();
@@ -5155,7 +5182,14 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         if (*xsink) {
             return;
         }
+        if (qore_check_import_source(from_pgm, path, "HASHDECL-IMPORT-ERROR", xsink)) {
+            return;
+        }
         hd = qore_root_ns_private::runtimeFindHashDecl(*from_pgm.RootNS, path, vns);
+        // see importClass()
+        if (hd && from_pgm.parsingLocked() && vns->isPendingHashDecl(hd->getName())) {
+            hd = nullptr;
+        }
     }
 
     if (!hd) {
@@ -5464,7 +5498,14 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
         if (*xsink) {
             return;
         }
+        if (qore_check_import_source(*this, vname, "PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION", xsink)) {
+            return;
+        }
         v = qore_root_ns_private::runtimeFindGlobalVar(*RootNS, vname, vns);
+        // see importClass()
+        if (v && parsingLocked() && vns->isPendingGlobalVar(v->getName())) {
+            v = nullptr;
+        }
     }
 
     if (!v) {
