@@ -353,7 +353,7 @@ public class RestSchemaDrift {
         }
 
         rv += RestSchemaDrift::compareValues(action, name, "allowed values",
-            (map $1.value, old_field.getAllowedValues()), (map $1.value, new_field.getAllowedValues()));
+            RestSchemaDrift::getFieldValues(old_field), RestSchemaDrift::getFieldValues(new_field));
 
         # values that the manifest gives for the elements are the only ones that the action offers, unless the list is
         # open; otherwise the values that the schema allows count, which are in the type of the elements
@@ -394,6 +394,17 @@ public class RestSchemaDrift {
             };
         }
         return rv;
+    }
+
+    #! Returns the values that an option can have, or @ref nothing if it accepts every value of its type
+    /** The field has a list only if its schema or the manifest gives one for the whole value; the values that the
+        alternatives of a union allow are in the type.  An open list of the manifest does not restrict anything.
+    */
+    private static *list<auto> getFieldValues(AbstractDataField field) {
+        if (field.getAllowedValues() && !field.getAllowedValuesCreatable()) {
+            return map $1.value, field.getAllowedValues();
+        }
+        return RestSchemaTypeComparison::getValues(field.getType());
     }
 
     #! Compares two lists of allowed values of an option
@@ -543,7 +554,7 @@ hashdecl RestSchemaTypePair {
 # only lists were passed on the way to the place
 const TypePlaceOnlyLists = 1;
 
-# the types are those of the elements of a list
+# the types are those of the elements of a list or of the values of a map, so there is no field that is required or not
 const TypePlaceElements = 2;
 
 # the caller has compared the names of the members of the two objects
@@ -580,6 +591,9 @@ class RestSchemaTypeComparison {
         # the pairs that this comparison has seen
         hash<string, hash<RestSchemaTypePair>> seen;
 
+        # whether a difference was left to the caller, so the pairs seen are not all equal although none was found
+        bool left_to_caller;
+
         # the pairs still to be compared
         list<hash<RestSchemaTypePair>> queue;
 
@@ -600,6 +614,7 @@ class RestSchemaTypeComparison {
         seen = {};
         queue = ();
         found = ();
+        left_to_caller = False;
         on_exit {
             seen = {};
             queue = ();
@@ -616,7 +631,7 @@ class RestSchemaTypeComparison {
                     TypePlaceElements | (pair.place & TypePlaceOnlyLists));
             }
         }
-        if (!found) {
+        if (!found && !left_to_caller) {
             equal += seen;
         }
         return found;
@@ -633,8 +648,13 @@ class RestSchemaTypeComparison {
     /* the place must have only the parts that count for the differences in the two types
     */
     private enqueue(string path, AbstractDataProviderType old_type, AbstractDataProviderType new_type, int place) {
-        string key = sprintf("%s:%s:%d", getKey(old_type), getKey(new_type), place);
+        string types = getKey(old_type) + ":" + getKey(new_type);
+        string key = sprintf("%s:%d", types, place);
         if (seen{key} || equal{key}) {
+            return;
+        }
+        # an output that refers to itself: its differences are reported for the output, the names by the caller
+        if (seen{sprintf("%s:%d", types, place | TypePlaceNamesCompared)}) {
             return;
         }
         hash<RestSchemaTypePair> pair = <RestSchemaTypePair>{
@@ -698,25 +718,46 @@ class RestSchemaTypeComparison {
     }
 
     # returns the values that the schema allows, or nothing if it allows every value of the type
-    /* objects and lists among the alternatives have no such values, and do not hide those of the others
+    /* Objects and lists among the alternatives have no such values, and do not hide those of the others.
+
+       The constraints of a type have the values as text; they are returned in the type of the values, as those of an
+       option are.
     */
     static *list<auto> getValues(AbstractDataProviderType type) {
         if (!(type instanceof QoreUnionDataType)) {
-            return type.getConstraints().enum_values;
+            return RestSchemaTypeComparison::getTypedValues(type);
         }
-        hash<string, bool> rv();
+        hash<string, auto> rv();
         foreach AbstractDataProviderType alternative in (RestSchemaTypeComparison::getAlternatives(type)) {
             if (RestSchemaTypeComparison::isObject(alternative) || alternative.getBaseTypeName() == "list") {
                 continue;
             }
-            *list<string> values = alternative.getConstraints().enum_values;
+            *list<auto> values = RestSchemaTypeComparison::getTypedValues(alternative);
             # one alternative that accepts every value is enough
             if (!values) {
-                return type.getConstraints().enum_values;
+                return RestSchemaTypeComparison::getTypedValues(type);
             }
-            map rv{$1} = True, values;
+            map rv{$1.toString()} = $1, values;
         }
-        return rv ? keys rv : type.getConstraints().enum_values;
+        return rv ? rv.values() : RestSchemaTypeComparison::getTypedValues(type);
+    }
+
+    # returns the values in the constraints of the type itself, which have them as text, in the type of the values
+    private static *list<auto> getTypedValues(AbstractDataProviderType type) {
+        *list<string> values = type.getConstraints().enum_values;
+        if (!values) {
+            return;
+        }
+        switch (type.getBaseTypeName()) {
+            case "int":
+                return map $1.toInt(), values;
+            case "float":
+            case "number":
+                return map $1.toNumber(), values;
+            case "bool":
+                return map parse_boolean($1), values;
+        }
+        return values;
     }
 
     # returns whether all values of a list are in another one; without a list every value is allowed
@@ -901,7 +942,7 @@ class RestSchemaTypeComparison {
         *AbstractDataProviderType new_type = RestSchemaTypeComparison::getMapType(pair.new_type);
         string path = pair.path + "{}";
         if (old_type && new_type) {
-            compareTypes(path, old_type, new_type, 0);
+            compareTypes(path, old_type, new_type, TypePlaceElements);
         } else if (old_type && old_type.hasType()) {
             addRemovedMember(path, old_type);
         }
@@ -953,17 +994,26 @@ class RestSchemaRequestTypeComparison inherits RestSchemaTypeComparison {
         }
         # another type of an option is breaking, also if it accepts more
         if (nested && changed) {
-            found += <RestSchemaTypeDifference>{
-                "kind": RSD_OPTION_MEMBER_TYPE_CHANGED,
-                "desc": sprintf("the member %y changed type from %y to %y", path, old_type.getName(),
-                    new_type.getName()),
-                "old_value": old_type.getName(),
-                "new_value": new_type.getName(),
-            };
+            addTypeChange(path, old_type, new_type);
             # this says enough
             return;
         }
+        # a member that becomes required has a difference of its own; an element or a value of a map has only its type
+        if (nested && (place & TypePlaceElements) && !old_type.isMandatory() && new_type.isMandatory()) {
+            addTypeChange(path, old_type, new_type);
+        }
         compareValues(path, old_type, new_type, place);
+    }
+
+    # adds a changed type of a member, which is breaking
+    private addTypeChange(string path, AbstractDataProviderType old_type, AbstractDataProviderType new_type) {
+        found += <RestSchemaTypeDifference>{
+            "kind": RSD_OPTION_MEMBER_TYPE_CHANGED,
+            "desc": sprintf("the member %y changed type from %y to %y", path, old_type.getName(),
+                new_type.getName()),
+            "old_value": old_type.getName(),
+            "new_value": new_type.getName(),
+        };
     }
 
     # compares the values that a member of an object, or an element of the option's list, can have
@@ -1146,7 +1196,9 @@ class RestSchemaResponseTypeComparison inherits RestSchemaTypeComparison {
         foreach hash<auto> i in (pair.old_type.getFields().pairIterator()) {
             string path = RestSchemaTypeComparison::getMemberPath(pair.path, i.key);
             if (!new_fields{i.key}) {
-                if (!(pair.place & TypePlaceNamesCompared)) {
+                if (pair.place & TypePlaceNamesCompared) {
+                    left_to_caller = True;
+                } else {
                     addRemovedMember(path, i.value.getType());
                 }
                 continue;
