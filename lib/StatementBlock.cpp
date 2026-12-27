@@ -2160,6 +2160,8 @@ namespace {
 thread_local int qore_parse_deferred_depth = 0;
 //! true if the code being parsed is directly in a deferred scope; see parse_in_deferred_expression()
 thread_local bool qore_parse_in_deferred_expression = false;
+//! the do statement that a continue statement parsed on the current thread belongs to, if any
+constinit thread_local ParseContinueStateHelper* qore_parse_continue_state = nullptr;
 //! the helper of the innermost statement block being parsed on the current thread, which holds the effects of its
 //! on_exit, on_success and on_error blocks; a pointer without a destructor, as code can parse on the thread that calls
 //! exit() after its thread-local objects were destroyed (qore#8424)
@@ -2193,15 +2195,43 @@ int parse_get_decl_deferred_depth() {
         : qore_parse_deferred_depth;
 }
 
-ParseDeferredScopeHelper::ParseDeferredScopeHelper() : old_in_expression(qore_parse_in_deferred_expression) {
+ParseDeferredScopeHelper::ParseDeferredScopeHelper() : old_in_expression(qore_parse_in_deferred_expression),
+        old_continue_state(qore_parse_continue_state) {
     ++qore_parse_deferred_depth;
     qore_parse_in_deferred_expression = true;
+    qore_parse_continue_state = nullptr;
 }
 
 ParseDeferredScopeHelper::~ParseDeferredScopeHelper() {
     assert(qore_parse_deferred_depth > 0);
     --qore_parse_deferred_depth;
     qore_parse_in_deferred_expression = old_in_expression;
+    qore_parse_continue_state = old_continue_state;
+}
+
+ParseContinueStateHelper::ParseContinueStateHelper() : prev(qore_parse_continue_state) {
+    ash.saveState();
+    qore_parse_continue_state = this;
+}
+
+ParseContinueStateHelper::~ParseContinueStateHelper() {
+    qore_parse_continue_state = prev;
+}
+
+void ParseContinueStateHelper::finishBody() {
+    qore_parse_continue_state = prev;
+    if (recorded) {
+        // the state at the end of the body is one of the states in which the condition runs
+        ash.recordBranch();
+        ash.mergeAndApply();
+    }
+}
+
+void ParseContinueStateHelper::recordContinue() {
+    if (qore_parse_continue_state) {
+        qore_parse_continue_state->ash.recordBranch();
+        qore_parse_continue_state->recorded = true;
+    }
 }
 
 ParseStatementBlockScopeHelper::ParseStatementBlockScopeHelper()
@@ -2254,13 +2284,17 @@ void AssignedStateHelper::restoreState() {
     }
 }
 
-void AssignedStateHelper::recordBranchAndRestore() {
+void AssignedStateHelper::recordBranch() {
     state_map_t branch;
     branch.reserve(saved_states.size());
     for (const auto& entry : saved_states) {
         branch.push_back({entry.first, getState(entry.first)});
     }
     branch_states.push_back(std::move(branch));
+}
+
+void AssignedStateHelper::recordBranchAndRestore() {
+    recordBranch();
     restoreState();
 }
 
