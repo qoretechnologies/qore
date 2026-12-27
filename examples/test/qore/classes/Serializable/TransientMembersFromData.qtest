@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires Logger
 
 %exec-class TransientMembersFromDataTest
 
@@ -182,6 +183,67 @@ class TmdHolder inherits Serializable {
     }
 }
 
+#! A class that assigns all the values that it gets
+class TmdAssigner inherits Serializable {
+    public {
+        int a = 1;
+        transient *int own;
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        self += members;
+    }
+}
+
+class TmdBelowAssigner inherits TmdAssigner {
+    public {
+        transient *int low;
+    }
+}
+
+#! A class that writes and reads its data under names of its own
+class TmdOwnNames inherits Serializable {
+    private:internal {
+        int i = 1;
+    }
+
+    private:internal hash<auto> serializeMembers(*hash<auto> members) {
+        return {"value": i};
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        i = members.value;
+    }
+
+    set(int i) {
+        self.i = i;
+    }
+
+    int get() {
+        return i;
+    }
+}
+
+#! A derived class with a transient member that has such a name
+class TmdBelowOwnNames inherits TmdOwnNames {
+    public {
+        transient *int value;
+    }
+}
+
+#! A logger that writes nothing and differs from a missing one only in the answer to isInfoEnabled()
+class TmdMarkerLogger inherits LoggerWrapper {
+    bool isInfoEnabled() {
+        return True;
+    }
+}
+
+class TmdLogged inherits LoggerWrapper {
+    public {
+        *TmdMarkerLogger other;
+    }
+}
+
 #! Verifies that data give no value to a transient member of a class that does not read its data itself
 class TransientMembersFromDataTest inherits QUnit::Test {
     constructor() : QUnit::Test("TransientMembersFromData", "1.0", \ARGV) {
@@ -192,6 +254,8 @@ class TransientMembersFromDataTest inherits QUnit::Test {
         addTestCase("a name that is transient in one class only", \sameNameTest());
         addTestCase("data that Qore writes", \ownDataTest());
         addTestCase("a class that reads its data itself", \readerTest());
+        addTestCase("a class that reads its data itself, and a derived class", \derivedReaderTest());
+        addTestCase("a logger in the data of the class that keeps it", \loggerTest());
         addTestCase("a name that the class does not declare", \unknownNameTest());
         addTestCase("values that other members refer to as well", \sharedValueTest());
         addTestCase("data of another Program, used by restricted code", \otherProgramTest());
@@ -309,6 +373,31 @@ class TransientMembersFromDataTest inherits QUnit::Test {
         assertEq({"i": 2, "t": 3}, obj.given);
         assertEq(2, obj.i);
         assertEq(3, obj.t);
+    }
+
+    derivedReaderTest() {
+        TmdBelowAssigner obj = Serializable::deserialize(makeData(new TmdBelowAssigner(), "TmdAssigner",
+            {"a": 2, "own": 3, "low": 4}));
+        assertEq(2, obj.a);
+        assertEq(3, obj.own, "the method decides on the transient members of its class");
+        assertNothing(obj.low, "a transient member of the derived class");
+        # names that the class writes itself are not names of members
+        TmdBelowOwnNames named();
+        named.set(5);
+        named = Serializable::deserialize(named.serialize());
+        assertEq(5, named.get());
+        assertNothing(named.value);
+    }
+
+    loggerTest() {
+        TmdLogged obj();
+        obj.other = new TmdMarkerLogger();
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        hash<auto> data = info._index{info._data._index}._class_data;
+        info._index{info._data._index}._class_data."Logger::LoggerWrapper" = {"logger": data.TmdLogged.other};
+        TmdLogged rest = Serializable::deserialize(info);
+        assertTrue(rest.other.isInfoEnabled(), "the marker logger is in the data");
+        assertFalse(rest.isInfoEnabled(), "the object has no logger");
     }
 
     unknownNameTest() {

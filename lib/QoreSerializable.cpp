@@ -1616,17 +1616,23 @@ int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationCon
     member is then found there when it is set; a member that can be used only in the class that declares it is not found
     from another class
     @param name the name in the data
+    @param rest_only if true, the members that \a cls declares, or inherits and can access, do not count: only those of
+    the other classes of the object
 
     A member that a class inherits does not have the flag, which is read from the class that declares the member
 */
 static bool qore_is_transient_member(const qore_class_private& cls, const qore_class_private& obj_cls,
-        const char* name) {
+        const char* name, bool rest_only) {
     const QoreMemberInfo* mi = cls.members.find(name);
     if (!mi || mi->access == Inaccessible) {
         const QoreMemberInfo* obj_mi = obj_cls.members.find(name);
         if (obj_mi && obj_mi->access <= Private) {
             mi = obj_mi;
+        } else if (rest_only) {
+            return false;
         }
+    } else if (rest_only) {
+        return false;
     }
     if (mi && !mi->local()) {
         const qore_class_private* decl = mi->getClass();
@@ -2266,6 +2272,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     // build deserialized meember hash for deserializeMembers() method if it exists
                     ReferenceHolder<QoreHashNode> dmh(deserializeMembers ? new QoreHashNode(autoTypeInfo) : nullptr,
                         xsink);
+                    // the names in the data are those of the class's own serializeMembers() method, not of members
+                    const bool own_names = deserializeMembers && mcls.findLocalMethod("serializeMembers");
 
                     if (cmh) {
                         // deserialize members
@@ -2285,9 +2293,11 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                                     cmhi.getKey(), mcls.getName());
                                 return QoreValue();
                             }
-                            // the class gives a transient member its value, not the data
-                            if (!deserializeMembers && qore_is_transient_member(*mcls_priv,
-                                    *qore_class_private::get(cls), cmhi.getKey())) {
+                            // the class gives a transient member its value, not the data; a deserializeMembers()
+                            // method decides on the transient members that its class has, but gets no value for one of
+                            // another class of the object, such as a derived class, which it does not know
+                            if (!own_names && qore_is_transient_member(*mcls_priv, *qore_class_private::get(cls),
+                                    cmhi.getKey(), deserializeMembers)) {
                                 continue;
                             }
                             ValueHolder vh(deserializeData(cmhi.get(), context, xsink), xsink);
