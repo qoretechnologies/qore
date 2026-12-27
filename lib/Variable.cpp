@@ -4368,6 +4368,61 @@ void LValueHelper::clearPathKeys() {
     }
 }
 
+// A union's return specs give only the base list type. Look through nested typedefs for the
+// element type, leaving ambiguous unions to the existing handling (qore#10310).
+static QORE_INTERN_NOINLINE bool find_list_member(const QoreUnionTypeInfo* u, const QoreTypeInfo*& list) {
+    for (const QoreTypeInfo* member : orphanable_type_vec_view_t(u->getOrphanableMemberTypes())) {
+        if (const QoreUnionTypeInfo* nested = QoreTypeInfo::getUnionType(member)) {
+            if (!find_list_member(nested, list)) {
+                return false;
+            }
+        } else if (QoreTypeInfo::parseAcceptsReturns(member, NT_LIST)) {
+            if (list) {
+                return false;
+            }
+            list = member;
+        }
+    }
+    return true;
+}
+
+const QoreTypeInfo* qore_union_list_member(const QoreTypeInfo* ti) {
+    const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(ti);
+    const QoreTypeInfo* list = nullptr;
+    return u && find_list_member(u, list) ? list : nullptr;
+}
+
+QORE_INTERN_NOINLINE QoreListNode* LValueHelper::vivifyList() {
+    const QoreTypeInfo* member = qore_union_list_member(typeInfo);
+    const QoreTypeInfo* list = member ? member : typeInfo;
+    bool empty = isNothing();
+    // A plain list or softlist has no element type (qore#3429, qore#7573).
+    const QoreTypeInfo* element = nullptr;
+    if (!qore_lvalue_vivifies_untyped_list(list)) {
+        element = empty || member ? QoreTypeInfo::getReturnComplexListOrNothing(list) : nullptr;
+        if (!element) {
+            element = autoTypeInfo;
+        }
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(element), vl.xsink);
+    if (empty) {
+        trackVivifiedContainer();
+    } else {
+        if (member) {
+            // Reserve before recording the slot: nothing can fail between recording it and replacing its value.
+            auto previous = std::make_unique<ValueHolder>(vl.xsink);
+            *previous = getValue().refSelf();
+            reserveTemp();
+            trackVivifiedContainer();
+            vivified.back().previous = std::move(previous);
+        }
+        saveCurrentValue();
+    }
+    QoreListNode* rv = l.release();
+    assignNodeIntern(rv);
+    return rv;
+}
+
 template <bool WeakSource>
 int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, bool for_remove) {
     // the key or index is a statement of its own: its temporaries are released before the lvalue is changed, as
@@ -4513,39 +4568,7 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         }
 
         //printd(5, "LValueHelper::doListLValue() this: %p saving old value: %p '%s'\n", this, vp, get_type_name(vp));
-        // create a hash of the required type if the lvalue has a complex hash type and currently has no value
-        if (isNothing()) {
-            // issue #2652: assign the current runtime type based on the declared complex list type
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                // issue #3429 assign an untyped list if required; a softlist is untyped as well, as the list that
-                // a softlist variable is initialized with is, and the IR interpreter and native code vivify (qore#7573)
-                assignNodeIntern((l = new QoreListNode));
-                // the container was created for this assignment; a rejected assignment removes it again
-                trackVivifiedContainer();
-            } else {
-                const QoreTypeInfo* sti = typeInfo == autoTypeInfo
-                    ? autoTypeInfo
-                    : QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
-                if (sti) {
-                    assignNodeIntern((l = new QoreListNode(sti)));
-                    // the container was created for this assignment; a rejected assignment removes it again
-                    trackVivifiedContainer();
-                }
-            }
-        }
-
-        // create an untyped list
-        if (!l) {
-            // save the old value for dereferencing outside any locks that may have been acquired
-            saveCurrentValue();
-            const QoreTypeInfo* valueTypeInfo;
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                valueTypeInfo = nullptr;
-            } else {
-                valueTypeInfo = autoTypeInfo;
-            }
-            assignNodeIntern((l = new QoreListNode(valueTypeInfo)));
-        }
+        l = vivifyList();
     }
 
     pushPathContainer(l, shared, removal_path_info);
@@ -4706,39 +4729,7 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
             return -1;
         }
 
-        // create a hash of the required type if the lvalue has a complex hash type and currently has no value
-        if (isNothing()) {
-            // issue #2652: assign the current runtime type based on the declared complex list type
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                // issue #3429 assign an untyped list if required; a softlist is untyped as well, as the list that
-                // a softlist variable is initialized with is, and the IR interpreter and native code vivify (qore#7573)
-                assignNodeIntern((l = new QoreListNode));
-                // the container was created for this assignment; a rejected assignment removes it again
-                trackVivifiedContainer();
-            } else {
-                const QoreTypeInfo* sti = typeInfo == autoTypeInfo
-                    ? autoTypeInfo
-                    : QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
-                if (sti) {
-                    assignNodeIntern((l = new QoreListNode(sti)));
-                    // the container was created for this assignment; a rejected assignment removes it again
-                    trackVivifiedContainer();
-                }
-            }
-        }
-
-        // create an untyped list
-        if (!l) {
-            // save the old value for dereferencing outside any locks that may have been acquired
-            saveCurrentValue();
-            const QoreTypeInfo* valueTypeInfo;
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                valueTypeInfo = nullptr;
-            } else {
-                valueTypeInfo = autoTypeInfo;
-            }
-            assignNodeIntern((l = new QoreListNode(valueTypeInfo)));
-        }
+        l = vivifyList();
     }
 
     pushPathContainer(l, shared, removal_path_info);
@@ -6968,36 +6959,7 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                             "cannot convert to list for index access");
                         return -1;
                     }
-                    // auto-vivify: create list with appropriate type
-                    if (isNothing()) {
-                        // a softlist is untyped, as in doListLValue() (qore#7573)
-                        if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                            assignNodeIntern((l = new QoreListNode));
-                            // the container was created for this assignment; a rejected assignment removes it again
-                            trackVivifiedContainer();
-                        } else {
-                            const QoreTypeInfo* sti = typeInfo == autoTypeInfo
-                                ? autoTypeInfo
-                                : QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
-                            if (sti) {
-                                assignNodeIntern((l = new QoreListNode(sti)));
-                                // the container was created for this assignment; a rejected assignment removes it again
-                                trackVivifiedContainer();
-                            }
-                        }
-                    }
-                    if (!l) {
-                        // save the old value for dereferencing outside locks
-                        saveCurrentValue();
-                        const QoreTypeInfo* valueTypeInfo;
-                        // a softlist is untyped, as in doListLValue() (qore#7573)
-                        if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                            valueTypeInfo = nullptr;
-                        } else {
-                            valueTypeInfo = autoTypeInfo;
-                        }
-                        assignNodeIntern((l = new QoreListNode(valueTypeInfo)));
-                    }
+                    l = vivifyList();
                 }
                 pushPathContainer(l, t == NT_WEAKREF_LIST, for_remove);
                 int step_rc = qore_list_private::get(*l)->getLValue(static_cast<size_t>(idx), *this, for_remove,
@@ -7319,15 +7281,14 @@ void LValueHelper::rollbackVivificationTo(size_t mark) {
             }
             entry.list->resize(entry.list_size);
         } else if (entry.slot_val) {
-            QoreValue nothing;
-            // room for the save first: the entry is taken for it (qore#8081)
             reserveTemp();
-            saveTemp(entry.slot_val->assignAssume(nothing));
+            QoreValue previous = entry.previous ? entry.previous->release() : QoreValue();
+            saveTemp(entry.slot_val->assignAssume(previous));
         } else if (entry.slot_qv) {
             // room for the save first: the entry is taken for it (qore#8081)
             reserveTemp();
             saveTemp(entry.slot_qv->takeIfNode());
-            *entry.slot_qv = QoreValue();
+            *entry.slot_qv = entry.previous ? entry.previous->release() : QoreValue();
         }
         vivified.pop_back();
     }
