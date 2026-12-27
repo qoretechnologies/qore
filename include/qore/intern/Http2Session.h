@@ -277,11 +277,14 @@ struct Http2Settings {
 };
 
 //! The records of the close frames of the WebSocket streams of an HTTP/2 session (#6077, qore#8476)
-/** The session adds a stream's record when the stream's WebSocket frame state is registered and keeps the records in
-    this object for its whole life; the socket that the session leaves keeps a reference to the object (see
-    H2SessionHolder), so that a stream context created after the session ended still gets its stream's record, also
-    when the session leaves the socket while the context is created.  Records are never removed: the object is
-    bounded by the WebSocket streams of one connection.
+/** The session adds a stream's record when the stream's WebSocket frame state is registered, and removes it when the
+    stream has closed and its dispatch, which creates the stream context, has returned: the context has its own
+    reference to the record then, and nothing looks the record up any more.  The object is therefore bounded by the
+    streams that the session may have open and the dispatches that are running; a client can open and close any number
+    of WebSocket streams on one connection.  The socket that the session leaves keeps a reference to the object (see
+    H2SessionHolder), so that a stream context created after the session ended still gets its stream's record, also when
+    the session leaves the socket while the context is created; the records that are left then go with the socket, or
+    when its next session leaves it.
 
     The lock is a leaf: nothing else is acquired while it is held, and nothing that it guards calls out.
 */
@@ -323,10 +326,29 @@ public:
         }
     }
 
+    //! Removes the record of a stream that has closed and whose dispatch has returned, if it has one
+    DLLLOCAL void remove(int32_t stream_id) {
+        // released after the lock
+        WebSocketCloseRecordRef rec;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            auto it = records.find(stream_id);
+            if (it != records.end()) {
+                rec = std::move(it->second);
+                records.erase(it);
+            }
+        }
+    }
+
+    //! Returns the number of records
+    DLLLOCAL size_t size() const {
+        std::lock_guard<std::mutex> lg(m);
+        return records.size();
+    }
+
 private:
     mutable std::mutex m;
-    // an ordered map: it keeps a record of each WebSocket stream of the session, whose stream IDs the peer chooses
-    // (qore#7750)
+    // an ordered map, as the peer chooses the stream IDs (qore#7750)
     std::map<int32_t, WebSocketCloseRecordRef> records;
 };
 
@@ -658,8 +680,9 @@ public:
     //! Returns the record of the close frame of a WebSocket stream (#6077)
     /** The record is created when the stream's WebSocket frame state is registered, before the stream can carry a
         close frame, and set when a close frame is buffered on the stream (sendStreamCloseFrame()).  The session keeps
-        it for its life, and the socket keeps the records of its session after that (see
-        getWebSocketCloseRecords()), so a stream context created after the stream ended still gets it.
+        it until the stream has closed and its dispatch has returned (cleanupStream()), and the socket keeps the
+        records of its session after the session has ended (see getWebSocketCloseRecords()), so a stream context
+        created after the stream ended still gets it.
 
         @param stream_id the stream ID
         @param create true to create the record if the stream has none (when the frame state is registered)
@@ -1687,9 +1710,9 @@ private:
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int32_t> close_frame_streams;
 
-    //! The records of the close frames of the WebSocket streams (getWebSocketCloseRecord()), kept for the
-    //! session's life and, by the socket, after it, as a stream context can be created after its stream ended
-    //! (#6077, qore#8476); set in the constructor and never replaced
+    //! The records of the close frames of the WebSocket streams (getWebSocketCloseRecord()), each kept until its
+    //! stream has closed and its dispatch has returned, and by the socket after the session's end, as a stream context
+    //! can be created after its stream ended (#6077, qore#8476); set in the constructor and never replaced
     const std::shared_ptr<Http2WebSocketCloseRecords> ws_close_records;
 
     //! Returns true if the stream's send buffer, with \a pending bytes buffered, takes \a len more bytes

@@ -625,6 +625,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
             addTestCase(p + ": handlers with and without a sandbox on one connection", \runDbg(),
                 (p, {"max_connection_handler_threads": 1}, \sandboxTest()));
             addTestCase(p + ": the records of streams that were reset", \runDbg(), (p, o, \resetRecordsTest()));
+            addTestCase(p + ": the records of WebSockets that were closed", \runDbg(), (p, o, \closeRecordsTest()));
             addTestCase(p + ": the records of silent tunnels that were reset", \runDbg(),
                 (p, o, \tunnelRecordsTest()));
             addTestCase(p + ": tunnels that wait and are refused", \runDbg(), (p, o, \refusedTunnelsTest()));
@@ -2230,6 +2231,23 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
         assertEq(1, gate.getPortCount(), "the test uses one connection");
     }
 
+    private closeRecordsTest() {
+        foreach int n in (3, 30) {
+            for (int i = 0; i < n; ++i) {
+                HttpClientIo::HttpClientStreamHandle s = openWebSocket();
+                assertEq(200, readHead(s));
+                echo(s);
+                s.cancel();
+                gate.entered.get(HangGuard);
+                checkServed();
+            }
+            hash<auto> rec = getRecords();
+            # the end of the last ones can still run
+            assertLe(3, rec.ws_close_records, sprintf("the close records of %d WebSockets", n));
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
     #! HTTP/2 keeps the last 100 resets of tunnels, as the next send on a tunnel reports its reset
     private tunnelRecordsTest() {
         foreach int n in (3, 130) {
@@ -2277,6 +2295,7 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
         if (protocol == "h2") {
             assertLe(1, rec.streams ?? 0, "the session remembers no tunnel that was refused");
             assertEq(0, rec.peer_reset_streams);
+            assertEq(0, rec.ws_close_records);
         } else {
             assertLe(1, rec.cancelled_server_tunnels, "the session remembers no tunnel that was refused");
             assertLe(1, rec.dispatched_requests);

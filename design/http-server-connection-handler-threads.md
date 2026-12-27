@@ -86,6 +86,8 @@ ends streams on one connection adds nothing:
   so there are at most as many as the client can have open streams.
 - The poll operations record a reset only for a stream that has a listener. Everybody else asks the session, and a
   listener that is registered after the reset learns of it from the session, also if the stream has closed since.
+- The close record of a WebSocket (`Http2WebSocketCloseRecords`, `ws_close_records_`) is removed when the stream has
+  closed and its dispatch has returned; the stream context has a reference of its own by then.
 - A tunnel (extended CONNECT) is served after its dispatch. HTTP/2 keeps a reset of it for the next send, which reports
   it, but only the last 100 of them (`Http2Session::MaxTunnelResets`): a send on an older one reports
   `HTTP2-STREAM-CLOSED` instead of `HTTP2-STREAM-RESET`. The record of an HTTP/2 tunnel stays also if its stream

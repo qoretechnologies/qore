@@ -2157,6 +2157,7 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
     if (is_server && it->second->is_connect && it->second->tunnel_released && it->second->body.empty()
             && it->second->state == Http2StreamState::Closed) {
         printd(5, "takeStreamData(%d) removing the closed CONNECT tunnel\n", stream_id);
+        ws_close_records->remove(stream_id);
         boundTunnelResetLocked(stream_id);
         streams.erase(it);
     }
@@ -2611,6 +2612,7 @@ void Http2Session::cleanupStream(int32_t stream_id) {
             // the record of a reset by the peer is kept: the tunnel is still served after its dispatch, and its next
             // send reports the reset (and removes the record)
             streams.erase(it);
+            ws_close_records->remove(stream_id);
             boundTunnelResetLocked(stream_id);
             return;
         }
@@ -2646,6 +2648,8 @@ void Http2Session::cleanupStream(int32_t stream_id) {
     if (std::find(tunnel_resets.begin(), tunnel_resets.end(), stream_id) == tunnel_resets.end()) {
         peer_reset_streams.erase(stream_id);
     }
+    // a tunnel whose stream closed before its request was handed over
+    ws_close_records->remove(stream_id);
 }
 
 void Http2Session::setStreamBodyConsumer(int32_t stream_id) {
@@ -2681,6 +2685,7 @@ void Http2Session::releaseTunnelConsumer(int32_t stream_id) {
     it->second->body.clear();
     if (it->second->tunnel_released && it->second->state == Http2StreamState::Closed) {
         printd(5, "releaseTunnelConsumer(%d) removing the closed CONNECT tunnel\n", stream_id);
+        ws_close_records->remove(stream_id);
         boundTunnelResetLocked(stream_id);
         streams.erase(it);
     }
@@ -3730,6 +3735,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                     }
                     // the dispatch of a tunnel has returned; for one that was not dispatched, cleanupStream() does this
                     if (info.is_connect && info.dispatched) {
+                        h2->ws_close_records->remove(stream_id);
                         h2->boundTunnelResetLocked(stream_id);
                     }
                     h2->streams.erase(it);
@@ -4466,6 +4472,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
     set("bound_bodies", bound_bodies.size());
     set("pending_pongs", pending_pongs.size());
     set("close_frame_streams", close_frame_streams.size());
+    set("ws_close_records", ws_close_records->size());
     return h.release();
 }
 #endif
