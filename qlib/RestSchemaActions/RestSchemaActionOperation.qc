@@ -1999,6 +1999,11 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         foreach hash<auto> i in (tfields.pairIterator()) {
             *hash<RestSchemaFieldOverlayInfo> ov = ovl{i.key};
             if (!ov) {
+                # a merged object that comes first can have published a property of this name
+                if (exists new_fields{i.key}) {
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("merging a field of %s into it would produce two "
+                        "properties named %y", ctx, i.key);
+                }
                 new_fields{i.key} = i.value;
                 continue;
             }
@@ -2033,14 +2038,6 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         if (renamed) {
             throw "REST-SCHEMA-ACTION-ERROR", sprintf("the overlay renames nested %s field(s) %y; nested fields "
                 "cannot be renamed, because the wire name would be lost", ctx, sort(keys renamed));
-        }
-        # an envelope inside a merged one is opened at this level, where a property of its name would be lost
-        foreach hash<auto> m in (merged) {
-            if (m.inside && exists new_fields{m.name}) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("cannot merge %s field %y with its field %y into the "
-                    "object that contains it: the result has a property named %y as well", ctx, m.inside, m.name,
-                    m.name);
-            }
         }
         if (conv) {
             node.fields = conv;
@@ -2094,14 +2091,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         # the merged properties sit at the enclosing level now, so any conversion declared for one of them
         # is re-keyed there too, and the tree stays a description of the shape it is applied to
         map conv{$1.key} = $1.value, (fnode.fields ?? {}).pairIterator();
-        # an envelope that was merged into this one is opened after it, from the enclosing level, and is put back
-        # before it (see closeMerged()), when it is a property of this one again
-        list<hash<auto>> inner = map $1 + {"inside": key}, (fnode.merge ?? ());
+        # the envelopes that were merged into this one stay with it: they are opened and closed inside it, where
+        # their names cannot be taken for those of properties of the enclosing level
+        hash<string, bool> names = map {$1: True}, keys mfields;
         merged += {
             "name": key,
-            "fields": keys mfields + (map $1.name, inner),
+            "fields": names,
+            "merge": fnode.merge,
         };
-        merged += inner;
     }
 
     #! Rebuilds a field with overridden descriptions and example value
@@ -2250,18 +2247,26 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     }
 
     #! Lifts the properties of each merged envelope into the object that carries it
+    /** All envelopes are taken out first, so that a property of one of them can have the name of another one.  The
+        envelopes merged into an envelope are opened inside it.  A property that an envelope does not declare does not
+        replace a value.
+    */
     private static hash<auto> openMerged(hash<auto> value, list<hash<auto>> merged) {
         # "auto!" because the merged properties need not share a type with the ones already there
         hash<auto!> rv = value;
+        hash<auto!> envelopes = {};
         foreach hash<auto> m in (merged) {
-            if (!rv.hasKey(m.name)) {
-                continue;
-            }
-            auto inner = remove rv{m.name};
+            envelopes{m.name} = remove rv{m.name};
+        }
+        foreach hash<auto> m in (merged) {
+            auto inner = envelopes{m.name};
             if (inner.typeCode() != NT_HASH) {
                 continue;
             }
-            map rv{$1.key} = $1.value, inner.pairIterator();
+            if (m.merge) {
+                inner = RestSchemaActionOperation::openMerged(inner, m.merge);
+            }
+            map rv{$1.key} = $1.value, inner.pairIterator(), m.fields{$1.key} || !rv.hasKey($1.key);
         }
         return rv;
     }
@@ -2272,19 +2277,20 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     */
     private static hash<auto> closeMerged(hash<auto> value, list<hash<auto>> merged) {
         hash<auto!> rv = value;
-        # in the reverse order: an envelope inside another one is put back before the one that holds it
-        foreach hash<auto> m in (reverse(merged)) {
+        # added after the properties of all envelopes have been taken out, as one can have the name of an envelope
+        hash<auto!> envelopes = {};
+        foreach hash<auto> m in (merged) {
             hash<auto!> inner = {};
-            foreach string name in (m.fields) {
+            foreach string name in (keys m.fields) {
                 if (rv.hasKey(name)) {
                     inner{name} = remove rv{name};
                 }
             }
             if (inner) {
-                rv{m.name} = inner;
+                envelopes{m.name} = m.merge ? RestSchemaActionOperation::closeMerged(inner, m.merge) : inner;
             }
         }
-        return rv;
+        return rv + envelopes;
     }
 }
 }
