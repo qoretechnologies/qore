@@ -3564,7 +3564,12 @@ qore_program_private::ParseMarks qore_program_private::holdParse() {
     return marks;
 }
 
-void qore_program_private::resumeParse(const ParseMarks& marks) {
+void qore_program_private::resumeParse(QoreParseCreatorSandbox& creator, const ParseMarks& marks) {
+    // the code that is parsed from now on has the sandbox of the code that parses it; nothing changes if the sandbox is
+    // still pending.  If it cannot be set, the parse fails with the exception and the code is rolled back
+    if (creator.sm || creator.policy || creator.restricted || creator.mark_restricted) {
+        pendCreatorSandbox(creator, parseSink);
+    }
     // the parse of an expression adds no code; if code is pending, the marks are those of holdParse() or later ones
     if (!expression_mode && !code_pending) {
         // as in beginParse(); the commit has cleared the mark, so that the code that ran could enter the Program: it is

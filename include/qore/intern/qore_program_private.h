@@ -4039,6 +4039,11 @@ public:
     //! Drops the sandbox of the pending code; called with the parse lock held when the pending code is rolled back
     DLLLOCAL void dropPendingCreatorSandbox();
 
+    //! Returns the pending sandbox, its flag and its mark in \a pcs, for pendCreatorSandbox(); see resumeParse()
+    /** Called with the parse lock held
+    */
+    DLLLOCAL void keepPendingCreatorSandbox(QoreParseCreatorSandbox& pcs) const;
+
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
     /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
         retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
@@ -6089,9 +6094,11 @@ public:
         If the code that ran has committed nothing and has left no strings or locations of its own, the strings and
         locations of the code parsed before it belong to the running parse again.
 
+        @param creator the sandbox of the code that parses, as returned by keepPendingCreatorSandbox() before the other
+        code ran
         @param marks the marks as returned by holdParse() before the other code ran
     */
-    DLLLOCAL void resumeParse(const ParseMarks& marks);
+    DLLLOCAL void resumeParse(QoreParseCreatorSandbox& creator, const ParseMarks& marks);
 
     //! Called before the parser runs other code (see QoreParseResumeHelper)
     /** The strings and locations that the Program holds now are in use by the running parse: a rollback of code that is
@@ -11359,12 +11366,14 @@ DLLLOCAL int qore_dbg_parse_start_gate(const QoreProgram* pgm, ExceptionSink* xs
 //! Made by the parser while it runs other code, such as a module that is loaded: the parse goes on when it ends
 class QoreParseResumeHelper {
 public:
-    DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm),
-            marks(qore_program_private::get(*pgm)->holdParse()) {
+    DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm) {
+        qore_program_private* pp = qore_program_private::get(*pgm);
+        pp->keepPendingCreatorSandbox(creator);
+        marks = pp->holdParse();
     }
 
     DLLLOCAL ~QoreParseResumeHelper() {
-        qore_program_private::get(*pgm)->resumeParse(marks);
+        qore_program_private::get(*pgm)->resumeParse(creator, marks);
     }
 
     QoreParseResumeHelper(const QoreParseResumeHelper&) = delete;
@@ -11372,6 +11381,8 @@ public:
 
 private:
     QoreProgram* pgm;
+    //! the sandbox of the code that parses
+    QoreParseCreatorSandbox creator;
     qore_program_private::ParseMarks marks;
 };
 
