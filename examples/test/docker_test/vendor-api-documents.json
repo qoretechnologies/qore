@@ -173,7 +173,7 @@
     },
     {
       "module": "KlaviyoDataProvider",
-      "url": "https://raw.githubusercontent.com/klaviyo/openapi/main/openapi/stable.json",
+      "url": "https://raw.githubusercontent.com/klaviyo/openapi/HEAD/openapi/stable.json",
       "spec": "klaviyo-import.yaml",
       "actions": "KlaviyoSchema::getActionSet()"
     },
@@ -471,21 +471,6 @@
       "recorded": "87677e535552b380947607577f5c806fca1d1a90f528a2d5778bc5d725d8fc7f",
       "date": "2026-12-27",
       "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "KlaviyoDataProvider",
-      "url": "https://raw.githubusercontent.com/klaviyo/openapi/main/openapi/stable.json",
-      "sha256": "ed3a9a9fd426f2bcb6db3f8e9fbdb8389ac950378dc8710649320d3d3d550520",
-      "differences": [
-        "create_campaign: \"POST /api/campaigns\" no longer resolves: overlay entry \"name\" does not name any value the operation declares; addressable values: [\"audiences\", \"body.audiences\", \"body.data.relationships\", \"body.definition\", \"body.messages\", \"data.relationships\", \"definition\", \"fields[campaign]\", \"header.revision\", \"messages\", \"query.fields[campaign]\", \"revision\"] (while building action \"create_campaign\" from \"POST /api/campaigns\")",
-        "get_campaign: the output fields changed; removed: [\"archived\", \"audiences\", \"name\", \"scheduled_at\", \"send_options\", \"send_strategy\", \"send_time\", \"status\", \"tracking_options\"], added: [\"definition\"]",
-        "list_campaigns: channel: option \"channel\" changed type from \"string\" to \"*string\"",
-        "update_campaign: \"PATCH /api/campaigns/{id}\" no longer resolves: overlay entry \"name\" does not name any value the operation declares; addressable values: [\"body.data.id\", \"body.definition\", \"data.id\", \"definition\", \"fields[campaign]\", \"header.revision\", \"id\", \"path.id\", \"query.fields[campaign]\", \"revision\"] (while building action \"update_campaign\" from \"PATCH /api/campaigns/{id}\")"
-      ],
-      "recorded": "c7eae914d2d7b7c0955d90e545648a74a2e98ccda9d12773e0d26bf8373c9e12",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 1",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {

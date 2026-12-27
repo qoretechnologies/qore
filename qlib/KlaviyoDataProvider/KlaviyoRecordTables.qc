@@ -56,17 +56,13 @@ public namespace KlaviyoDataProvider {
     A predicate the matrix does not allow is not sent: it is evaluated as the records arrive, which is
     slower and is right, where sending it would fail the search outright.
 
-    @section klaviyorecord_campaigns Campaigns Are Scoped, Not Searched
+    @section klaviyorecord_campaigns Campaigns Are Narrowed, Not Searched
 
-    Klaviyo will not list campaigns at all without being told which channel to look at - \c filter is a
-    <b>required</b> argument there, and \c messages.channel accepts only \c equals.  The listing action
-    therefore publishes the filter as the two options the superseded application offered, \c channel and
-    \c name, and there is no raw \c filter argument left for a rendered expression to travel in: one query
-    argument cannot carry both the required channel and a whole expression.
-
-    So the campaigns table declares \c channel as a <b>scope option</b> - it identifies the collection and is
-    the same for every record in a search - and narrows on \c name with a filter rule.  It does not claim
-    native search, because it does not have it.
+    The campaign listing publishes Klaviyo's filter as options - \c name, \c id and \c archived - so that the
+    option \c name of the superseded application is kept, and there is no raw \c filter argument left for a
+    rendered expression to travel in.  So the campaigns table narrows on \c name with a filter rule, and the
+    rest of a search is evaluated as the records arrive.  It does not claim native search, because it does not
+    have it.
 
     @section klaviyorecord_metrics Metrics Are Read Only and Unfiltered
 
@@ -351,12 +347,11 @@ public class KlaviyoRecordTables {
         const CampaignsTable = <RestSchemaRecordTableInfo>{
             "name": "campaigns",
             "display_name": "Campaigns",
-            "short_desc": "the campaigns on one channel, as records",
-            "desc": "The campaigns on one channel, as records.\n\n"
-                "**`channel` is required**: Klaviyo does not list campaigns across channels, so a search is "
-                "always of one channel's campaigns. A search narrows on the campaign name and the rest of a "
-                "search is evaluated as the records arrive - the channel argument is the whole of what "
-                "Klaviyo's filter can carry here",
+            "short_desc": "the campaigns in the account, as records",
+            "desc": "The campaigns in the account, as records.\n\n"
+                "Klaviyo narrows a search on the campaign name, and the rest of a search is evaluated as the "
+                "records arrive. A new record is a draft without audiences and messages; use **Create "
+                "campaign** to create a campaign together with them",
             "list_action": "list_campaigns",
             "get_action": "get_campaign",
             "create_action": "create_campaign",
@@ -364,14 +359,8 @@ public class KlaviyoRecordTables {
             "delete_action": "delete_campaign",
             "id_field": "id",
             "records_path": ("data",),
-            "scope_options": ("channel",),
             "paging": Paging100,
             "search_options": ("sort",),
-            "write_field_map": {
-                "send_strategy": "sendStrategy",
-                "send_options": "sendOptions",
-                "tracking_options": "trackingOptions",
-            },
             "filters": (
                 <RestSchemaRecordFilterInfo>{
                     "field": "name", "operator": DP_OP_CONTAINS, "option": "name",

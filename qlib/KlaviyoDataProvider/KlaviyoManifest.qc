@@ -44,8 +44,8 @@ public namespace KlaviyoDataProvider {
 every write body is \c "{data: {type, attributes: {…}}}" and flattening one level would publish a single \
 \c data option|the five write actions
     |@ref RestSchemaActions::RestSchemaFieldOverlayInfo::lift "lift"|a postal address arrives as a nested \
-\c location object, and the campaign filter is one required string where the application published two \
-options|the three profile writes, and \c list_campaigns
+\c location object, and the campaign filter is one string where the application published an option \
+for the campaign name|the three profile writes, and \c list_campaigns
     |@ref KlaviyoDataProvider::KlaviyoCodecs "wire codecs"|\c filter and \c sort are compound strings in a \
 syntax of Klaviyo's own|the five listings
     |overlay \c name renames|\c page[cursor] is \c cursor, \c phone_number is \c phoneNumber, and so on|\
@@ -357,6 +357,49 @@ public class KlaviyoManifest {
                 "fields": SingleResourceResponse,
             },
             "links": <RestSchemaFieldOverlayInfo>{"merge": True},
+        };
+
+        #! The response overlay for an action answering one campaign
+        /** Klaviyo carries the name and the settings of a campaign in \c attributes.definition.  Both levels are
+            merged up, so that a campaign carries its \c name at the top like every other resource here.
+        */
+        const CampaignResponse = {
+            "attributes": <RestSchemaFieldOverlayInfo>{
+                "merge": True,
+                "fields": {
+                    "definition": <RestSchemaFieldOverlayInfo>{"merge": True},
+                },
+            },
+        };
+
+        #! The response overlay for the campaign listing
+        /** @see @ref CampaignResponse and @ref CollectionResponse
+        */
+        const CampaignCollectionResponse = {
+            "data": <RestSchemaFieldOverlayInfo>{
+                "fields": CampaignResponse,
+            },
+            "links": <RestSchemaFieldOverlayInfo>{"merge": True},
+        };
+
+        #! The definition of a campaign, published as options of the two campaign write actions
+        const CampaignDefinitionOverlay = <RestSchemaFieldOverlayInfo>{
+            "lift": True,
+            "fields": {
+                "name": <RestSchemaFieldOverlayInfo>{
+                    "display_name": "Name",
+                    "short_desc": "The name of the campaign",
+                    "preselected": True,
+                },
+                "description": <RestSchemaFieldOverlayInfo>{"display_name": "Description"},
+                "send_settings": <RestSchemaFieldOverlayInfo>{
+                    "display_name": "Send settings",
+                    "short_desc": "The time zone, send strategy and exit condition the messages start from",
+                },
+                "color": <RestSchemaFieldOverlayInfo>{"display_name": "Color"},
+                "archived": <RestSchemaFieldOverlayInfo>{"display_name": "Archived"},
+                "builder": <RestSchemaFieldOverlayInfo>{"display_name": "Builder"},
+            },
         };
 
         #! The option order the three profile write actions present
@@ -1014,18 +1057,18 @@ public class KlaviyoManifest {
                 "operation_id": "get_campaigns",
                 "display_name": "List campaigns",
                 "short_desc": "Lists campaigns",
-                "desc": "Lists campaigns on the given channel.\n\n"
-                    "**`channel` is required**: Klaviyo does not list campaigns across channels, so a "
-                    "listing is always of one channel's campaigns - or of both, if both are named. "
-                    "Paging is by cursor.",
+                "desc": "Lists the campaigns in the account.\n\n"
+                    "`name`, `id` and `archived` narrow the listing. A campaign can send on several channels: "
+                    "each of its messages has a channel, and the campaign itself has none. Paging is by "
+                    "cursor.",
                 "groups": (GroupCampaigns,),
-                "field_order": ("channel", "name", "sort", "pageSize", "cursor"),
-                "response_fields": CollectionResponse,
+                "field_order": ("name", "id", "archived", "sort", "pageSize", "cursor"),
+                "response_fields": CampaignCollectionResponse,
                 "fields": {
                     "page[cursor]": CursorOverlay,
                     "page[size]": PageSizeOverlay,
-                    # the campaign filter is published as the two options the superseded application
-                    # offered, rather than as the one required string Klaviyo takes
+                    # the campaign filter is published as options, as the superseded application did with the
+                    # campaign name, rather than as the one string Klaviyo takes
                     "filter": <RestSchemaFieldOverlayInfo>{
                         "codec": KlaviyoCodecs::CampaignFilter,
                         "lift": True,
@@ -1037,13 +1080,13 @@ public class KlaviyoManifest {
                                 "allowed_values": (
                                     <AllowedValueInfo>{"value": "created_at", "display_name": "Created"},
                                     <AllowedValueInfo>{"value": "updated_at", "display_name": "Updated"},
-                                    <AllowedValueInfo>{"value": "scheduled_at", "display_name": "Scheduled"},
                                     <AllowedValueInfo>{"value": "name", "display_name": "Name"},
                                     <AllowedValueInfo>{"value": "id", "display_name": "ID"},
                                 ),
                             },
                         },
                     },
+                    "fields[campaign-audience]": IgnoreOverlay,
                     "fields[campaign-message]": IgnoreOverlay,
                     "fields[campaign]": IgnoreOverlay,
                     "fields[tag]": IgnoreOverlay,
@@ -1061,7 +1104,7 @@ public class KlaviyoManifest {
                 "desc": "Retrieves one campaign by its Klaviyo ID",
                 "groups": (GroupCampaigns,),
                 "response_unwrap": "data",
-                "response_fields": SingleResourceResponse,
+                "response_fields": CampaignResponse,
                 "fields": {
                     "id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Campaign",
@@ -1070,6 +1113,7 @@ public class KlaviyoManifest {
                         "supports_custom_values": True,
                         "preselected": True,
                     },
+                    "fields[campaign-audience]": IgnoreOverlay,
                     "fields[campaign-message]": IgnoreOverlay,
                     "fields[campaign]": IgnoreOverlay,
                     "fields[tag]": IgnoreOverlay,
@@ -1086,47 +1130,31 @@ public class KlaviyoManifest {
                 "short_desc": "Creates a new campaign",
                 "desc": "Creates a campaign as a **draft**; it is not sent until **Send Campaign** creates a "
                     "send job for it.\n\n"
-                    "`audiences` names the lists and segments to include and exclude, and `campaignMessages` "
-                    "carries the message content per channel; both are **required** and both are Klaviyo's "
-                    "own structures, documented with the campaigns API rather than here.",
+                    "`audiences` names the lists and segments to include and exclude, and `messages` carries "
+                    "the messages. Give every audience a `temporary_id` of your own; each message names the "
+                    "audience it goes to with `audience_temporary_id`, and its variation holds the content for "
+                    "one channel. A campaign can also be created without them and completed later.",
                 "groups": (GroupCampaigns,),
                 "request_unwrap": ("data", "attributes"),
-                "field_order": ("name", "audiences", "campaignMessages", "sendStrategy", "sendOptions",
-                    "trackingOptions"),
+                "field_order": ("name", "audiences", "messages", "description", "send_settings", "color",
+                    "archived", "builder"),
                 "response_unwrap": "data",
-                "response_fields": SingleResourceResponse,
+                "response_fields": CampaignResponse,
                 "fields": {
-                    "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Name",
-                        "short_desc": "The name of the campaign",
-                        "preselected": True,
-                    },
+                    "definition": CampaignDefinitionOverlay,
                     "audiences": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Audiences",
                         "short_desc": "The lists and segments to include and exclude",
                         "preselected": True,
                     },
-                    "campaign-messages": <RestSchemaFieldOverlayInfo>{
-                        "name": "campaignMessages",
+                    "messages": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Messages",
-                        "short_desc": "The message content, per channel",
+                        "short_desc": "The messages to send, each to one audience on one channel",
                         "preselected": True,
                     },
-                    "send_strategy": <RestSchemaFieldOverlayInfo>{
-                        "name": "sendStrategy",
-                        "display_name": "Send strategy",
-                        "short_desc": "When the campaign is sent, if not immediately",
-                    },
-                    "send_options": <RestSchemaFieldOverlayInfo>{
-                        "name": "sendOptions",
-                        "display_name": "Send options",
-                        "short_desc": "Whether to use smart sending",
-                    },
-                    "tracking_options": <RestSchemaFieldOverlayInfo>{
-                        "name": "trackingOptions",
-                        "display_name": "Tracking options",
-                        "short_desc": "The UTM parameters and tracking flags to apply",
-                    },
+                    # links to resources that exist already; a new campaign has none, and its audiences and
+                    # messages are created with it
+                    "body.data.relationships": IgnoreOverlay,
                     "fields[campaign]": IgnoreOverlay,
                     "revision": RevisionOverlay,
                 },
@@ -1139,40 +1167,17 @@ public class KlaviyoManifest {
                 "display_name": "Update campaign",
                 "short_desc": "Updates an existing campaign",
                 "desc": "Updates a campaign that already exists, named by its Klaviyo ID.\n\n"
-                    "Only the attributes supplied are changed. Klaviyo rejects a change to a campaign that "
-                    "has already been sent.",
+                    "Only the attributes supplied are changed. The audiences and messages of a campaign are "
+                    "resources of their own in Klaviyo and are not changed here.",
                 "groups": (GroupCampaigns,),
                 "request_unwrap": ("data", "attributes"),
-                "field_order": ("id", "name", "audiences", "sendStrategy", "sendOptions", "trackingOptions"),
+                "field_order": ("id", "name", "description", "send_settings", "color", "archived", "builder"),
                 "response_unwrap": "data",
-                "response_fields": SingleResourceResponse,
+                "response_fields": CampaignResponse,
                 "fields": {
                     "path.id": CampaignIdOverlay,
                     "body.data.id": <RestSchemaFieldOverlayInfo>{"value_from": "id"},
-                    "name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Name",
-                        "short_desc": "The new name of the campaign",
-                        "preselected": True,
-                    },
-                    "audiences": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Audiences",
-                        "short_desc": "The lists and segments to include and exclude",
-                    },
-                    "send_strategy": <RestSchemaFieldOverlayInfo>{
-                        "name": "sendStrategy",
-                        "display_name": "Send strategy",
-                        "short_desc": "When the campaign is sent, if not immediately",
-                    },
-                    "send_options": <RestSchemaFieldOverlayInfo>{
-                        "name": "sendOptions",
-                        "display_name": "Send options",
-                        "short_desc": "Whether to use smart sending",
-                    },
-                    "tracking_options": <RestSchemaFieldOverlayInfo>{
-                        "name": "trackingOptions",
-                        "display_name": "Tracking options",
-                        "short_desc": "The UTM parameters and tracking flags to apply",
-                    },
+                    "definition": CampaignDefinitionOverlay,
                     "fields[campaign]": IgnoreOverlay,
                     "revision": RevisionOverlay,
                 },
@@ -1395,19 +1400,11 @@ public class KlaviyoManifest {
             RefCampaign: <RestSchemaReferenceDataInfo>{
                 "name": RefCampaign,
                 "action": "list_campaigns",
-                # Klaviyo accepts only "equals" on the message channel, so an account's campaigns are
-                # reachable one channel at a time; a picker offering only e-mail campaigns would be missing
-                # half the account, so this reads both and merges them - which is what the superseded
-                # application did by hand
                 "options": {"pageSize": RefPageSize},
-                "option_sets": (
-                    {"channel": "email"},
-                    {"channel": "sms"},
-                ),
                 "records_path": "data",
                 "value_field": "id",
                 "display_field": "name",
-                "desc": "The account's campaigns, on both channels",
+                "desc": "The campaigns in the account",
             },
             RefMetricName: <RestSchemaReferenceDataInfo>{
                 "name": RefMetricName,
