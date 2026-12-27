@@ -162,7 +162,7 @@ AbstractDataProviderType type = AbstractDataProviderType::get(info.order);
 
         @throw DATA-TYPE-GRAPH-ERROR the description refers to a type that is not in the type table of this object
 
-        @since DataProvider 3.52
+        @since DataProvider 3.60
     */
     hash<DataTypeInfo> getDescription(hash<DataTypeInfo> type) {
         hash<string, bool> found = {};

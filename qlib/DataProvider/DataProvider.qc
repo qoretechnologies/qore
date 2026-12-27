@@ -3196,7 +3196,7 @@ string json = make_json(indexed);
         @throw DATA-TYPE-GRAPH-ERROR \a tables is @ref True and a type graph is already being described in this thread
 
         @since %DataProvider 3.8
-        @since %DataProvider 3.52 added the \a tables argument
+        @since %DataProvider 3.60 added the \a tables argument
     */
     static hash<IndexedDataProviderInfo> getIndexedInfo(hash<DataProviderInfo> info, *bool tables) {
         # one builder for all types, so that a type that several types refer to is described once
