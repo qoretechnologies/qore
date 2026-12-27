@@ -16106,7 +16106,72 @@ list<auto> l = table.getAlignSql(table2);
         auto timestamp_changes = prepared ?? prepareTimestampAlignments(t, opt);
         list<auto> l = ();
 
-        hash<string, bool> preserved_checks;
+        *hash<string, bool> preserved_checks = alignCollectPreservedChecksUnlocked(t, opt);
+
+        # check name
+        alignRenameTableUnlocked(t, opt, \l);
+
+        bool uixc = uniqueIndexCreatesConstraintImpl();
+
+        # process column_map: rename columns
+        alignRenameColumnsUnlocked(opt, \l);
+
+        # before modifying columns, rename indexes constraints and drop any excess indexes and constraints
+        *AbstractIndex removed_pk_index = alignRenameAndDropIndexesUnlocked(t, opt, preserved_checks, uixc, \l);
+
+        # process constraint_map: rename constraints, and drop excess unique, foreign, and other constraints
+        alignRenameAndDropConstraintsUnlocked(t, opt, preserved_checks, \l);
+
+        # see if we need to drop the primary key
+        alignDropPrimaryKeyUnlocked(t, opt, removed_pk_index, \l);
+
+        # the driver refuses the changes that its database cannot make with any version before a column is aligned,
+        # so that a column change that only some versions of the database cannot make does not hide them
+        checkAlignChangesImpl(t, opt);
+
+        # align columns
+        alignColumnsUnlocked(t, opt, timestamp_changes, \l);
+
+        # align indexes
+        alignIndexesUnlocked(t, opt, \l);
+
+        # check for primary key differences
+        alignPrimaryKeyUnlocked(t, opt, \l);
+
+        # align foreign constraints
+        alignForeignConstraintsUnlocked(t, opt, \l);
+
+        # align other constraints
+        alignConstraintsUnlocked(t, opt, preserved_checks, uixc, \l);
+
+        # check for table-specific alignment actions before triggers
+        {
+            *list fl = getAlignSqlImpl(t, opt);
+            if (fl)
+                l += fl;
+        }
+
+        # align triggers
+        alignTriggersUnlocked(t, opt, \l);
+
+        # issue #1483: the comment of the table
+        if (supportsTableComments()) {
+            # read without locking the template, as its other attributes are read here
+            *string comment = t.getCommentUnlocked();
+            if ((comment ?? "") != (getCommentUnlocked() ?? "")) {
+                l += AbstractDatabase::doCallback(opt, getTableCommentSqlImpl(comment), AbstractDatabase::AC_Modify,
+                    "table comment", name, name);
+                table_comment = comment;
+            } else {
+                AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "table comment", name, name);
+            }
+        }
+
+        return l;
+    }
+
+    private:internal *hash<string, bool> alignCollectPreservedChecksUnlocked(AbstractTable t, *hash<auto> opt) {
+        *hash<string, bool> preserved_checks;
         if (t.has_check_description) {
             foreach AbstractConstraint c in (constraints.iterator()) {
                 if (!(c instanceof AbstractCheckConstraint)) {
@@ -16133,8 +16198,10 @@ list<auto> l = table.getAlignSql(table2);
                 }
             }
         }
+        return preserved_checks;
+    }
 
-        # check name
+    private:internal alignRenameTableUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
         if (name != t.name) {
             # the comment of the table is read under its name before the rename: it is compared below, after the
             # name has changed (issue #6721)
@@ -16156,10 +16223,9 @@ list<auto> l = table.getAlignSql(table2);
                 name = t.name;
             }
         }
+    }
 
-        bool uixc = uniqueIndexCreatesConstraintImpl();
-
-        # process column_map: rename columns
+    private:internal alignRenameColumnsUnlocked(*hash<auto> opt, reference<list<auto>> l) {
         HashIterator i(opt.column_map);
         while (i.next()) {
             string key = i.getKey();
@@ -16189,10 +16255,12 @@ list<auto> l = table.getAlignSql(table2);
                 renameAlignmentColumn(fk, key, value);
             }
         }
+    }
 
-        # before modifying columns, rename indexes constraints and drop any excess indexes and constraints
+    private:internal *AbstractIndex alignRenameAndDropIndexesUnlocked(AbstractTable t, *hash<auto> opt,
+            *hash<string, bool> preserved_checks, bool uixc, reference<list<auto>> l) {
         # process index_map: rename indexes
-        i = new HashIterator(opt.index_map);
+        HashIterator i(opt.index_map);
         while (i.next()) {
             string key = i.getKey();
             if (indexes.hasKey(key)) {
@@ -16319,9 +16387,12 @@ list<auto> l = table.getAlignSql(table2);
                 }
             }
         }
+        return removed_pk_index;
+    }
 
-        # process constraint_map: rename constraints
-        i = new HashIterator(opt.constraint_map);
+    private:internal alignRenameAndDropConstraintsUnlocked(AbstractTable t, *hash<auto> opt,
+            *hash<string, bool> preserved_checks, reference<list<auto>> l) {
+        HashIterator i(opt.constraint_map);
         while (i.next()) {
             string key = i.getKey();
             string value = i.getValue();
@@ -16416,8 +16487,10 @@ list<auto> l = table.getAlignSql(table2);
                 }
             }
         }
+    }
 
-        # see if we need to drop the primary key
+    private:internal alignDropPrimaryKeyUnlocked(AbstractTable t, *hash<auto> opt, *AbstractIndex removed_pk_index,
+            reference<list<auto>> l) {
         if (!t.primaryKey.empty()) {
             if (!primaryKey.empty()) {
                 if (!primaryKey.equal(t.primaryKey)) {
@@ -16459,11 +16532,10 @@ list<auto> l = table.getAlignSql(table2);
                     AbstractDatabase::AC_Drop, "index", removed_pk_index.name, name);
             }
         }
+    }
 
-        # the driver refuses the changes that its database cannot make with any version before a column is aligned,
-        # so that a column change that only some versions of the database cannot make does not hide them
-        checkAlignChangesImpl(t, opt);
-
+    private:internal alignColumnsUnlocked(AbstractTable t, *hash<auto> opt, auto timestamp_changes,
+            reference<list<auto>> l) {
         # check for columns in the template that are not present or different in the current table
         foreach AbstractColumn c in (t.columns.iterator()) {
             if (!columns.hasKey(c.name)) {
@@ -16493,7 +16565,9 @@ list<auto> l = table.getAlignSql(table2);
                     "column", c.name, name);
             }
         }
+    }
 
+    private:internal alignIndexesUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
         if (!opt.omit.indexes) {
             # Compare the available column names once; expression parsing cannot reference newly added columns.
             bool index_expressions_available = columns.keys() == t.columns.keys();
@@ -16519,8 +16593,9 @@ list<auto> l = table.getAlignSql(table2);
                     AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "index", ix.name, name);
             }
         }
+    }
 
-        # check for primary key differences
+    private:internal alignPrimaryKeyUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
         if (!t.primaryKey.empty()) {
             if (!primaryKey.empty()) {
                 # the 2 primary keys have the same columns, as a key with other columns has been dropped above; a key
@@ -16538,7 +16613,9 @@ list<auto> l = table.getAlignSql(table2);
                     AbstractDatabase::AC_Add, "primary key", t.primaryKey.getName(), name);
             }
         }
+    }
 
+    private:internal alignForeignConstraintsUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
         if (!opt.omit.foreign_constraints) {
             # check for foreign constraints in the template that are not present or different in the current table
             foreach AbstractForeignConstraint c in (t.foreignConstraints.iterator()) {
@@ -16566,7 +16643,10 @@ list<auto> l = table.getAlignSql(table2);
                 }
             }
         }
+    }
 
+    private:internal alignConstraintsUnlocked(AbstractTable t, *hash<auto> opt, *hash<string, bool> preserved_checks,
+            bool uixc, reference<list<auto>> l) {
         # check for other constraints in the template that are not present or different in the current table
         foreach AbstractConstraint c in (t.constraints.iterator()) {
             if (preserved_checks{c.getName()}) {
@@ -16599,14 +16679,9 @@ list<auto> l = table.getAlignSql(table2);
             } else
                 AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "constraint", c.getName(), name);
         }
+    }
 
-        # check for table-specific alignment actions before triggers
-        {
-            *list fl = getAlignSqlImpl(t, opt);
-            if (fl)
-                l += fl;
-        }
-
+    private:internal alignTriggersUnlocked(AbstractTable t, *hash<auto> opt, reference<list<auto>> l) {
         if (!opt.omit.triggers) {
             # check for triggers not in the template and drop them
             # do this before adding for dbs like mysql that cannot support multiple triggers with the same action on the same table
@@ -16639,21 +16714,6 @@ list<auto> l = table.getAlignSql(table2);
                     AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "trigger", trig.name, name);
             }
         }
-
-        # issue #1483: the comment of the table
-        if (supportsTableComments()) {
-            # read without locking the template, as its other attributes are read here
-            *string comment = t.getCommentUnlocked();
-            if ((comment ?? "") != (getCommentUnlocked() ?? "")) {
-                l += AbstractDatabase::doCallback(opt, getTableCommentSqlImpl(comment), AbstractDatabase::AC_Modify,
-                    "table comment", name, name);
-                table_comment = comment;
-            } else {
-                AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "table comment", name, name);
-            }
-        }
-
-        return l;
     }
 
     #! Returns the comment of the table, or @ref nothing if it has none
