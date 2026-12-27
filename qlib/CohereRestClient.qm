@@ -33,7 +33,7 @@
 %requires QoreRagTypes >= 1.4
 
 module CohereRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,10 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_7 CohereRestClient v1.7
+    - @ref QoreRagUtils::CohereEmbedder "CohereEmbedder" sends more than 96 texts, the most that the service
+      takes in one request, in several requests
 
     @subsection CohereRestClientv1_6 CohereRestClient v1.6
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -772,6 +776,9 @@ public class CohereEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
     public {
         const DefaultModel = CohereRestClient::CohereRestClientBase::DefaultEmbeddingModel;
         const Backend = "cohere";
+
+        #! The most texts that Cohere takes in one request (https://docs.cohere.com/reference/embed)
+        const MaxTextsPerRequest = 96;
     }
 
     private {
@@ -799,12 +806,32 @@ public class CohereEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
         return rv[0];
     }
 
+    #! Encodes a batch of texts into vectors
+    /** More than @ref MaxTextsPerRequest texts are sent in several requests, one after the other, which share the time
+        budget of the call (\c retry_timeout, see @ref AbstractEmbedder); if one of them fails, the call fails with its
+        error and returns no vectors
+
+        @param texts the input texts
+        @param opts optional per-call options; see @ref AbstractEmbedder::encodeBatch()
+
+        @return the vectors in the order of the texts
+    */
     list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
         if (!texts) {
             return ();
         }
         opts = embedderRequestOptions(config, opts, Backend);
+        CohereRestClient::CohereRestClientIo client = pickRestClient(opts);
+        list<list<float>> result = ();
+        for (int i = 0; i < texts.size(); i += MaxTextsPerRequest) {
+            result += encodeRequest(client, texts[i .. i + MaxTextsPerRequest - 1], opts);
+        }
+        return result;
+    }
 
+    #! Encodes the texts of one request
+    private list<list<float>> encodeRequest(CohereRestClient::CohereRestClientIo client, list<string> texts,
+            hash<auto> opts) {
         hash<auto!> body = {
             "model": model_name,
             "texts": texts,
@@ -815,7 +842,7 @@ public class CohereEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
             body.truncate = opts.truncate;
         }
 
-        hash<auto> resp = pickRestClient(opts).restPostWithRetry("/embed", body,
+        hash<auto> resp = client.restPostWithRetry("/embed", body,
             NOTHING, opts._embedder_retry_policy);
 
         # Cohere v2 returns embeddings.float = [[...], ...]
