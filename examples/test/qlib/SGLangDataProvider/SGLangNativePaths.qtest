@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires json
+%requires SGLangRestClient
+%requires SGLangDataProvider
+
+%exec-class SGLangNativePathsTest
+
+#! A server with the routes of SGLang (python/sglang/srt/entrypoints/http_server.py), below a prefix if there is a proxy
+class SGLangRoutes inherits AbstractHttpRequestHandler {
+    public {
+        #! the documented routes: the native API is at the root of the server, and only the OpenAI API is below /v1
+        const Routes = {
+            "GET /get_server_info": {"version": "1.0.1"},
+            "GET /server_info": {"version": "1.0.1"},
+            "POST /generate": {"text": "delivery", "meta_info": {"completion_tokens": 1}},
+            "POST /flush_cache": "Cache flushed.\n",
+            "POST /v1/chat/completions": {"choices": ({"index": 0, "message": {"role": "assistant",
+                "content": "ok"}},)},
+        };
+
+        #! the requests received, with the method and the path
+        list<string> seen();
+        #! the bodies received
+        list<auto> bodies();
+        #! the path of a proxy in front of the server
+        string prefix = "";
+        #! answers in place of the routes: the status and the text
+        hash<string, list<auto>> errors = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string request = hdr.method + " /" + cx.url.path;
+        push seen, request;
+        push bodies, body.val() ? parse_json(body) : NOTHING;
+        string route = hdr.method + " /" + cx.url.path;
+        if (prefix) {
+            if (cx.url.path.find(prefix.substr(1) + "/") != 0) {
+                return makeResponse(404, "not below the proxy's path");
+            }
+            route = hdr.method + " /" + cx.url.path.substr(prefix.size());
+        }
+        if (*list<auto> error = errors{route}) {
+            return makeResponse(error[0], error[1]);
+        }
+        auto answer = Routes{route};
+        # as the server does: a list of prompts is answered with a list, whatever its size
+        if (route == "POST /generate" && bodies.last().text.typeCode() == NT_LIST) {
+            answer = map Routes{route}, bodies.last().text;
+        }
+        if (!exists answer) {
+            return makeResponse(404, make_json({"detail": "Not Found"}), {"Content-Type": MimeTypeJson});
+        }
+        return answer.typeCode() == NT_STRING
+            ? makeResponse(200, answer, {"Content-Type": "text/plain"})
+            : makeResponse(200, make_json(answer), {"Content-Type": MimeTypeJson});
+    }
+
+    #! returns the requests since the last call
+    list<string> take() {
+        list<string> rv = seen;
+        seen = ();
+        bodies = ();
+        return rv;
+    }
+}
+
+#! Tests that the actions of SGLang's native API are sent where the server has them (qore#10263)
+class SGLangNativePathsTest inherits QUnit::Test {
+    private {
+        const Model = "qwen3-30b-a3b";
+
+        #! the URL paths that a connection can have, with the path of the proxy in them
+        const UrlPaths = {
+            "": "",
+            "/": "",
+            "/v1": "",
+            "/v1/": "",
+            "/proxy/v1": "/proxy",
+            "/a/b/v1/": "/a/b",
+            "/proxy": "/proxy",
+        };
+
+        #! each action with its request and the documented route
+        const Actions = {
+            "generate": {"request": {"text": "Topic:", "regex": "(delivery|payment)"}, "route": "POST /generate"},
+            "server-info": {"request": NOTHING, "route": "GET /server_info"},
+            "flush-cache": {"request": NOTHING, "route": "POST /flush_cache"},
+        };
+
+        HttpServer server;
+        SGLangRoutes routes();
+        string origin;
+    }
+
+    constructor() : Test("SGLang native API paths", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{"idle_threads": 2});
+        server.setDefaultHandler("sglang", routes);
+        origin = "127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit server.stop();
+        addTestCase("paths of endpoints", \pathTest());
+        addTestCase("actions with each form of the URL", \actionsTest());
+        addTestCase("actions through a connection", \connectionTest());
+        addTestCase("actions with a given client", \givenClientTest());
+        addTestCase("the OpenAI API stays below /v1", \chatTest());
+        addTestCase("requests with both clients", \clientsTest());
+        addTestCase("values of the answers", \answersTest());
+        addTestCase("server info of older servers", \legacyServerTest());
+        addTestCase("errors are not hidden", \errorsTest());
+        addTestCase("the ping of a connection", \pingTest());
+        set_return_value(main());
+    }
+
+    #! the route with the path of the proxy
+    private static string at(string prefix, string route) {
+        list<string> parts = route.split(" ");
+        return parts[0] + " " + prefix + parts[1];
+    }
+
+    private pathTest() {
+        list<list<auto>> rows = (
+            (NOTHING, "/generate", "v1", "/generate"),
+            ("", "/generate", "v1", "/generate"),
+            ("/", "/generate", "v1", "/generate"),
+            ("v1", "generate", "v1", "/generate"),
+            ("/v1/", "/generate", "v1", "/generate"),
+            ("/p/v1", "/generate", "v1", "/p/generate"),
+            ("/p", "/generate", "v1", "/p/generate"),
+            # only the last segment is the version of the API
+            ("/v1/p", "/generate", "v1", "/v1/p/generate"),
+            ("/pv1", "/generate", "v1", "/pv1/generate"),
+            ("/p/v2", "/generate", "v2", "/p/generate"),
+            ("/p/v1", "/generate", "v2", "/p/v1/generate"),
+            ("/p/openai/v1", "/generate", "openai/v1", "/p/generate"),
+            ("/p", "/generate", "", "/p/generate"),
+        );
+        foreach list<auto> row in (rows) {
+            assertEq(row[3], SGLangRestClientBase::getNativePath(row[0], row[1], row[2]), sprintf("%y", row));
+        }
+        assertEq("/generate", SGLangRestClientBase::getNativePath("/v1", "/generate"), "the default version");
+    }
+
+    #! calls every action, and compares the requests with the documented routes
+    private checkActions(string prefix, code get, string label) {
+        routes.prefix = prefix;
+        on_exit routes.prefix = "";
+        foreach hash<auto> i in (Actions.pairIterator()) {
+            AbstractDataProvider prov = get();
+            routes.take();
+            prov.getChildProviderEx(i.key).doRequest(i.value.request);
+            assertEq((SGLangNativePathsTest::at(prefix, i.value.route),), routes.take(),
+                sprintf("%s: %s", label, i.key));
+        }
+    }
+
+    private actionsTest() {
+        foreach hash<auto> i in (UrlPaths.pairIterator()) {
+            string url = "http://" + origin + i.key;
+            checkActions(i.value, AbstractDataProvider sub () {
+                return new SGLangDataProvider({"url": url, "model": Model});
+            }, url);
+        }
+        # another version of the OpenAI API
+        checkActions("/p", AbstractDataProvider sub () {
+            return new SGLangDataProvider({"url": "http://" + origin + "/p/v2", "model": Model, "api": "v2"});
+        }, "v2 in the URL");
+        checkActions("", AbstractDataProvider sub () {
+            return new SGLangDataProvider({"url": "http://" + origin, "model": Model, "api": "v2"});
+        }, "v2 as an option");
+    }
+
+    private connectionTest() {
+        foreach hash<auto> i in (UrlPaths.pairIterator()) {
+            SGLangRestConnection conn("sglang-test", "test", "sglang://" + origin + i.key, {"monitor": False},
+                {"model": Model});
+            checkActions(i.value, AbstractDataProvider sub () { return conn.getDataProvider(); }, conn.getUrl());
+        }
+    }
+
+    private givenClientTest() {
+        SGLangRestClientIo sglang({"url": "http://" + origin + "/p/v2", "model": Model, "api": "v2"});
+        checkActions("/p", AbstractDataProvider sub () { return new SGLangDataProvider(sglang); }, "SGLang client");
+        # a copy of the client keeps the version of the API
+        RestClient::AbstractRestClient copy = sglang.copyWithUrl("http://" + origin + "/q/v2");
+        checkActions("/q", AbstractDataProvider sub () {
+            return new SGLangDataProvider(cast<RestClientIo::RestClientIo>(copy));
+        }, "copied client");
+        # a general client has no version of its own
+        RestClientIo::RestClientIo rest({"url": "http://" + origin + "/v1", "data": "json"});
+        checkActions("", AbstractDataProvider sub () { return new SGLangDataProvider(rest); }, "general client");
+    }
+
+    private chatTest() {
+        foreach string path in ("", "/v1") {
+            routes.take();
+            new SGLangDataProvider({"url": "http://" + origin + path, "model": Model})
+                .getChildProviderEx("chat-completion").doRequest({"messages": ({"role": "user", "content": "Hi"},)});
+            assertEq(("POST /v1/chat/completions",), routes.take(), path);
+        }
+    }
+
+    private clientsTest() {
+        foreach string path in ("", "/v1") {
+            hash<auto> opts = {"url": "http://" + origin + path, "model": Model};
+            foreach RestClient::AbstractRestClient rest in ((new SGLangRestClient(opts),
+                    new SGLangRestClientIo(opts))) {
+                string label = rest.className() + " " + path;
+                routes.take();
+                hash<auto> ans = rest.restDoRequestTarget("POST",
+                    SGLangRestClientBase::getNativeTarget(rest, SGLangRestClientBase::GenerateEndpoint),
+                    {"text": "Topic:"}, NOTHING);
+                assertEq("delivery", ans.body.text, label);
+                map rest.restDoRequestTarget("GET", SGLangRestClientBase::getNativeTarget(rest, $1), NOTHING,
+                    NOTHING), (SGLangRestClientBase::ServerInfoEndpoint,
+                    SGLangRestClientBase::LegacyServerInfoEndpoint);
+                assertEq(("POST /generate", "GET /server_info", "GET /get_server_info"), routes.take(), label);
+            }
+        }
+    }
+
+    private answersTest() {
+        SGLangDataProvider prov({"url": "http://" + origin, "model": Model});
+        routes.take();
+        assertEq("delivery", prov.getChildProviderEx("generate").doRequest({
+            "text": "Topic:", "regex": "(delivery|payment)", "temperature": 0.5}).text);
+        # the constraint is one of the sampling parameters
+        assertEq({"text": "Topic:", "sampling_params": {"temperature": 0.5, "regex": "(delivery|payment)"}},
+            routes.bodies[0]);
+        # a list of prompts gives a list
+        assertEq(("delivery", "delivery"), (map $1.text, prov.getChildProviderEx("generate").doRequest({
+            "text": ("Topic:", "Subject:")})));
+        assertEq(("Topic:", "Subject:"), routes.bodies[1].text);
+        assertEq("1.0.1", prov.getChildProviderEx("server-info").doRequest(NOTHING).version);
+        AbstractDataProvider flush = prov.getChildProviderEx("flush-cache");
+        hash<auto> answer = flush.doRequest(NOTHING);
+        assertEq({"message": "Cache flushed.\n"}, answer);
+        # the answer has the type that the action declares
+        assertEq(answer, flush.getResponseType().acceptsValue(answer));
+    }
+
+    private legacyServerTest() {
+        routes.errors = {"GET /server_info": (404, "Not Found")};
+        on_exit routes.errors = {};
+        foreach hash<auto> i in ({"/v1": "", "/proxy/v1": "/proxy"}.pairIterator()) {
+            routes.prefix = i.value;
+            on_exit routes.prefix = "";
+            routes.take();
+            assertEq("1.0.1", new SGLangDataProvider({"url": "http://" + origin + i.key, "model": Model})
+                .getChildProviderEx("server-info").doRequest(NOTHING).version);
+            assertEq((at(i.value, "GET /server_info"), at(i.value, "GET /get_server_info")), routes.take());
+        }
+    }
+
+    private errorsTest() {
+        on_exit routes.errors = {};
+        SGLangDataProvider prov({"url": "http://" + origin, "model": Model});
+        # only a missing endpoint means an older server
+        foreach int status in ((401, 500)) {
+            routes.errors = {"GET /server_info": (status, "no")};
+            routes.take();
+            assertThrows("REST-RESPONSE-ERROR", sub () {
+                prov.getChildProviderEx("server-info").doRequest(NOTHING);
+            });
+            assertEq(("GET /server_info",), routes.take(), status.toString());
+        }
+        routes.errors = {"GET /server_info": (404, "no"), "GET /get_server_info": (404, "no")};
+        assertThrows("REST-RESPONSE-ERROR", "/get_server_info", sub () {
+            prov.getChildProviderEx("server-info").doRequest(NOTHING);
+        });
+        # the server refuses to flush while requests are running
+        routes.errors = {"POST /flush_cache": (400, "Flush cache failed.")};
+        assertThrows("REST-RESPONSE-ERROR", sub () { prov.getChildProviderEx("flush-cache").doRequest(NOTHING); });
+    }
+
+    private pingTest() {
+        foreach hash<auto> i in (UrlPaths.pairIterator()) {
+            routes.prefix = i.value;
+            on_exit routes.prefix = "";
+            SGLangRestConnection conn("sglang-test", "test", "sglang://" + origin + i.key, {"monitor": False},
+                {"model": Model});
+            routes.take();
+            hash<auto> info = conn.ping();
+            assertTrue(info.ok, sprintf("%s: %s", conn.getUrl(), info.info));
+            assertEq((at(i.value, "GET /get_server_info"),), routes.take(), conn.getUrl());
+        }
+        # a ping path of the user is taken as it is
+        SGLangRestConnection conn("sglang-test", "test", "sglang://" + origin + "/proxy/v1", {"monitor": False},
+            {"model": Model, "ping_path": "/server_info"});
+        routes.take();
+        assertTrue(conn.ping().ok);
+        assertEq(("GET /server_info",), routes.take());
+    }
+}

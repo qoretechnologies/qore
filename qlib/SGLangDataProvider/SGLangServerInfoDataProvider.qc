@@ -154,7 +154,15 @@ public class SGLangServerInfoDataProvider inherits SGLangDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("GET", "get_server_info", NOTHING).body;
+        try {
+            return doNativeCommand("GET", SGLangRestClient::SGLangRestClientBase::ServerInfoEndpoint, NOTHING).body;
+        } catch (hash<ExceptionInfo> ex) {
+            # older versions of SGLang have only the former path
+            if (ex.err != "REST-RESPONSE-ERROR" || get_exception_arg_hash(ex.arg).status_code != 404) {
+                rethrow;
+            }
+        }
+        return doNativeCommand("GET", SGLangRestClient::SGLangRestClientBase::LegacyServerInfoEndpoint, NOTHING).body;
     }
 }
 }

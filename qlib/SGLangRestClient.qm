@@ -38,7 +38,7 @@
 %requires QoreRagTypes
 
 module SGLangRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling SGLang REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -64,7 +64,7 @@ module SGLangRestClient {
     SGLang (<https://github.com/sgl-project/sglang>) is a fast serving framework for
     large language models and vision language models; it exposes an OpenAI-compatible
     HTTP API at <tt>/v1/&lt;!--&#37;&#37;--&gt;*</tt> plus SGLang-native endpoints for constrained decoding
-    (<tt>/generate</tt>), server introspection (<tt>/get_server_info</tt>), and cache
+    (<tt>/generate</tt>), server introspection (<tt>/server_info</tt>), and cache
     management (<tt>/flush_cache</tt>).
 
     To use this module, use \c "%requires SGLangRestClient" in your code.
@@ -106,6 +106,22 @@ hash<auto> ans = rest.post("/v1/chat/completions", {
 printf("%Y\n", ans.body);
     @endcode
 
+    @section sglangrestclient_native The Native API of SGLang
+
+    Requests are sent below the API root <tt>/v1</tt>, but the native endpoints of SGLang are at the root of the server.
+    @ref SGLangRestClient::SGLangRestClientBase::getNativeTarget() "getNativeTarget()" gives the target of a native
+    endpoint for a client, whether its URL ends in <tt>/v1</tt> or not:
+
+    @code{.py}
+SGLangRestClientIo rest({"url": "http://localhost:30000", "model": "qwen3-30b-a3b"});
+hash<auto> ans = rest.restDoRequestTarget("POST",
+    SGLangRestClientBase::getNativeTarget(rest, SGLangRestClientBase::GenerateEndpoint), {
+        "text": "Topic of the mail (delivery or payment):",
+        "sampling_params": {"regex": "(delivery|payment)"},
+    });
+printf("%s\n", ans.body.text);
+    @endcode
+
     @section sglangrestclient_tls_verification TLS Verification
 
     The clients of this module verify the TLS certificate chain and the host name of their server by default (see
@@ -122,6 +138,12 @@ printf("%Y\n", ans.body);
     variables.
 
     @section SGLangRestClientRelnotes Release Notes
+
+    @subsection SGLangRestClientv1_4 SGLangRestClient v1.4
+    - added @ref SGLangRestClient::SGLangRestClientBase::getNativeTarget() "getNativeTarget()" for the endpoints at the
+      root of the server, and the constant \c LegacyServerInfoEndpoint; \c ServerInfoEndpoint is now the current
+      <tt>/server_info</tt>
+    - the default ping of a connection whose URL has the path of a proxy asks for the server information below that path
 
     @subsection SGLangRestClientv1_3 SGLangRestClient v1.3
     - what \c SGLangEmbedder makes for the first request belongs to the code that created the object, so that an object
@@ -163,6 +185,8 @@ public class SGLangRestClientBase {
         const DefaultPingMethod = "GET";
 
         #! Default ping path — lightweight native endpoint, no body required
+        /** Older versions of SGLang have only this path; newer ones have <tt>/server_info</tt> too and call this one
+            deprecated */
         const DefaultPingPath = "/get_server_info";
 
         #! Default ping headers
@@ -174,7 +198,10 @@ public class SGLangRestClientBase {
         const GenerateEndpoint = "/generate";
 
         #! Native SGLang server info endpoint path
-        const ServerInfoEndpoint = "/get_server_info";
+        const ServerInfoEndpoint = "/server_info";
+
+        #! Server info endpoint path of SGLang versions without \c ServerInfoEndpoint
+        const LegacyServerInfoEndpoint = "/get_server_info";
 
         #! Native SGLang cache flush endpoint path
         const FlushCacheEndpoint = "/flush_cache";
@@ -183,6 +210,9 @@ public class SGLangRestClientBase {
     private {
         #! Model name configured for this connection (required)
         string model_name;
+
+        #! Version segment of the OpenAI-compatible API
+        string api_version = DefaultApiVersion;
     }
 
     #! returns options for the constructor
@@ -229,6 +259,54 @@ public class SGLangRestClientBase {
         return model_name;
     }
 
+    #! Returns the version segment of the OpenAI-compatible API, such as \c "v1"
+    /** @since SGLangRestClient 1.4
+    */
+    string getApiVersion() {
+        return api_version;
+    }
+
+    #! Returns the path of an endpoint of the native API of SGLang
+    /** The native API is at the root of the server, beside the OpenAI-compatible API.
+
+        @param root the path that the requests are sent below, which can end in the version segment of the
+        OpenAI-compatible API; any path before it, such as that of a proxy, is kept
+        @param endpoint the path of the endpoint, such as @ref GenerateEndpoint
+        @param api the version segment of the OpenAI-compatible API
+
+        @return the path of the endpoint on the server
+
+        @since SGLangRestClient 1.4
+    */
+    static string getNativePath(*string root, string endpoint, string api = DefaultApiVersion) {
+        list<string> parts = select (root ?? "").split("/"), $1.val();
+        list<string> api_parts = select api.split("/"), $1.val();
+        int n = parts.size() - api_parts.size();
+        if (api_parts && n >= 0 && parts[n..] == api_parts) {
+            splice parts, n;
+        }
+        return (map "/" + $1, parts).join("") + "/" + (endpoint =~ s/^\/+//);
+    }
+
+    #! Returns the request target of an endpoint of the native API of SGLang for a client
+    /** @param rest the client that sends the request
+        @param endpoint the path of the endpoint, such as @ref GenerateEndpoint
+
+        @return the target for \c restDoRequestTarget(); see @ref sglangrestclient_native
+
+        @since SGLangRestClient 1.4
+    */
+    static hash<RestClient::RestRequestTarget> getNativeTarget(RestClient::AbstractRestClient rest,
+            string endpoint) {
+        string api = rest instanceof SGLangRestClientBase
+            ? cast<SGLangRestClientBase>(rest).getApiVersion()
+            : DefaultApiVersion;
+        return <RestClient::RestRequestTarget>{
+            "mode": RestClient::RestPathMode::OriginAbsolute,
+            "path": getNativePath(rest.getConnectionPath(), endpoint, api),
+        };
+    }
+
     #! Validates and captures the required model option
     /** Called by subclass constructors after the underlying REST client has
         initialized so that the belt-and-braces check surfaces a clear error
@@ -243,6 +321,9 @@ public class SGLangRestClientBase {
                 "required 'model' option is missing from SGLangRestClient options";
         }
         model_name = opts.model;
+        if (opts.api.val()) {
+            api_version = string(opts.api);
+        }
     }
 }
 
@@ -390,6 +471,15 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
         # object dynamically
         load_module("SGLangDataProvider");
         return create_object("SGLangDataProvider", getAsync());
+    }
+
+    #! Returns the ping path; the default one is on the server's root, below the path of a proxy in the URL
+    private *string getPingPath() {
+        *string path = RestConnection::getPingPath();
+        return path == SGLangRestClientBase::DefaultPingPath
+            ? SGLangRestClientBase::getNativePath(parse_url(real_url).path, path,
+                string(opts.api ?? SGLangRestClientBase::DefaultApiVersion))
+            : path;
     }
 
     #! Sets child data provider capabilities
