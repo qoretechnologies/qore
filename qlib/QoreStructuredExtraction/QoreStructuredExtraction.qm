@@ -31,7 +31,7 @@
 %requires ProducerClose >= 1.2
 
 module QoreStructuredExtraction {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing LLM-based structured information extraction "
         "with schema enforcement and built-in templates for NER, invoices, "
         "contacts, and sentiment analysis";
@@ -112,6 +112,10 @@ ExtractionPipeline pipeline(llm, ExtractionSchema::NerSchema,
     @endcode
 
     @section qorestructuredextractionrelnotes QoreStructuredExtraction Module Release Notes
+
+    @subsection qorestructuredextraction_1_1 QoreStructuredExtraction Module Version 1.1
+    - JSON texts of a language model are read with at most 224 nesting levels, as
+      \c json_peer_parse_options() of the json module returns; a deeper text is handled like other invalid JSON
 
     @subsection qorestructuredextraction_1_0 QoreStructuredExtraction Module Version 1.0
     - initial release

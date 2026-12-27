@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -437,6 +437,10 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_7 RestSchemaActions v1.7
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @section restschemaactionsv1_6 RestSchemaActions v1.6
     - in the part of a condition that the API does not evaluate, a record table reads dates, numbers and boolean values

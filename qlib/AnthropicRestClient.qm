@@ -41,7 +41,7 @@
 %requires QoreLlmTypes >= 1.3
 
 module AnthropicRestClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,10 @@ stream.close();
     certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section AnthropicRestClientRelnotes Release Notes
+
+    @subsection AnthropicRestClientv1_8 AnthropicRestClient v1.8
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection AnthropicRestClientv1_7 AnthropicRestClient v1.7
     - what \c AnthropicLlmProvider makes for the first request belongs to the code that created the object, so that an
@@ -943,7 +947,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Ht
         }
         auto parsed;
         try {
-            parsed = parse_json(evt.data);
+            parsed = parse_json(evt.data, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             throw "LLM-ERROR", sprintf("Anthropic streaming chat response "
                 "contained an event that is not valid JSON: %s", ex.desc),
@@ -1360,7 +1364,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Ht
         auto body = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("body") ? ex.arg.body : NOTHING;
         if (body.typeCode() == NT_STRING && body =~ /^\s*\{/) {
             try {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             } catch () {
             }
         }

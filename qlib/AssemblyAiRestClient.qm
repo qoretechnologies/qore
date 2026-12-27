@@ -37,7 +37,7 @@
 %requires Logger >= 1.8
 
 module AssemblyAiRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling AssemblyAI speech-to-text REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -151,6 +151,10 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     origin (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()").
 
     @section AssemblyAiRestClientRelnotes Release Notes
+
+    @subsection AssemblyAiRestClientv1_6 AssemblyAiRestClient v1.6
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection AssemblyAiRestClientv1_5 AssemblyAiRestClient v1.5
     - an exception that the client cannot mask is raised with its error code and a fixed description,
@@ -628,7 +632,7 @@ public class AssemblyAiAudioUpload {
         if (status < 200 || status >= 300) {
             throw "ASSEMBLYAI-UPLOAD-ERROR", sprintf("audio upload returned HTTP %d", status);
         }
-        return parse_json(body.toString());
+        return parse_json(body.toString(), json_peer_parse_options());
     }
 
     #! Cancels the underlying stream

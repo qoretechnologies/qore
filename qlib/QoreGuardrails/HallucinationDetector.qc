@@ -233,7 +233,7 @@ public class HallucinationDetector inherits AbstractGuardrailRule {
 
         hash<QoreLlmUtils::LlmCompletionResult> llm_result =
             llm.complete(system_prompt, user_prompt, output_schema);
-        hash<auto> parsed = parse_json(llm_result.content);
+        hash<auto> parsed = parse_json(llm_result.content, json_peer_parse_options());
 
         if (parsed.grounding_score < min_grounding_score) {
             list<string> claims = parsed.unsupported_claims ?? ();

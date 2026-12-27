@@ -896,7 +896,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 continue;
             }
             try {
-                records += (parse_json(line),);
+                records += (parse_json(line, json_peer_parse_options()),);
             } catch (hash<ExceptionInfo> ex) {
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y received a newline-delimited JSON response "
                     "whose line %d is not valid JSON: %s: %s", action, line_no, ex.err, ex.desc);

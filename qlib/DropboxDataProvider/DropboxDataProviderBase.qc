@@ -311,7 +311,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
         }
         # content endpoints answer with a bare error document; try JSON first, then use the text itself
         try {
-            auto h = parse_json(resp);
+            auto h = parse_json(resp, json_peer_parse_options());
             if (h.typeCode() == NT_HASH && h.error_summary.typeCode() == NT_STRING) {
                 return h.error_summary;
             }

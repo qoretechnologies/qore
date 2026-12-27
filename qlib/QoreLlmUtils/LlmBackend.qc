@@ -91,7 +91,7 @@ public class LlmStructuredRepair {
         }
 
         try {
-            auto parsed = parse_json(cleaned);
+            auto parsed = parse_json(cleaned, json_peer_parse_options());
             return validateParsed(parsed, expected_type,
                 cleaned != trim(original), "json-text-cleaned");
         } catch (hash<ExceptionInfo> ex) {
@@ -100,7 +100,7 @@ public class LlmStructuredRepair {
             if (json_literal_repair.val()
                     && json_literal_repair != cleaned) {
                 try {
-                    auto parsed = parse_json(json_literal_repair);
+                    auto parsed = parse_json(json_literal_repair, json_peer_parse_options());
                     return validateParsed(parsed, expected_type, True,
                         "json-python-literals");
                 } catch (hash<ExceptionInfo> ex_lit) {
@@ -123,14 +123,14 @@ public class LlmStructuredRepair {
             *string prefix = extractBalancedJsonPrefix(cleaned);
             if (prefix.val() && prefix != cleaned) {
                 try {
-                    auto parsed = parse_json(prefix);
+                    auto parsed = parse_json(prefix, json_peer_parse_options());
                     return validateParsed(parsed, expected_type, True,
                         "json-balanced-prefix");
                 } catch (hash<ExceptionInfo> ex2) {
                     *string completed = completeBalancedJsonText(cleaned);
                     if (completed.val() && completed != cleaned) {
                         try {
-                            auto parsed = parse_json(completed);
+                            auto parsed = parse_json(completed, json_peer_parse_options());
                             return validateParsed(parsed, expected_type, True,
                                 "json-balanced-completion");
                         } catch (hash<ExceptionInfo> ex3) {
@@ -160,7 +160,7 @@ public class LlmStructuredRepair {
             *string completed = completeBalancedJsonText(cleaned);
             if (completed.val() && completed != cleaned) {
                 try {
-                    auto parsed = parse_json(completed);
+                    auto parsed = parse_json(completed, json_peer_parse_options());
                     return validateParsed(parsed, expected_type, True,
                         "json-balanced-completion");
                 } catch (hash<ExceptionInfo> ex2) {
@@ -399,7 +399,7 @@ public class LlmStructuredRepair {
                 continue;
             }
             try {
-                auto parsed = parse_json(span);
+                auto parsed = parse_json(span, json_peer_parse_options());
                 hash<LlmStructuredRepairResult> rv =
                     validateParsed(parsed, expected_type, True,
                         repair_kind);

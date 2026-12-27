@@ -145,7 +145,7 @@ public class TopicRestrictionRule inherits AbstractGuardrailRule {
         try {
             hash<QoreLlmUtils::LlmCompletionResult> llm_result =
                 llm.complete(system_prompt, text, output_schema);
-            hash<auto> parsed = parse_json(llm_result.content);
+            hash<auto> parsed = parse_json(llm_result.content, json_peer_parse_options());
 
             if (!parsed.on_topic) {
                 hash<GuardrailResult> result = makeFailResult(

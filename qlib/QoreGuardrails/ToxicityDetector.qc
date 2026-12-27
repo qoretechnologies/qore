@@ -199,7 +199,7 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
 
         hash<QoreLlmUtils::LlmCompletionResult> llm_result =
             llm.complete(system_prompt, text, output_schema);
-        hash<auto> parsed = parse_json(llm_result.content);
+        hash<auto> parsed = parse_json(llm_result.content, json_peer_parse_options());
 
         if (parsed.is_toxic && parsed.confidence > llm_threshold) {
             hash<GuardrailResult> result = makeFailResult(

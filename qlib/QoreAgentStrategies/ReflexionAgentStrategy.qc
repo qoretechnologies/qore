@@ -128,7 +128,7 @@ public class ReflexionAgentStrategy inherits AbstractAgentStrategy {
                 reflection_prompt, reflection_schema);
             ++llm_calls;
 
-            hash<auto> reflection = parse_json(reflection_result.content);
+            hash<auto> reflection = parse_json(reflection_result.content, json_peer_parse_options());
 
             emitEvent(<AgentEvent>{
                 "event_type": "iteration_completed",

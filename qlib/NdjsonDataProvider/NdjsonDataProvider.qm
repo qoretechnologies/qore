@@ -67,6 +67,9 @@ module NdjsonDataProvider {
     - @ref NdjsonDataProvider::NdjsonReadDataProvider "NdjsonReadDataProvider" - data provider for reading NDJSON files
     - @ref NdjsonDataProvider::NdjsonDataProviderFactory "NdjsonDataProviderFactory" - factory for creating NDJSON data providers
 
+    Each line can have at most 256 nesting levels, the default of @ref Qore::Json::parse_json() "parse_json()", also if
+    the string or the stream of the program comes from another host.
+
     @section ndjsondataproviderexamples Examples
 
     @subsection ndjsondataproviderreadexample Reading NDJSON

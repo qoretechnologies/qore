@@ -526,7 +526,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         }
         if (body.typeCode() == NT_STRING && body.val()) {
             try {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 # keep the raw body
             }

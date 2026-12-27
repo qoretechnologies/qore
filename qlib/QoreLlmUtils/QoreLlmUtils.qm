@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -261,6 +261,10 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_5 QoreLlmUtils Module Version 1.5
+    - JSON texts of a language model are read with at most 224 nesting levels, as
+      \c json_peer_parse_options() of the json module returns; a deeper text is handled like other invalid JSON
 
     @subsection qorellmutils_1_4 QoreLlmUtils Module Version 1.4
     - an observer that sandboxed code gives with its call to a backend which it did not create gets no

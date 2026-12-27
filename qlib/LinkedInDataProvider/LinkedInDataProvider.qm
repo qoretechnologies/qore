@@ -39,7 +39,7 @@
 module LinkedInDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for LinkedIn";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -475,6 +475,10 @@ Delighted to be working with @[Qore Technologies](urn:li:organization:2414183) o
     %Qore date on the way out, so a consumer never has to know the unit.
 
     @section linkedindataproviderrelnotes Release Notes
+
+    @subsection linkedindataproviderv1_3 LinkedInDataProvider v1.3
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection linkedindataproviderv1_2 LinkedInDataProvider v1.2
     - upload URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
