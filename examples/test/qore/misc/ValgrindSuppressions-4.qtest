@@ -16,7 +16,7 @@
 
 %exec-class ValgrindSuppressionsPart4
 
-#! runs part 4 of 5 of the cases of ValgrindSuppressionsBase
+#! runs part 4 of 6 of the cases of ValgrindSuppressionsBase
 class ValgrindSuppressionsPart4 inherits ValgrindSuppressionsBase {
     constructor() : ValgrindSuppressionsBase("ValgrindSuppressionsPart4", 4) {
     }

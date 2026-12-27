@@ -13,6 +13,10 @@
     (dbg_llvm_uninitialized_level()), debug functions, are still reported, and a JIT compile has no report, also of
     code that LLVM's InstCombine reports on arm64 (llvm21-instcombine-select-binop-arm64-csel), also when the function
     is compiled with a function that it calls (llvm21-instcombine-select-binop-arm64-csel-batch).
+
+    They also suppress a read of OpenSSL's AES-OCB code after its own table (openssl-ocb-offsets-encrypt and
+    openssl-ocb-offsets-decrypt), and must not suppress a read after the caller's input in the same code, or such a
+    read in other code.
 */
 class ValgrindSuppressionsBase inherits QUnit::Test {
     public {
@@ -68,6 +72,7 @@ printf(\"%d\\n\", t);
         addPartCase(4, "a JIT compile of a select that a binary operator uses has no report", \testJitSelectMask());
         addPartCase(5, "a JIT compile of a function with the function that it calls, with such a select, has no report",
             \testJitBatchSelectMask());
+        addPartCase(6, "only the read of OpenSSL's AES-OCB code after its own table is suppressed", \testOpensslOcb());
         set_return_value(main());
     }
 
@@ -122,6 +127,59 @@ printf(\"%d\\n\", t);
 
     testJitBatchSelectMask() {
         checkJit("jit-batch-select-mask.q", JitBatchSelectMaskScript, "1820");
+    }
+
+    #! OpenSSL reads after its table of offsets with valid calls; the errors of a caller are still reported
+    testOpensslOcb() {
+        checkAvailable();
+        string source = normalize_dir(get_script_dir() + "/../../valgrind-repro/openssl-ocb-offsets/ocb_read.c");
+        string program = tmp.path + DirSep + "ocb_read";
+        int rc;
+        string out = backquote(sprintf("cc -E %s 2>&1 >/dev/null", quote(source)), \rc);
+        if (rc) {
+            testSkip("the program needs x86_64, a C compiler and the OpenSSL headers: " + out);
+        }
+        out = backquote(sprintf("cc -g -O1 %s -lcrypto -o %s 2>&1", quote(source), quote(program)), \rc);
+        assertEq(0, rc, "the program is compiled: " + out);
+        out = runProgram(program, "encrypt", False, \rc);
+        if (rc == 2 && out =~ /AES-128-OCB is not available/) {
+            testSkip("this OpenSSL does not have AES-OCB");
+        }
+        # a missing report says something about OpenSSL only if the program ran
+        checkRan("encrypt", rc, out);
+        if (out !~ /Invalid read of size 16/) {
+            testSkip("this OpenSSL does not read after its table (no AES-NI, or fixed)");
+        }
+        out = runProgram(program, "decrypt", False, \rc);
+        checkRan("decrypt", rc, out);
+        assertRegex("Invalid read of size 16", out, "reported without suppressions");
+        foreach string mode in ("encrypt", "decrypt") {
+            out = runProgram(program, mode, True, \rc);
+            checkRan(mode, rc, out);
+            assertFalse(out =~ /==[0-9]+==/, mode + ": no report: " + out);
+        }
+        out = runProgram(program, "input", True, \rc);
+        checkRan("input", rc, out);
+        assertRegex("Invalid read of size 16", out, "the read after the caller's input is reported");
+        assertRegex("CRYPTO_ocb128_encrypt", out, "in the same OpenSSL function");
+        out = runProgram(program, "own", True, \rc);
+        checkRan("own", rc, out);
+        assertRegex("Invalid read of size 16", out, "the read in other code is reported");
+        # the innermost frame can be that of the compiler's inline function
+        assertRegex("main \\(ocb_read\\.c:", out, "in the program");
+        assertFalse(out =~ /libcrypto|CRYPTO_/, "not in OpenSSL: " + out);
+    }
+
+    #! checks that the program ran to its end under valgrind
+    private checkRan(string mode, int rc, string out) {
+        assertEq(0, rc, mode + ": exit code: " + out);
+        assertRegex(mode + ": ok", out, mode + ": the program ran");
+    }
+
+    #! runs the program under valgrind, with only the suppressions of the tests or with none
+    private string runProgram(string program, string mode, bool suppress, reference<int> rc) {
+        return backquote(sprintf("VALGRIND_OPTS= %s -q %s %s %s 2>&1", quote(valgrind),
+            suppress ? "--suppressions=" + quote(supp) : "", quote(program), mode), \rc);
     }
 
     #! runs the script compiled to native code under valgrind and checks its result and that it has no report

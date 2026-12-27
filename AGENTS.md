@@ -215,6 +215,18 @@
   more than one core, so such a timeout without the option is not a Qore error until it is reproduced with it.  The fair
   scheduler hands the CPU to the ready threads in turn, but it does not cure valgrind's 20-50x slowdown: a test with a
   short wait may still lengthen or skip it under valgrind (`testSkip()`).
+- On x86_64, valgrind can report a conditional jump that depends on uninitialised values where a GCM tag is compared
+  (seen with OpenSSL 3.5.5).  That is not a Qore error, and the tag is right: OpenSSL's `gcm_ghash_avx`
+  (`crypto/modes/asm/ghash-x86_64.pl`) computes x XOR x with registers that are undefined at that point, which is
+  always 0, but valgrind takes the result for undefined.  `OPENSSL_ia32cap=~0x40000000000000` in the environment hides
+  the CPU's MOVBE bit from OpenSSL, which then uses `gcm_ghash_clmul` instead and keeps AES-NI.
+  `examples/test/run-with-gate-env.sh` sets it when its command is `valgrind`, unless it is set already; give it to
+  any other valgrind run of code that uses GCM (`run_tests.sh` does not set it, as valgrind has no option for it).  It
+  can be removed when OpenSSL changes that code.
+- On x86_64 with AES-NI, OpenSSL's AES-OCB code reads 16 bytes after its own table of offsets when data is given in
+  several calls (https://github.com/openssl/openssl/issues/34408, seen with 3.5.5).  That is a defect of OpenSSL, not of
+  the caller; `examples/test/valgrind.supp` suppresses exactly this read (give the file to a manual or gate run, see
+  above), and a read after the caller's own input is still reported.
 - Disable signal handling with `-b` (`--disable-signals`), for example
   `valgrind --fair-sched=yes qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
   set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter

@@ -18,14 +18,15 @@ QORE_SUPPRESSIONS = ROOT / "qore.supp"
 # Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556), to the allocator that valgrind replaces (malloc, calloc and
 # operator new, _Znwm), and to glibc (__pthread_once_slow of libc and _dl_init of the dynamic linker, in the entries of
 # the libraries that __libc_freeres() unloads, qore#8693; the functions that allocate the stack and the thread-local
-# storage of a thread, in the entry of the threads of the CUDA driver, qore#9638). Match LLVM's and ICU's namespaces,
+# storage of a thread, in the entry of the threads of the CUDA driver, qore#9638), and to OpenSSL's libcrypto
+# (CRYPTO_ocb128_encrypt and CRYPTO_ocb128_decrypt). Match LLVM's and ICU's namespaces,
 # not mentions of LLVM in argument types: optimizeModule takes an llvm::Module but is a file-local function in
 # libqore.
 LLVM_FUNCTION = re.compile(r"^_ZN[rVKRO]*4llvm")
 ICU_FUNCTION = re.compile(r"^_ZN[rVKRO]*(?:3icu(?=[0-9])|[0-9]+icu_[0-9]+(?=[0-9*])|\?icu\*(?=[0-9]))")
 FOREIGN_FUNCTION = re.compile(r"^(?:malloc|calloc|_Znwm|__pthread_once_slow|_dl_init|allocate_dtv|_dl_allocate_tls"
                               r"|allocate_stack|pthread_create\*|sasl_client_[a-z_]+"
-                              r"|gs2_client_[a-z_]+)$")
+                              r"|gs2_client_[a-z_]+|CRYPTO_ocb128_(?:en|de)crypt)$")
 
 
 ICU_PLURAL_RULES_ENTRY = "icu-unified-cache-plural-rules"
@@ -293,6 +294,22 @@ class QoreFramesTest(unittest.TestCase):
     def test_checked_in_freeres_entries_have_no_libqore_frames(self):
         source = SUPPRESSIONS.read_text()
         self.assertEqual([frame for entry, frame in qore_frames(source) if entry in EXPECTED_FREERES_BODIES], [])
+
+
+class OpensslOcbSuppressionPinTest(unittest.TestCase):
+    """The entries of the read of OpenSSL's AES-OCB code after its own table are pinned whole: with one libcrypto frame
+    less, or with "...", they would also match a read after the caller's input"""
+
+    def test_checked_in_entries_are_pinned(self):
+        entries = suppression_entries(SUPPRESSIONS.read_text())
+        expected = {f"openssl-ocb-offsets-{name}": ["Memcheck:Addr16", "obj:*/libcrypto.so.*", "obj:*/libcrypto.so.*",
+                                                    f"fun:CRYPTO_ocb128_{name}"] for name in ("encrypt", "decrypt")}
+        self.assertEqual(expected, {name: body for name, body in entries.items()
+                                    if any("libcrypto" in line or "CRYPTO_" in line for line in body)})
+
+    def test_frames_are_not_libqore_frames(self):
+        source = "{\n openssl-fixture\n Memcheck:Addr16\n fun:CRYPTO_ocb128_encrypt\n fun:CRYPTO_ocb128_qore\n}\n"
+        self.assertEqual([("openssl-fixture", "CRYPTO_ocb128_qore")], list(qore_frames(source)))
 
 
 class FreeresSuppressionPinTest(unittest.TestCase):

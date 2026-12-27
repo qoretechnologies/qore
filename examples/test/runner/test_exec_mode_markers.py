@@ -377,6 +377,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/ValgrindSuppressions-3.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-4.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-5.qtest",
+                                 "examples/test/qore/misc/ValgrindSuppressions-6.qtest",
                                  "examples/test/qore/misc/aot-dependency-domains/aot-dependency-domains.qtest",
                                  "examples/test/qore/operators/regex-no-jit/regex-no-jit.qtest",
                                  "examples/test/ir/AOTFusedFoldVerify.qtest",
