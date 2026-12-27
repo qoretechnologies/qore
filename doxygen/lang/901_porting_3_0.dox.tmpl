@@ -603,6 +603,17 @@
     records.  Data that a stream of an earlier version wrote in several parts with an XTS or a key wrapping cipher is
     decrypted part by part (see @ref encryption_streams_parts).
 
+    @par Authenticated Ciphers Require a Tag
+    An authenticated cipher requires the \a mac and \a mac_size arguments to encrypt data and the tag to decrypt it.
+    Before the upgrade, decrypt data of such a cipher other than GCM, which has no tag, and GCM data with a tag of
+    another size than 4, 8 or 12 - 16 bytes with the earlier version (see @ref authenticated_encryption).
+
+    @par Tags and Additional Data for Ciphers without Authentication Are Refused
+    @ref Qore::encrypt() "encrypt()", the decryption functions and the stream transforms raise an exception for a tag or
+    additional authenticated data with a cipher without authentication, such as CBC, and for the ciphers for TLS
+    records.  Data that an earlier version encrypted with a CBC cipher and these arguments, which had no effect, is
+    decrypted without them (see @ref authenticated_encryption).
+
     @par Compression Functions Return a Valid Empty Stream for Empty Input
     @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
     data, as @ref Qore::bzip2() "bzip2()" does, instead of an empty binary. Decompressing an empty binary that an

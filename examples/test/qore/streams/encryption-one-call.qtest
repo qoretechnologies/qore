@@ -41,26 +41,27 @@ class EncryptionOneCallTest inherits QUnit::Test {
             try {
                 getEncryptor(alg, info, key, iv);
             } catch (hash<ExceptionInfo> ex) {
+                bool tls = alg =~ /-hmac-/;
                 assertEq("ENCRYPT-ERROR", ex.err, alg);
-                assertRegex("needs all data at once and cannot be used in a stream; use encrypt", ex.desc, alg);
-                assertThrows("DECRYPT-ERROR", "needs all data at once and cannot be used in a stream; use decrypt_to",
-                    \get_decryptor(), (alg, key, iv), alg);
+                assertRegex(tls ? "for TLS records only"
+                    : "needs all data at once and cannot be used in a stream; use encrypt", ex.desc, alg);
+                assertThrows("DECRYPT-ERROR", tls ? "for TLS records only"
+                    : "needs all data at once and cannot be used in a stream; use decrypt_to", \get_decryptor(),
+                    (alg, key, iv), alg);
                 ++refused;
                 continue;
             }
 
             binary mac;
-            binary expected = info.type == "GCM"
+            binary expected = info.aead
                 ? encrypt(alg, plain, key, iv, \mac, 16)
                 : encrypt(alg, plain, key, iv);
             foreach list<auto> parts in (Parts) {
                 string label = sprintf("%s in parts of %y bytes", alg, parts);
                 binary encrypted = write(getEncryptor(alg, info, key, iv), plain, parts);
                 assertTrue(expected == encrypted, label);
-                if (info.type != "OCB" && alg !~ /poly1305/) {
-                    assertTrue(plain == write(get_decryptor(alg, key, iv, info.type == "GCM" ? mac : NOTHING),
-                        encrypted, parts), label);
-                }
+                assertTrue(plain == write(get_decryptor(alg, key, iv, info.aead ? mac : NOTHING), encrypted, parts),
+                    label);
             }
             ++same;
         }
@@ -80,8 +81,6 @@ class EncryptionOneCallTest inherits QUnit::Test {
                 kind = i.value.type;
             } else if (i.key =~ /gcm-siv/) {
                 kind = "GCM-SIV";
-            } else if (i.key =~ /-hmac-sha/) {
-                kind = "HMAC";
             } else {
                 continue;
             }
@@ -124,7 +123,7 @@ class EncryptionOneCallTest inherits QUnit::Test {
     }
 
     private static Transform getEncryptor(string alg, hash<auto> info, binary key, binary iv) {
-        if (info.type == "GCM") {
+        if (info.aead) {
             binary mac;
             return get_encryptor(alg, key, iv, \mac, 16);
         }

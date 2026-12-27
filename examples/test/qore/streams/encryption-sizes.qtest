@@ -17,8 +17,8 @@ hashdecl CipherArgs {
     string alg;
     binary key;
     binary iv;
-    #! True if the cipher makes a message authentication code and takes additional authenticated data (GCM)
-    bool gcm;
+    #! True if the cipher makes a message authentication code and takes additional authenticated data
+    bool aead;
 }
 
 #! The result of an encryption
@@ -83,9 +83,9 @@ class EncryptionSizesTest inherits QUnit::Test {
     }
 
     aadTest() {
-        foreach string alg in (("aes-128-gcm", "aes-192-gcm", "aes-256-gcm")) {
+        foreach string alg in (("aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-poly1305")) {
             hash<CipherArgs> c = getArgs(alg);
-            assertTrue(c.gcm, alg);
+            assertTrue(c.aead, alg);
             checkSizes(c, (1, 16, 4096, 4097, 4128, 4129, 4160, 4161, 5000) + LargeSizes + (LargestSize,), Aad);
 
             # the additional data is authenticated: the end of the data is refused without it or with other data
@@ -151,7 +151,7 @@ class EncryptionSizesTest inherits QUnit::Test {
                 zip.write(plain);
                 zip.close();
                 enc.close();
-                hash<Encrypted> e = <Encrypted>{"data": encrypted.getData(), "mac": c.gcm ? mac : NOTHING};
+                hash<Encrypted> e = <Encrypted>{"data": encrypted.getData(), "mac": c.aead ? mac : NOTHING};
                 assertTrue(gunzip_to_binary(decryptAtOnce(c, e)) == plain, label + " compressed and encrypted");
 
                 # the data is decrypted, and then uncompressed
@@ -179,7 +179,7 @@ class EncryptionSizesTest inherits QUnit::Test {
                 hash<CipherArgs> wrong = c;
                 wrong.key = flipByte(c.key, 1);
                 string label = sprintf("%s %d bytes", alg, size);
-                if (c.gcm) {
+                if (c.aead) {
                     assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (wrong, e), label);
                     assertThrows("DECRYPT-ERROR", "final", \decryptInput(), (wrong, e), label);
                 } else {
@@ -192,7 +192,7 @@ class EncryptionSizesTest inherits QUnit::Test {
     }
 
     changedDataTest() {
-        foreach string alg in (("aes-128-gcm", "aes-256-gcm")) {
+        foreach string alg in (("aes-128-gcm", "aes-256-gcm", "chacha20-poly1305")) {
             hash<CipherArgs> c = getArgs(alg);
             foreach int size in ((16, 4096, 5000, 65537)) {
                 binary plain = source.substr(0, size);
@@ -251,12 +251,11 @@ class EncryptionSizesTest inherits QUnit::Test {
     }
 
     #! Returns the ciphers of the library that process data in parts
-    /** The others need the whole data at once (CTS, CCM, SIV, XTS, key wrapping), a MAC that only GCM ciphers have in
-        %Qore (OCB) or are for TLS records only
+    /** The others need all data at once (CTS, CCM, SIV, XTS, key wrapping) or are for TLS records only
     */
     private list<string> getStreamCiphers() {
         return map $1.key, get_crypto_info().pairIterator(),
-            $1.value.type =~ /^(CBC|CTR|CFB|OFB|GCM|STREAM)$/ && !$1.value.cts && !$1.value.tls_multi
+            $1.value.type =~ /^(CBC|CTR|CFB|OFB|GCM|OCB|STREAM)$/ && !$1.value.cts && !$1.value.tls_multi
             && $1.key !~ /-etm$|hmac/ && $1.value.key_len;
     }
 
@@ -265,13 +264,13 @@ class EncryptionSizesTest inherits QUnit::Test {
         return <CipherArgs>{
             "alg": alg,
             "key": get_random_bytes(info.key_len),
-            "iv": get_random_bytes(alg =~ /poly1305/ ? 12 : 16),
-            "gcm": info.type == "GCM",
+            "iv": get_random_bytes(info.type == "OCB" || alg =~ /poly1305/ ? 12 : 16),
+            "aead": info.aead,
         };
     }
 
     private Transform getEncryptor(hash<CipherArgs> c, *reference<binary> mac, *string aad) {
-        return c.gcm
+        return c.aead
             ? get_encryptor(c.alg, c.key, c.iv, \mac, MacSize, aad)
             : get_encryptor(c.alg, c.key, c.iv);
     }
@@ -281,7 +280,7 @@ class EncryptionSizesTest inherits QUnit::Test {
     }
 
     private hash<Encrypted> encryptAtOnce(hash<CipherArgs> c, binary plain, *string aad) {
-        if (!c.gcm) {
+        if (!c.aead) {
             return <Encrypted>{"data": encrypt(c.alg, plain, c.key, c.iv)};
         }
         binary mac;

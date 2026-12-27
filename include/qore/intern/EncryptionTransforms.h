@@ -41,15 +41,32 @@ public:
     //! the value of the \a data_len argument of getCryptoTransform() for a stream
     static constexpr int64 STREAM = -1;
 
-    //! Returns a transform that encrypts or decrypts data, or nullptr if an exception was raised
-    /** The \a data_len argument is the length of all the data, or STREAM if it is not known.  A cipher that needs all
-        data at once (see CryptoEntry::one_call) is refused for a stream, and its data must be given in one call of
-        Transform::apply().
+    //! Returns a transform that encrypts or decrypts data
+    /** An authenticated (AEAD) cipher requires the reference and the length for the tag to encrypt and the tag to
+        decrypt; any other cipher takes no tag and no additional authenticated data.
+
+        @param cipher the name of the cipher
+        @param do_crypt true to encrypt, false to decrypt
+        @param key the key
+        @param key_len the length of \a key
+        @param iv the initialization vector or nonce
+        @param iv_len the length of \a iv
+        @param mac the tag to check when decrypting
+        @param mac_len the length of \a mac
+        @param tag_length the length of the tag to make when encrypting
+        @param mac_ref the reference that the tag is written to at the end of the data when encrypting
+        @param aad the additional authenticated data
+        @param aad_len the length of \a aad
+        @param data_len the length of all the data, or STREAM if it is not known; a cipher that processes all data at
+        once needs the length, and the data in one call of Transform::apply()
+        @param xsink exception sink
+
+        @return the transform or nullptr if an exception was raised
     */
     DLLLOCAL static Transform* getCryptoTransform(const char* cipher, bool do_crypt, const char* key,
-            unsigned key_len, const char* iv, unsigned iv_len, const char* mac, unsigned mac_len,
-            unsigned tag_length, const ReferenceNode* mac_ref, const char* aad, unsigned aad_len,
-            int64 data_len, ExceptionSink* xsink);
+            size_t key_len, const char* iv, size_t iv_len, const char* mac, size_t mac_len,
+            size_t tag_length, const ReferenceNode* mac_ref, const char* aad, size_t aad_len, int64 data_len,
+            ExceptionSink* xsink);
 };
 
 struct CryptoEntry {
@@ -59,13 +76,13 @@ struct CryptoEntry {
     const EVP_CIPHER* cipher_type;
     // the initialization vector length
     int iv_len;
-    // does the algorithm use Galois Counter Mode (GCM)?
-    bool gcm;
+    // the cipher mode (EVP_CIPH_*_MODE)
+    int mode;
+    // is the algorithm an AEAD cipher?
+    bool aead;
     // does the algorithm take all data in one call only?  Data in parts gives another result than all data or an error,
     // or the algorithm needs the records of TLS
     bool one_call;
-    // is the algorithm an AEAD cipher?
-    bool aead;
     // does the algorithm support CTS?
     bool cts;
     // does the algorithm support TLS 1.1 multiblock operations?

@@ -611,8 +611,8 @@ const CRYPTO_ALG_CAST5_OFB = "cast5-ofb";
 /** The initialization vector is recommended to be 12 bytes in this case
 
     @note
-    - This algorithm supports returning a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when encrypting and requires a MAC for decryption, therefore at least one byte of the MAC should be retrieved when encoding as well
-    - The size of the calculated tag for the MAC is 16 bytes; shorter sizes can also be used
+    - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
+    - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data (AAD) for encryption and decryption
  */
 const CRYPTO_ALG_AES_128 = "aes128";
@@ -621,8 +621,8 @@ const CRYPTO_ALG_AES_128 = "aes128";
 /** The initialization vector is recommended to be 12 bytes in this case.
 
     @note
-    - This algorithm supports returning a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when encrypting and requires a MAC for decryption, therefore at least one byte of the MAC should be retrieved when encoding as well
-    - The size of the calculated tag for the MAC is 16 bytes; shorter sizes can also be used
+    - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
+    - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data (AAD) for encryption and decryption
  */
 const CRYPTO_ALG_AES_192 = "aes192";
@@ -631,8 +631,8 @@ const CRYPTO_ALG_AES_192 = "aes192";
 /** The initialization vector is recommended to be 12 bytes in this case
 
     @note
-    - This algorithm supports returning a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when encrypting and requires a MAC for decryption, therefore at least one byte of the MAC should be retrieved when encoding as well
-    - The size of the calculated tag for the MAC is 16 bytes; shorter sizes can also be used
+    - This algorithm makes a tag, a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a>, when encrypting, which is required for decryption (see @ref authenticated_encryption)
+    - The size of the tag is 16 bytes; sizes of 4, 8, and 12 - 15 bytes can also be used
     - This algorithm also supports Additional Authenticated Data for encryption and decryption
  */
 const CRYPTO_ALG_AES_256 = "aes256";
@@ -785,6 +785,45 @@ binary sub get_key(int size) {
 }
     @endcode
 
+    @section authenticated_encryption Authenticated Encryption
+
+    An algorithm with authentication (AEAD: the \c aead key of @ref Qore::get_cipher_info() "get_cipher_info()" is
+    @ref True) makes a tag, also called a <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message
+    Authentication Code (MAC)</a>, when data is encrypted.  The tag is checked when the data is decrypted, so that data
+    that was changed is refused.  <a href="https://en.wikipedia.org/wiki/Authenticated_encryption">Additional
+    Authenticated Data (AAD)</a> is not encrypted, but it is protected by the tag: the same AAD must be given to
+    decrypt the data.
+
+    |!Algorithms|!Example|!Nonce (\a iv) in bytes|!Tag in bytes|!Streams
+    |GCM|\c "aes-256-gcm"|1 - 128 (12 is recommended)|4, 8, 12 - 16|yes
+    |ChaCha20-Poly1305 (<a href="https://www.rfc-editor.org/rfc/rfc8439">RFC 8439</a>)|\c "chacha20-poly1305"|12|16|yes
+    |OCB (<a href="https://www.rfc-editor.org/rfc/rfc7253">RFC 7253</a>)|\c "aes-256-ocb"|1 - 15 (12 is recommended)|8, 12, 16|yes
+    |CCM|\c "aes-256-ccm"|7 - 13|4, 6, 8, 10, 12, 14, 16|no
+    |GCM-SIV (<a href="https://www.rfc-editor.org/rfc/rfc8452">RFC 8452</a>)|\c "aes-256-gcm-siv"|12|16|no
+    |SIV (<a href="https://www.rfc-editor.org/rfc/rfc5297">RFC 5297</a>)|\c "aes-256-siv"|none; a nonce can be given in the AAD|16|no
+
+    - The \a mac and \a mac_size arguments are required to encrypt with these algorithms, as the data can be decrypted
+      only with its tag.  16 bytes is the recommended size.
+    - The \a mac argument is required to decrypt.  A tag of any size in the table is accepted, so a program that
+      receives the tag with the data must check that it has the size that it expects.
+    - A nonce must be used only once with a key, and the default value of the \a iv argument is always the same: give
+      a new nonce for each encryption.  The default value has 8 bytes, so ChaCha20-Poly1305 and GCM-SIV raise an
+      exception if no nonce is given.
+    - With CCM the size of the nonce limits the size of the data: less than 64 KiB with 13 bytes, and less than 16 MiB
+      with 12 bytes; more data raises an exception.
+    - An algorithm without authentication, such as CBC or CTR, refuses a tag and AAD.
+    - The algorithms that combine a cipher with an HMAC (ex: \c "aes-256-cbc-hmac-sha256") process only TLS records
+      and are refused.
+
+    @par Example:
+    @code{.py}
+binary key = get_random_bytes(32);
+binary nonce = get_random_bytes(12);
+binary tag;
+binary encrypted = encrypt("chacha20-poly1305", data, key, nonce, \tag, 16, "order 17");
+binary decrypted = decrypt_to_binary("chacha20-poly1305", encrypted, key, nonce, tag, "order 17");
+    @endcode
+
     @section encryption_streams Encryption in Streams
 
     The transforms of @ref Qore::get_encryptor() "get_encryptor()" and @ref Qore::get_decryptor() "get_decryptor()"
@@ -795,9 +834,14 @@ binary sub get_key(int size) {
     An algorithm that needs all data at once cannot give this output, so it is refused by get_encryptor() and
     get_decryptor() with an exception; use the other functions above.  These are the algorithms with the mode CCM, SIV,
     GCM-SIV, XTS (ex: \c "aes-256-xts") or WRAP (key wrapping, ex: \c "aes-256-wrap"), and those with ciphertext
-    stealing (the \c cts key of @ref Qore::get_cipher_info() "get_cipher_info()" is @ref True).  The algorithms that
-    combine a cipher with an HMAC (ex: \c "aes-256-cbc-hmac-sha256") are refused as well, as they are made for the
-    records of TLS.
+    stealing (the \c cts key of @ref Qore::get_cipher_info() "get_cipher_info()" is @ref True).
+
+    For an algorithm with authentication, a stream gives out decrypted data before the tag can be checked at the end.
+    Use the data only after the stream has ended without an exception: after
+    @ref Qore::TransformOutputStream::close() "TransformOutputStream::close()", or when
+    @ref Qore::TransformInputStream::read() "TransformInputStream::read()" has returned @ref nothing.
+    @ref Qore::decrypt_to_binary() "decrypt_to_binary()" and @ref Qore::decrypt_to_string() "decrypt_to_string()"
+    return data only after the tag has been checked.
 
     @subsection encryption_streams_parts Data Written in Parts by Earlier Versions
 
@@ -3210,15 +3254,17 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param key the encryption key
     @param iv the initialization vector
-    @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when the transformation is closed, if the algorithm produces one; it is not an error to provide a reference here for cryptographic algorithms that do not generate a MAC, however in such cases, nothing will be written to the reference; in case this argument is passed, the \a mac_size argument must also be passed or a \c MAC-ERROR exception will be thrown
-    @param mac_size number of bytes of the MAC to return; this value must be non-negative and less than 4096 or a \c MAC-ERROR exception will be thrown
-    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; if the cryptographic algorithm does not support AAD, then this argument is ignored
+    @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when all data has been encrypted; required together with \a mac_size for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
+    @param mac_size the size of the MAC in bytes; the sizes depend on the algorithm (see @ref authenticated_encryption)
+    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
     @return a @ref Transform object for encrypting data using the given @ref crypto_transformations "algorithm" for use with @ref TransformInputStream and @ref TransformOutputStream
 
-    @throw MAC-ERROR this exception is thrown if the \a mac_size argument is passed but no \a mac argument or vice-versa or if the \a mac_size argument is negative or greater than 4096 bytes
-    @throw ENCRYPT-ERROR unknown encryption algorithm; error with the encryption algorithm (ex: invalid key size); the
-    algorithm needs all data at once and cannot be used in a stream, or the algorithm name contains a NUL character
+    @throw MAC-ERROR the \a mac_size argument is passed but no \a mac argument, or the \a mac_size argument is
+    negative or greater than 4096 bytes
+    @throw ENCRYPT-ERROR unknown encryption algorithm; error with the encryption algorithm (ex: invalid key size); a
+    tag, nonce or additional data that the algorithm requires is missing, has a wrong size or cannot be used with it,
+    or the algorithm name contains a NUL character
 
     @see
     - @ref Qore::decrypt_to_binary()
@@ -3260,8 +3306,7 @@ Transform get_encryptor(string algorithm, data key, data iv = Qore::DefaultIV, *
         return QoreValue();
     }
     SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), true, keystr,
-        (unsigned)key_len, ivstr, (unsigned)iv_len, nullptr, 0, (unsigned)mac_size, mac, aadstr, (unsigned)aad_len,
-        EncryptionTransforms::STREAM, xsink));
+        key_len, ivstr, iv_len, nullptr, 0, mac_size, mac, aadstr, aad_len, EncryptionTransforms::STREAM, xsink));
     return *xsink ? nullptr : new QoreObject(QC_TRANSFORM, getProgram(), t.release());
 }
 
@@ -3275,13 +3320,14 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     @param algorithm the transformation algorithm; see @ref crypto_transformations for possible values
     @param key the encryption key
     @param iv the initialization vector
-    @param mac a message authentication code to be used to decrypt the message if required by the cryptographic algorithm, if not required, this argument is ignored
-    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; if the cryptographic algorithm does not support AAD, then this argument is ignored
+    @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
+    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
     @return a @ref Transform object for decrypting data using the given @ref crypto_transformations "algorithm" for use with @ref TransformInputStream and @ref TransformOutputStream
 
-    @throw DECRYPT-ERROR unknown encryption algorithm; error decrypting the data; the algorithm needs all data at once
-    and cannot be used in a stream, or the algorithm name contains a NUL character
+    @throw DECRYPT-ERROR unknown encryption algorithm; error decrypting the data; a tag, nonce or additional data
+    that the algorithm requires is missing, has a wrong size or cannot be used with it, or the algorithm name contains
+    a NUL character
 
     @see
     - @ref Qore::decrypt_to_binary()
@@ -3293,7 +3339,8 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     @note
     - %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of known
       ciphers
-    - An algorithm that needs all data at once is refused (see @ref encryption_streams)
+    - The tag is checked at the end of the data: use the data only after the stream has ended without an exception
+      (see @ref encryption_streams)
 
     @since %Qore 0.8.13
  */
@@ -3323,7 +3370,8 @@ Transform get_decryptor(string algorithm, data key, data iv = Qore::DefaultIV, *
     if (q_check_cipher_name(*algorithm, false, xsink)) {
         return QoreValue();
     }
-    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, EncryptionTransforms::STREAM, xsink));
+    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr,
+        key_len, ivstr, iv_len, macstr, mac_len, 0, nullptr, aadstr, aad_len, EncryptionTransforms::STREAM, xsink));
     return *xsink ? nullptr : new QoreObject(QC_TRANSFORM, getProgram(), t.release());
 }
 
@@ -3337,14 +3385,16 @@ binary bin = encrypt(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param data the data to encrypt
     @param key the encryption key
     @param iv the initialization vector or cryptographic nonce
-    @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when the transformation is closed, if the algorithm produces one; it is not an error to provide a reference here for cryptographic algorithms that do not generate a MAC, however in such cases, nothing will be written to the reference; in case this argument is passed, the \a mac_size argument must also be passed or a \c MAC-ERROR exception will be thrown
-    @param mac_size number of bytes of the MAC to return; this value must be non-negative and less than 4096 or a \c MAC-ERROR exception will be thrown
-    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; if the cryptographic algorithm does not support AAD, then this argument is ignored
+    @param mac a reference to a @ref binary_type "binary" lvalue that will store the <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> when all data has been encrypted; required together with \a mac_size for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
+    @param mac_size the size of the MAC in bytes; the sizes depend on the algorithm (see @ref authenticated_encryption)
+    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
     @return a binary value of encrypted data corresponding to the input arguments
 
-    @throw MAC-ERROR this exception is thrown if the \a mac_size argument is passed but no \a mac argument or vice-versa or if the \a mac_size argument is negative or greater than 4096 bytes
-    @throw ENCRYPT-ERROR unknown encryption algorithm; error with the encryption algorithm (ex: invalid key size),
+    @throw MAC-ERROR the \a mac_size argument is passed but no \a mac argument, or the \a mac_size argument is
+    negative or greater than 4096 bytes
+    @throw ENCRYPT-ERROR unknown encryption algorithm; error with the encryption algorithm (ex: invalid key size); a
+    tag, nonce or additional data that the algorithm requires is missing, has a wrong size or cannot be used with it,
     or the algorithm name contains a NUL character
 
     @see
@@ -3390,8 +3440,7 @@ binary encrypt(string algorithm, data data, data key, data iv = Qore::DefaultIV,
         return QoreValue();
     }
     SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), true, keystr,
-            (unsigned)key_len, ivstr, (unsigned)iv_len, nullptr, 0, (unsigned)mac_size, mac, aadstr,
-            (unsigned)aad_len, data_len, xsink));
+            key_len, ivstr, iv_len, nullptr, 0, mac_size, mac, aadstr, aad_len, data_len, xsink));
     if (*xsink) {
         return QoreValue();
     }
@@ -3410,13 +3459,14 @@ binary bin = decrypt_to_binary(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param data the data to decrypt
     @param key the encryption key
     @param iv the initialization vector or cryptographic nonce
-    @param mac a message authentication code to be used to decrypt the message if required by the cryptographic algorithm, if not required, this argument is ignored
-    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; if the cryptographic algorithm does not support AAD, then this argument is ignored
+    @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
+    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
 
     @return a binary value of decrypted data corresponding to the input arguments
 
-    @throw DECRYPT-ERROR unknown decryption algorithm; error with the decryption algorithm (ex: invalid key), or the
-    algorithm name contains a NUL character
+    @throw DECRYPT-ERROR unknown decryption algorithm; error with the decryption algorithm (ex: invalid key); the
+    data is not authentic; a tag, nonce or additional data that the algorithm requires is missing, has a wrong size or
+    cannot be used with it, or the algorithm name contains a NUL character
 
     @see
     - @ref Qore::decrypt_to_string()
@@ -3461,7 +3511,8 @@ binary decrypt_to_binary(string algorithm, data data, data key, data iv = Qore::
     if (q_check_cipher_name(*algorithm, false, xsink)) {
         return QoreValue();
     }
-    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, data_len, xsink));
+    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr,
+        key_len, ivstr, iv_len, macstr, mac_len, 0, nullptr, aadstr, aad_len, data_len, xsink));
     if (*xsink)
         return QoreValue();
 
@@ -3479,14 +3530,15 @@ string str = decrypt_to_string(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     @param data the data to decrypt
     @param key the encryption key
     @param iv the initialization vector or cryptographic nonce
-    @param mac a message authentication code to be used to decrypt the message if required by the cryptographic algorithm, if not required, this argument is ignored
-    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; if the cryptographic algorithm does not support AAD, then this argument is ignored
+    @param mac the tag (MAC) made when the data was encrypted; required for an algorithm with authentication and refused for any other (see @ref authenticated_encryption)
+    @param aad <a href="https://www.cryptopp.com/wiki/ADATA">Additional Authenticated Data</a>; refused for an algorithm without authentication (see @ref authenticated_encryption)
     @param encoding the character encoding tag for the string return value; if not present, the @ref default_encoding "default character encoding" is assumed
 
     @return a string of decrypted data corresponding to the input arguments
 
-    @throw DECRYPT-ERROR unknown decryption algorithm; error with the decryption algorithm (ex: invalid key), or the
-    algorithm name contains a NUL character
+    @throw DECRYPT-ERROR unknown decryption algorithm; error with the decryption algorithm (ex: invalid key); the
+    data is not authentic; a tag, nonce or additional data that the algorithm requires is missing, has a wrong size or
+    cannot be used with it, or the algorithm name contains a NUL character
 
     @see
     - @ref Qore::decrypt_to_binary()
@@ -3531,7 +3583,8 @@ string decrypt_to_string(string algorithm, data data, data key, data iv = Qore::
     if (q_check_cipher_name(*algorithm, false, xsink)) {
         return QoreValue();
     }
-    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, data_len, xsink));
+    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr,
+        key_len, ivstr, iv_len, macstr, mac_len, 0, nullptr, aadstr, aad_len, data_len, xsink));
     if (*xsink)
         return QoreValue();
 
@@ -3557,15 +3610,15 @@ hash<auto> h = get_crypto_info();
     are algorithm names, values are hashes with the following keys:
     - \c key_len: the minimum required length of the cryptographic key; if 0 it means that the cipher takes a variable
       key length
-    - \c iv_len: the minimum required lengh of the initialization vector or nonce; if 0 it means that the
-      initialization vector can be of any length (note that initialization vector or nonce is always optional); -1
-      means that the algorithm does not support (ignores) initialization vectors
-    - \c type: either \c "GCM" for <a href="https://en.wikipedia.org/wiki/Galois/Counter_Mode">Galois Counter Mode</a>
-      (meaning that the cipher accepts AAD and produces / requires a
-      <a href="https://en.wikipedia.org/wiki/Message_authentication_code">Message Authentication Code (MAC)</a> for
-      encryption / decryption, respectively) or \c "CBC" for
+    - \c iv_len: the minimum required length of the initialization vector; -1 means that the algorithm has no
+      initialization vector or a nonce of its own length (see @ref authenticated_encryption for the algorithms with
+      authentication)
+    - \c type: the mode of the algorithm, such as \c "GCM" for
+      <a href="https://en.wikipedia.org/wiki/Galois/Counter_Mode">Galois Counter Mode</a>, \c "CBC" for
       <a href="http://en.wikipedia.org/wiki/Cipher_block_chaining#Cipher-block_chaining_.28CBC.29">Cipher Block Chaining</a>
-      (meaning that the cipher does not support AAD or a MAC)
+      or \c "STREAM" for a stream cipher
+    - \c aead: @ref True if the algorithm has authentication: it accepts AAD, makes a tag (MAC) when data is encrypted
+      and requires the tag to decrypt the data (see @ref authenticated_encryption); @ref False if it takes neither
 
     @see
     - @ref Qore::decrypt_to_binary()
@@ -3614,7 +3667,8 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 //! Returns information about the given cipher or @ref NOTHING if the cipher is unknown
 /** @param cipher the cipher to look up
 
-    @return a hash with information about the cipher or @ref NOTHING if the cipher is unknown
+    @return a hash with information about the cipher, with the keys described for
+    @ref Qore::get_crypto_info() "get_crypto_info()", or @ref NOTHING if the cipher is unknown
 
     @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
     known ciphers

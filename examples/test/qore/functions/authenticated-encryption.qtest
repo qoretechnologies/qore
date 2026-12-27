@@ -1,0 +1,579 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Encryption with authentication: every authenticated (AEAD) cipher makes a tag and requires it to decrypt the data,
+# and a tag or additional authenticated data (AAD) is refused for every other cipher
+
+%enable-debug
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AuthenticatedEncryptionTest
+
+#! The sizes that a kind of authenticated cipher takes
+hashdecl AeadInfo {
+    #! The size of the nonce used
+    int iv;
+    #! Sizes of the nonce that are refused
+    list<int> bad_iv;
+    #! All sizes of the tag
+    list<int> tags;
+    #! True if the cipher can be used in streams
+    bool streams;
+}
+
+#! A published test vector; the names are those of the arguments of encrypt()
+hashdecl Vector {
+    string alg;
+    binary key;
+    *binary iv;
+    *binary aad;
+    binary plain;
+    binary encrypted;
+    binary tag;
+}
+
+class AuthenticatedEncryptionTest inherits QUnit::Test {
+    private {
+        const Aad = "order 17";
+
+        const Gcm = <AeadInfo>{"iv": 12, "bad_iv": (0, 129), "tags": (4, 8, 12, 13, 14, 15, 16), "streams": True};
+        const Ccm = <AeadInfo>{"iv": 12, "bad_iv": (0, 6, 14), "tags": (4, 6, 8, 10, 12, 14, 16), "streams": False};
+        const Ocb = <AeadInfo>{"iv": 12, "bad_iv": (0, 16), "tags": (8, 12, 16), "streams": True};
+        const GcmSiv = <AeadInfo>{"iv": 12, "bad_iv": (0, 8, 11, 13), "tags": (16,), "streams": False};
+        const Siv = <AeadInfo>{"iv": 0, "bad_iv": (12, 16), "tags": (16,), "streams": False};
+        const ChaCha = <AeadInfo>{"iv": 12, "bad_iv": (0, 8, 11, 13, 16), "tags": (16,), "streams": True};
+
+        const Vectors = (
+            # RFC 8439 section 2.8.2
+            <Vector>{
+                "alg": "chacha20-poly1305",
+                "key": <808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f>,
+                "iv": <070000004041424344454647>,
+                "aad": <50515253c0c1c2c3c4c5c6c7>,
+                "plain": binary("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the "
+                    "future, sunscreen would be it."),
+                "encrypted": <d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116>,
+                "tag": <1ae10b594f09e26a7e902ecbd0600691>,
+            },
+            # NIST SP 800-38C examples 1 and 2
+            <Vector>{
+                "alg": "aes-128-ccm",
+                "key": <404142434445464748494a4b4c4d4e4f>,
+                "iv": <10111213141516>,
+                "aad": <0001020304050607>,
+                "plain": <20212223>,
+                "encrypted": <7162015b>,
+                "tag": <4dac255d>,
+            },
+            <Vector>{
+                "alg": "aes-128-ccm",
+                "key": <404142434445464748494a4b4c4d4e4f>,
+                "iv": <1011121314151617>,
+                "aad": <000102030405060708090a0b0c0d0e0f>,
+                "plain": <202122232425262728292a2b2c2d2e2f>,
+                "encrypted": <d2a1f0e051ea5f62081a7792073d593d>,
+                "tag": <1fc64fbfaccd>,
+            },
+            # RFC 7253 appendix A
+            <Vector>{
+                "alg": "aes-128-ocb",
+                "key": <000102030405060708090a0b0c0d0e0f>,
+                "iv": <bbaa99887766554433221100>,
+                "plain": binary(),
+                "encrypted": binary(),
+                "tag": <785407bfffc8ad9edcc5520ac9111ee6>,
+            },
+            <Vector>{
+                "alg": "aes-128-ocb",
+                "key": <000102030405060708090a0b0c0d0e0f>,
+                "iv": <bbaa99887766554433221101>,
+                "aad": <0001020304050607>,
+                "plain": <0001020304050607>,
+                "encrypted": <6820b3657b6f615a>,
+                "tag": <5725bda0d3b4eb3a257c9af1f8f03009>,
+            },
+            # RFC 5297 appendix A.1
+            <Vector>{
+                "alg": "aes-128-siv",
+                "key": <fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff>,
+                "aad": <101112131415161718191a1b1c1d1e1f2021222324252627>,
+                "plain": <112233445566778899aabbccddee>,
+                "encrypted": <40c02b9690c4dc04daef7f6afe5c>,
+                "tag": <85632d07c6e8f37f950acd320a2ecc93>,
+            },
+            # RFC 8452 appendix C.1
+            <Vector>{
+                "alg": "aes-128-gcm-siv",
+                "key": <01000000000000000000000000000000>,
+                "iv": <030000000000000000000000>,
+                "plain": binary(),
+                "encrypted": binary(),
+                "tag": <dc20e2d83f25705bb49e439eca56de25>,
+            },
+            <Vector>{
+                "alg": "aes-128-gcm-siv",
+                "key": <01000000000000000000000000000000>,
+                "iv": <030000000000000000000000>,
+                "plain": <0100000000000000>,
+                "encrypted": <b5d839330ac7b786>,
+                "tag": <578782fff6013b815b287c22493a364c>,
+            },
+            # the GCM specification of McGrew and Viega, test case 4
+            <Vector>{
+                "alg": "aes-128-gcm",
+                "key": <feffe9928665731c6d6a8f9467308308>,
+                "iv": <cafebabefacedbaddecaf888>,
+                "aad": <feedfacedeadbeeffeedfacedeadbeefabaddad2>,
+                "plain": <d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39>,
+                "encrypted": <42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091>,
+                "tag": <5bc94fbc3221a5db94fae95ae7121a47>,
+            },
+        );
+
+        #! The names of the ciphers with authentication of the library but for those for TLS records
+        list<string> aead;
+        #! The names of the ciphers without authentication
+        list<string> plain_ciphers;
+        #! The names of the ciphers that process TLS records only
+        list<string> tls;
+    }
+
+    constructor() : Test("AuthenticatedEncryptionTest", "1.0", \ARGV) {
+        foreach string alg in (keys get_crypto_info()) {
+            # an alias such as "aes128" names the cipher that the functions use only here
+            if (alg =~ /-hmac-/) {
+                tls += alg;
+            } else if (get_cipher_info(alg).aead) {
+                aead += alg;
+            } else {
+                plain_ciphers += alg;
+            }
+        }
+
+        addTestCase("test vectors", \vectorTest());
+        addTestCase("round trips", \roundTripTest());
+        addTestCase("data that is not authentic", \notAuthenticTest());
+        addTestCase("missing tag", \missingTagTest());
+        addTestCase("tag sizes", \tagSizeTest());
+        addTestCase("nonce sizes", \nonceSizeTest());
+        addTestCase("data sizes of CCM", \ccmDataSizeTest());
+        addTestCase("streams", \streamTest());
+        addTestCase("data in streams that is not authentic", \streamNotAuthenticTest());
+        addTestCase("ciphers that need all data at once", \oneCallTest());
+        addTestCase("ciphers without authentication", \noAuthenticationTest());
+        addTestCase("ciphers for TLS records", \tlsCipherTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the ciphers of the default provider of OpenSSL 3.0; GCM-SIV has been there since 3.2
+        foreach string re in (("gcm$", "ccm$", "ocb$", "[^m]-siv$", "chacha20-poly1305")) {
+            if (!(select aead, $1.regex(re))) {
+                throw "CIPHER-ERROR", sprintf("no cipher matches %y: %y", re, aead);
+            }
+        }
+    }
+
+    vectorTest() {
+        foreach hash<Vector> v in (Vectors) {
+            if (!get_cipher_info(v.alg)) {
+                # GCM-SIV was added in OpenSSL 3.2
+                assertEq("aes-128-gcm-siv", v.alg);
+                continue;
+            }
+            binary tag;
+            assertEq(v.encrypted, encrypt(v.alg, v.plain, v.key, v.iv ?? DefaultIV, \tag, v.tag.size(), v.aad), v.alg);
+            assertEq(v.tag, tag, v.alg + " tag");
+            assertEq(v.plain, decrypt_to_binary(v.alg, v.encrypted, v.key, v.iv ?? DefaultIV, v.tag, v.aad), v.alg);
+            assertEq(v.plain.toString("iso-8859-1"), decrypt_to_string(v.alg, v.encrypted, v.key, v.iv ?? DefaultIV,
+                v.tag, v.aad, "iso-8859-1"), v.alg);
+        }
+    }
+
+    roundTripTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = getNonce(info);
+            foreach int size in ((0, 1, 15, 16, 17, 4096, 4129, 5000, 100000)) {
+                binary plain = get_random_bytes(size);
+                foreach *data aad in ((NOTHING, Aad, get_random_bytes(5000))) {
+                    string label = sprintf("%s %d bytes, AAD of %d bytes", alg, size, aad.size());
+                    binary tag;
+                    binary encrypted = encrypt(alg, plain, key, iv, \tag, 16, aad);
+                    assertEq(size, encrypted.size(), label);
+                    assertEq(16, tag.size(), label);
+                    if (size > 1) {
+                        assertNeq(plain, encrypted, label);
+                    }
+                    assertTrue(plain == decrypt_to_binary(alg, encrypted, key, iv, tag, aad), label);
+                }
+            }
+        }
+    }
+
+    #! Neither function returns data if the data, the tag, the AAD, the key or the nonce is another one
+    notAuthenticTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = getNonce(info);
+            foreach int size in ((0, 5, 5000)) {
+                binary tag;
+                binary encrypted = encrypt(alg, get_random_bytes(size), key, iv, \tag, 16, Aad);
+
+                hash<string, list<auto>> cases = {
+                    "first byte of the tag": (alg, encrypted, key, iv, flipByte(tag, 0), Aad),
+                    "last byte of the tag": (alg, encrypted, key, iv, flipByte(tag, 15), Aad),
+                    "another tag": (alg, encrypted, key, iv, get_random_bytes(16), Aad),
+                    "another AAD": (alg, encrypted, key, iv, tag, "order 18"),
+                    "longer AAD": (alg, encrypted, key, iv, tag, Aad + "0"),
+                    "no AAD": (alg, encrypted, key, iv, tag),
+                    "another key": (alg, encrypted, flipByte(key, 0), iv, tag, Aad),
+                    "more data": (alg, encrypted + <00>, key, iv, tag, Aad),
+                };
+                if (info.iv) {
+                    cases."another nonce" = (alg, encrypted, key, flipByte(iv, 0), tag, Aad);
+                }
+                if (size) {
+                    cases += {
+                        "first byte": (alg, flipByte(encrypted, 0), key, iv, tag, Aad),
+                        "last byte": (alg, flipByte(encrypted, size - 1), key, iv, tag, Aad),
+                        "less data": (alg, encrypted.substr(0, size - 1), key, iv, tag, Aad),
+                    };
+                }
+                foreach hash<auto> i in (cases.pairIterator()) {
+                    string label = sprintf("%s %d bytes: %s", alg, size, i.key);
+                    assertThrows("DECRYPT-ERROR", "the tag", \decrypt_to_binary(), i.value, label);
+                    assertThrows("DECRYPT-ERROR", "the tag", \decrypt_to_string(), i.value, label);
+                }
+            }
+        }
+    }
+
+    missingTagTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = getNonce(info);
+            binary tag;
+            binary encrypted = encrypt(alg, "data", key, iv, \tag, 16);
+
+            foreach list<auto> args in ((
+                (alg, encrypted, key, iv),
+                (alg, encrypted, key, iv, binary()),
+                (alg, encrypted, key, iv, NOTHING, Aad),
+            )) {
+                assertThrows("DECRYPT-ERROR", "tag \\(MAC\\) is missing", \decrypt_to_binary(), args, alg);
+                assertThrows("DECRYPT-ERROR", "tag \\(MAC\\) is missing", \decrypt_to_string(), args, alg);
+            }
+
+            # data is not encrypted without its tag
+            string desc = "mac and mac_size arguments are required";
+            assertThrows("ENCRYPT-ERROR", desc, \encrypt(), (alg, "data", key, iv), alg);
+            binary mac = <aa>;
+            assertThrows("ENCRYPT-ERROR", desc, sub () { encrypt(alg, "data", key, iv, \mac); }, NOTHING, alg);
+            assertThrows("ENCRYPT-ERROR", desc, sub () { encrypt(alg, "data", key, iv, \mac, 0); }, NOTHING, alg);
+            assertEq(<aa>, mac, alg);
+            assertThrows("MAC-ERROR", "no mac argument", \encrypt(), (alg, "data", key, iv, NOTHING, 16), alg);
+
+            if (info.streams) {
+                assertThrows("DECRYPT-ERROR", "tag \\(MAC\\) is missing", \get_decryptor(), (alg, key, iv), alg);
+                assertThrows("ENCRYPT-ERROR", desc, \get_encryptor(), (alg, key, iv), alg);
+                assertThrows("ENCRYPT-ERROR", desc, sub () { get_encryptor(alg, key, iv, \mac); }, NOTHING, alg);
+                assertEq(<aa>, mac, alg);
+            }
+        }
+    }
+
+    tagSizeTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = getNonce(info);
+            binary full;
+            binary encrypted = encrypt(alg, "some data", key, iv, \full, 16, Aad);
+            for (int size = 1; size <= 18; ++size) {
+                string label = sprintf("%s tag of %d bytes", alg, size);
+                binary tag = <bb>;
+                if (inlist(size, info.tags)) {
+                    binary b = encrypt(alg, "some data", key, iv, \tag, size, Aad);
+                    assertEq(size, tag.size(), label);
+                    assertEq("some data", decrypt_to_string(alg, b, key, iv, tag, Aad), label);
+                    assertThrows("DECRYPT-ERROR", "the tag", \decrypt_to_binary(), (alg, b, key, iv,
+                        flipByte(tag, size - 1), Aad), label);
+                } else {
+                    string desc = sprintf("has a tag \\(MAC\\) of .* bytes; got %d$", size);
+                    assertThrows("ENCRYPT-ERROR", desc, sub () {
+                        encrypt(alg, "some data", key, iv, \tag, size, Aad);
+                    }, NOTHING, label);
+                    assertEq(<bb>, tag, label);
+                    # a part of the tag, or more than the tag
+                    binary other = size < 16 ? full.substr(0, size) : full + get_random_bytes(size - 16);
+                    assertThrows("DECRYPT-ERROR", desc, \decrypt_to_binary(), (alg, encrypted, key, iv, other, Aad),
+                        label);
+                    if (info.streams) {
+                        assertThrows("DECRYPT-ERROR", desc, \get_decryptor(), (alg, key, iv, other, Aad), label);
+                        assertThrows("ENCRYPT-ERROR", desc, sub () {
+                            get_encryptor(alg, key, iv, \tag, size, Aad);
+                        }, NOTHING, label);
+                    }
+                }
+            }
+            binary tag;
+            assertThrows("MAC-ERROR", "negative", sub () { encrypt(alg, "x", key, iv, \tag, -1); }, NOTHING, alg);
+            assertThrows("MAC-ERROR", "too large", sub () { encrypt(alg, "x", key, iv, \tag, 5000); }, NOTHING, alg);
+        }
+    }
+
+    nonceSizeTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary tag;
+            foreach int size in (info.bad_iv) {
+                string label = sprintf("%s nonce of %d bytes", alg, size);
+                string desc = info.iv ? "requires a nonce of" : "has no initialization vector or nonce";
+                binary iv = get_random_bytes(size);
+                assertThrows("ENCRYPT-ERROR", desc, sub () { encrypt(alg, "data", key, iv, \tag, 16); }, NOTHING,
+                    label);
+                assertThrows("DECRYPT-ERROR", desc, \decrypt_to_binary(), (alg, "data", key, iv,
+                    get_random_bytes(16)), label);
+            }
+        }
+
+        # the default value has 8 bytes, which is not the size of the nonce of ChaCha20-Poly1305 and GCM-SIV
+        assertEq(8, DefaultIV.size());
+        foreach string alg in (aead) {
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary tag;
+            code enc = binary sub () { return encrypt(alg, "data", key, NOTHING, \tag, 16); };
+            if (inlist(8, getInfo(alg).bad_iv)) {
+                assertThrows("ENCRYPT-ERROR", "requires a nonce of 12 bytes; got 8", enc, NOTHING, alg);
+                assertThrows("DECRYPT-ERROR", "requires a nonce of 12 bytes; got 8", \decrypt_to_binary(), (alg,
+                    "data", key, NOTHING, get_random_bytes(16)), alg);
+            } else {
+                binary encrypted = enc();
+                assertEq("data", decrypt_to_string(alg, encrypted, key, NOTHING, tag), alg);
+            }
+        }
+
+        # other sizes than the recommended one
+        hash<string, list<int>> sizes = {
+            "aes-256-gcm": (1, 8, 16, 128),
+            "aes-256-ccm": (7, 13),
+            "aes-256-ocb": (1, 15),
+        };
+        foreach hash<auto> i in (sizes.pairIterator()) {
+            binary key = get_random_bytes(32);
+            foreach int size in (i.value) {
+                binary iv = get_random_bytes(size);
+                binary tag;
+                binary encrypted = encrypt(i.key, "data", key, iv, \tag, 16);
+                assertEq("data", decrypt_to_string(i.key, encrypted, key, iv, tag), sprintf("%s %d", i.key, size));
+            }
+        }
+    }
+
+    streamTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            if (!info.streams) {
+                continue;
+            }
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = getNonce(info);
+            foreach int size in ((0, 1, 17, 4128, 5000, 100000)) {
+                binary plain = get_random_bytes(size);
+                foreach *string aad in ((NOTHING, Aad)) {
+                    string label = sprintf("%s %d bytes, AAD %y", alg, size, aad);
+                    binary tag;
+                    binary encrypted = encrypt(alg, plain, key, iv, \tag, 16, aad);
+
+                    foreach code<binary(Transform, binary)> run in ((\write(), \read())) {
+                        binary stream_tag;
+                        assertTrue(encrypted == run(get_encryptor(alg, key, iv, \stream_tag, 16, aad), plain), label);
+                        assertEq(tag, stream_tag, label);
+                        assertTrue(plain == run(get_decryptor(alg, key, iv, tag, aad), encrypted), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! The end of the data in the stream raises an exception
+    streamNotAuthenticTest() {
+        foreach string alg in (aead) {
+            hash<AeadInfo> info = getInfo(alg);
+            if (!info.streams) {
+                continue;
+            }
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = getNonce(info);
+            foreach int size in ((0, 5, 5000)) {
+                binary tag;
+                binary encrypted = encrypt(alg, get_random_bytes(size), key, iv, \tag, 16, Aad);
+                foreach code<binary(Transform, binary)> run in ((\write(), \read())) {
+                    string label = sprintf("%s %d bytes", alg, size);
+                    assertThrows("DECRYPT-ERROR", "the tag", run, (get_decryptor(alg, key, iv, flipByte(tag, 0), Aad),
+                        encrypted), label + " tag");
+                    assertThrows("DECRYPT-ERROR", "the tag", run, (get_decryptor(alg, key, iv, tag, "order 18"),
+                        encrypted), label + " AAD");
+                    assertThrows("DECRYPT-ERROR", "the tag", run, (get_decryptor(alg, key, iv, tag), encrypted),
+                        label + " no AAD");
+                    assertThrows("DECRYPT-ERROR", "the tag", run, (get_decryptor(alg, key, iv, tag, Aad),
+                        encrypted + <00>), label + " more data");
+                    if (size) {
+                        assertThrows("DECRYPT-ERROR", "the tag", run, (get_decryptor(alg, key, iv, tag, Aad),
+                            flipByte(encrypted, 0)), label + " data");
+                        assertThrows("DECRYPT-ERROR", "the tag", run, (get_decryptor(alg, key, iv, tag, Aad),
+                            encrypted.substr(0, size - 1)), label + " less data");
+                    }
+                }
+            }
+        }
+    }
+
+    #! CCM limits the size of the data by the size of the nonce
+    ccmDataSizeTest() {
+        binary key = get_random_bytes(32);
+        binary iv = get_random_bytes(13);
+        binary plain = get_random_bytes(65536);
+        binary tag;
+        binary encrypted = encrypt("aes-256-ccm", plain.substr(0, 65535), key, iv, \tag, 16);
+        assertTrue(plain.substr(0, 65535) == decrypt_to_binary("aes-256-ccm", encrypted, key, iv, tag));
+        assertThrows("ENCRYPT-ERROR", sub () { encrypt("aes-256-ccm", plain, key, iv, \tag, 16); });
+        assertThrows("DECRYPT-ERROR", \decrypt_to_binary(), ("aes-256-ccm", plain, key, iv, tag));
+
+        iv = get_random_bytes(12);
+        encrypted = encrypt("aes-256-ccm", plain, key, iv, \tag, 16);
+        assertTrue(plain == decrypt_to_binary("aes-256-ccm", encrypted, key, iv, tag));
+    }
+
+    #! A cipher that needs all data at once is refused in streams and works in the functions
+    oneCallTest() {
+        list<string> ciphers = (select aead, !getInfo($1).streams)
+            + (select plain_ciphers, $1 =~ /-(cts|xts)$|wrap/);
+        assertGt(5, ciphers.size());
+        foreach string alg in (ciphers) {
+            hash<auto> info = get_cipher_info(alg);
+            binary key = get_random_bytes(info.key_len);
+            binary iv = info.aead ? getNonce(getInfo(alg)) : get_random_bytes(16);
+            binary tag;
+            assertThrows("ENCRYPT-ERROR", "cannot be used in a stream; use encrypt", sub () {
+                if (info.aead) {
+                    get_encryptor(alg, key, iv, \tag, 16);
+                } else {
+                    get_encryptor(alg, key, iv);
+                }
+            }, NOTHING, alg);
+            assertThrows("DECRYPT-ERROR", "cannot be used in a stream; use decrypt_to_binary", \get_decryptor(),
+                info.aead ? (alg, key, iv, get_random_bytes(16)) : (alg, key, iv), alg);
+        }
+
+        foreach string alg in (("aes-256-xts", "aes-128-cbc-cts", "aes-256-wrap")) {
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = get_random_bytes(16);
+            foreach int size in ((16, 4096, 5000)) {
+                binary plain = get_random_bytes(size);
+                assertTrue(plain == decrypt_to_binary(alg, encrypt(alg, plain, key, iv), key, iv),
+                    sprintf("%s %d", alg, size));
+            }
+        }
+    }
+
+    noAuthenticationTest() {
+        assertGt(30, plain_ciphers.size());
+        foreach string alg in (plain_ciphers) {
+            binary key = get_random_bytes(max(get_cipher_info(alg).key_len, 1));
+            binary iv = get_random_bytes(16);
+            binary tag = <cc>;
+            string desc = "has no authentication";
+            bool streams = alg !~ /-(cts|xts)$|wrap/;
+
+            # a tag, the reference for a tag alone, and AAD
+            assertThrows("ENCRYPT-ERROR", desc, sub () { encrypt(alg, "data", key, iv, \tag, 16); }, NOTHING, alg);
+            assertThrows("ENCRYPT-ERROR", desc, sub () { encrypt(alg, "data", key, iv, \tag); }, NOTHING, alg);
+            assertThrows("ENCRYPT-ERROR", desc, \encrypt(), (alg, "data", key, iv, NOTHING, NOTHING, Aad), alg);
+            assertThrows("DECRYPT-ERROR", desc, \decrypt_to_binary(), (alg, "data", key, iv, <00>), alg);
+            assertThrows("DECRYPT-ERROR", desc, \decrypt_to_string(), (alg, "data", key, iv, <00>), alg);
+            assertThrows("DECRYPT-ERROR", desc, \decrypt_to_binary(), (alg, "data", key, iv, NOTHING, Aad), alg);
+            assertThrows("DECRYPT-ERROR", desc, \decrypt_to_string(), (alg, "data", key, iv, NOTHING, Aad), alg);
+            if (streams) {
+                assertThrows("ENCRYPT-ERROR", desc, sub () { get_encryptor(alg, key, iv, \tag, 16); }, NOTHING, alg);
+                assertThrows("ENCRYPT-ERROR", desc, sub () { get_encryptor(alg, key, iv, \tag); }, NOTHING, alg);
+                assertThrows("ENCRYPT-ERROR", desc, \get_encryptor(), (alg, key, iv, NOTHING, NOTHING, Aad), alg);
+                assertThrows("DECRYPT-ERROR", desc, \get_decryptor(), (alg, key, iv, <00>), alg);
+                assertThrows("DECRYPT-ERROR", desc, \get_decryptor(), (alg, key, iv, NOTHING, Aad), alg);
+            }
+            assertEq(<cc>, tag, alg);
+        }
+
+        # no tag and no AAD are the same as empty ones
+        binary key = get_random_bytes(32);
+        binary iv = get_random_bytes(16);
+        binary encrypted = encrypt("aes-256-cbc", "data", key, iv, NOTHING, NOTHING, "");
+        assertEq("data", decrypt_to_string("aes-256-cbc", encrypted, key, iv, binary(), binary()));
+    }
+
+    tlsCipherTest() {
+        foreach string alg in (tls) {
+            binary key = get_random_bytes(get_cipher_info(alg).key_len);
+            binary iv = get_random_bytes(16);
+            string desc = "for TLS records only";
+            binary tag;
+            assertThrows("ENCRYPT-ERROR", desc, \encrypt(), (alg, "data", key, iv), alg);
+            assertThrows("ENCRYPT-ERROR", desc, sub () { encrypt(alg, "data", key, iv, \tag, 16, Aad); }, NOTHING, alg);
+            assertThrows("ENCRYPT-ERROR", desc, \get_encryptor(), (alg, key, iv), alg);
+            assertThrows("DECRYPT-ERROR", desc, \decrypt_to_binary(), (alg, "data", key, iv), alg);
+            assertThrows("DECRYPT-ERROR", desc, \decrypt_to_string(), (alg, "data", key, iv, get_random_bytes(16)),
+                alg);
+            assertThrows("DECRYPT-ERROR", desc, \get_decryptor(), (alg, key, iv), alg);
+        }
+    }
+
+    private static hash<AeadInfo> getInfo(string alg) {
+        # an alias does not name the mode
+        switch (get_cipher_info(alg).name.lwr()) {
+            case /poly1305/: return ChaCha;
+            case /gcm-siv/: return GcmSiv;
+            case /siv/: return Siv;
+            case /gcm/: return Gcm;
+            case /ccm/: return Ccm;
+            case /ocb/: return Ocb;
+        }
+        throw "CIPHER-ERROR", sprintf("%y is not covered by this test", alg);
+    }
+
+    #! Returns a nonce for the cipher, or the default value of the argument if it has none
+    private static binary getNonce(hash<AeadInfo> info) {
+        return info.iv ? get_random_bytes(info.iv) : DefaultIV;
+    }
+
+    private static binary write(Transform t, binary data) {
+        BinaryOutputStream out();
+        TransformOutputStream os(out, t);
+        os.write(data);
+        os.close();
+        return out.getData();
+    }
+
+    private static binary read(Transform t, binary data) {
+        TransformInputStream is(new BinaryInputStream(data), t);
+        BinaryOutputStream out();
+        while (*binary b = is.read(65536)) {
+            out.write(b);
+        }
+        return out.getData();
+    }
+
+    #! Returns the data with one byte changed
+    private static binary flipByte(binary b, int offset) {
+        return b.substr(0, offset) + parse_hex_string(sprintf("%02x", b[offset] ^ 0x80)) + b.substr(offset + 1);
+    }
+}

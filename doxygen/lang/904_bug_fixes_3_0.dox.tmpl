@@ -921,6 +921,8 @@
       @ref Qore::StringOutputStream::getData() "StringOutputStream::getData()" ignoring the constructor's encoding
     - fixed @ref Qore::TransformOutputStream "TransformOutputStream" and
       @ref Qore::TransformInputStream "TransformInputStream" holding back decompressed output that exceeds one buffer
+    - tags and additional authenticated data work with all authenticated ciphers, such as \c "chacha20-poly1305" and
+      \c "aes-256-ccm" (see @ref authenticated_encryption)
     - an encryption transform or a bzip2 compression transform (see @ref Qore::Transform "Transform") that is used for a
       second stream raises an exception
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another

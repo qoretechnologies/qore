@@ -99,9 +99,9 @@ public class CryptoStreamTest inherits QUnit::Test {
         assertEq(EncDesEde, encryptOutput(Str, CRYPTO_ALG_DES_EDE, Key, NOTHING, 10));
         assertEq(EncDesEde3, encryptOutput(Str, CRYPTO_ALG_DES_EDE3, Key, NOTHING, 10));
 
-        assertEq(EncAes128, encryptOutput(Str, CRYPTO_ALG_AES_128, Key, NOTHING, 10));
-        assertEq(EncAes192, encryptOutput(Str, CRYPTO_ALG_AES_192, Key, NOTHING, 10));
-        assertEq(EncAes256, encryptOutput(Str, CRYPTO_ALG_AES_256, Key, NOTHING, 10));
+        assertEq(EncAes128, encryptOutput(Str, CRYPTO_ALG_AES_128, Key, NOTHING, 10, \mac_aes128, 16));
+        assertEq(EncAes192, encryptOutput(Str, CRYPTO_ALG_AES_192, Key, NOTHING, 10, \mac_aes192, 16));
+        assertEq(EncAes256, encryptOutput(Str, CRYPTO_ALG_AES_256, Key, NOTHING, 10, \mac_aes256, 16));
 
         assertEq(Str, decryptInput(EncBlowfish, CRYPTO_ALG_BLOWFISH, Key, NOTHING, 1, 10).toString());
         assertEq(Str, decryptInput(EncDes, CRYPTO_ALG_DES, Key, NOTHING, 1, 10).toString());
@@ -119,7 +119,7 @@ public class CryptoStreamTest inherits QUnit::Test {
         assertEq(Str, decryptOutput(EncAes192, CRYPTO_ALG_AES_192, Key, NOTHING, 10, mac_aes192).toString());
         assertEq(Str, decryptOutput(EncAes256, CRYPTO_ALG_AES_256, Key, NOTHING, 10, mac_aes256).toString());
 
-        map testEncryptionStreams($1.key, $1.value), get_crypto_info().pairIterator();
+        map testEncryptionStreams($1, get_cipher_info($1)), keys get_crypto_info();
     }
 
     private testEncryptionStreams(string alg, hash<auto> eh) {
@@ -130,15 +130,17 @@ public class CryptoStreamTest inherits QUnit::Test {
             return;
         }
 
-        binary mac;
+        # a MAC is made and required by GCM ciphers and refused by the others
+        *binary mac;
+        *int mac_size = eh.type == "GCM" ? 16 : NOTHING;
         *binary iv;
         if (eh.iv_len == 16) {
             iv = DefaultIV16;
         }
-        binary bin = encryptInput(Str, alg, Key, iv, 1, 10, \mac, 16);
+        binary bin = encryptInput(Str, alg, Key, iv, 1, 10, \mac, mac_size);
         assertEq(Str, decryptInput(bin, alg, Key, iv, 1, 10, mac).toString());
         assertEq(Str, decryptOutput(bin, alg, Key, iv, 10, mac).toString());
-        bin = encryptOutput(Str, alg, Key, iv, 10, \mac, 16);
+        bin = encryptOutput(Str, alg, Key, iv, 10, \mac, mac_size);
         assertEq(Str, decryptInput(bin, alg, Key, iv, 1, 10, mac).toString());
         assertEq(Str, decryptOutput(bin, alg, Key, iv, 10, mac).toString());
 
@@ -159,10 +161,10 @@ public class CryptoStreamTest inherits QUnit::Test {
         # test with IVs if the algorithm supports it
         if (eh.iv_len != -1) {
             binary iv0 = get_random_bytes(16);
-            bin = encryptInput(Str, alg, Key, iv0, 1, 10, \mac, 16);
+            bin = encryptInput(Str, alg, Key, iv0, 1, 10, \mac, mac_size);
             assertEq(Str, decryptInput(bin, alg, Key, iv0, 1, 10, mac).toString());
             assertEq(Str, decryptOutput(bin, alg, Key, iv0, 10, mac).toString());
-            bin = encryptOutput(Str, alg, Key, iv0, 10, \mac, 16);
+            bin = encryptOutput(Str, alg, Key, iv0, 10, \mac, mac_size);
             assertEq(Str, decryptInput(bin, alg, Key, iv0, 1, 10, mac).toString());
             assertEq(Str, decryptOutput(bin, alg, Key, iv0, 10, mac).toString());
 
@@ -185,10 +187,10 @@ public class CryptoStreamTest inherits QUnit::Test {
 
         # test with AAD if the algorithm supports it
         if (eh.type == "GCM") {
-            bin = encryptInput(Str, alg, Key, iv, 1, 10, \mac, 16, Aad);
+            bin = encryptInput(Str, alg, Key, iv, 1, 10, \mac, mac_size, Aad);
             assertEq(Str, decryptInput(bin, alg, Key, iv, 1, 10, mac, Aad).toString());
             assertEq(Str, decryptOutput(bin, alg, Key, iv, 10, mac, Aad).toString());
-            bin = encryptOutput(Str, alg, Key, iv, 10, \mac, 16, Aad);
+            bin = encryptOutput(Str, alg, Key, iv, 10, \mac, mac_size, Aad);
             assertEq(Str, decryptInput(bin, alg, Key, iv, 1, 10, mac, Aad).toString());
             assertEq(Str, decryptOutput(bin, alg, Key, iv, 10, mac, Aad).toString());
 
@@ -198,12 +200,18 @@ public class CryptoStreamTest inherits QUnit::Test {
         }
     }
 
+    private Transform getEncryptor(string alg, data key, *data iv, *reference mac, *int mac_size, *data aad) {
+        return mac_size
+            ? get_encryptor(alg, key, iv, \mac, mac_size, aad)
+            : get_encryptor(alg, key, iv, NOTHING, NOTHING, aad);
+    }
+
     private binary encryptInput(data src, string alg, data key, *data iv, int chunk, int readSize, *reference mac, *int mac_size, *data aad) {
-        return processInput(src, get_encryptor(alg, key, iv, \mac, mac_size, aad), chunk, readSize);
+        return processInput(src, getEncryptor(alg, key, iv, \mac, mac_size, aad), chunk, readSize);
     }
 
     private binary encryptOutput(data src, string alg, data key, *data iv, int writeSize, *reference mac, *int mac_size, *data aad) {
-        return processOutput(src, get_encryptor(alg, key, iv, \mac, mac_size, aad), writeSize);
+        return processOutput(src, getEncryptor(alg, key, iv, \mac, mac_size, aad), writeSize);
     }
 
     private binary decryptInput(data src, string alg, data key, *data iv, int chunk, int readSize, *binary mac, *data aad) {
