@@ -127,7 +127,8 @@ class ReleaseReport {
         bool done = False;
     }
 
-    private constructor(Queue stream_queue, Queue released) {
+    # the Queue can be deleted by another thread at any time, also between the check of the caller and this call
+    private constructor(*Queue stream_queue, Queue released) {
         self.stream_queue := stream_queue;
         self.released = released;
     }
