@@ -977,8 +977,7 @@ void FtpPortAcceptPollOperationPriv::deref(ExceptionSink* xsink) {
             // handleAcceptComplete's releaseCurrentOp, and for the
             // SocketAcceptPollOperation family it does not close sockets.
             current_op->abort(xsink);
-            current_op->deref(xsink);
-            current_op = nullptr;
+            releaseCurrentOp(xsink);
         }
         if (client_sock) {
             client_sock->deref(xsink);
@@ -1016,13 +1015,16 @@ void FtpPortAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
         current_op->deref(xsink);
         current_op = nullptr;
     }
+    if (ssl_obj) {
+        ssl_obj->deref(xsink);
+        ssl_obj = nullptr;
+    }
 }
 
 void FtpPortAcceptPollOperationPriv::abort(ExceptionSink* xsink) {
     if (current_op) {
         current_op->abort(xsink);
-        current_op->deref(xsink);
-        current_op = nullptr;
+        releaseCurrentOp(xsink);
     }
     if (client_sock) {
         client_sock->closeIo(xsink);
@@ -1109,14 +1111,29 @@ QoreHashNode* FtpPortAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink
         // Start SSL upgrade on the accepted socket
         client_sock->ref();  // ref for the SSL op
         ReferenceHolder<QoreSocketObject> sock_ref(client_sock, xsink);
-        current_op = new SocketUpgradeClientSslPollOperation(xsink, client_sock);
+        ReferenceHolder<SocketUpgradeClientSslPollOperation> ssl_op(
+            new SocketUpgradeClientSslPollOperation(xsink, client_sock, true), xsink);
         sock_ref.release();
+        if (*xsink) {
+            state = AcceptState::COMPLETE;
+            return nullptr;
+        }
+        // the handshake has an object of its own with the accepted socket: an operation reads the socket to poll from
+        // the "sock" member of its object, and that of this operation's object is the listening socket, which has no
+        // events for the handshake
+        ssl_op->ref();  // ref for the object
+        ssl_obj = new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *ssl_op);
+        ssl_op->setSelf(ssl_obj);
+        qore_poll_op_set_member(ssl_obj, "sock", (*client_sock_obj)->objectRefSelf(), xsink);
+        if (!*xsink) {
+            qore_poll_op_set_member(ssl_obj, "goal", new QoreStringNode("upgrade-client-ssl"), xsink);
+        }
+        current_op = ssl_op.release();
         if (*xsink) {
             releaseCurrentOp(xsink);
             state = AcceptState::COMPLETE;
             return nullptr;
         }
-        current_op->setSelf(*this->self);
         state = AcceptState::SSL_UPGRADE;
         // Drive immediately — might complete in one shot
         return continuePoll(xsink);

@@ -2726,6 +2726,11 @@
     give the CA certificates that the server is verified against, and only those
     (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>).
 
+    @par FTPS Data Connections
+    With FTPS, transfers of an @ref Qore::FtpClient "FtpClient" in active mode (\c PORT) work; each one ended with a
+    timeout before. An upload ends its data connection only after the server has read all of the data, which could be
+    cut before with TLS 1.3.
+
     @par TLS Certificate Pinning Option
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
     pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).

@@ -283,6 +283,7 @@ const char* FtpDataPollOperationPriv::getStateImpl() const {
         case FtpDataState::SSL_UPGRADE: return "data-ssl-upgrade";
         case FtpDataState::RECEIVING: return "data-receiving";
         case FtpDataState::SENDING: return "data-sending";
+        case FtpDataState::FINISHING: return "data-finishing";
         case FtpDataState::DONE: return "data-done";
         case FtpDataState::CLOSED: return "data-closed";
     }
@@ -405,9 +406,7 @@ int FtpDataPollOperationPriv::startSendData(ExceptionSink* xsink) {
 
     if (!*send_data || send_offset >= (*send_data)->size()) {
         // Nothing left to send
-        data_sock->closeIo(xsink);
-        data_state = FtpDataState::DONE;
-        return 0;
+        return startFinish(xsink);
     }
     // Create a binary node for the remaining data
     size_t remaining = (*send_data)->size() - send_offset;
@@ -425,6 +424,27 @@ int FtpDataPollOperationPriv::startSendData(ExceptionSink* xsink) {
     return 0;
 }
 
+int FtpDataPollOperationPriv::startFinish(ExceptionSink* xsink) {
+    assert(!current_op);
+    if (!data_sock->isSecure()) {
+        // the server gets the end of the data with the close
+        data_sock->closeIo(xsink);
+        data_state = FtpDataState::DONE;
+        return 0;
+    }
+    // with TLS 1.3, the server sends session tickets after the handshake, which are not read here: a close with unread
+    // data resets the connection, and the server then loses the data that it has not read yet
+    data_sock->ref();  // ref for inner op
+    current_op = new SocketLingeringClosePollOperation(xsink, data_sock, 0);
+    if (*xsink) {
+        closeAndSetClosed(xsink);
+        return -1;
+    }
+    current_op->setSelf(*self);
+    data_state = FtpDataState::FINISHING;
+    return 0;
+}
+
 // --- State handlers ---
 
 QoreHashNode* FtpDataPollOperationPriv::continuePoll(ExceptionSink* xsink) {
@@ -437,6 +457,8 @@ QoreHashNode* FtpDataPollOperationPriv::continuePoll(ExceptionSink* xsink) {
             return handleReceiving(xsink);
         case FtpDataState::SENDING:
             return handleSending(xsink);
+        case FtpDataState::FINISHING:
+            return handleFinishing(xsink);
         case FtpDataState::DONE:
         case FtpDataState::CLOSED:
             return nullptr;
@@ -489,10 +511,8 @@ QoreHashNode* FtpDataPollOperationPriv::handleConnecting(ExceptionSink* xsink) {
         if (startSendData(xsink)) {
             return nullptr;
         }
-        if (data_state == FtpDataState::DONE) {
-            return nullptr;
-        }
-        return handleSending(xsink);
+        // there may be nothing to send: the operation is done or finishing then
+        return continuePoll(xsink);
     }
 }
 
@@ -528,10 +548,8 @@ QoreHashNode* FtpDataPollOperationPriv::handleSslUpgrade(ExceptionSink* xsink) {
         if (startSendData(xsink)) {
             return nullptr;
         }
-        if (data_state == FtpDataState::DONE) {
-            return nullptr;
-        }
-        return handleSending(xsink);
+        // there may be nothing to send: the operation is done or finishing then
+        return continuePoll(xsink);
     }
 }
 
@@ -622,8 +640,27 @@ QoreHashNode* FtpDataPollOperationPriv::handleSending(ExceptionSink* xsink) {
         return nullptr;
     }
     releaseCurrentOp(xsink);
-    // All data sent — close data socket to signal EOF to server
-    data_sock->closeIo(xsink);
+    // All data sent — end the data connection to signal EOF to server
+    if (startFinish(xsink)) {
+        return nullptr;
+    }
+    return continuePoll(xsink);
+}
+
+QoreHashNode* FtpDataPollOperationPriv::handleFinishing(ExceptionSink* xsink) {
+    assert(current_op);
+    ExceptionSink poll_xsink;
+    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    if (poll_xsink) {
+        xsink->assimilate(poll_xsink);
+        closeAndSetClosed(xsink);
+        return nullptr;
+    }
+    if (poll_info) {
+        return poll_info;
+    }
+    // the operation has closed the socket
+    releaseCurrentOp(xsink);
     data_state = FtpDataState::DONE;
     return nullptr;
 }

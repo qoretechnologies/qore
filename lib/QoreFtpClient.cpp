@@ -1646,25 +1646,26 @@ struct qore_ftp_private {
             return -1;
         }
 
+        // with PROT P, the accept operation has made the TLS connection already
         FtpDataPollOperationPriv* data_op;
         if (send_input_stream) {
             send_input_stream->ref();
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, send_input_stream);
+                false, send_input_stream);
         } else if (!recv_mode) {
             BinaryNode* send_bin = new BinaryNode;
             if (send_len) {
                 send_bin->append(send_data_ptr, send_len);
             }
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, send_bin);
+                false, send_bin);
         } else if (recv_output_stream) {
             recv_output_stream->ref();
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, recv_output_stream);
+                false, recv_output_stream);
         } else {
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, true);
+                false, true);
         }
         data_op_obj->setPrivate(CID_FTPDATAPOLLOPERATION, data_op);
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
