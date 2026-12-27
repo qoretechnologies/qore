@@ -1473,8 +1473,10 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 try {
                     info = findToolForCall(cx, params.name);
                 } catch (hash<ExceptionInfo> ex) {
-                    # the call is not rejected over its headers: it looks the tool up again and reports the error
-                    # as a call does
+                    # the call is not rejected over its headers: it raises the exception again when it looks the
+                    # tool up, and so reports the error as a call does; it does not look the tool up again, as a
+                    # tool found then would run without the check of the headers
+                    _mcp_call_tool = {"name": params.name, "ex": ex};
                     return;
                 }
                 _mcp_call_tool = {"name": params.name, "info": info};
@@ -3039,7 +3041,8 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
         For a \c tools/call request of a modern protocol version, the tool is looked up before the call is accepted,
         to check the \c Mcp-Param-* headers of the request, and the call uses the tool found then.  An exception
-        raised there does not reject the request: the call looks the tool up again and reports the error.
+        raised there does not reject the request: the call raises it again where it looks up its tool, and reports
+        the error.
 
         @param cx the request context
         @param name the name of the tool
@@ -3051,10 +3054,14 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     }
 
     #! Returns the tool of a call: the one that the check of the headers of the request found, else the one that
-    #! findToolForCall() finds (qore#10176)
+    #! findToolForCall() finds; raises the exception of the lookup of the check of the headers again (qore#10176)
     private:internal *hash<McpToolInfo> findToolForRequest(hash<auto> cx, string name) {
         if (_mcp_call_tool && _mcp_call_tool.name == name) {
-            return (remove _mcp_call_tool).info;
+            hash<auto> found = remove _mcp_call_tool;
+            if (found.ex) {
+                throw found.ex.err, found.ex.desc, found.ex.arg;
+            }
+            return found.info;
         }
         return findToolForCall(cx, name);
     }
@@ -7062,8 +7069,8 @@ thread_local *hash<McpSchemaDefinitionState> _mcp_tddefs;
 thread_local *hash<McpCallCancelScopeInfo> _mcp_cancel_scope;
 #! The session that initialize() created for the request that this thread handles (qore#10176)
 thread_local *string _mcp_init_session;
-#! The tool that the check of the headers of the request that this thread handles found: \c name, \c info
-#! (qore#10176)
+#! The tool that the check of the headers of the request that this thread handles found: \c name, and \c info or
+#! the exception of the lookup (\c ex) (qore#10176)
 thread_local *hash<auto> _mcp_call_tool;
 #! Whether createTask() returns the task that the idempotency key names (\c reuse), and whether it did
 #! (\c existing), for the request that this thread handles (qore#10176)
