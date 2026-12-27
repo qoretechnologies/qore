@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.9";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -437,6 +437,11 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_9 RestSchemaActions v1.9
+    - the import of a vendor's document can keep operations that a new document does not declare any more (see
+      @ref RestSchemaActions::RestSchemaNormalizationInfo::retain_operations "retain_operations")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
 
     @section restschemaactionsv1_7 RestSchemaActions v1.7
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

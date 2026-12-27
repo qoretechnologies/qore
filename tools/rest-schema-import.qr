@@ -231,7 +231,7 @@ class RestSchemaImport {
                 "output": resolvePath(dir, d.output),
                 "operations": getOperations(d.ops.val() ? resolvePath(dir, d.ops) : NOTHING, d.op,
                     d.manifest),
-                "normalize": getNormalizations(d.normalize, path),
+                "normalize": getNormalizations(d.normalize, path, dir),
                 "server_url": d.server_url,
                 "json": d.json,
             };
@@ -246,10 +246,12 @@ class RestSchemaImport {
     #! Returns the declared repairs described by a spec file
     /** @param normalize the \c "normalize" member of a document entry
         @param path the spec file, for error messages
+        @param dir the directory of the spec file, which the paths in it are relative to
 
         @return the repairs, or @ref nothing when none were declared
     */
-    private *list<hash<RestSchemaNormalizationInfo>> getNormalizations(auto normalize, string path) {
+    private *list<hash<RestSchemaNormalizationInfo>> getNormalizations(auto normalize, string path,
+            string dir) {
         if (!exists normalize) {
             return;
         }
@@ -264,7 +266,8 @@ class RestSchemaImport {
             if (!n.reason.val()) {
                 error("every entry of \"normalize\" in %y needs a \"reason\"", path);
             }
-            if (!n.operations && !n.relax_oneof && !n.replace_required && !n.rename_paths && !n.replace_values) {
+            if (!n.operations && !n.relax_oneof && !n.replace_required && !n.rename_paths && !n.replace_values
+                    && !n.retain_operations) {
                 error("the repair %y in %y does nothing: it names no operations, compositions, or "
                     "required-property or path repairs", n.reason, path);
             }
@@ -288,6 +291,17 @@ class RestSchemaImport {
             foreach auto ptr in (n.relax_oneof ?? ()) {
                 relax += ptr.toString();
             }
+            *hash<RestSchemaRetainedOperationsInfo> retain;
+            if (exists n.retain_operations) {
+                if (n.retain_operations.typeCode() != NT_HASH || !n.retain_operations.source.val()
+                        || !n.retain_operations.operations) {
+                    error("\"retain_operations\" in the repair %y must have \"source\" and \"operations\"", n.reason);
+                }
+                retain = <RestSchemaRetainedOperationsInfo>{
+                    "source": resolvePath(dir, n.retain_operations.source),
+                    "operations": RestSchemaImporter::parseOperations(n.retain_operations.operations),
+                };
+            }
             rv += <RestSchemaNormalizationInfo>{
                 "reason": n.reason,
                 "operations": n.operations ? RestSchemaImporter::parseOperations(n.operations) : (),
@@ -297,6 +311,7 @@ class RestSchemaImport {
                 "replace_required": n.replace_required,
                 "rename_paths": n.rename_paths,
                 "replace_values": n.replace_values,
+                "retain_operations": retain,
             };
         }
         return rv;
