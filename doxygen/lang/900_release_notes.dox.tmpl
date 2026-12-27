@@ -4184,6 +4184,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - restricted code gets the generic API call child of a provider that is lent to it (see @ref dataprovider_v3_53;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+      - what trusted code registered in the action catalog runs with its own rights wherever a sandboxed or restricted
+        reader reaches it (@ref dataprovider_v3_53;
+        <a href="https://github.com/qoretechnologies/qore/issues/8407">issue 8407</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8970">issue 8970</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
         @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
@@ -4936,6 +4940,8 @@
         @ref qore_3_0_0_compatibility; <a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
       - a host that can hold credentials is masked in the connection target of its debug log and poll operations
         (@ref smtpclient_v2_6; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      - the SMTP data provider takes the options for the check of the server's certificate together with a URL
+        (@ref smtpclient_v2_8; <a href="https://github.com/qoretechnologies/qore/issues/9970">issue 9970</a>)
       - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module

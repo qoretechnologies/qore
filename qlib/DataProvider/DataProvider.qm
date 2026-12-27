@@ -2420,6 +2420,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - columnar filters, the group-by processor and processors that work on blocks give a DataFrame also for a DataFrame
       that is lent to a sandboxed Program that cannot use reflection, instead of \c REFLECTION-ACCESS-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - what trusted code registered (deferred registrations, \c get_dynamic_options callbacks and deferred output types)
+      runs with its own rights also when a sandboxed or restricted reader reaches it from inside another registration
+      or callback that the catalog runs for a reader
+      (<a href="https://github.com/qoretechnologies/qore/issues/8407">issue 8407</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8970">issue 8970</a>)
+    - such a reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR if no thread can be started for the registration, which stays
+      pending for the next reader
 
     @section dataprovider_v3_52 DataProvider v3.52
     - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",
