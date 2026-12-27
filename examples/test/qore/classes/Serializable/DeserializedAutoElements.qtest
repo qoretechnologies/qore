@@ -295,6 +295,17 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
                 }
             }
         }
+        # a weak reference to a hash<auto> that another part of the data holds
+        hash<SerializationInfo> info = Serializable::serializeToData({"held": h, "n": 1});
+        string held = info._index{info._data._index}._members.held._index;
+        info._index += {
+            "outer": <HashSerializationInfo>{
+                "_hash": "^hash",
+                "_members": {"a": <IndexedObjectSerializationInfo>{"_weak": held}},
+            },
+        };
+        assertThrows("RUNTIME-TYPE-ERROR", "^key 'a' expects type 'hash', but got type 'hash<auto>' instead$",
+            \Serializable::deserialize(), (info,), "a weak reference");
         assertEq({"one": {"b": 1, "c": "x"}}, Serializable::deserialize(HashOuter), "the next call");
     }
 
