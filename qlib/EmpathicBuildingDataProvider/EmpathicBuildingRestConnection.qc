@@ -93,41 +93,45 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         @since RestClient 2.2
     */
     private hash<auto> refreshTokenIntern(*reference<hash<auto>> info) {
-        # restore the old serialization option on exit
-        string old_ds = ds;
-        on_exit setSerialization(old_ds);
         # use URL form encoding for the message body
-        setSerialization("url");
-
-        # do a normal login if there is no refresh token, or if refresh operations are marked as broken
-        if ((broken_refresh || !refresh_token) && (username.val() && password.val())) {
-            return loginIntern(\info);
-        }
-
-        # get a new token with the refresh token
-        try {
-            return gotOAuth2LoginInfo(doHaltianTokenRefreshRequest(\info), True);
-        } catch (hash<ExceptionInfo> ex) {
-            if (refreshTokenInvalid(ex, info) && username.val() && password.val()) {
-                debug("");
+        return runWithSerialization("url", hash<auto> sub () {
+            # do a normal login if there is no refresh token, or if refresh operations are marked as broken
+            if ((broken_refresh || !refresh_token) && (username.val() && password.val())) {
                 return loginIntern(\info);
             }
-            rethrow;
-        }
+
+            # get a new token with the refresh token
+            try {
+                return gotOAuth2LoginInfo(doHaltianTokenRefreshRequest(\info), True);
+            } catch (hash<ExceptionInfo> ex) {
+                if (refreshTokenInvalid(ex, info) && username.val() && password.val()) {
+                    debug("");
+                    return loginIntern(\info);
+                }
+                rethrow;
+            }
+        });
     }
 
     private bool refreshTokenInvalid(hash<ExceptionInfo> ex, *hash<auto> info) {
         return info."response-code" == 401;
     }
 
-    #! Checks if a login is necessary; if so, then the login is performed
-    private checkLogin(*reference<hash<auto>> info) {
-        if (!token.val()) {
-            if (refresh_token) {
-                refreshTokenIntern(\info);
-            } else if (username.val() && password.val()) {
-                loginIntern(\info);
-            }
+    #! Returns @ref True if the client has no token and can get one
+    /** @since %EmpathicBuildingDataProvider 1.14
+    */
+    private bool needsLogin() {
+        return !token.val() && (refresh_token || (username.val() && password.val()));
+    }
+
+    #! Gets a token with the refresh token, if there is one, or else with the username and password
+    /** @since %EmpathicBuildingDataProvider 1.14
+    */
+    private acquireLogin(*reference<hash<auto>> info) {
+        if (refresh_token) {
+            refreshTokenIntern(\info);
+        } else {
+            loginIntern(\info);
         }
     }
 
@@ -142,6 +146,17 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
             h.token_type = "Bearer";
         }
         return RestClient::gotOAuth2LoginInfo(h, refresh);
+    }
+
+    #! Returns the options with the current login of the client, with the names of this client's options
+    /** @since %EmpathicBuildingDataProvider 1.14
+    */
+    private hash<auto> getLoginOptions(*string old_token_type) {
+        hash<auto> rv = RestClient::getLoginOptions(old_token_type);
+        if (exists rv.oauth2_refresh_token) {
+            rv.refresh_token = remove rv.oauth2_refresh_token;
+        }
+        return rv - "oauth2_token_expiry";
     }
 
     #! Returns the deserialized response body of a Haltian token refresh request
@@ -237,13 +252,10 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
 
     #! Authenticates with a user and password if configured
     private hash<auto> loginIntern(*reference<hash<auto>> info) {
-        # restore the old serialization option on exit
-        string old_ds = ds;
-        on_exit setSerialization(old_ds);
         # use URL form encoding for the message body
-        setSerialization("url");
-
-        return gotOAuth2LoginInfo(doHaltianLoginRequest(\info));
+        return runWithSerialization("url", hash<auto> sub () {
+            return gotOAuth2LoginInfo(doHaltianLoginRequest(\info));
+        });
     }
 }
 
@@ -282,9 +294,6 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
 
         #! Serializes token acquisition
         Mutex login_lock();
-
-        #! The authorization header with the token that the current token replaced; protected by the config lock
-        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -389,25 +398,6 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         return canLogin();
     }
 
-    #! Sets a token for authentication
-    /** @param token_type the token type (e.g., "Bearer")
-        @param token the access token
-        @param new_refresh_token an optional refresh token
-        @param token_expiry an optional token expiry timestamp
-
-        @since %EmpathicBuildingDataProvider 1.12
-    */
-    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
-        {
-            AutoWriteLock al(config_lock);
-            string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
-            if (headers{header}.val()) {
-                replaced_auth = headers{header};
-            }
-        }
-        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
-    }
-
     #! Reuses a newer token or acquires one after a request is rejected
     /** A header that the caller set for its request is not a token of the client: that it differs from the client's does
         not tell that the client got a new token
@@ -416,6 +406,9 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
     */
     private refreshTokenForRequest(*hash<auto> hdr) {
         AutoLock al(login_lock);
+        if (isLoginReplaced(hdr)) {
+            return;
+        }
         {
             AutoReadLock crl(config_lock);
             string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
@@ -424,8 +417,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             # A request with a header of its own does not tell anything about the client's token, which is replaced
             # unless it was acquired just before.
             if (headers{header}.val() && headers{header} != hdr{header}
-                    && (hdr{header} === replaced_auth
-                        || (now_us() - token_timestamp) < RestClient::RestClient::MinimumTokenRefresh)) {
+                    && (now_us() - token_timestamp) < RestClient::RestClient::MinimumTokenRefresh) {
                 return;
             }
         }

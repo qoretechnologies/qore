@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.51
+%requires(reexport) RestClient >= 2.52
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.35";
+    version = "1.36";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -167,7 +167,9 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     - \c client_credentials and \c password grant types with automatic login
     - Token refresh via refresh tokens, or a new token for \c client_credentials (proactive before a request, reactive
       via 401 retry)
-    - Concurrent refresh serialization — only one thread refreshes at a time
+    - One login or renewal at a time: the requests that wait for it use its result, the new token or the error with
+      which the token server answered, and a request that is refused with a token that was replaced meanwhile is sent
+      again with the new one (see @ref restclient_token_state)
     - Configurable basic auth for token requests
 
     The \c update_options constructor callback receives changed token options after initial login
@@ -251,6 +253,11 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_36 Version 1.36
+    - requests that are refused at the same time share one new token, requests that wait for a first login share it,
+      and those that wait for a renewal that the token server refuses end with its error without a token request of
+      their own (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
     @subsection restclientio_v1_35 Version 1.35
     - an error answer with a body of a structured type, such as JSON, whose text is not valid in its encoding raises
       \c REST-RESPONSE-ERROR with the HTTP status and the body as received, and no longer \c INVALID-ENCODING without
@@ -655,6 +662,11 @@ resp = rc.restGet("/api/data");
     the copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
 */
 thread_local *hash<auto> rest_io_other_origin_copy;
+
+#! The authentication headers that the clients gave the requests of the thread, by the unique hash of the client
+/** Each request in progress has an entry, which is empty if the caller gave the request its own header (qore#9980)
+*/
+thread_local *hash<string, list<string>> rest_io_logins;
 
 #! The copy with another validator that copyWithValidator() is making on the thread, through the virtual copyWithUrl()
 /** \c src: the client that is copied; \c validator: the validator of the copy; \c done: set by the first
@@ -1607,6 +1619,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             Condition oauth2_cond();
             #! True if a thread is currently refreshing the OAuth2 token
             bool oauth2_refreshing = False;
+            #! The thread that is renewing the login while \c oauth2_refreshing is set
+            transient int login_renewal_tid = 0;
+            #! The thread whose token request was answered, until the answer is found to have a token
+            transient int login_answer_tid = 0;
+            #! The number of renewals of the login that have ended; protected by \c oauth2_mutex
+            transient int login_renewals = 0;
+            #! The answer of the token server that ended the last renewal, if it was an error (keys: err, desc, arg)
+            transient *hash<auto> login_renewal_error;
 
             # --- Alt token signer for proxy-based OAuth2 ---
 
@@ -4045,6 +4065,9 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 }
             }
             ensureToken();
+            # the thread can be in a request of its own with this client
+            enterRequestLogin();
+            on_exit leaveRequestLogin();
             # the caller's headers may be narrowed to one value type (e.g. hash<string, int> for {"X-Count": 1}),
             # so the Accept header is added in a hash that accepts values of any type
             {
@@ -4489,8 +4512,12 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
         }
 
         #! Gives the active call options to the first request; any nested request made within it gets none
-        /** A nested request that is made with options of its own has these */
+        /** A nested request that is made with options of its own has these.  Also starts the record of the login that the
+            client gives the request (see enterRequestLogin())
+        */
         private bool enterRequestOptions() {
+            enterRequestLogin();
+            on_error leaveRequestLogin();
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
@@ -4508,6 +4535,7 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
         #! Ends the scope started by @ref enterRequestOptions()
         /** The scope also ends in a cancelled thread, which gets no lock (see popActiveCallOptions()) */
         private leaveRequestOptions(bool entered) {
+            leaveRequestLogin();
             if (entered) {
                 defer_thread_cancel(\leaveRequestOptionsIntern());
             }
@@ -4529,6 +4557,22 @@ while (*binary chunk = resp.stream.read(64 * 1024)) {
                 }
             }
             popActiveCallOptionsIntern();
+        }
+
+        #! Starts the record of the login that the client gives a request of the current thread (see isLoginReplaced())
+        private:internal enterRequestLogin() {
+            string id = get_object_unique_hash(self);
+            rest_io_logins{id} = rest_io_logins{id} ? rest_io_logins{id} + "" : ("",);
+        }
+
+        #! Ends the record started by enterRequestLogin()
+        private:internal leaveRequestLogin() {
+            string id = get_object_unique_hash(self);
+            if (rest_io_logins{id}.size() <= 1) {
+                remove rest_io_logins{id};
+            } else {
+                splice rest_io_logins{id}, -1, 1;
+            }
         }
 
         #! Returns active per-call options from request_context or the current thread's call-option stack
@@ -5095,7 +5139,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # payload when the token has expired; refresh and retry once
             if (isBodyAuthError(resp)) {
                 bool repeat = !refused || refused.repeat;
-                if ((!refused || refused.same_origin) && canRetryAuth()) {
+                if ((!refused || refused.same_origin)
+                        && (canRetryAuth() || canUseNewLogin(hdr))) {
                     try {
                         refreshTokenForRequest(hdr);
                     } catch () {
@@ -5334,13 +5379,109 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         }
 
         #! Refreshes authentication after a request is rejected
-        /** Subclasses can compare the credentials actually sent with the current token to reuse a token
-            acquired by another request while this request was in flight.
+        /** A login that another request acquired while this one was in flight is used as it is, and requests that are
+            refused at the same time share one renewal (qore#9980).
 
             @param hdr the prepared headers of the rejected request, with lowercase names
         */
         private refreshTokenForRequest(*hash<auto> hdr) {
-            getNewTokenIntern();
+            renewLogin("refused", hdr);
+        }
+
+        #! Returns True if a request was sent with a login that the current login of the client replaced
+        /** A header that the caller set for its request is not a login of the client: another value alone does not tell
+            that the client got a new token
+
+            @param hdr the prepared headers of the request, with lowercase names
+        */
+        private bool isLoginReplaced(*hash<auto> hdr) {
+            AutoReadLock al(config_lock);
+            string name = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
+            return hdr{name}.val() && headers{name}.val() && headers{name} != hdr{name}
+                && rest_io_logins && rest_io_logins{get_object_unique_hash(self)}.last() === hdr{name};
+        }
+
+        #! Returns True if a refused request can be sent again with the login that another request acquired meanwhile
+        private:internal bool canUseNewLogin(*hash<auto> hdr) {
+            return isRenewalConfigured() && isLoginReplaced(hdr);
+        }
+
+        #! Acquires or renews the login of the client, unless another thread has done it meanwhile
+        /** One thread does it at a time.  A thread that waited for another one uses the result: the new login, or the
+            error with which the token server answered.  A renewal that failed in another way (the renewing thread was
+            stopped, for example) is not an answer for the others: the next one renews (qore#9980).
+
+            @param why \c "login": the client has no token; \c "window": its token is about to expire; \c "refused": a
+            request was refused; \c "new": the caller asked for a new token (see @ref getNewToken()), which is always
+            requested
+            @param hdr the prepared headers of the refused request, with lowercase names
+
+            @return the response to the token request, if one was made for a login that is to be replaced
+        */
+        private:internal *hash<auto> renewLogin(string why, *hash<auto> hdr) {
+            bool waited;
+            {
+                AutoLock al(oauth2_mutex);
+                if (oauth2_refreshing && login_renewal_tid == gettid()) {
+                    # a request that the renewal itself makes with this client
+                    return why == "new" ? getNewTokenIntern() : NOTHING;
+                }
+                int renewals = login_renewals;
+                waited = oauth2_refreshing;
+                while (oauth2_refreshing) {
+                    oauth2_cond.wait(oauth2_mutex);
+                    if (why != "new" && login_renewals > renewals && login_renewal_error) {
+                        throw login_renewal_error.err, login_renewal_error.desc, login_renewal_error.arg;
+                    }
+                }
+                oauth2_refreshing = True;
+                login_renewal_tid = gettid();
+                login_answer_tid = 0;
+            }
+            bool renewed = False;
+            *hash<auto> error;
+            # cleanup, which completes on a cancelled thread too (a cancellation is raised again at each cancellation
+            # point until it is cleared, also by the lock; see "Cleanup Critical Sections" in
+            # design/cooperative-cancellation.md): the flag is always cleared, so that a later renewal does not wait for
+            # this one forever
+            on_exit defer_thread_cancel(sub () {
+                AutoLock al(oauth2_mutex);
+                if (renewed) {
+                    ++login_renewals;
+                    login_renewal_error = error;
+                }
+                oauth2_refreshing = False;
+                oauth2_cond.broadcast();
+            });
+            # another thread can have done it while this one waited
+            if (why == "login") {
+                if (getToken().val()) {
+                    return;
+                }
+            } else if (why == "window") {
+                if (!requiresRefresh()) {
+                    return;
+                }
+            } else if (why == "refused" && (isLoginReplaced(hdr) || (waited && !canRetryAuth()))) {
+                return;
+            }
+            renewed = True;
+            *string old_token = getToken();
+            try {
+                if (why == "login") {
+                    acquireLogin();
+                    return;
+                }
+                return getNewTokenIntern();
+            } catch (hash<ExceptionInfo> ex) {
+                # only an answer of the token server that did not give the client a new token
+                if (getToken() === old_token && !RestClient::RestClient::LoginStopErrors{ex.err}
+                        && (login_answer_tid == gettid()
+                        || (ex.err == "OAUTH2-SEALED-ERROR" && ex.arg.status_code))) {
+                    error = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+                }
+                rethrow;
+            }
         }
 
         #! Returns True if the response matches the configured body-level auth error pattern
@@ -5608,6 +5749,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 auto body, reference<*hash<auto>> hdr, bool raw,
                 reference<*auto> negotiate_context, *string shdr, *code signer,
                 *hash<RestClient::RestRequestContext> request_context) {
+            # the thread can be in a request of its own with this client
+            enterRequestLogin();
+            on_exit leaveRequestLogin();
             hash<auto> prepared = raw
                 ? prepareRawRequest(method, \path, body, \hdr, request_context)
                 : prepareRequest(method, \path, body, \hdr, request_context);
@@ -6112,6 +6256,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
+            # the thread can be in a request of its own with this client
+            enterRequestLogin();
+            on_exit leaveRequestLogin();
             *hash<auto> request_headers = hdr;
             hash<auto> prepared = prepareRequest(method, \path, body,
                 \request_headers, request_context);
@@ -6697,6 +6844,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 string method, string path, auto body, *hash<auto> hdr) {
             # the redirect that already answered the request, if the target of the redirect refused the authentication
             *hash<RestClient::RefusedRedirectInfo> refused;
+            enterRequestLogin();
+            on_exit leaveRequestLogin();
             # if the errors of the request say that it was already answered
             bool add_note = False;
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -6793,7 +6942,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 7. Body-level auth error retry (see restDoRequest)
             if (isBodyAuthError(resp)) {
                 bool repeat = !refused || refused.repeat;
-                if ((!refused || refused.same_origin) && canRetryAuth()) {
+                if ((!refused || refused.same_origin)
+                        && (canRetryAuth() || canUseNewLogin(hdr))) {
                     try {
                         refreshTokenForRequest(hdr);
                     } catch () {
@@ -7017,6 +7167,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             {
                 AutoReadLock al(config_lock);
                 client_headers = headers;
+                if (rest_io_logins && (*list<string> logins = rest_io_logins{get_object_unique_hash(self)})) {
+                    # only a login that the client gave the request is replaced by a new one (see isLoginReplaced())
+                    string auth_name = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
+                    logins[logins.size() - 1] = (select keys hdr, $1.lwr() == auth_name)
+                        ? ""
+                        : (client_headers{auth_name} ?? "");
+                    rest_io_logins{get_object_unique_hash(self)} = logins;
+                }
                 hdr = AbstractRestClient::mergeRequestHeaders(client_headers, hdr);
                 req_body_encoding = body_encoding;
                 req_basic_auth = basic_auth;
@@ -8544,7 +8702,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 throw "OAUTH2-ERROR", "token refresh rate limit exceeded; minimum interval between "
                     "token acquisitions is 1 minute";
             }
-            return getNewTokenIntern();
+            return renewLogin("new");
         }
 
         #! Destroys the client
@@ -8735,8 +8893,19 @@ rest.addSensitiveHeaders("Qorus-Token");
                 has_token = token_val.val();
                 has_custom_token = custom_token_auth.val();
             }
-            if (has_token) {
-                return;
+            if (!has_token && ((grant_type && grant_type != "none") || has_custom_token)) {
+                renewLogin("login");
+            }
+        }
+
+        #! Acquires the first login of the client
+        private:internal acquireLogin() {
+            *string grant_type;
+            bool has_custom_token;
+            {
+                AutoReadLock al(config_lock);
+                grant_type = oauth2_grant_type;
+                has_custom_token = custom_token_auth.val();
             }
             if (grant_type && grant_type != "none") {
                 loginIntern();
@@ -8770,31 +8939,9 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Ensures a valid OAuth2 token is available before making a request
         private ensureToken() {
             checkLogin();
-            if (!requiresRefresh()) {
-                return;
+            if (requiresRefresh()) {
+                renewLogin("window");
             }
-            {
-                AutoLock al(oauth2_mutex);
-                if (oauth2_refreshing) {
-                    oauth2_cond.wait(oauth2_mutex);
-                    return;
-                }
-                oauth2_refreshing = True;
-            }
-            # cleanup, which completes on a cancelled thread too (a cancellation is raised again at each cancellation
-            # point until it is cleared, also by the lock; see "Cleanup Critical Sections" in
-            # design/cooperative-cancellation.md): the flag is always cleared, so that a later refresh does not wait for
-            # this one forever
-            on_exit defer_thread_cancel(sub () {
-                AutoLock al(oauth2_mutex);
-                oauth2_refreshing = False;
-                oauth2_cond.broadcast();
-            });
-            # Double-check after acquiring the refresh flag
-            if (!requiresRefresh()) {
-                return;
-            }
-            getNewTokenIntern();
         }
 
         #! Returns @ref True if a response rejects the token of the request
@@ -8818,7 +8965,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.29
         */
         private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
-            return isTokenErrorResponse(resp) && canRetryAuth();
+            return isTokenErrorResponse(resp) && (canRetryAuth() || canUseNewLogin(hdr));
         }
 
         #! Returns True if a request ends with the error of a renewal that failed, not with the refused response
@@ -8835,17 +8982,23 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Returns True if a 401 retry is possible
         private bool canRetryAuth() {
+            if (!isRenewalConfigured()) {
+                return False;
+            }
+            AutoReadLock al(config_lock);
+            return !token_timestamp.val()
+                || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
+        }
+
+        #! Returns True if the client gets a new token itself when its token is refused
+        private:internal bool isRenewalConfigured() {
             AutoReadLock al(config_lock);
             bool has_oauth2 = oauth2_grant_type.val() && oauth2_grant_type != "none";
             bool has_custom_token = custom_token_auth.val();
             if (!has_oauth2 && !has_custom_token) {
                 return False;
             }
-            if (has_oauth2 && !oauth2_auto_refresh) {
-                return False;
-            }
-            return !token_timestamp.val()
-                || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
+            return !has_oauth2 || oauth2_auto_refresh;
         }
 
         #! Refuses a token request of this client that would be sent without encryption
@@ -8969,6 +9122,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     True, req_opts);
             }
 
+            login_answer_tid = gettid();
             # Check for errors
             if (raw.status_code >= 300) {
                 auto resp_body = raw.body;
@@ -9337,6 +9491,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             req_opts.max_redirects = 0;
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True, req_opts);
+            login_answer_tid = gettid();
             if (raw.status_code < 200 || raw.status_code >= 300) {
                 *string content_type = RestClient::getSingleHeaderValue(raw.headers."content-type");
                 *string raw_str;
@@ -9452,6 +9607,10 @@ rest.addSensitiveHeaders("Qorus-Token");
                 throw "OAUTH2-ERROR", sprintf("OAuth2 response is invalid, needs both token_type "
                     "(type %y) and access_token (type %y); keys in the response: %s", h.token_type.type(),
                     h.access_token.type(), describeTokenResponseKeys(h));
+            }
+            # the token server gave a token: a later error is not its answer (see renewLogin())
+            if (login_answer_tid == gettid()) {
+                login_answer_tid = 0;
             }
             *hash<auto> new_opts = update_options ? getUpdateOptionsAfterLogin(h) : NOTHING;
             setOAuth2LoginInfo(h);

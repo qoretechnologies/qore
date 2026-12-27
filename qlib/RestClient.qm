@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.51";
+    version = "2.52";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -278,15 +278,29 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
     @subsection restclient_token_state Token Requests and the State of the Client
 
-    A synchronous @ref RestClient::RestClient "RestClient" makes its token request with its own HTTP connection, and
-    changes its URL, credentials, serialization, validator and redirect limit while the request runs; its token
-    requests are therefore serialized by a lock, so that two threads that request tokens on the same client never
-    overlap and always restore the client's own settings.  The other requests of a synchronous client are not
-    serialized with its token requests: one that runs while another thread's token request runs takes the token
-    request's settings, so it does not follow a redirect (it fails with \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED) and
-    can start a token request of its own; a client that is used by several threads at once can be given a
-    @ref RestClient::RestClientPool "RestClientPool", or be replaced by @ref restclientiointro "RestClientIo", whose
-    token requests change no state of the client (they take a redirect limit of their own for each request).
+    The token requests of a synchronous @ref RestClient::RestClient "RestClient" are serialized by a lock, so that two
+    threads that request tokens on the same client never overlap.  A blocking token request does not change the URL,
+    the token, the serialization or the validator that the other threads use: their requests do not wait for it, and are
+    sent as usual with the token that the client has.  Only the redirect limit and the user name and password of the
+    client are changed while a token request runs: another request that is sent meanwhile does not follow a redirect (it
+    fails with \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED) and is sent without the user name and password; a client that
+    is used by several threads at once can be given a @ref RestClient::RestClientPool "RestClientPool", or be replaced
+    by @ref restclientiointro "RestClientIo", whose token requests change no state of the client (they take a redirect
+    limit of their own for each request).
+
+    The threads that use one client share one renewal of its token
+    (<a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>):
+    - a blocking request that needs a new token (the client has none, its token is about to expire, or the server
+      refused it) waits for the renewal that another thread makes, and uses the new token; if the token server answered
+      the renewal with an error, the request ends with this error, and later requests try again
+    - a renewal that ends without an answer of the token server, because its thread was cancelled, for example, is no
+      result for the others: the next one renews the token
+    - a header that the caller gives a request is not replaced by a token that another thread got
+    - the \c update_options callback is called once for each renewal, before the requests that wait for it go on: it
+      must not wait for a request of another thread with the same client
+    - a poll operation makes its own token request, also when others have been refused with the same token
+
+    This also applies to @ref restclientiointro "RestClientIo".
 
     A non-blocking token request (@ref RestClient::RestClient::startOAuth2PollSendRecv() "startOAuth2PollSendRecv()",
     @ref RestClient::RestClient::startOAuth2PollRefreshToken() "startOAuth2PollRefreshToken()" and
@@ -393,6 +407,21 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_52 RestClient v2.52
+    - threads that use one client share one renewal of its OAuth2 or custom token, which is reported once to the
+      \c update_options callback, and a blocking token request does not change the URL, token, serialization or
+      validator that the other threads use (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
+    - a method of a subclass that is called for a login gets the URL of the client from \c getURL(), not the token URL,
+      and \c preparePath() is not called for a token request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
+    - a token request that the client sends itself, to a token URL on its own origin, uses the URL as it is given:
+      escaped characters are not escaped again, and a slash at its end is kept; a method of a subclass that sends the
+      request itself gets the user name and password of the URL only in \c real_url
+      (<a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
+    - the \c OAUTH2-SEALED-ERROR exception of a token request that was answered has the \c status_code of the answer in
+      its argument (<a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
 
     @section restclientv2_51 RestClient v2.51
     - an error that the server reports with a text that has not the form of an error code raises
@@ -1323,6 +1352,15 @@ sub rest_client_restore_response_limits(int size) {
         splice rest_client_response_limit_stack, size;
     }
 }
+
+# The requests of the current thread by the unique hash of their client: the number of ended renewals when the request
+# started (renewals) and the Authorization header that the client gave it, or an empty string (auth; qore#9980)
+thread_local *hash<string, hash<auto>> rest_client_logins;
+
+# The token requests of the current thread by the unique hash of their client, which use settings of their own instead
+# of changing those of the client: the validator and the serialization, and while the request is made, its URL
+# (qore#9980)
+thread_local *hash<string, hash<auto>> rest_client_token_requests;
 
 #! Returns True when HTTPClient's default encoding would alter a target already normalized by encode_http_request_target()
 bool sub rest_target_needs_pre_encoded_send(RestClient::RestClient rc, string path) {
@@ -6182,8 +6220,9 @@ public final class SealedOAuth2Credentials {
         @return the deserialized response body
 
         @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret, or the request failed: the exception gives
-        the HTTP status and the OAuth2 \c error code of the response, never the request or the secret; the token URL
-        is given with its password and the values of its sensitive query parameters masked (see
+        the HTTP status (also as the \c status_code key of its argument, if the token endpoint answered) and the
+        OAuth2 \c error code of the response, never the request or the secret; the token URL is given with its
+        password and the values of its sensitive query parameters masked (see
         @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
     */
     hash<auto> requestToken(hash<auto> form, *string proxy) {
@@ -6194,14 +6233,15 @@ public final class SealedOAuth2Credentials {
             auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
             if (body.typeCode() != NT_HASH || !body.access_token.val()) {
                 throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
-                    getDiagnosticTokenUrl());
+                    getDiagnosticTokenUrl()), {"status_code": info."response-code"};
             }
             return SealedOAuth2Credentials::getTokenFields(body);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "OAUTH2-SEALED-ERROR") {
                 rethrow;
             }
-            throw "OAUTH2-SEALED-ERROR", errorText(info, ex);
+            throw "OAUTH2-SEALED-ERROR", errorText(info, ex),
+                info."response-code" ? {"status_code": info."response-code"} : NOTHING;
         }
     }
 
@@ -6678,6 +6718,20 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Minimum time between OAuth2 token requests
         const MinimumTokenRefresh = 1m;
 
+        #! Errors that end a token request without an answer of the token server
+        /** They come from the thread that makes the request, and are no result for the other requests that need the
+            token (see @ref restclient_token_state)
+
+            @since %RestClient 2.52
+        */
+        const LoginStopErrors = {
+            "THREAD-CANCELLED": True,
+            "PROGRAM-INTERRUPTED": True,
+            "SANDBOX-TIMEOUT": True,
+            "SANDBOX-MEMORY-LIMIT": True,
+            "STACK-LIMIT-EXCEEDED": True,
+        };
+
         #! A token is renewed 10 minutes before it expires, or halfway through its lifetime if that is shorter
         /** see @ref getTokenRefreshTime() */
         const Oauth2TokenRefreshWindow = 10m;
@@ -6748,12 +6802,6 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! validator_state_lock
         *string validator_base_path;
 
-        #! The validator that a token request in progress took out of the client, with its base path, which other
-        #! threads still get from the client; changed under validator_state_lock (qore#6947)
-        transient *AbstractRestSchemaValidator token_validator;
-        #! The base path of token_validator
-        transient *string token_validator_base_path;
-
         #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
         /** @since %RestClient 2.7
         */
@@ -6767,15 +6815,18 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Serializes changes of the logger and of the URL path mask
         transient Mutex log_mask_lock();
 
-        #! Guards validator, validator_base_path, token_validator, token_validator_base_path and
-        #! validator_logger_restricted, which are read and changed together
+        #! Guards validator, validator_base_path and validator_logger_restricted, which are read and changed together
         /** Held only while these members are read or written, never while other code runs (an object that a change
-            replaces is released after the lock), so that the end of a token request can give the validator back its
-            place with thread cancellation deferred without waiting for code that a sandbox supplies, such as the
-            destructor of a logger that a logger change releases with \c log_mask_lock held (qore#9623); never held
-            with \c log_mask_lock
+            replaces is released after the lock); never held with \c log_mask_lock
         */
         transient Mutex validator_state_lock();
+
+        #! Errors of a successful answer of the token server that has no usable token
+        const LoginAnswerErrors = {
+            "DESERIALIZATION-ERROR": True,
+            "REST-LOGIN-ERROR": True,
+            "REST-TOKEN-ERROR": True,
+        };
 
         #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
         transient int instance_seq = copy_seq.next();
@@ -6788,6 +6839,10 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes the token and credential requests of the client (see @ref enterTokenRequest())
         transient Gate token_request_gate();
+
+        #! The number of renewals of the login that have ended (count) and the answer of the token server that ended the
+        #! last one, if it was an error (error: err, desc, arg); one value, as it is read without the lock
+        transient hash<auto> login_result = {"count": 0};
 
         #! The origins that a server gave the client (see @ref setServerGivenURL()), as origin keys (qore#9124)
         transient *hash<string, bool> server_given_origins;
@@ -7408,6 +7463,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.18
     */
     auto runInValidatorView(code code) {
+        # a token request of this thread is not one of the schema and has a validator of its own (qore#9980)
+        if (rest_client_token_requests && rest_client_token_requests{get_object_unique_hash(self)}.validator) {
+            return code();
+        }
         # the validator is read once, so that the logger of the view is decided for the validator that runs it, and
         # with its base path, which another validator does not get, and with its logger restriction
         *AbstractRestSchemaValidator v;
@@ -7920,21 +7979,6 @@ rest.addSensitiveHeaders("Qorus-Token");
     */
     private:internal static *LoggerInterface validatorLogger(*LoggerInterface l, bool restricted) {
         return l && restricted && !(l instanceof RestrictedLogger) ? new RestrictedLogger(l) : l;
-    }
-
-    #! Gives the validator that a token request swapped out back its place, if the placeholder still holds it (see
-    #! oauth2AuthIntern())
-    /** Runs with thread cancellation deferred: it only changes members under \c validator_state_lock and calls no other
-        code; the placeholder that it replaces is held by the caller, which releases it after the deferral
-    */
-    private:internal restoreSwappedValidator(AbstractRestSchemaValidator v, AbstractRestSchemaValidator placeholder) {
-        AutoLock al(validator_state_lock);
-        # a validator that was set meanwhile keeps its place (see setValidator())
-        if (self.validator === placeholder) {
-            self.validator = v;
-            validator_base_path = remove token_validator_base_path;
-            remove token_validator;
-        }
     }
 
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
@@ -8534,6 +8578,16 @@ hash<auto> ans = rest.del("/orders/1");
             }
         }
         hash<auto> info;
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer_login = rest_client_logins{id};
+        on_exit {
+            if (outer_login) {
+                rest_client_logins{id} = outer_login;
+            } else {
+                remove rest_client_logins{id};
+            }
+        }
+        rest_client_logins{id} = {"renewals": login_result.count, "auth": ""};
         checkLogin(\info);
         string raw_path = getRequestTargetPath(target);
         string encoded_path = encodeRequestTargetPath(raw_path);
@@ -8595,11 +8649,13 @@ hash<auto> ans = rest.del("/orders/1");
         }
         # getConnectionPath() can be overridden by a subclass: not called with target_path_lock held, which the end of
         # a token request waits for with thread cancellation deferred (qore#9623)
-        if (!overridden) {
-            root = getConnectionPath();
+        if (!overridden || (rest_client_token_requests
+                && rest_client_token_requests{get_object_unique_hash(self)}.validator)) {
+            root = getRequestConnectionPath();
         }
-        return rest_request_path(target, validator.managesUriPath()
-            ? runInValidatorView(string sub () { return validator.getBasePath(); })
+        AbstractRestSchemaValidator v = getRequestValidator();
+        return rest_request_path(target, v.managesUriPath()
+            ? runInValidatorView(string sub () { return v.getBasePath(); })
             : root);
     }
 
@@ -8644,6 +8700,8 @@ hash<auto> ans = rest.del("/orders/1");
         if (raw) {
             hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
         } else {
+            *hash<auto> outer_login = getLoginRecord();
+            on_exit restoreLoginRecord(outer_login);
             prepareResolvedMsg(method, raw_path, \body, \hdr);
         }
         if (exists body) {
@@ -8688,17 +8746,6 @@ hash<auto> ans = rest.del("/orders/1");
         setURLIntern(url);
     }
 
-    #! Gives the client back its URL after a token request if the URL is still the one that the request set
-    /** Runs with thread cancellation deferred (see oauth2AuthIntern()): it calls no method that a subclass can
-        override, and \c origin_tls_lock, which it waits for, is never held while such code runs: it is held only
-        around code of this module (setServerGivenURL() and setDerivedURL() release it before they call setURL())
-    */
-    private:internal restoreTokenRequestURL(*string token_url_set, string orig_url) {
-        if (HTTPClient::getURL() == token_url_set) {
-            setURLIntern(orig_url);
-        }
-    }
-
     #! Sets the URL as setURL() does, with no method that a subclass can override
     private:internal nothing setURLIntern(string url) {
         # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
@@ -8708,6 +8755,13 @@ hash<auto> ans = rest.del("/orders/1");
         }
         on_exit if (lck) {
             origin_tls_lock.unlock();
+        }
+        # the requests that this thread makes for the login use the path of the new URL
+        on_success if (rest_client_token_requests) {
+            string id = get_object_unique_hash(self);
+            if (rest_client_token_requests{id}.validator) {
+                rest_client_token_requests{id}.url_changed = True;
+            }
         }
         if (!server_given_origins) {
             HTTPClient::setURL(url);
@@ -8978,7 +9032,7 @@ hash<auto> ans = rest.del("/orders/1");
         if (rest_settings_copy.src && rest_settings_copy.src == self && !rest_settings_copy.done
                 && (opts.swagger.val() || opts.openapi3.val())) {
             AutoLock al(validator_state_lock);
-            opts.validator = token_validator ?? validator;
+            opts.validator = validator;
         }
         # Inherit the parent's current token if one is set
         if (token.val()) {
@@ -9062,10 +9116,9 @@ hash<auto> ans = rest.del("/orders/1");
             *string base_path;
             {
                 AutoLock al(validator_state_lock);
-                # also while a token request has it
-                v = token_validator ?? validator;
+                v = validator;
                 restricted = validator_logger_restricted;
-                base_path = token_validator ? token_validator_base_path : validator_base_path;
+                base_path = validator_base_path;
             }
             rc.inheritValidator(v, restricted, base_path);
             # the copy masks as this client does (see setUrlPathMask())
@@ -9264,21 +9317,16 @@ hash<auto> ans = rest.del("/orders/1");
         # RestrictedLogger, also when the host sets the logger or the URL path mask of the client later (decided
         # before anything changes)
         bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
-        # the validators replaced are released after the lock (see validator_state_lock)
+        # the validator replaced is released after the lock (see validator_state_lock)
         *RestSchemaValidator::AbstractRestSchemaValidator old;
-        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
         AutoLock al(validator_state_lock);
         validator_logger_restricted = restricted;
-        # the same validator keeps the base path of the options; one that a token request took out is restored with it
-        # when the request ends, whose response it must not parse (qore#6947)
-        if (validator === self.validator || validator === token_validator) {
+        # the same validator keeps the base path of the options
+        if (validator === self.validator) {
             return;
         }
-        # the base path was given for the validator replaced; a new one uses its own, and a token request does not
-        # restore the validator that it took out
+        # the base path was given for the validator replaced; a new one uses its own
         remove validator_base_path;
-        old_token = remove token_validator;
-        remove token_validator_base_path;
         old = self.validator;
         self.validator = validator;
     }
@@ -9296,14 +9344,11 @@ hash<auto> ans = rest.del("/orders/1");
         RestClientSignerAccess::check(access);
         SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
         bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
-        # the validators replaced are released after the lock (see validator_state_lock)
+        # the validator replaced is released after the lock (see validator_state_lock)
         *RestSchemaValidator::AbstractRestSchemaValidator old;
-        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
         {
             AutoLock al(validator_state_lock);
             validator_logger_restricted = restricted;
-            old_token = remove token_validator;
-            remove token_validator_base_path;
             if (exists base_path) {
                 validator_base_path = base_path;
             } else if (validator !== self.validator) {
@@ -9330,8 +9375,6 @@ hash<auto> ans = rest.del("/orders/1");
                 base_path = validator_base_path;
                 own = True;
                 restricted = validator_logger_restricted;
-            } else if (validator === token_validator) {
-                base_path = token_validator_base_path;
             }
         }
         # the view gives both settings, also in the view of another user of the validator (qore#9730): the base path
@@ -9380,24 +9423,14 @@ hash<auto> ans = rest.del("/orders/1");
         *string base_path;
         {
             AutoLock al(client.validator_state_lock);
-            # also while a token request has it
-            v = client.token_validator ?? client.validator;
+            v = client.validator;
             restricted = client.validator_logger_restricted;
-            base_path = client.token_validator ? client.token_validator_base_path : client.validator_base_path;
+            base_path = client.validator_base_path;
         }
         restricted = restricted || !LoggerWrapper::callerMayReceiveHostLoggers();
-        # the validators replaced are released after the lock (see validator_state_lock)
+        # the validator replaced is released after the lock (see validator_state_lock)
         *RestSchemaValidator::AbstractRestSchemaValidator old;
-        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
         AutoLock al(validator_state_lock);
-        if (v === token_validator) {
-            # the same validator: a token request in progress goes on without it and gives it back; see setValidator()
-            validator_logger_restricted = restricted;
-            token_validator_base_path = base_path;
-            return;
-        }
-        old_token = remove token_validator;
-        remove token_validator_base_path;
         old = validator;
         validator = v;
         validator_logger_restricted = restricted;
@@ -9446,6 +9479,9 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Returns True if the client requires a token refresh
     /** A token is renewed before a request from the time that @ref getTokenRefreshTime() gives for its expiry
+
+        @note This method can be called more than once for a request, as a renewal asks again when it is its turn; an
+        override must decide by the token that the client has at the time of the call
 
         @since %RestClient 2.2
     */
@@ -9507,6 +9543,12 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         self.token_type = token_type;
         self.token = token;
         addDefaultHeaders({"Authorization": sprintf("%s %s", token_type, token)});
+        if (rest_client_token_requests) {
+            string id = get_object_unique_hash(self);
+            if (rest_client_token_requests{id}.no_login) {
+                remove rest_client_token_requests{id}.no_login;
+            }
+        }
         if (refresh_token) {
             self.refresh_token = refresh_token;
         }
@@ -9560,6 +9602,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         on_exit exitTokenRequest(max_redirects);
         *hash<auto> auth_hdr;
         auto body = setupCustomGetToken(\auth_hdr);
+        *hash<auto> outer_login = getLoginRecord();
+        on_exit restoreLoginRecord(outer_login);
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
@@ -9895,6 +9939,33 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return loginIntern(\info);
     }
 
+    #! Runs code whose requests with this client are serialized in another way
+    /** The serialization of the client does not change for the other threads that use it
+
+        @param serialization the serialization of the requests; see @ref setSerialization(); not \c "auto"
+        @param c the code to run
+
+        @return the return value of the code
+
+        @since %RestClient 2.52
+    */
+    private hash<auto> runWithSerialization(string serialization, code<hash<auto> ()> c) {
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer_request = rest_client_token_requests{id};
+        on_exit {
+            if (outer_request) {
+                rest_client_token_requests{id} = outer_request;
+            } else {
+                remove rest_client_token_requests{id};
+            }
+        }
+        rest_client_token_requests{id} = outer_request + {
+            "ds": serialization,
+            "ser": DataSerializationSupport{serialization},
+        };
+        return c();
+    }
+
     #! Gets a new token using the custom token refresh method
     /** @return a hash with the new token
 
@@ -9908,14 +9979,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *hash<auto> body = setupCustomGetToken(\auth_hdr);
         hash<auto> resp;
         if (custom_token_location == "body-plain") {
-            # restore the old serialization option on exit
-            string old_ds = getSerialization();
-            on_exit setSerialization(old_ds);
-            # clear serialization for the request
-            setSerialization("text");
-
-            resp = doRequestIntern(custom_token_method, custom_token_path, body, \info, True, auth_hdr, NOTHING,
-                NOTHING, NOTHING, True);
+            # the body of this request is sent as text
+            resp = runWithSerialization("text", hash<auto> sub () {
+                return doRequestIntern(custom_token_method, custom_token_path, body, \info, True, auth_hdr, NOTHING,
+                    NOTHING, NOTHING, True);
+            });
             trim resp.body;
             if (!resp.body) {
                 throw "REST-TOKEN-ERROR", "No body returned from custom get token operation";
@@ -9947,24 +10015,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since RestClient 2.2
     */
     private hash<auto> refreshTokenIntern(*reference<hash<auto>> info) {
-        # get a new token with the refresh token
-        hash<auto> rv = oauth2Auth(getOAuth2RefreshInfo(), \info, True);
-        if (token && update_options) {
-            hash<auto> new_opts += {
-                "token": token,
-                "token_type": token_type,
-            };
-            if (refresh_token) {
-                new_opts.oauth2_refresh_token = refresh_token;
-            }
-            if (oauth2_token_expiry) {
-                new_opts.oauth2_token_expiry = oauth2_token_expiry;
-            } else if (oauth2_token_expiry_hint) {
-                new_opts.oauth2_token_expiry = now_us() + minutes(oauth2_token_expiry_hint);
-            }
-            doUpdateOptions(self, new_opts);
-        }
-        return rv;
+        # the refresh token is read when no other token request runs: it can be accepted only once
+        token_request_gate.enter();
+        on_exit token_request_gate.exit();
+        # get a new token with the refresh token; gotOAuth2LoginInfo() reports it
+        return oauth2Auth(getOAuth2RefreshInfo(), \info, True);
     }
 
     #! Returns the URL of a request for an error message: the origin and the user name of the URL of the client
@@ -10039,16 +10094,30 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # one
         int prepared = rest_client_response_limit_stack.size();
         suspendResponseLimit();
+
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer_login = rest_client_logins{id};
+        on_exit {
+            if (outer_login) {
+                rest_client_logins{id} = outer_login;
+            } else {
+                remove rest_client_logins{id};
+            }
+        }
+        rest_client_logins{id} = {"renewals": login_result.count, "auth": ""};
+        # a token request has a URL and settings of its own (see oauth2AuthIntern())
+        *hash<auto> token_request = rest_client_token_requests{id};
         prepareMsg(m, path, \body, \hdr);
         on_exit if (exists body) {
             info += {
                 "request-body": body,
-                "request-serialization": ds,
+                "request-serialization": token_request.ds ?? ds,
             };
         }
-
-        # prepare path
-        preparePath(\path);
+        if (!token_request.url) {
+            # prepare path
+            preparePath(\path);
+        }
 
         on_error {
             string url = getDiagnosticRequestUrl(path);
@@ -10060,6 +10129,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
 
         rest_client_restore_response_limits(prepared);
+
+        if (token_request.url) {
+            # taken by sendAndDecodeResponse()
+            rest_client_token_requests{id}.url = token_request.url;
+        }
+        on_exit if (token_request.url) {
+            remove rest_client_token_requests{id}.url;
+        }
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr, signer,
             no_auth_retry);
     }
@@ -10073,6 +10150,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 1.10.2
     */
     prepareToSend(string method, reference<string> path, reference<auto> body, *reference<hash<auto>> hdr) {
+        *hash<auto> outer_login = getLoginRecord();
+        on_exit restoreLoginRecord(outer_login);
         prepareMsg(method, path, \body, \hdr);
         preparePath(\path);
         signRequest(method, path, body, \hdr);
@@ -10093,6 +10172,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     string prepareToSendTarget(string method, hash<RestRequestTarget> target, reference<auto> body,
             reference<hash<auto>> hdr) {
         string path = encodeRequestTargetPath(getRequestTargetPath(target));
+        *hash<auto> outer_login = getLoginRecord();
+        on_exit restoreLoginRecord(outer_login);
         prepareResolvedMsg(method, path, \body, \hdr);
         signRequest(method, path, body, \hdr);
         return path;
@@ -10206,7 +10287,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer_login = rest_client_logins{id};
+        on_exit {
+            if (outer_login) {
+                rest_client_logins{id} = outer_login;
+            } else {
+                remove rest_client_logins{id};
+            }
+        }
+        rest_client_logins{id} = {"renewals": login_result.count, "auth": ""};
+        hdr = mergeLoginHeaders(hdr);
 
         on_exit if (exists body) {
             info += {
@@ -10231,8 +10322,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *string ct = RestClient::getSingleHeaderValue(fields."content-type");
         hash<RestResponseClientInfo> sh;
         try {
+            AbstractRestSchemaValidator v = getRequestValidator();
             sh = runInValidatorView(hash<RestResponseClientInfo> sub () {
-                return validator.parseResponse(method, path, resp.status_code, resp.body, fields);
+                return v.parseResponse(method, path, resp.status_code, resp.body, fields);
             });
         } catch (hash<ExceptionInfo> ex) {
             if (allow_any_response && (ex.err == "DESERIALIZATION-ERROR") && resp.body.val()) {
@@ -10276,13 +10368,44 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 h.token_type.type(), h.access_token.type(), describeTokenResponseKeys(h));
         }
         *hash<auto> new_opts = update_options ? getUpdateOptionsAfterLogin(h, refresh) : NOTHING;
+        *string old_token_type = token_type;
         # set the token
         setOAuth2LoginInfo(h);
+        if (update_options && refresh && token) {
+            # a renewal is reported once, with the whole login, also where an option has not changed (qore#9980)
+            new_opts = getLoginOptions(old_token_type) + new_opts;
+        }
         if (update_options && new_opts) {
             doUpdateOptions(self, new_opts);
         }
         token_timestamp = now_us();
         return h;
+    }
+
+    #! Returns the options with the current login of the client, which the report of a renewal gives
+    /** A subclass whose options for the login have other names overrides this method
+
+        @param old_token_type the token type before the renewal: it is given if the new one differs only in case, as
+        some services do not accept \c "bearer" for \c "Bearer"
+
+        @since %RestClient 2.52
+    */
+    private hash<auto> getLoginOptions(*string old_token_type) {
+        # the first values are strings, so the hash must not take their narrow type
+        hash<auto> rv = {};
+        rv += {
+            "token": token,
+            "token_type": old_token_type.val() && old_token_type.lwr() == token_type.lwr()
+                ? old_token_type
+                : token_type,
+        };
+        if (refresh_token) {
+            rv.oauth2_refresh_token = refresh_token;
+        }
+        if (oauth2_token_expiry) {
+            rv.oauth2_token_expiry = oauth2_token_expiry;
+        }
+        return rv;
     }
 
     #! Preprocesses the request body before serialization
@@ -10483,7 +10606,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private:internal RestClient getSignedTokenClient(string token_url, hash<auto> as) {
         checkTokenSignerSettings(as, token_url);
-        return getTokenClient(as.alt_token_signer_transport.url, token_url, NOTHING,
+        return getTokenClient(as.alt_token_signer_transport.url, token_url,
             as.alt_token_signer_transport + {"signed_header": as.alt_token_signer_header.lwr()});
     }
 
@@ -10974,10 +11097,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Enters a token or credential request of the client and returns the redirect limit to restore
     /** The request does not follow redirects: the client's limit is set to 0 until @ref exitTokenRequest(), which
-        gets the returned limit.  The token and credential requests of the client, which change its URL, credentials,
-        serialization, validator and redirect limit while they run, are serialized by a recursive lock, so that two of
-        them cannot overlap, and a request never restores the limit or the state that another one changed: the limit
-        that is restored is always the client's own (see @ref restclient_token_redirects; qore#9035).
+        gets the returned limit.  The token and credential requests of the client are serialized by a recursive lock,
+        so that two of them cannot overlap, and a request never restores the limit or the user name and password that
+        another one changed: the limit that is restored is always the client's own (see
+        @ref restclient_token_redirects; qore#9035).
 
         @return the redirect limit of the client, to pass to @ref exitTokenRequest()
 
@@ -11047,6 +11170,100 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     break;
                 }
             }
+        }
+    }
+
+    #! Raises the error with which the token server answered the last renewal, if that ended since a request started
+    /** @param renewals the number of ended renewals when the request started
+    */
+    private:internal throwRenewalError(int renewals) {
+        hash<auto> result = login_result;
+        if (result.error && result.count > renewals) {
+            throw result.error.err, result.error.desc, result.error.arg;
+        }
+    }
+
+    #! Returns @ref True if a request has a login of the client that its current login replaced
+    /** @param auth the \c Authorization header of the request; a header that the caller gave is not a login of the
+        client, whatever its value
+    */
+    private:internal bool isLoginReplaced(*string auth) {
+        *string current = headers.Authorization;
+        return auth.val() && current.val() && auth != current
+            && rest_client_logins{get_object_unique_hash(self)}.auth === auth;
+    }
+
+    #! Gives a request the current login of the client
+    private:internal hash<auto> useCurrentLogin(hash<auto> hdr) {
+        *string auth = headers.Authorization;
+        string id = get_object_unique_hash(self);
+        if (rest_client_logins{id}) {
+            rest_client_logins{id}.auth = auth ?? "";
+        }
+        return AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": auth});
+    }
+
+    #! Returns @ref True if a refused request is to be sent again with another token
+    /** As @ref needsRefresh(), and also when the client has got a new token while the request was running, however
+        short ago that was
+    */
+    private:internal bool needsOtherLogin(*string auth, *hash<ExceptionInfo> ex, *hash<auto> info,
+            *bool body_deserialized, auto body) {
+        # a request that a method of a subclass makes while this thread's token request is processed does not renew the
+        # login: the renewal would make the same request again
+        if (rest_client_token_requests && rest_client_token_requests{get_object_unique_hash(self)}) {
+            return False;
+        }
+        if (needsRefresh(ex, info, body_deserialized, body)) {
+            return True;
+        }
+        *int status_code = info."response-code" ?? info."response-header".status_code;
+        return isLoginReplaced(auth) && oauth2_auto_refresh && exists status_code
+            && isAuthTokenError(status_code, info."response-headers" ?? {}, body_deserialized, info."body-content-type",
+                info."response-body");
+    }
+
+    #! Renews the login of the client for a request, unless another thread has done it meanwhile
+    /** One renewal runs at a time.  A request that waited for one uses its result: the new login, or the error with
+        which the token server answered.  A renewal that failed in another way (the renewing thread was stopped, for
+        example) is not an answer for the other requests: the next one renews (qore#9980).
+
+        @param auth the \c Authorization header of the refused request, or @ref nothing for a request that has not been
+        sent, as the token is about to expire
+        @param renewals the number of ended renewals when the request was started
+    */
+    private:internal renewLogin(*string auth, int renewals) {
+        token_request_gate.enter();
+        on_exit token_request_gate.exit();
+        if (exists auth ? isLoginReplaced(auth) : !requiresRefresh()) {
+            return;
+        }
+        throwRenewalError(renewals);
+        hash<auto> info = {};
+        runLogin(\getNewTokenIntern(), \info);
+    }
+
+    #! Acquires a login with \c token_request_gate held and keeps its result for the requests that wait for it
+    /** @param login the code that acquires the login
+        @param info the call info of the token request
+    */
+    private:internal runLogin(code login, reference<hash<auto>> info) {
+        *string old_token = token;
+        *hash<auto> error;
+        on_exit {
+            login_result = {"count": login_result.count + 1, "error": error};
+        }
+        try {
+            login(\info);
+        } catch (hash<ExceptionInfo> ex) {
+            # only an answer of the token server that did not give the client a new token: not the end of the thread
+            # while the answer was read, or an error of a request that a subclass made after it
+            if (token === old_token && !LoginStopErrors{ex.err}
+                    && (info."response-code" >= 300 || LoginAnswerErrors{ex.err}
+                        || (ex.err == "OAUTH2-SEALED-ERROR" && ex.arg.status_code))) {
+                error = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+            }
+            rethrow;
         }
     }
 
@@ -11352,23 +11569,28 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         @param orig_url the URL of this client
         @param token_url the URL of the token endpoint
+        @param all_headers @ref True if the client of the configured origin gets all headers of this client, also those
+        that hold credentials (see getOwnTokenRequestHeaders())
 
         @return a client for the token request, which does not follow redirects, or @ref nothing if the token endpoint
         is on the origin of this client: the token request is then made with this client
     */
-    private:internal *RestClient getOtherOriginTokenClient(string orig_url, string token_url,
-            *bool same_client) {
-        return getTokenClient(orig_url, token_url, same_client);
+    private:internal *RestClient getOtherOriginTokenClient(string orig_url, string token_url, *bool all_headers) {
+        return getTokenClient(orig_url, token_url, NOTHING, all_headers);
     }
 
     #! Returns a client for a token request; see getOtherOriginTokenClient()
-    /** @param transport the settings that a token signer was set with (see getTokenSignerTransport()), for a signed
+    /** @param orig_url the URL of this client
+        @param token_url the URL of the token endpoint
+        @param transport the settings that a token signer was set with (see getTokenSignerTransport()), for a signed
         request: a client is then also returned for a token endpoint on the origin of this client, and it has these
         settings and not the current ones; \c signed_header is the lower-case name of the header of the signature,
         which the client does not take from the \c headers option (qore#9741)
+        @param all_headers @ref True if the client of the configured origin gets all headers of this client, also those
+        that hold credentials (see getOwnTokenRequestHeaders())
     */
-    private:internal *RestClient getTokenClient(string orig_url, string token_url, *bool same_client,
-            *hash<auto> transport) {
+    private:internal *RestClient getTokenClient(string orig_url, string token_url, *hash<auto> transport,
+            *bool all_headers) {
         bool same_origin = HttpRedirectFollower::isSameOrigin(orig_url, token_url);
         if (same_origin && !transport) {
             return;
@@ -11377,15 +11599,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         bool server_given = isServerGivenOrigin(orig_url, transport);
         bool own_tls = same_origin && !server_given;
         # the token request of the configured origin from an origin that a server gave the client is made with the
-        # TLS settings of the configured origin: by the client itself in a blocking request, which restores its URL
-        # (setURL() restores the settings), or by a client with those settings in a non-blocking one, which leaves
-        # the URL of this client unchanged (qore#9124)
+        # TLS settings of the configured origin by a client with those settings, which leaves the URL of this client
+        # unchanged (qore#9124)
         *string configured_url = transport ? transport.configured_url : saved_opts.url;
         bool configured = server_given && configured_url.val()
             && HttpRedirectFollower::isSameOrigin(configured_url, token_url);
-        if (configured && same_client) {
-            return;
-        }
         # the TLS credentials of a connection are bound to their origins: a token endpoint on an origin that they
         # are not bound to is refused before any request, as the client itself and RestClientIo refuse it
         # (HttpClientConnectionManager::checkTlsCredentialOrigin()), so that the client secret is never sent to an
@@ -11411,8 +11629,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             opts.pre_encoded_urls = True;
             opts = AbstractRestClient::applyTokenSignerFiles(opts, transport.files);
         }
-        # the headers given with the headers option, without credentials and the headers of the request's content
-        if (*hash<auto> hdr = getTokenRequestHeaders()) {
+        # the headers given with the headers option, without credentials and the headers of the request's content; the
+        # configured origin gets all headers of this client if they are asked for
+        if (*hash<auto> hdr = configured && all_headers ? getOwnTokenRequestHeaders() : getTokenRequestHeaders()) {
             if (transport.signed_header) {
                 hdr -= (map $1, keys hdr, $1.lwr() == transport.signed_header) ?? ();
             }
@@ -12122,6 +12341,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
+    #! Returns the headers of this client for a token request to its configured origin from a URL that a server gave it
+    /** @return the headers that this client sends in its requests, also those that hold credentials for the configured
+        origin (an API key, for example), without the token and the headers of the content and the target of a request
+    */
+    private:internal *hash<auto> getOwnTokenRequestHeaders() {
+        hash<auto> rv = headers;
+        rv -= (map $1, keys rv, $1.lwr() =~ /^(authorization|host|transfer-encoding|content-.*)$/) ?? ();
+        return rv;
+    }
+
     #! Checks that a token endpoint of another origin is on an origin that the TLS credentials of the connection of this client are bound to
     /** @param token_url the URL of the token endpoint
 
@@ -12199,58 +12428,43 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # after any wait for another thread's request, and before the rest of the client's state is changed
         checkOwnTokenRequest(login);
 
-        # the state of the client is restored with thread cancellation deferred, so that it is restored also when the
-        # thread is cancelled or its Program is interrupted during the request (a cancellation is raised again at each
-        # cancellation point until it is cleared, also by the locks of the restore; see "Cleanup Critical Sections" in
-        # design/cooperative-cancellation.md); the cancellation is raised after the restore
-        # (each deferral runs a closure of this module, which calls only private:internal methods: not a reference to
-        # a method, whose code defer_thread_cancel() judges by the Program of the object's class, which refuses it for
-        # a subclass of a Program that may not control threads; qore#9623)
-
-        # clear connection path for login call
-        *string path = getConnectionPath();
-        on_exit defer_thread_cancel(sub () { restoreConnectionPath(path); });
-        setConnectionPath();
-
-        # remove tokens and Authorization header; make sure and restore on error so that refreshes can be retried
-        *string old_token = remove token;
-        on_error if (old_token.val()) token = old_token;
-        *string old_auth = remove headers.Authorization;
-        on_error if (old_auth.val()) headers.Authorization = old_auth;
-
-        # temporarily remove any schema for the OAuth2 call
-        # (the swap and the restore are made under validator_state_lock, as setValidator() changes the validator and
-        # its logger restriction under it: a validator that the host sets meanwhile is kept and the one that was
-        # swapped out is dropped, so a validator is never restored with the logger restriction of another one; the
-        # base path that the client gives its validator is taken out and restored with it, as the token request is not
-        # one of the schema; other threads get both from token_validator meanwhile)
-        AbstractRestSchemaValidator v;
-        *AbstractRestSchemaValidator placeholder;
-        if (!(validator instanceof NullRestSchemaValidator)) {
-            # the placeholder is made before the validator is taken out, so that a failure to make it leaves the
-            # client with its validator, and before the lock, which is held only while members change
-            placeholder = new NullRestSchemaValidator(log_masker ?? logger);
-            AutoLock al(validator_state_lock);
-            if (!(validator instanceof NullRestSchemaValidator)) {
-                v = self.validator;
-                token_validator = v;
-                token_validator_base_path = remove validator_base_path;
-                self.validator = placeholder;
+        # the request does not change the client, which other threads use meanwhile: it has a neutral validator, as it
+        # is not one of the schema, and is sent URL-encoded with a URL of its own; the requests that a subclass makes
+        # for its login have this validator and serialization too (qore#9980)
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer_request = rest_client_token_requests{id};
+        on_exit {
+            if (outer_request) {
+                rest_client_token_requests{id} = outer_request;
+            } else {
+                remove rest_client_token_requests{id};
             }
         }
-        # the validator gets back its place with thread cancellation deferred, so that the client never loses it, also
-        # when the thread is cancelled or its Program is interrupted; the deferral waits only for validator_state_lock,
-        # which is never held while other code runs (qore#9623); the client's logger and a URL path mask set meanwhile
-        # apply to the restored validator in the client's view of it (runInValidatorView(); qore#6947)
-        on_exit if (v) {
-            defer_thread_cancel(sub () { restoreSwappedValidator(v, placeholder); });
-        }
+        rest_client_token_requests{id} = {
+            "validator": new NullRestSchemaValidator(log_masker ?? logger),
+            "ds": "url",
+            "ser": DataSerializationSupport.url,
+            "path": getConnectionPath(),
+            # until the client has the new token (see setToken())
+            "no_login": True,
+        };
 
-        # save URL in case the token URL is on a completely different server
-        string orig_url = getURL();
+        # a login response can point the client at another URL (ex: the URL of the account or instance that it gives):
+        # the connection path of the client is kept; restored with thread cancellation deferred, so that it is restored
+        # also when the thread is cancelled or its Program is interrupted (see "Cleanup Critical Sections" in
+        # design/cooperative-cancellation.md); the deferral runs a closure of this module, which calls only a
+        # private:internal method: not a reference to a method, whose code defer_thread_cancel() judges by the Program
+        # of the object's class, which refuses it for a subclass of a Program that may not control threads (qore#9623)
+        *string path = getConnectionPath();
+        on_exit defer_thread_cancel(sub () {
+            if (HTTPClient::getConnectionPath() !== path) {
+                restoreConnectionPath(path);
+            }
+        });
+
         # use oauth2_alt_token_url if it's set
         string oauth2_token_url = oauth2_alt_token_url ?? self.oauth2_token_url;
-        bool set_url = oauth2_token_url =~ /^https?:\/\//i;
+        bool is_url = oauth2_token_url =~ /^https?:\/\//i;
         # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
         # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
         # methods of HTTPClient) are not used for it (qore#9124)
@@ -12258,53 +12472,43 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *hash<auto> as = oauth2_alt_token_url ? getTokenSigner() : NOTHING;
         if (as.alt_token_signer) {
             # a signed request is made by a client of its own, which no other code can use (qore#9741)
-            oauth2_token_url = RestClient::getTokenRequestUrl(orig_url, oauth2_token_url);
+            oauth2_token_url = RestClient::getTokenRequestUrl(getURL(), oauth2_token_url);
             token_client = getSignedTokenClient(oauth2_token_url, as);
-        } else if (set_url) {
-            token_client = getOtherOriginTokenClient(orig_url, oauth2_token_url, True);
-        }
-        if (token_client) {
-            set_url = False;
-        }
-        # set the full URL if the token URL is possibly on another server
-        *string token_url_set;
-        if (set_url) {
-            setURL(oauth2_token_url);
-            token_url_set = HTTPClient::getURL();
-        }
-        # restore the URL on exit if necessary: not when the login response has pointed the client at another URL
-        # (ex: the URL of the account or instance that it gives), also when its processing fails after that, nor when
-        # another thread has changed the URL meanwhile (qore#9124)
-        # (with thread cancellation deferred, with no method that a subclass can override; qore#9623)
-        on_exit if (set_url) {
-            defer_thread_cancel(sub () { restoreTokenRequestURL(token_url_set, orig_url); });
-        }
-
-        # restore the old serialization option on exit
-        string old_ds = ds;
-        on_exit setSerialization(old_ds);
-        # use URL form encoding for the message body
-        setSerialization("url");
-
-        # make the authorization call
-        if (as.alt_token_signer) {
             # the variable of the caller gets the information when the request is done and the signature is redacted:
             # other code can read it at any time (qore#9741)
             hash<auto> signed_info = info ?? {};
             on_exit info = signed_info;
-            return gotOAuth2LoginInfo(doOAuth2LoginRequestIntern("/", login, \signed_info, oauth2_token_url,
+            return useLoginResponse(doOAuth2LoginRequestIntern("/", login, \signed_info, oauth2_token_url,
                 token_client, as), refresh);
         }
-        if (token_client) {
-            return gotOAuth2LoginInfo(doOAuth2LoginRequestIntern("/", login, \info, oauth2_token_url, token_client),
-                refresh);
+        if (is_url) {
+            token_client = getOtherOriginTokenClient(getURL(), oauth2_token_url, True);
         }
-        return gotOAuth2LoginInfo(doOAuth2LoginRequest(set_url ? "/" : oauth2_token_url, login, \info,
-            set_url ? oauth2_token_url : NOTHING), refresh);
+        return useLoginResponse(token_client
+            ? doOAuth2LoginRequestIntern("/", login, \info, oauth2_token_url, token_client)
+            : doOAuth2LoginRequest(is_url ? get_http_request_target(oauth2_token_url) : oauth2_token_url, login, \info,
+                is_url ? oauth2_token_url : NOTHING), refresh);
+    }
+
+    #! Sets the login of the client from the response to a token request
+    /** If the login fails after the client has got the new token (a subclass makes other requests for it, for example),
+        the client keeps the token that it had, so that the next request tries again
+    */
+    private:internal hash<auto> useLoginResponse(hash<auto> resp, *bool refresh) {
+        *string old_token = token;
+        on_error if (old_token.val()) token = old_token;
+        *string old_auth = headers.Authorization;
+        on_error if (old_auth.val()) headers.Authorization = old_auth;
+        return gotOAuth2LoginInfo(resp, refresh);
     }
 
     #! Returns the deserialized response body of an OAuth2 authorization / token request
-    /** @since %RestClient 2.0
+    /** @param url the path of the token endpoint; with a token URL, its path and query
+        @param login the form arguments of the request
+        @param info the information of the request and the response
+        @param real_url the token URL, if it is not a path
+
+        @since %RestClient 2.0
     */
     private hash<auto> doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info,
             *string real_url) {
@@ -12433,8 +12637,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     ? RestDiagnostics::redactSignature(body, as.alt_token_signer_header, signature)
                     : body;
             }
-            return RestClient::doRequestIntern("POST", url, login, \info, NOTHING, hdr, NOTHING, NOTHING, NOTHING,
-                True).body;
+            return doOwnTokenRequest(real_url ?? url, login, \info, hdr);
         } catch (hash<ExceptionInfo> ex) {
             if (!as || ex.err != "DESERIALIZATION-ERROR") {
                 rethrow;
@@ -12443,6 +12646,46 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         throw "DESERIALIZATION-ERROR", sprintf("the body of the OAuth2 token response (HTTP status %y) cannot be "
             "deserialized with its Content-Type", info."response-code");
+    }
+
+    #! Makes a token request with this client, whose URL and other settings do not change (see oauth2AuthIntern())
+    /** @param url the URL of the token endpoint on the origin of the client, or its path there
+        @param login the form arguments of the request
+        @param info the information of the request and the response
+        @param hdr the headers of the request
+
+        @return the deserialized body of the response
+    */
+    private:internal auto doOwnTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info,
+            *hash<auto> hdr) {
+        string path;
+        if (url =~ /^https?:\/\//i) {
+            # the user information of the URL are the credentials for it
+            if (!exists hdr.Authorization) {
+                hash<UrlInfo> url_info = parse_url(url, QURL_DECODE);
+                if (url_info.username.val()) {
+                    hdr.Authorization = "Basic " + sprintf("%s:%s", url_info.username, url_info.password ?? "")
+                        .toBase64();
+                }
+            }
+            path = get_http_request_target(url);
+            url = RestClient::getTokenRequestUrl(getURL(), url);
+        } else {
+            # a path is a complete target on the server
+            url = path = encodeRequestTargetPath("/" + regex_subst(url, "^/+", ""));
+        }
+        string id = get_object_unique_hash(self);
+        *hash<auto> outer_request = rest_client_token_requests{id};
+        on_exit {
+            if (outer_request) {
+                rest_client_token_requests{id} = outer_request;
+            } else {
+                remove rest_client_token_requests{id};
+            }
+        }
+        rest_client_token_requests{id} = outer_request + {"url": url};
+        return RestClient::doRequestIntern("POST", path, login, \info, NOTHING, hdr, NOTHING, NOTHING, NOTHING,
+            True).body;
     }
 
     #! Returns headers to use with OAuth2 authorization / token requests
@@ -12517,12 +12760,31 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
+    #! Returns the connection path for a request that the current thread makes
+    /** The requests that a subclass makes for its login while the response of the token server is processed do not have
+        the connection path of the client, unless the login gave the client another URL or path (qore#9980)
+    */
+    private:internal *string getRequestConnectionPath() {
+        *string path = getConnectionPath();
+        *hash<auto> token_request = rest_client_token_requests
+            ? rest_client_token_requests{get_object_unique_hash(self)}
+            : NOTHING;
+        return token_request.validator && !token_request.url_changed && path === token_request.path ? NOTHING : path;
+    }
+
+    #! Returns the validator of a request that the current thread makes: the client's, or that of its token request
+    private:internal AbstractRestSchemaValidator getRequestValidator() {
+        return (rest_client_token_requests
+            ? rest_client_token_requests{get_object_unique_hash(self)}.validator
+            : NOTHING) ?? validator;
+    }
+
     #! sets up the Content-Type header and encodes any body for sending
     private nothing prepareMsg(string method, string path, reference<auto> body, reference<hash<auto>> hdr,
             string ct = "Content-Type") {
         # we need to prepend any connection path to the path before validation to ensure correct matches
         # must get the path from the HTTPClient object if not given in the request
-        if (!validator.managesUriPath() && (*string p = getConnectionPath()).val()) {
+        if (!getRequestValidator().managesUriPath() && (*string p = getRequestConnectionPath()).val()) {
             if (p =~ /\/$/) {
                 splice p, -1, 1;
             }
@@ -12539,10 +12801,21 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private nothing prepareResolvedMsg(string method, string path, reference<auto> body,
             reference<hash<auto>> hdr, string ct = "Content-Type") {
         *hash<auto> request_headers = hdr;
-        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
+        *hash<auto> token_request;
+        if (rest_client_token_requests) {
+            string id = get_object_unique_hash(self);
+            token_request = rest_client_token_requests{id};
+            # a request that a method of a subclass makes from here on is not the token request
+            if (token_request.url) {
+                remove rest_client_token_requests{id}.url;
+            }
+        }
+        hdr = mergeLoginHeaders(hdr);
         body = preprocessRequestBody(body);
+        AbstractRestSchemaValidator v = token_request.validator ?? validator;
+        *string ser = token_request.ser ?? sct;
         hash<RestRequestClientInfo> req = runInValidatorView(hash<RestRequestClientInfo> sub () {
-            return validator.processRequest(method, path, body, hdr, sct);
+            return v.processRequest(method, path, body, hdr, ser);
         });
         # accept the media types of the responses of the operation, if the schema gives them and the request would
         # send the default Accept header (qore#9589)
@@ -12572,6 +12845,40 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
     }
 
+    #! Returns the record of the request that the current thread makes, if any (see mergeLoginHeaders())
+    private:internal *hash<auto> getLoginRecord() {
+        return rest_client_logins ? rest_client_logins{get_object_unique_hash(self)} : NOTHING;
+    }
+
+    #! Restores the record of a request when another one has been prepared meanwhile, which is not sent by this thread
+    private:internal restoreLoginRecord(*hash<auto> record) {
+        if (record) {
+            rest_client_logins{get_object_unique_hash(self)} = record;
+        }
+    }
+
+    #! Merges the headers of a request with those of the client, and notes the login that the client gave the request
+    /** Only this login is replaced in the request when the client has got another one, never a header of the caller
+        (see @ref isLoginReplaced(); qore#9980)
+    */
+    private:internal hash<auto> mergeLoginHeaders(*hash<auto> hdr) {
+        string id = get_object_unique_hash(self);
+        # the token request does not have the token of the client, which stays in place for the other threads, nor do
+        # the requests that are made for the login before the client has the new one
+        hash<auto> client_headers = rest_client_token_requests && rest_client_token_requests{id}.no_login
+            ? headers - "Authorization"
+            : headers;
+        hash<auto> rv = AbstractRestClient::mergeRequestHeaders(client_headers, hdr);
+        if (rest_client_logins{id}) {
+            if (client_headers.Authorization.val() && !(hdr && (select keys hdr, $1.lwr() == "authorization"))) {
+                rest_client_logins{id}.auth = client_headers.Authorization;
+            } else {
+                rest_client_logins{id}.auth = "";
+            }
+        }
+        return rv;
+    }
+
     #! Uses the spelling supplied for a header when preparing the body
     private static string resolveHeaderKey(hash<auto> hdr, string name) {
         return hdr.hasKey(name) ? name : ((select keys hdr, $1.lwr() == name.lwr())[0] ?? name);
@@ -12594,10 +12901,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         # prepare path = connection path (if the validator does not manage the base path) + base path + path
         *string p;
-        if (!validator.managesUriPath()) {
-            p = getConnectionPath();
+        AbstractRestSchemaValidator v = getRequestValidator();
+        if (!v.managesUriPath()) {
+            p = getRequestConnectionPath();
         }
-        string base_path = runInValidatorView(string sub () { return validator.getBasePath(); });
+        string base_path = runInValidatorView(string sub () { return v.getBasePath(); });
         if (base_path.val()) {
             if (base_path[0] != "/") {
                 base_path = "/" + base_path;
@@ -12622,10 +12930,42 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # NOTE: Qore will perform URL encoding on the URL + path
     }
 
+    #! Returns @ref True if the client must log in before it sends a request
+    /** A subclass with a login of its own overrides this method and, if the login is not made by
+        @ref loginIntern(), @ref acquireLogin()
+
+        @since %RestClient 2.52
+    */
+    private bool needsLogin() {
+        return !token && ((oauth2_grant_type && oauth2_grant_type != "none") || custom_token_auth);
+    }
+
+    #! Acquires the login of a client that has none; called by one thread at a time
+    /** @param info the call info of the login request
+
+        @since %RestClient 2.52
+    */
+    private acquireLogin(*reference<hash<auto>> info) {
+        loginIntern(\info);
+    }
+
     #! Checks if a login is necessary; if so, then the login is performed
+    /** One thread logs in at a time; those that waited for it use the new login, or end with the error with which the
+        server answered
+    */
     private checkLogin(*reference<hash<auto>> info) {
-        if (!token && ((oauth2_grant_type && oauth2_grant_type != "none") || custom_token_auth)) {
-            loginIntern(\info);
+        if (needsLogin()) {
+            int renewals = rest_client_logins{get_object_unique_hash(self)}.renewals ?? login_result.count;
+            token_request_gate.enter();
+            on_exit token_request_gate.exit();
+            # another thread can have logged in while this one waited, or got the answer of the token server
+            if (!needsLogin()) {
+                return;
+            }
+            throwRenewalError(renewals);
+            hash<auto> login_info = {};
+            on_exit info += login_info;
+            runLogin(\acquireLogin(), \login_info);
         }
     }
 
@@ -12760,9 +13100,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Gets a new token after a refused response
     /** @param refused the redirect that already answered the request, if any: its target is not requested again if the
         client has a URL of another origin with the new token
+        @param auth the \c Authorization header of the refused request
+        @param renewals the number of ended renewals when the request was started
     */
-    private:internal getNewTokenForResponse(reference<*hash<RefusedRedirectInfo>> refused) {
-        getNewTokenIntern();
+    private:internal getNewTokenForResponse(reference<*hash<RefusedRedirectInfo>> refused, *string auth,
+            int renewals) {
+        renewLogin(auth ?? "", renewals);
         if (refused.repeat && !isClientOrigin(refused.url)) {
             refused.repeat = False;
         }
@@ -12835,17 +13178,27 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *list<auto> prior_redirects;
         hash<auto> rv;
         bool use_pre_encoded = exists pre_encoded_path && needsPreEncodedTargetSend(pre_encoded_path);
+        string id = get_object_unique_hash(self);
+        # the URL of a token request; a request that a method of a subclass makes from here on is not the token request
+        *string token_request_url = remove rest_client_token_requests{id}.url;
+        # a renewal that ended since the request started; later attempts count from their own start
+        *int start_renewals = rest_client_logins{id}.renewals;
         while (True) {
+            int renewals = start_renewals ?? login_result.count;
+            remove start_renewals;
+            if (isLoginReplaced(hdr.Authorization)) {
+                hdr = useCurrentLogin(hdr);
+            }
             # if we are in the token expiry window; get a new token first, except for the target of a redirect, which is
             # requested again with the credentials made for it: getNewTokenForResponse() checks its origin if it refuses
             # these too
             if (retry && !refused && requiresRefresh()) {
                 detail("RestClient in the token expiry window; acquiring a new token");
-                getNewTokenIntern();
+                renewLogin(NOTHING, renewals);
                 # only retry once
                 retry = False;
                 detail("RestClient got a new token");
-                hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
+                hdr = useCurrentLogin(hdr);
                 continue;
             }
             # only the refused request is sent again, not the one that was already answered
@@ -12908,6 +13261,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (max_response_bytes) {
                     h = sendWithResponseLimitIntern(send_body, send_method, send_path, hdr, \info, max_response_bytes,
                         use_pre_encoded);
+                } else if (token_request_url) {
+                    # the client is not changed for the URL of the token request
+                    h = sendUrl(send_body, send_method, token_request_url, hdr, False, \info);
                 } else if (prior_redirects) {
                     # the target of the redirect is sent as the redirect gave it
                     h = sendUrl(send_body, send_method, refused.url, hdr, False, \info);
@@ -12970,15 +13326,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     debug("RestClient retrying with Kerberos/SPNEGO Negotiate Authorization header");
                     continue;
                 }
-                if (retry && (!refused || refused.same_origin) && needsRefresh(ex, info)) {
+                if (retry && (!refused || refused.same_origin)
+                        && needsOtherLogin(hdr.Authorization, ex, info)) {
                     on_error rethrow;
                     add_note = exists refused;
                     detail("RestClient: authorization error; trying to acquire a new token");
-                    getNewTokenForResponse(\refused);
+                    getNewTokenForResponse(\refused, hdr.Authorization, renewals);
                     # only retry once
                     retry = False;
                     detail("RestClient retrying with new token");
-                    hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
+                    hdr = useCurrentLogin(hdr);
                     if (!refused || refused.repeat) {
                         continue;
                     }
@@ -12998,13 +13355,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
             # With HTTP error passthrough, authentication failures arrive as responses rather than
             # exceptions. Retry before response decoding, just as in the exception path above.
-            if (retry && (!refused || refused.same_origin) && needsRefresh(NOTHING, info)) {
+            if (retry && (!refused || refused.same_origin)
+                    && needsOtherLogin(hdr.Authorization, NOTHING, info)) {
                 on_error rethrow;
                 add_note = exists refused;
                 detail("RestClient: authorization response; trying to acquire a new token");
-                getNewTokenForResponse(\refused);
+                getNewTokenForResponse(\refused, hdr.Authorization, renewals);
                 retry = False;
-                hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
+                hdr = useCurrentLogin(hdr);
                 if (!refused || refused.repeat) {
                     continue;
                 }
@@ -13018,15 +13376,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
             processFinalNegotiateResponse(info."response-headers", negotiate_context);
             rv = processRestResponse(h, m, orig_path, \info);
-            if (rest_body_auth_error_check && retry && needsRefresh(NOTHING, info, True, rv.body)) {
+            if (rest_body_auth_error_check && retry
+                    && needsOtherLogin(hdr.Authorization, NOTHING, info, True, rv.body)) {
                 on_error rethrow;
                 add_note = exists refused;
                 if (!refused || refused.same_origin) {
                     detail("RestClient: authorization error; trying to acquire a new token");
-                    getNewTokenForResponse(\refused);
+                    getNewTokenForResponse(\refused, hdr.Authorization, renewals);
                     # only retry once
                     retry = False;
-                    hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
+                    hdr = useCurrentLogin(hdr);
                     if (!refused || refused.repeat) {
                         detail("RestClient retrying with new token");
                         continue;
@@ -13075,6 +13434,8 @@ hash<auto> result = f.get();
         hash<auto> info = {};
         checkLogin(\info);
         # Phase 1: Prepare (synchronous — runs all subclass hooks)
+        *hash<auto> outer_login = getLoginRecord();
+        on_exit restoreLoginRecord(outer_login);
         prepareMsg(m, path, \body, \hdr);
         if (exists body) {
             info += {

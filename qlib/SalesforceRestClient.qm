@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.46
-%requires(reexport) RestClientIo >= 1.29
+%requires(reexport) RestClient >= 2.52
+%requires(reexport) RestClientIo >= 1.36
 %requires(reexport) ConnectionProvider >= 3.19
 
 %requires json
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.13";
+    version = "2.14";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,10 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_14 SalesforceRestClient v2.14
+    - threads that use one client share one login or renewal of its token (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
 
     @subsection salesforcerestclientv2_13 SalesforceRestClient v2.13
     - the clients get a new token also when the server reports an expired token with HTTP status code 403, and
@@ -1601,10 +1605,17 @@ sfrest.logout();
         setApi();
     }
 
+    #! Returns @ref True if the client has no token or does not know the URL of its organization
+    /** @since %SalesforceRestClient 2.14
+    */
+    private bool needsLogin() {
+        return oauth2_grant_type && (!token || !instance_url);
+    }
+
     #! Checks if a login is necessary; if so, then the login is performed
     private checkLogin(*reference<hash<auto>> info) {
-        if (oauth2_grant_type && (!token || !instance_url)) {
-            loginIntern(\info);
+        if (needsLogin()) {
+            RestClient::checkLogin(\info);
         } else if (!api_used.val()) {
             setApi();
         }
@@ -1649,7 +1660,9 @@ sfrest.logout();
             # the instance URL is given as the URL of the client only on the origin of the client's URL: a client
             # made from the options would take it for its configured origin, to which an opt-out added to the
             # options later would apply; the instance_url option keeps it (qore#9124)
-            if (h.instance_url != getURL() && !isOtherOrigin(h.instance_url)) {
+            # (it is also given if the client has it already and logs in with a token URL of its own origin)
+            if (!isOtherOrigin(h.instance_url) && (h.instance_url != getURL()
+                || (oauth2_token_url =~ /^https?:\/\//i && !isOtherOrigin(oauth2_token_url)))) {
                 new_opts.url = h.instance_url;
                 # use sfrest:// as scheme
                 new_opts.url =~ s/^https:/sfrests:/;
@@ -2098,12 +2111,6 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
 
         #! Protects @ref api_client during lazy resolution
         Mutex api_lock();
-
-        #! Serializes the renewal of rejected tokens
-        Mutex renew_lock();
-
-        #! The authorization header with the token that the current token replaced; protected by the config lock
-        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -2202,62 +2209,6 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
     */
     bool isTokenErrorResponse(hash<auto> resp) {
         return isAuthTokenError(resp.status_code, resp.headers ?? {}, False, resp.headers."content-type", resp.body);
-    }
-
-    #! Returns @ref True if a rejected request can be sent again with another token
-    /** This is also the case if another request got a new token after this one was sent
-
-        @param resp the raw response
-        @param hdr the prepared headers of the rejected request, with lowercase names
-
-        @since %SalesforceRestClient 2.13
-    */
-    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
-        return isTokenErrorResponse(resp) && (canRetryAuth() || (oauth2_auto_refresh && isTokenReplaced(hdr)));
-    }
-
-    #! Sets a token for authentication
-    /** @param token_type the token type (e.g., "Bearer")
-        @param token the access token
-        @param new_refresh_token an optional refresh token
-        @param token_expiry an optional token expiry timestamp
-
-        @since %SalesforceRestClient 2.13
-    */
-    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
-        string name = getAuthHeaderName();
-        {
-            AutoWriteLock al(config_lock);
-            if (headers{name}.val()) {
-                replaced_auth = headers{name};
-            }
-        }
-        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
-    }
-
-    #! Gets a new token for a rejected request, unless another request got one after this one was sent
-    /** Requests that are rejected at the same time share one new token
-
-        @param hdr the prepared headers of the rejected request, with lowercase names
-
-        @since %SalesforceRestClient 2.13
-    */
-    private refreshTokenForRequest(*hash<auto> hdr) {
-        AutoLock al(renew_lock);
-        # another request can have got a new token while this one waited for the lock
-        if (!isTokenReplaced(hdr) && canRetryAuth()) {
-            getNewTokenIntern();
-        }
-    }
-
-    #! Returns @ref True if the given headers were sent with the token that the client's current token replaced
-    /** A header that the caller set for its request is not a token of the client: another value alone does not tell that
-        the client got a new token
-    */
-    private bool isTokenReplaced(*hash<auto> hdr) {
-        string name = getAuthHeaderName();
-        AutoReadLock al(config_lock);
-        return replaced_auth && hdr{name} === replaced_auth && headers{name}.val() && headers{name} != replaced_auth;
     }
 
     #! Captures the Salesforce org identity from an OAuth2 token response

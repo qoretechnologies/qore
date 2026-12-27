@@ -1,0 +1,473 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that wait for an OAuth2 renewal over loopback HTTP, and thread cancellation
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires NetSuiteRestClient
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class LoginRenewalThreadsTest
+
+#! The URL of the server of the running test case
+our string LoopbackUrl;
+
+#! A token endpoint that accepts each refresh token once and an API that accepts only the last token issued
+class TokenServer inherits AbstractHttpRequestHandler {
+    public {
+        #! called with the number of the token request before it is answered; returns True to answer with an error
+        *code<bool(int)> on_token;
+        #! called with the token of an API request before it is answered
+        *code<nothing(string)> on_api;
+    }
+
+    private {
+        Mutex m();
+        string valid = "none";
+        string refresh = "refresh-0";
+        int token_requests = 0;
+        list<string> refresh_tokens = ();
+        list<string> token_auth = ();
+        list<string> api_tokens = ();
+    }
+
+    hash<auto> getState() {
+        AutoLock al(m);
+        return {
+            "token_requests": token_requests,
+            "refresh_tokens": refresh_tokens,
+            "token_auth": token_auth,
+            "api_tokens": api_tokens,
+        };
+    }
+
+    #! issues a new pair for the refresh token, which is not accepted again
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string auth = hdr.authorization;
+        if (cx.url.path == "oauth/token") {
+            int n;
+            string given = parse_uri_query("?" + string(body)).params.refresh_token ?? "none";
+            {
+                AutoLock al(m);
+                n = ++token_requests;
+                refresh_tokens += given;
+                token_auth += auth ?? "none";
+            }
+            bool fail = on_token ? on_token(n) : False;
+            AutoLock al(m);
+            if (fail || given != refresh) {
+                return makeResponse(400, make_json({"error": "invalid_grant"}), {"Content-Type": MimeTypeJson});
+            }
+            valid = "token-" + n;
+            refresh = "refresh-" + n;
+            return makeResponse(200, make_json({"access_token": valid, "token_type": "bearer",
+                "refresh_token": refresh, "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+        }
+        string token = auth ? auth.substr(7) : "none";
+        {
+            AutoLock al(m);
+            api_tokens += token;
+        }
+        if (on_api) {
+            on_api(token);
+        }
+        AutoLock al(m);
+        return token == valid
+            ? makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson})
+            : makeResponse(401, make_json({"error": "invalid_token"}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A NetSuite client whose accounts are on the server of the test
+class LoopbackNetSuiteClient inherits NetSuiteRestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect) : NetSuiteRestClient(opts, do_not_connect) {
+    }
+
+    private string getAccountUrl(string account_id) {
+        return LoopbackUrl;
+    }
+}
+
+#! Checks that the threads that use one client share one renewal of its login
+class LoginRenewalThreadsTest inherits QUnit::Test {
+    private {
+        const Clients = ("RestClient::RestClient", "RestClientIo::RestClientIo");
+        const Threads = 10;
+    }
+
+    constructor() : QUnit::Test("LoginRenewalThreads", "1.0") {
+        foreach string cls in (Clients) {
+            string name = cls.split("::")[1];
+            addTestCase(name + ": an expired token is renewed once", \expiredTest(), cls);
+            addTestCase(name + ": a refused token is renewed once", \refusedTest(), cls);
+            addTestCase(name + ": the error of the token server is the result of all requests", \failedTest(), cls);
+            addTestCase(name + ": a renewal that was stopped is not an answer", \stoppedTest(), cls);
+            addTestCase(name + ": first login", \firstLoginTest(), cls);
+            addTestCase(name + ": the error of a first login is the result of all requests",
+                \failedFirstLoginTest(), cls);
+            addTestCase(name + ": a renewal whose report fails", \failedReportTest(), cls);
+            addTestCase(name + ": sealed credentials", \sealedTest(), cls);
+            addTestCase(name + ": a renewal is reported once", \reportTest(), cls);
+        }
+        addTestCase("a token request with the credentials of the client in its header", \basicTest());
+        addTestCase("RestClientIo: a request that is refused late uses the new token", \lateRefusalTest());
+        set_return_value(main());
+    }
+
+    expiredTest(string cls) {
+        TokenServer server();
+        Counter started(Threads);
+        # the renewal takes until every request has started; one that does not wait would be seen by the API meanwhile
+        Queue seen();
+        server.on_api = sub (string token) { seen.push(token); };
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            assertThrows("QUEUE-TIMEOUT", \seen.get(), 500ms);
+            return False;
+        };
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {"oauth2_token_expiry": now_us() - 1m});
+            list<auto> results = runThreads(client, started);
+            map assertEq({"body": {"ok": True}}, $1, "request " + $#), results;
+        });
+        hash<auto> state = server.getState();
+        assertEq(("refresh-0",), state.refresh_tokens, "one token request");
+        assertEq(("none",), state.token_auth, "the token request does not have the token of the client");
+        assertEq((map "token-1", xrange(0, Threads)), state.api_tokens, "every request has the new token");
+    }
+
+    refusedTest(string cls) {
+        TokenServer server();
+        Counter started(Threads);
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            return False;
+        };
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {});
+            list<auto> results = runThreads(client, started);
+            map assertEq({"body": {"ok": True}}, $1, "request " + $#), results;
+        });
+        hash<auto> state = server.getState();
+        assertEq(("refresh-0",), state.refresh_tokens, "one token request");
+        assertEq((), (select state.api_tokens, $1 != "given" && $1 != "token-1"), "no request without a token");
+        assertEq(Threads, (select state.api_tokens, $1 == "token-1").size());
+    }
+
+    failedTest(string cls) {
+        TokenServer server();
+        Counter started(Threads);
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            waitForThreads(Threads - 1, getWaitFunction(cls));
+            return True;
+        };
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {"oauth2_token_expiry": now_us() - 1m});
+            list<auto> results = runThreads(client, started);
+            assertEq(1, (keys (map {$1.err: True}, results)).size(), "the same error for each request");
+            assertTrue(results[0].err.val(), "the requests fail");
+            assertEq(1, server.getState().token_requests, "one token request");
+            # the error is the result of the requests that waited, not of a later one
+            server.on_token = NOTHING;
+            assertEq({"ok": True}, request(client).body);
+        });
+        assertEq(("refresh-0", "refresh-0"), server.getState().refresh_tokens);
+    }
+
+    stoppedTest(string cls) {
+        TokenServer server();
+        Counter held(1);
+        Counter release(1);
+        server.on_token = bool sub (int n) {
+            if (n == 1) {
+                held.dec();
+                release.waitForZero(60s);
+                # not used up: this request was not answered in time
+                return True;
+            }
+            return False;
+        };
+        run(server, sub (string url) {
+            # the server's end waits for the held request
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+            }
+            object client = getClient(cls, url, {"oauth2_token_expiry": now_us() - 1m});
+            Queue results();
+            int tid = background sub () { results.push(request(client)); }();
+            assertEq(0, held.waitForZero(30s));
+            Queue other();
+            background sub () { other.push(request(client)); }();
+            waitForThreads(1, getWaitFunction(cls), tid);
+            cancel_thread(tid);
+            # the server answers after the renewing thread has ended
+            assertEq("THREAD-CANCELLED", results.get(30s).err);
+            assertEq({"ok": True}, other.get(30s).body);
+            release.dec();
+        });
+        assertEq(("refresh-0", "refresh-0"), server.getState().refresh_tokens, "the next request renews");
+    }
+
+    firstLoginTest(string cls) {
+        TokenServer server();
+        Counter started(Threads);
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            return False;
+        };
+        run(server, sub (string url) {
+            # the server checks the refresh token of any grant
+            object client = getClient(cls, url, {"token": NOTHING, "oauth2_refresh_token": NOTHING,
+                "oauth2_grant_type": "client_credentials", "oauth2_token_args": {"refresh_token": "refresh-0"}});
+            list<auto> results = runThreads(client, started);
+            map assertEq({"body": {"ok": True}}, $1, "request " + $#), results;
+        });
+        assertEq(1, server.getState().token_requests, "one login");
+    }
+
+    failedFirstLoginTest(string cls) {
+        TokenServer server();
+        Counter started(Threads);
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            waitForThreads(Threads - 1, getWaitFunction(cls));
+            return True;
+        };
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {"token": NOTHING, "oauth2_refresh_token": NOTHING,
+                "oauth2_grant_type": "client_credentials", "oauth2_token_args": {"refresh_token": "refresh-0"}});
+            list<auto> results = runThreads(client, started);
+            assertEq(1, (keys (map {$1.err: True}, results)).size(), "the same error for each request");
+            assertTrue(results[0].err.val(), "the requests fail");
+            assertEq(1, server.getState().token_requests, "one login");
+            server.on_token = NOTHING;
+            assertEq({"ok": True}, request(client).body, "the next request logs in");
+        });
+        assertEq(("token-2",), server.getState().api_tokens, "no request without a token");
+    }
+
+    failedReportTest(string cls) {
+        TokenServer server();
+        Counter started(2);
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            return False;
+        };
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {
+                "oauth2_token_expiry": now_us() - 1m,
+                "update_options": sub (hash<auto> opts) { throw "REPORT-ERROR", "the options cannot be stored"; },
+            });
+            Queue results();
+            for (int i = 0; i < 2; ++i) {
+                background sub () {
+                    started.dec();
+                    results.push(request(client));
+                }();
+            }
+            for (int i = 0; i < 2; ++i) {
+                assertEq({"body": {"ok": True}}, results.get(60s), "the requests have the new token");
+            }
+        });
+        assertEq(1, server.getState().token_requests);
+    }
+
+    sealedTest(string cls) {
+        TokenServer server();
+        Counter started(Threads);
+        server.on_token = bool sub (int n) {
+            started.waitForZero(60s);
+            waitForThreads(Threads - 1, getWaitFunction(cls));
+            return True;
+        };
+        run(server, sub (string url) {
+            HttpServer tls(<HttpServerOptionInfo>{});
+            on_exit delete tls;
+            tls.setDefaultHandler("token", server);
+            int port = tls.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem)}).port;
+            SealedOAuth2Credentials creds({
+                "client_id": "client",
+                "client_secret": "secret",
+                "token_url": sprintf("https://127.0.0.1:%d/oauth/token", port),
+                "grant_types": ("refresh_token",),
+                "ssl_trust_store": new SSLTrustStore((new SSLCertificate(TestCertificates::CertPem),)),
+            });
+            object client = getClient(cls, url, {
+                "oauth2_client_id": NOTHING,
+                "oauth2_client_secret": NOTHING,
+                "oauth2_token_url": NOTHING,
+                "oauth2_sealed_credentials": creds,
+                "oauth2_token_expiry": now_us() - 1m,
+            });
+            list<auto> results = runThreads(client, started);
+            assertEq({"OAUTH2-SEALED-ERROR": True}, map {$1.err: True}, results, "the same error for each request");
+            assertEq(1, server.getState().token_requests, "one token request");
+            server.on_token = bool sub (int n) { return True; };
+            try {
+                creds.requestToken({"grant_type": "refresh_token", "refresh_token": "x"});
+                fail("the token request is refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq({"status_code": 400}, ex.arg, "the argument has only the status");
+            }
+        });
+    }
+
+    #! NetSuite's client sends the client ID and secret as the user and password of its token request
+    basicTest() {
+        foreach bool absolute in (False, True) {
+            TokenServer server();
+            run(server, sub (string url) {
+                object client = getClient("LoopbackNetSuiteClient", url,
+                    {"oauth2_token_expiry": now_us() - 1m, "login_account_id": "acct",
+                        "oauth2_token_url": (absolute ? url : "") + "/oauth/token"});
+                assertEq({"body": {"ok": True}}, request(client));
+            });
+            hash<auto> state = server.getState();
+            assertEq(("Basic " + "client:secret".toBase64(),), state.token_auth, "without the token of the client");
+            assertEq(("token-1",), state.api_tokens);
+        }
+    }
+
+    reportTest(string cls) {
+        TokenServer server();
+        list<hash<auto>> reports = ();
+        run(server, sub (string url) {
+            object client = getClient(cls, url, {
+                "oauth2_token_expiry": now_us() - 1m,
+                "update_options": sub (hash<auto> opts) { reports += opts; },
+            });
+            assertEq({"body": {"ok": True}}, request(client));
+        });
+        assertEq(1, reports.size(), "one report");
+        assertEq("token-1", reports[0].token);
+        assertEq("refresh-1", reports[0].oauth2_refresh_token);
+        assertGt(now_us() + 50m, reports[0].oauth2_token_expiry);
+        if (cls =~ /Io$/) {
+            assertFalse(exists reports[0].token_type, "only changed options");
+        } else {
+            # "Bearer" is not replaced by "bearer", which some services do not accept
+            assertEq("Bearer", reports[0].token_type);
+        }
+    }
+
+    lateRefusalTest() {
+        TokenServer server();
+        Counter first(1);
+        Counter renewed(1);
+        Sequence api_requests(1);
+        server.on_api = sub (string token) {
+            if (api_requests.next() == 1) {
+                first.dec();
+                renewed.waitForZero(60s);
+            }
+        };
+        run(server, sub (string url) {
+            object client = getClient("RestClientIo::RestClientIo", url, {});
+            Queue results();
+            background sub () { results.push(request(client)); }();
+            first.waitForZero(60s);
+            {
+                on_exit renewed.dec();
+                assertEq({"ok": True}, request(client).body);
+                assertEq(1, server.getState().token_requests);
+            }
+            assertEq({"ok": True}, results.get(30s).body);
+        });
+        assertEq(1, server.getState().token_requests, "the late refusal does not renew the new token");
+        assertEq(("given", "given", "token-1", "token-1"), server.getState().api_tokens);
+    }
+
+    #! Returns the function in which a request waits for the login or renewal of another thread
+    private static string getWaitFunction(string cls) {
+        return cls =~ /Io$/ ? "Condition::wait" : "Gate::enter";
+    }
+
+    #! waits until the given number of other threads are in a function
+    /** the threads give no other sign that they wait; the result does not depend on how long that takes
+    */
+    private static waitForThreads(int count, string name, *int except) {
+        date end = now_us() + 60s;
+        while (True) {
+            hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
+            remove stacks{gettid().toString()};
+            if (except) {
+                remove stacks{except.toString()};
+            }
+            int n = 0;
+            foreach hash<auto> i in (stacks.pairIterator()) {
+                if ((select i.value, $1.function =~ /\w/ && regex($1.function, name + "$")).size()) {
+                    ++n;
+                }
+            }
+            if (n >= count) {
+                return;
+            }
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("%d of %d threads are in %s()", n, count, name);
+            }
+            usleep(2ms);
+        }
+    }
+
+    #! makes requests at the same time and returns their results
+    private list<auto> runThreads(object client, Counter started) {
+        Queue results();
+        for (int i = 0; i < Threads; ++i) {
+            background sub () {
+                started.dec();
+                results.push(request(client));
+            }();
+        }
+        return map results.get(60s), xrange(0, Threads);
+    }
+
+    #! returns the response, or the error of the request
+    private static hash<auto> request(object client) {
+        try {
+            hash<auto> rv = client instanceof RestClientIo ? client.restGet("api") : client.get("api");
+            return {"body": rv.body};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    private static object getClient(string cls, string url, hash<auto> opts) {
+        hash<auto> h = {
+            "url": url,
+            "token": "given",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_auth_url": url + "/oauth/auth",
+            "oauth2_redirect_url": url + "/redirect",
+            "oauth2_token_url": url + "/oauth/token",
+            "oauth2_refresh_token": "refresh-0",
+        } + opts;
+        LoopbackUrl = url;
+        # the clients would log in when they are created
+        return cls =~ /Io$/
+            ? new RestClientIo(h + {"skip_login": True})
+            : create_object(cls, h, True);
+    }
+
+    private run(TokenServer handler, code c) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        c(sprintf("http://127.0.0.1:%d", port));
+    }
+}
