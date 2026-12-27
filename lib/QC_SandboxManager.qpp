@@ -6059,8 +6059,8 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
     return rv.release();
 }
 
-//! Registers an internal per-thread scoped value slot owned by the calling trusted library module
-/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+//! Registers an internal per-thread scoped value slot owned by the calling unsandboxed module
+/** @internal Sandboxed and non-module callers are refused with SANDBOX-ACCESS-ERROR.
 */
 static int SandboxManager::registerScopedThreadValueSlot(string name) {
     TempEncodingHelper str(name, QCS_DEFAULT, xsink);
@@ -6071,14 +6071,14 @@ static int SandboxManager::registerScopedThreadValueSlot(string name) {
 }
 
 //! Enters an internal per-thread scoped value bound to the active sandboxed-call barrier depth
-/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+/** @internal Sandboxed and non-module callers are refused with SANDBOX-ACCESS-ERROR.
 */
 static int SandboxManager::enterScopedThreadValue(object helper, int slot_id, auto value) {
     return qore_scoped_val_enter(helper, slot_id, value, xsink);
 }
 
 //! Leaves an internal per-thread scoped value identified by token
-/** @internal Same-thread and cross-thread safe. Restricted and non-library callers are refused with
+/** @internal Same-thread and cross-thread safe. Sandboxed and non-module callers are refused with
     SANDBOX-ACCESS-ERROR.
 */
 static nothing SandboxManager::leaveScopedThreadValue(object helper, int slot_id, int token) {
@@ -6086,7 +6086,7 @@ static nothing SandboxManager::leaveScopedThreadValue(object helper, int slot_id
 }
 
 //! Returns the active internal per-thread scoped value for the given module-owned slot
-/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+/** @internal Sandboxed and non-module callers are refused with SANDBOX-ACCESS-ERROR.
 */
 static auto SandboxManager::getScopedThreadValue(int slot_id) {
     return qore_scoped_val_get(slot_id, xsink);
