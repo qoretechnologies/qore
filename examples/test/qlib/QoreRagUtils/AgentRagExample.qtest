@@ -449,14 +449,15 @@ class AgentRagExampleTest inherits QUnit::Test {
         services.pages = ();
         hash<auto> h = run(services);
         assertEq(1, h.rc);
-        assertEq("No web page found.\n", h.err);
+        # a library may write a warning of its own before it, as ONNX Runtime does for processors that it does not know
+        assertRegex("(?m)^No web page found\\.\n\\z", h.err);
         assertEq(1, services.requests.size());
 
         # only a heading
         services = new Services("# Bikes\n");
         h = run(services);
         assertEq(1, h.rc);
-        assertEq("The page has no text.\n", h.err);
+        assertRegex("(?m)^The page has no text\\.\n\\z", h.err);
         assertEq((), services.sent("/v2/embed"));
 %endif
     }
