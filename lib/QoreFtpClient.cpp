@@ -714,6 +714,26 @@ struct qore_ftp_private {
         }
     };
 
+    //! Closes the control connection unless the transfer reached the point where its final reply is read
+    /** While the final reply to a transfer command is pending, the control connection cannot be used further; the
+        next operation makes a new connection
+    */
+    struct FtpPendingReplyGuard {
+        qore_ftp_private* priv;
+        DLLLOCAL FtpPendingReplyGuard(qore_ftp_private* p) : priv(p) {
+        }
+        DLLLOCAL ~FtpPendingReplyGuard() {
+            if (priv) {
+                priv->disconnectIntern();
+            }
+        }
+        FtpPendingReplyGuard(const FtpPendingReplyGuard&) = delete;
+        FtpPendingReplyGuard& operator=(const FtpPendingReplyGuard&) = delete;
+        DLLLOCAL void dismiss() {
+            priv = nullptr;
+        }
+    };
+
     DLLLOCAL qore_ftp_private(const QoreString* url, ExceptionSink* xsink) {
         char buf[32];
         snprintf(buf, sizeof(buf), "ftp-%p", (void*)this);
@@ -1616,6 +1636,9 @@ struct qore_ftp_private {
             return -1;
         }
 
+        // the final reply to the transfer command is pending from here on
+        FtpPendingReplyGuard pending_reply(this);
+
         // 6. Block until accept (+ optional SSL) completes
         if (qore_ftp_wait_controller_queue(*accept_queue, "FTP PORT accept", xsink)) {
             qore_ftp_cancel_and_close_controller_socket(accept_priv->getListenerSocket());
@@ -1706,9 +1729,6 @@ struct qore_ftp_private {
             : qore_ftp_wait_controller_queue(*data_queue, "FTP PORT data transfer", xsink,
                 data_op->getDataSocket(), port_op, data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
-            // the reply to the transfer command is still pending, so the control connection cannot be used
-            // further; the next operation makes a new connection
-            disconnectIntern();
             return -1;
         }
 
@@ -1723,6 +1743,7 @@ struct qore_ftp_private {
         }
 
         // 10. Read 226 completion response
+        pending_reply.dismiss();
         mr = recvResponseAsyncBlocking(code, xsink);
         if (*xsink) {
             return -1;

@@ -266,7 +266,7 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_9 Version 2.9
-    - the new \c ssl_ca_file and \c ssl_ca_cert_data options of
+    - the new \c ssl_ca_file, \c ssl_ca_cert_data and \c ssl_trust_store options of
       @ref FtpPoller::FtpPoller::constructor(hash<auto>) "FtpPoller::constructor()" and of the data providers give the
       CA certificates that an \c ftps server is verified against
       (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
@@ -547,6 +547,9 @@ public class FtpPoller {
         #! the options of the CA certificates that an \c ftps server is verified against (qore#10227)
         const CaOptions = ("ssl_ca_cert_data", "ssl_ca_file");
 
+        #! all options that give the CA certificates that an \c ftps server is verified against (qore#10227)
+        const TrustOptions = CaOptions + "ssl_trust_store";
+
         #! all keys
         const AllKeys = RequiredKeysWithHost + keys Defaults + OptionalKeys;
 
@@ -822,7 +825,7 @@ public class FtpPoller {
                 "FtpClient::setSslVerifyCert() instead";
         }
         # the same for the CA certificates of the client (qore#10227)
-        foreach string opt in (CaOptions) {
+        foreach string opt in (TrustOptions) {
             if (exists nconf{opt}) {
                 throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("the %y option cannot be given with an FtpClient "
                     "object, whose own CA certificates apply; set them on the FtpClient with "
@@ -950,6 +953,9 @@ public class FtpPoller {
           on unless \c ssl_verify_cert is @ref False "False"
         - \c ssl_ca_file: (\c "ftps" only) the location of a file with CA certificates in PEM format, used as
           \c ssl_ca_cert_data is; if both options are given, the certificates of both are used
+        - \c ssl_trust_store: (\c "ftps" only) an @ref Qore::SSLTrustStore "SSLTrustStore" object with the CA
+          certificates, used as \c ssl_ca_cert_data is; it cannot be combined with \c ssl_ca_file or
+          \c ssl_ca_cert_data
         - \c ssl_verify_cert: (\c "ftps" only) @ref True "True": verify the certificate chain and the host name of
           the server; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
           mode applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies
@@ -960,7 +966,8 @@ public class FtpPoller {
         - \c user: the username to use for the connection
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
-        @throw FTPPOLLER-CONSTRUCTOR-ERROR \c ssl_ca_file or \c ssl_ca_cert_data holds no valid CA certificates; the
+        @throw FTPPOLLER-CONSTRUCTOR-ERROR \c ssl_ca_file or \c ssl_ca_cert_data holds no valid CA certificates;
+        \c ssl_trust_store is not an \c SSLTrustStore object or is given with one of them; the
         \c ssl_verify_cert or \c binary option is not a boolean, or the
         \c encoding option is not a string or specifies an unknown or unsupported character encoding
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
@@ -1009,6 +1016,17 @@ public class FtpPoller {
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
         *SSLTrustStore ssl_trust_store = http_client_ca_trust_store(nconf{CaOptions},
             "FTPPOLLER-CONSTRUCTOR-ERROR");
+        if (exists nconf.ssl_trust_store) {
+            if (!(nconf.ssl_trust_store instanceof SSLTrustStore)) {
+                throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("FtpPoller option \"ssl_trust_store\" was passed with a "
+                    "value of type %y; expecting an SSLTrustStore object", nconf.ssl_trust_store.type());
+            }
+            if (ssl_trust_store) {
+                throw "FTPPOLLER-CONSTRUCTOR-ERROR", "FtpPoller option \"ssl_trust_store\" cannot be combined with "
+                    "\"ssl_ca_file\" or \"ssl_ca_cert_data\"";
+            }
+            ssl_trust_store = nconf.ssl_trust_store;
+        }
         if (ssl_trust_store && !exists ssl_verify_cert) {
             ssl_verify_cert = True;
         }
@@ -2685,8 +2703,17 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Creates the object from constructor options
+    /** @param options the options in @ref ConstructorOptions, and \c ssl_trust_store: an
+        @ref Qore::SSLTrustStore "SSLTrustStore" object as for @ref FtpPoller::constructor(hash<auto>); it is not in
+        @ref ConstructorOptions, as only code can give an object
+    */
     constructor(*hash<auto> options) {
-        hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        # an FTP connection gives the CA certificates that it read itself (qore#10227)
+        auto ssl_trust_store = options.ssl_trust_store;
+        hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options - "ssl_trust_store");
+        if (exists ssl_trust_store) {
+            copts.ssl_trust_store = ssl_trust_store;
+        }
         self."binary" = copts."binary" ?? True;
         string url = remove copts.url;
         hash<UrlInfo> url_info = parse_url(url);

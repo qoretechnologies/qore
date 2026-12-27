@@ -54,7 +54,7 @@ public namespace ConnectionProvider {
     process; as with the other connections that take them, they turn the verification on unless \c ssl_verify_cert is
     @ref False "False".  They apply to the same clients, file locations and data providers as \c ssl_verify_cert, and a
     data provider option or an option of a \c conn:// file location cannot set other CA certificates than the
-    connection's; a \c conn:// location cannot give \c ssl_ca_file at all, as it names a file of the system
+    connection's; neither can give \c ssl_ca_file at all, as it names a file of the system
     (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
@@ -271,8 +271,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
         valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
-        login than the connection's; the \c "ssl_verify_cert", \c "ssl_ca_file" or \c "ssl_ca_cert_data"
-        constructor option is not the connection's
+        login than the connection's; the \c "ssl_verify_cert" or \c "ssl_ca_cert_data" constructor option is not
+        the connection's; the \c "ssl_ca_file" constructor option is given
         @throw CONNECTION-OPTION-ERROR the \c "ssl_verify_cert" constructor option is a string that is not a boolean
         value (see @ref connectionprovider_bool_options)
 
@@ -295,11 +295,16 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # and is told so rather than having its option replaced, as the poller deletes or moves the files that it
         # finds (qore#7874)
         checkSubtypeTarget(subtype, constructor_options);
-        # the subtype takes the connection's TLS verification and CA certificates, which a caller's options can only
-        # repeat (qore#8744, qore#10227)
-        return create_object(conf."class", getSubtypeOptions(subtype_info{subtype},
+        # the subtype takes the connection's TLS verification and CA certificates (qore#8744, qore#10227); the
+        # connection reads the certificates itself, as for its clients, so that code that may not read files can use
+        # the subtype of a connection that it was lent
+        hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
             constructor_options - SubtypeTargetOptions - "ssl_verify_cert"
-                - HttpConnection::ProtocolTrustOptionNames) + {"url": url});
+                - HttpConnection::ProtocolTrustOptionNames) + {"url": url};
+        if (*SSLTrustStore store = getCaTrustStore(opts)) {
+            opts.ssl_trust_store = store;
+        }
+        return create_object(conf."class", opts - HttpConnection::ProtocolTrustOptionNames);
     }
 
     #! Refuses data provider subtype options that name another server, directory or login (qore#7874)
@@ -341,11 +346,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "the connection; the \"ssl_verify_cert\" option cannot set another one; use a connection with that "
                 "setting instead", name, subtype);
         }
-        # the CA certificates that the server is verified against are the connection's as well (qore#10227); the value
-        # is not given in the error, as it can name a file of the system
+        # the CA certificates that the server is verified against are the connection's as well (qore#10227); the file
+        # cannot be given at all, as in a conn:// location, and the value is not given in the error, as it can name a
+        # file of the system
         foreach string key in (HttpConnection::ProtocolTrustOptionNames) {
             auto cv = constructor_options{key};
-            if (exists cv && cv !== "" && cv !== ropts{key}) {
+            if (exists cv && cv !== "" && (key == "ssl_ca_file" || cv !== ropts{key})) {
                 throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the CA certificates "
                     "of the connection; the %y option cannot set other ones; use a connection with that setting instead",
                     name, subtype, key);

@@ -208,6 +208,10 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
         string err = try_call(sub () { f.getAsString(FileName); });
         assertRegex("certificate", err, "data connection of another CA");
         assertNeq("OK", err, "data connection of another CA");
+        # the reply to the refused transfer is not taken for that to the next command: the client connects again
+        f.setSslVerifyCert(False);
+        assertRegex("^/", f.pwd(), "the next command");
+        assertRegex("^/", f.pwd(), "the command after it");
         f.disconnect();
         # and with verification off they are not
         f = getClient("other_data", store);
@@ -604,8 +608,27 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
         assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "ssl_ca_cert_data", sub () {
             new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_ca_cert_data": "junk"});
         });
+        # a trust store in place of the options
+        {
+            FtpsCaTestPoller poller(getPollerOptions("good") + {"ssl_trust_store": getStore(pkis.good.ca_pem)});
+            on_exit delete poller;
+            assertEq((FileName,), (map $1.name, poller.getFiles("")));
+        }
+        assertRefused(sub () {
+            new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_trust_store": getStore(pkis.other.ca_pem)});
+        }, "a trust store with another CA");
+        assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "expecting an SSLTrustStore", sub () {
+            new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_trust_store": pkis.good.ca_pem});
+        });
+        foreach hash<auto> i in ({"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data": pkis.good.ca_pem}
+                .pairIterator()) {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "cannot be combined", sub () {
+                new FtpsCaTestPoller(getPollerOptions("good") + {i.key: i.value,
+                    "ssl_trust_store": getStore(pkis.good.ca_pem)});
+            }, NOTHING, i.key);
+        }
         # a given client has its own CA certificates
-        foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data") {
+        foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data", "ssl_trust_store") {
             assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", opt, sub () {
                 new FtpsCaTestPoller(getClient("good", getStore(pkis.good.ca_pem)), {opt: pkis.good.ca_pem});
             });
@@ -635,16 +658,55 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
             object dp = conn.getDataProvider("ftppoller", opts);
             assertEq("FtpDelayedPollerDataProvider", dp.className(), i.key);
             delete dp;
-            # the connection's own values can be repeated
-            dp = conn.getDataProvider("ftppoller", opts + i.value);
+            # the connection's own values can be repeated, except for the file, which cannot be given at all
+            dp = conn.getDataProvider("ftppoller", opts + i.value - "ssl_ca_file");
             delete dp;
+            if (exists i.value.ssl_ca_file) {
+                string err = try_call(sub () { conn.getDataProvider("ftppoller", opts + i.value); });
+                assertRegex("^DATA-PROVIDER-ERROR: .*ssl_ca_file", err, i.key);
+                assertEq(-1, err.find(i.value.ssl_ca_file), i.key);
+            }
             foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data") {
                 string err = try_call(sub () { conn.getDataProvider("ftppoller", opts + {opt: pkis.both_file}); });
                 assertRegex("^DATA-PROVIDER-ERROR: .*" + opt, err, i.key);
                 assertEq(-1, err.find(pkis.both_file), i.key);
             }
         }
-        assertRefused(sub () { getConnection("good").getDataProvider("ftppoller", opts); }, "without a CA");
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { getConnection("good", i.value).getDataProvider("ftppoller", opts); }, i.key);
+        }
+        # a trust store of the caller does not replace the connection's certificates
+        assertRefused(sub () {
+            getConnection("good", {"ssl_ca_file": pkis.other.ca_file}).getDataProvider("ftppoller",
+                opts + {"ssl_trust_store": getStore(pkis.good.ca_pem)});
+        }, "a trust store of the caller");
+        {
+            object dp = getConnection("good", {"ssl_ca_file": pkis.good_file}).getDataProvider("ftppoller",
+                opts + {"ssl_trust_store": getStore(pkis.other.ca_pem)});
+            delete dp;
+        }
+        # an invalid file is an error of the connection's option
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
+            getConnection("good", {"ssl_ca_file": "file://" + pkis.junk_file}).getDataProvider("ftppoller", opts);
+        });
+
+        # code that may not read files can use the poller of a connection that it was lent; it may not give options
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("string sub get(object conn, *hash<auto> opts) { "
+            "object dp = conn.getDataProvider('ftppoller', opts); on_exit delete dp; return dp.className(); }",
+            "tenant");
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            assertEq("FtpDelayedPollerDataProvider", p.callFunction("get", getConnection("good", i.value)),
+                "lent: " + i.key);
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { p.callFunction("get", getConnection("good", i.value)); }, "lent: " + i.key);
+        }
+        foreach hash<auto> h in ({"ssl_ca_file": pkis.good_file}, {"ssl_trust_store": getStore(pkis.good.ca_pem)}) {
+            string err = try_call(sub () { p.callFunction("get", getConnection("good"), h); });
+            assertRegex("^PERMISSION-DENIED: .*" + h.firstKey(), err);
+            assertEq(-1, err.find(pkis.good_file), h.firstKey());
+        }
         # the options are the connection's, not those of an action of the connection's application
         hash<string, hash<DataProviderOptionInfo>> info = FtpPollerDataProviderBase::ConstructorOptions;
         assertTrue(info.hasKey("ssl_ca_file"));

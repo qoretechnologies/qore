@@ -2726,10 +2726,9 @@
     give the CA certificates that the server is verified against, and only those
     (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>).
 
-    @par FTPS Data Connections
-    With FTPS, transfers of an @ref Qore::FtpClient "FtpClient" in active mode (\c PORT) work; each one ended with a
-    timeout before. An upload ends its data connection only after the server has read all of the data, which could be
-    cut before with TLS 1.3.
+    @par FTPS Uploads
+    An FTPS upload of an @ref Qore::FtpClient "FtpClient" ends only after the server has read all of the data, which
+    could be cut before with TLS 1.3; a server that never closes the data connection gives a timeout error.
 
     @par CA Certificates of FTPS Connections
     The new method @ref Qore::FtpClient::setSslTrustStore() "FtpClient::setSslTrustStore()" and the \c ssl_ca_file and
