@@ -60,9 +60,15 @@ public:
       // at the hard cap of a runaway exception release a script cleanup() is not run (it could raise and extend the
       // release without end); the thread resource is already removed by the destructor.  A builtin cleanup() runs no
       // Qore code and is still run.
-      // This guard is not reached by a test: the destructor runs cleanup() on the object that is being deleted, so a
-      // Qore cleanup() raises OBJECT-ALREADY-DELETED, which is cleared below (issue #3551) before the body can raise
-      // a chain; a pure-Qore chain cannot be sustained here.  The guard is defense in depth
+      // This guard is reached when a thread exits with an unhandled exception whose argument holds still-set thread
+      // resources: releasing that argument deletes each one by its last deref, and AbstractQoreThreadResource::
+      // destructor() runs cleanup() during the release.  Each cleanup() can raise, so the release reaches the hard
+      // cap; cleanup() is a method, not a destructor, so the soft-cap destructor skip does not bound it - only this
+      // guard does, leaving the remaining non-builtin cleanups out so the release can end (proven by the
+      // thread-resource-chain case of examples/test/qore/misc/exception-release.qtest: exactly
+      // QORE_EXCEPTION_RELEASE_HARD_MAX cleanups run).  In that natural refcount->0 deletion the object's data is
+      // still valid, so cleanup() runs its body normally; the issue #3551 handling below is for an explicit delete of
+      // a still-set resource, where evalMethod() instead raises OBJECT-ALREADY-DELETED on the already-deleted object
       if (qore_exception_release_at_hard_cap()) {
          const QoreMethod* m = obj.getClass()->findMethod("cleanup");
          if (!m || !m->isBuiltin()) {

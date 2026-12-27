@@ -271,9 +271,9 @@ void qore_es_private::releaseExceptions(QoreException* e, ExceptionSink& xs) {
             break;
         }
         // report this turn's exceptions and detach them; the cancel helper of each destructor that runs next reads
-        // the thread's latched limits (set from the number seen at once) and leaves out the sandboxed Qore
-        // destructors once the soft limit is passed, every Qore destructor once the hard cap is reached, so the loop
-        // always ends
+        // the thread's latched limits (set from the number seen at once) and leaves out the Qore destructors that
+        // are not part of a library module once the soft limit is passed, every Qore destructor once the hard cap is
+        // reached, so the loop always ends
         const unsigned n = xs.priv->count;
         qore_exception_sink_ops ops(&xs);
         ops.defaultExceptionHandler(ops.getException());
@@ -341,7 +341,7 @@ void ExceptionSink::clear() {
         priv->head = priv->tail = nullptr;
         priv->syncPending();
         // released in a loop, not by recursion, so that destructors raising exceptions cannot overflow the stack;
-        // xs, allocated above before the chain was detached, is the working sink (reused each round) and keeps
+        // xs, allocated above before the chain was detached, is the working sink (reused each turn) and keeps
         // clear() from starting the teardown without the memory it needs (qore_es_private::releaseExceptions())
         qore_es_private::releaseExceptions(e, xs);
     }

@@ -5135,7 +5135,8 @@ private:
 /** The release state is kept on the thread, not on the call, so a destructor whose own release raises again (it
     clears another sink, re-entering the release) shares one budget with the release it ran under; otherwise each
     nested release would start its own and the recursion would be unbounded.  The soft limit
-    (QORE_EXCEPTION_RELEASE_MAX) leaves out the destructors of Qore classes that are not part of a library module; the hard cap
+    (QORE_EXCEPTION_RELEASE_MAX) leaves out the destructors of Qore classes that are not part of a library
+    module; the hard cap
     (QORE_EXCEPTION_RELEASE_HARD_MAX) leaves out every Qore destructor and lets only builtin destructors run, so the
     release ends however the destructors nest.  The limit counts exceptions, not rounds: the number seen at once is
     the finished-and-reported count plus the chain the working sink still holds plus the starting chains of the

@@ -1,7 +1,8 @@
 #!/usr/bin/env qore
 # Exceptions whose release raises further exceptions, without an end or with one; see ../exception-release.qtest
 # environment: RELEASE_WHERE: thread, main, pool, on_exit, catch, sandbox or reset; RELEASE_KIND: same, alternating,
-# builtin, multi, pool_resource, finite, trusted or trusted_holder; RELEASE_COUNT: the number of objects of the kind finite
+# builtin, multi, pool_resource, finite, trusted, trusted_holder or thread_resource_chain;
+# RELEASE_COUNT: the number of objects of the kind
 %modern
 
 const Kind = getenv("RELEASE_KIND") ?? "same";
@@ -194,6 +195,26 @@ class TRes inherits Qore::Thread::AbstractThreadResource {
         throw 'TRES', 'tres', new Finite(n, c);
     }
 }
+
+# a chain of still-set thread resources whose cleanup() raises: when the thread exits with an unhandled exception
+# whose argument holds them, releasing that argument deletes each one while it is still set, and
+# AbstractThreadResource::destructor() runs cleanup() during that release.  Each cleanup() raises one exception, so
+# the release is driven to the hard cap; cleanup() is a method, not a destructor, so the soft-cap destructor skip
+# does not bound it - only the hard-cap guard in QoreThreadResource::cleanup() does, which leaves out the remaining
+# cleanups once the hard cap is reached
+class TResChain inherits Qore::Thread::AbstractThreadResource {
+    private {
+        Counter c;
+    }
+    constructor(Counter c) {
+        self.c = c;
+        set_thread_resource(self);
+    }
+    cleanup() {
+        c.inc();
+        throw 'TRESCHAIN', 'tres-chain';
+    }
+}
 ";
 
 # the dispatch of a kind to a first object; the trusted kinds use classes of the TrustedChain library module, whose
@@ -238,6 +259,15 @@ sub raise(string place, string kind, int count, Counter c, Gate g) {
         set_thread_resource(new TRes(count, c));
         return;
     }
+    if (kind == 'thread_resource_chain') {
+        # a chain of still-set thread resources, thrown as the argument of an unhandled exception; releasing that
+        # argument at thread exit deletes each still-set resource and runs its cleanup() during the release
+        list<TResChain> trl = ();
+        for (int i = 0; i < count; ++i) {
+            push trl, new TResChain(c);
+        }
+        throw 'FIRST', 'first', trl;
+    }
     switch (place) {
         case 'on_exit': {
             on_exit {
@@ -272,6 +302,16 @@ Gate gate();
 code raise = sub () {
     p.callFunction("raise", Where, Kind, Count, destroyed, gate);
 };
+
+# condition (b): a smaller thread stack makes the stack-depth guard stop a long pool chain sooner, so the
+# truncation path runs quickly and is exercised on a small stack as well as the default one; the guard must
+# stop the chain cleanly on any stack size, never letting it overrun the stack
+if (Where != "main") {
+    *string stack = getenv("RELEASE_STACK");
+    if (exists stack && Option::HAVE_MANAGE_STACK) {
+        set_default_thread_stack_size(stack.toInt());
+    }
+}
 
 switch (Where) {
     # the exception is released when the script ends

@@ -1266,12 +1266,19 @@ Three built-in destructors run %Qore code during a release and are guarded so th
 of a script runs in them, while a builtin method still runs (as decided for the release): the connection pool
 (`QoreConnectionPool::destroyResourceImpl()`, `destroyResource`), the SQL mutation declaration
 (`SqlMutationDeclaration`, `popMutationDeclaration`) and the thread resource
-(`AbstractQoreThreadResource::cleanup()`, `cleanup`).  Each guard is defense in depth and is not reached by a
-test from pure %Qore, because each of these places self-limits: the pool's own destructor clears its
-`ExceptionSink`, swallowing an exception that a thrown `destroyResource` raises, so the release ends before the
-hard limit; the thread resource runs `cleanup()` on the object being deleted, which raises
-`OBJECT-ALREADY-DELETED`, cleared before a chain can form (issue #3551); and the SQL mutation declaration needs
-a live datasource, so with no database driver in the build it is not exercised at all.  The hard-limit
+(`AbstractQoreThreadResource::cleanup()`, `cleanup`).  The thread-resource guard is reached by a test: when a
+thread exits with an unhandled exception whose argument
+holds still-set thread resources, releasing that argument deletes each one by its last deref and the thread
+resource's `destructor()` runs `cleanup()` during the release.  `cleanup()` is a method, not a destructor, so the
+soft-cap destructor skip does not bound it, and after `QORE_EXCEPTION_RELEASE_HARD_MAX` cleanups the guard leaves
+the rest out (the thread-resource-chain case of the test, with exactly the hard-cap count of cleanups run).  In
+that natural refcount->0 deletion the object's data is still valid, so `cleanup()` runs its body; the
+`OBJECT-ALREADY-DELETED` that issue #3551 clears comes instead from an explicit delete of a still-set resource.
+The other two guards are defense in depth and are not reached by a test from pure %Qore, because each place
+self-limits: the pool's own destructor clears its `ExceptionSink`, swallowing an exception that a thrown
+`destroyResource` raises, so the release ends before the hard limit (the pool-chain case of the test confirms
+this: the recursive chain is bounded by the stack-depth guard, never by the hard cap); and the SQL mutation
+declaration needs a live datasource, so with no database driver in the build it is not exercised at all.  The hard-limit
 mechanism itself is proved end to end by the trusted and trusted-holder chains of the test
 (`examples/test/qore/misc/exception-release.qtest`); the guards remain because the clearing calls that make
 these places self-limit could change, and a Qorus or driver caller could reach the SQL place.

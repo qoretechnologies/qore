@@ -57,10 +57,12 @@ class ExceptionReleaseTest inherits QUnit::Test {
         addTestCase("exceptions with an end", \finiteTest());
         addTestCase("a list argument raises several exceptions per round", \multiTest());
         addTestCase("a connection pool released during an exception release", \poolReleaseTest());
+        addTestCase("a chain of connection pools released during an exception release", \poolChainTest());
         addTestCase("a trusted chain ended at the hard limit", \hardCapTest());
         addTestCase("a normal release after one ended at the hard limit", \resetTest());
         addTestCase("a nested release shares the per-thread budget", \nestedReleaseTest());
         addTestCase("a thread resource whose cleanup raises a chain", \threadResourceTest());
+        addTestCase("a chain of thread resources released during an exception release", \threadResourceChainTest());
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
     }
@@ -89,6 +91,53 @@ class ExceptionReleaseTest inherits QUnit::Test {
             assertEq("", r.stdout, label + ": output");
             assertRegex("destroyResource ran during the release", r.stderr,
                 label + ": the pool's resource is destroyed during the release");
+        }
+    }
+
+    #! a chain of connection pools released during an exception release, each re-raising with the next pool
+    /** Each pool's destroyResource() re-raises with the next pool, so the chain runs through ConnectionPool's
+        nested ExceptionSink::clear() - a release inside a release.  destroyResource() is a pool method, not a
+        destructor, so the exception-release cap (which skips only destructors) does not bound it; the pre-existing
+        Qore stack-depth guard does.  A chain that fits the stack runs to the end; a chain longer than the stack
+        allows is stopped cleanly by the guard, which reports nothing of its own and lets the process end by
+        reporting the original unhandled exception, on a background thread and on a pool worker alike - never a
+        crash.  @note a chain stopped by the guard leaves the undestroyed tail's values unreleased (an open leak
+        documented with the release and repaired separately), so this test makes no statement on memory and is not
+        run under a leak check.
+    */
+    private poolChainTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a chain that fits the default stack runs to the end, on a background thread and on a pool worker
+            foreach string place in ("thread", "pool") {
+                foreach int count in (90, 300) {
+                    string label = sprintf("%s/%s: pool chain of %d runs to the end", mode, place, count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "pool_chain", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", count), r.stdout, label);
+                }
+            }
+            # a chain longer than a small (1 MB) thread stack is stopped cleanly by the stack-depth guard: the
+            # process still reports the original unhandled exception and runs on to the end, never crashing, on a
+            # background thread and a pool worker.  The number destroyed depends on the stack size, so only that
+            # the chain was cut short is asserted, not an exact count
+            if (Option::HAVE_MANAGE_STACK) {
+                foreach string place in ("thread", "pool") {
+                    int count = 3000;
+                    string label = sprintf("%s/%s: pool chain longer than a 1MB stack is stopped cleanly", mode,
+                        place);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "pool_chain", count, 1024 * 1024));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    *list<*string> m = (r.stdout =~ x/^destroyed: ([0-9]+), in the gate: 0/);
+                    assertEq(Type::List, m.type(), label + ": the run ended with the destroyed count");
+                    int destroyed = m[0].toInt();
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", destroyed), r.stdout,
+                        label + ": ends cleanly, running on to the end");
+                    assertTrue(destroyed > 0 && destroyed < count,
+                        label + sprintf(": the chain was cut short (%d of %d)", destroyed, count));
+                }
+            }
         }
     }
 
@@ -221,6 +270,45 @@ class ExceptionReleaseTest inherits QUnit::Test {
         }
     }
 
+    #! a chain of still-set thread resources, thrown as an unhandled exception's argument: releasing that argument
+    #! deletes each still-set resource during the release, and AbstractThreadResource::destructor() runs cleanup()
+    #! then.  Each cleanup() raises, so the release reaches the hard limit; cleanup() is a method, not a destructor,
+    #! so the soft-cap destructor skip does not bound it - only the hard-cap guard in QoreThreadResource::cleanup()
+    #! leaves out the remaining cleanups once the hard cap is reached, so exactly HardMax of them run
+    private threadResourceChainTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string place in ("thread", "pool") {
+                # below the hard limit the whole chain of cleanups runs during the release, with no report
+                {
+                    int count = 50;
+                    string label = sprintf("%s/%s: thread-resource chain %d objects (below the hard limit)", mode,
+                        place, count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "thread_resource_chain", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", count), r.stdout, label);
+                    assertEq(0, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": no report");
+                }
+                # past the hard limit the release is ended at the hard cap: cleanup() is reached during the release
+                # through AbstractThreadResource::destructor(), and the hard-cap guard leaves out the rest, so exactly
+                # HardMax cleanups run and the one report names no class (the hard-limit form)
+                {
+                    int count = HardMax + 100;
+                    string label = sprintf("%s/%s: thread-resource chain %d objects (hard limit)", mode, place,
+                        count);
+                    hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s",
+                        qore_bin, mode, scriptPath()), place, "thread_resource_chain", count));
+                    assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+                    assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", HardMax), r.stdout, label);
+                    assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+                    assertRegex("raised at least " + HardMax + " exceptions.*ended at its hard limit", r.stderr,
+                        label + ": the hard-limit form");
+                    assertEq(0, occurrences(r.stderr, "was not run"), label + ": the hard-limit report names no class");
+                }
+            }
+        }
+    }
+
     #! compiles the script with qcc -O0 and -O3 and checks the executables
     private aotTest() {
         string qcc_bin = TestInterpreter::require_qcc_compiler();
@@ -272,9 +360,10 @@ class ExceptionReleaseTest inherits QUnit::Test {
     }
 
     #! returns the command that runs a program with the environment of the script
-    private string command(string program, string place, string kind, int count = 0) {
-        return sprintf("%s QORE_MODULE_DIR=%s RELEASE_WHERE=%s RELEASE_KIND=%s RELEASE_COUNT=%d %s", env, moduleDir(),
-            place, kind, count, program);
+    private string command(string program, string place, string kind, int count = 0, *int stack) {
+        string stackenv = exists stack ? sprintf("RELEASE_STACK=%d ", stack) : "";
+        return sprintf("%s QORE_MODULE_DIR=%s RELEASE_WHERE=%s RELEASE_KIND=%s RELEASE_COUNT=%d %s%s", env,
+            moduleDir(), place, kind, count, stackenv, program);
     }
 
     #! returns the number of occurrences of a string in a text
