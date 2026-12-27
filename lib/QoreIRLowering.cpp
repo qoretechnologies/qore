@@ -11026,17 +11026,14 @@ void QoreIRLowering::setReferenceLoadExceptionTarget(QoreIRInstruction* load, co
             ? var->ref.id->getTypeInfo() : nullptr;
         facts.type_info = analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
             ? analysis.known_type : declared_type;
-        // a local that is the target of a reference or captured by a closure can be cleared where the parse does not
-        // see it (see getAnalysis()), so its parse-end state does not make it assigned either
-        bool local_definitely_assigned = parse_context && var->getType() == VT_LOCAL && var->ref.id
-            && !var->ref.id->closureUse() && parse_context->isLocalDefinitelyAssigned(var->ref.id);
-        bool plain_local = declared_type && !QoreTypeInfo::getReferenceTarget(declared_type);
         // a local that delete or remove (also through a reference to it) can leave without a value is NOTHING when
         // it is read after that, whatever its declared type and the parse's flow analysis say (qore#5710)
         bool ever_deleted = (var->getType() == VT_LOCAL || var->getType() == VT_LOCAL_TS
             || var->getType() == VT_CLOSURE) && var->ref.id && var->ref.id->everDeleted();
-        bool definitely_assigned = !ever_deleted && (analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)
-            || (local_definitely_assigned && plain_local));
+        // what the parse has seen of the variable before this read (isAssignedAtRead()): the state at the end of its
+        // scope has the assignments after the read as well, and the IR of a block exit handler, which is not optimized,
+        // keeps the facts that the read gets here
+        bool definitely_assigned = !ever_deleted && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
         // a read where the local may not have a value has its type or NOTHING (qore#5710, qore#5937): the type
         // without NOTHING would let the optimizers take the value as one of the type
         if ((ever_deleted || !definitely_assigned) && facts.type_info) {
@@ -12893,7 +12890,7 @@ QoreIRValue QoreIRLowering::lowerMultiplyEquals(const QoreValue& expr, std::stri
     bool assigned_int_local = !QORE_ENV_IS_SET(
             "QORE_DISABLE_IR_ASSIGNED_COMPOUND_SPECIALIZATION")
         && parse_context && left_var->getType() == VT_LOCAL && left_var->ref.id
-        && parse_context->isLocalDefinitelyAssigned(left_var->ref.id)
+        && isAssignedAtRead(op->getLeft())
         && QoreTypeInfo::isType(left_var->getTypeInfo(), NT_INT)
         && !QoreTypeInfo::getReturnEnum(left_var->getTypeInfo());
     if ((assigned_int_local && (isIntConstant(right_expr)
@@ -16058,6 +16055,7 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
         // storage and preserves the auto-vivification order.
         const bool local_known_assigned = local_var && parse_context
             && parse_context->isLocalDefinitelyAssigned(var->ref.id)
+            && isAssignedAtRead(left_expr)
             && local_type
             && QoreTypeInfo::parseReturns(local_type, NT_NOTHING) == QTI_NOT_EQUAL;
         // the variable of a foreach loop can hold a weak reference, which a push changes as the AST interpreter
@@ -19579,6 +19577,12 @@ bool QoreIRLowering::callArgsMayHaveSideEffects(const QoreParseListNode* parse_a
     return false;
 }
 
+// documented in QoreIRLowering.h
+bool QoreIRLowering::isAssignedAtRead(const QoreValue& expr) const {
+    QoreParseAnalysis analysis;
+    return getAnalysis(expr, analysis) && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
+}
+
 bool QoreIRLowering::callArgumentMayBeRuntimeNothing(const QoreValue& arg) const {
     if (arg.isNothing()) {
         return true;
@@ -19612,6 +19616,8 @@ bool QoreIRLowering::callArgumentMayBeRuntimeNothing(const QoreValue& arg) const
             || local->closureUse()
             || QoreTypeInfo::getReferenceTarget(local->getTypeInfo())
             || !parse_context->isLocalDefinitelyAssigned(local)
+            // not assigned before this read, though it is by the end of its scope
+            || !got_analysis || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)
             || !local_type
             || QoreTypeInfo::parseReturns(
                 local_type, NT_NOTHING) != QTI_NOT_EQUAL;

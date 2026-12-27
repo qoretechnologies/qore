@@ -804,6 +804,12 @@ private:
     bool markReferenceArgumentAssignmentsUnknown(const QoreParseListNode* parse_args,
         const QoreListNode* args, std::string& error);
     bool callArgumentMayBeRuntimeNothing(const QoreValue& arg) const;
+    //! Returns true if the parse has seen an assignment or another change of the variable \a expr before this read
+    /** An operator that changes a variable without a value can leave it without one (qore#9903).
+        QoreParseContext::isLocalDefinitelyAssigned() gives the state at the end of the variable's scope instead, which
+        an assignment after the read gives too
+    */
+    bool isAssignedAtRead(const QoreValue& expr) const;
     //! Returns true if evaluating an argument of a call can have an effect that the order of evaluation can show
     //! (issue #5784); conservative: only a value and a read of a local variable have none
     bool callArgsMayHaveSideEffects(const QoreParseListNode* parse_args, const QoreListNode* args) const;
