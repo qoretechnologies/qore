@@ -26,8 +26,11 @@
 
 %exec-class Http3DatagramLimitsTest
 
-#! a hang guard only
+#! a hang guard only; it is not for work that grows with a count (see ReadMark)
 const HangGuard = 30s;
+#! a handler that reads many datagrams reports each time that it has read this many, and the test waits for each report:
+#! the time that all reads take depends on the machine
+const ReadMark = 64;
 # less than the time (15 s) after which a connection sends a PING, which would run a read that was not woken
 const WakeGuard = 10s;
 
@@ -60,6 +63,8 @@ class ActionHandler inherits AbstractHttpRequestHandler {
         Queue go();
         #! gets the result of each action, or its exception
         Queue results();
+        #! gets True for each ReadMark datagrams that an action has read, and False when it has read all or has failed
+        Queue marks();
     }
 
     constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
@@ -84,6 +89,7 @@ class ActionHandler inherits AbstractHttpRequestHandler {
             results.push(action(s, session_id, stream_id));
         } catch (hash<ExceptionInfo> ex) {
             results.push(ex);
+            marks.push(False);
         }
         return makeResponse(200, "done");
     }
@@ -440,6 +446,33 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         return map getNumber(s.readQuicDatagram(session_id, stream_id, HangGuard)), xrange(count);
     }
 
+    #! As readAll(), for an action that reads many datagrams, which the test waits for with waitRead()
+    private list<int> readMany(Socket s, int session_id, int stream_id, int count) {
+        list<int> rv = ();
+        while (rv.size() < count) {
+            push rv, getNumber(s.readQuicDatagram(session_id, stream_id, HangGuard));
+            markRead(rv.size());
+        }
+        handler.marks.push(False);
+        return rv;
+    }
+
+    #! Reports the progress of an action that has read \a count datagrams
+    private markRead(int count) {
+        if (!(count % ReadMark)) {
+            handler.marks.push(True);
+        }
+    }
+
+    #! Waits until an action has read its datagrams, or has failed: its result tells which
+    /** The time is limited for each ReadMark datagrams and not for all of them, so that a slow machine does not fail
+        the test, and an action that stops does
+    */
+    private waitRead() {
+        while (handler.marks.get(HangGuard)) {
+        }
+    }
+
     #! What a handler can read when it has not read for a while, without the debug functions
     /** The server has processed the datagrams that were sent before a request once it answers that
     */
@@ -449,7 +482,9 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
             list<int> rv = ();
             while (*binary b = s.readQuicDatagram(session_id, stream_id, 0)) {
                 push rv, getNumber(b);
+                markRead(rv.size());
             }
+            handler.marks.push(False);
             handler.results.push(rv);
             handler.go.get();
             return readAll(s, session_id, stream_id, 1);
@@ -469,6 +504,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         }
         assertEq(200, mgr.request(url, "GET", "/plain").status_code, "the connection serves other requests");
         handler.go.push(True);
+        waitRead();
         checkResult((map $1, xrange(MaxDatagrams)));
         assertEq(1, log.drops.size(), "one message is logged");
         # there is room again
@@ -551,7 +587,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
     private streamTest(int size, int limit) {
         handler.action = list<int> sub (Socket s, int session_id, int stream_id) {
             handler.go.get();
-            list<int> rv = readAll(s, session_id, stream_id, limit);
+            list<int> rv = readMany(s, session_id, stream_id, limit);
             handler.results.push("read");
             handler.go.get();
             return rv + readAll(s, session_id, stream_id, 1);
@@ -562,6 +598,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         checkKept(req, limit, limit * size, Many - limit);
         assertEq(1, log.drops.size(), "one message is logged");
         handler.go.push(True);
+        waitRead();
         assertEq("read", handler.results.get(HangGuard), "the handler has read what was kept");
         checkKept(req, 0, 0, Many - limit);
         # there is room again
@@ -2035,7 +2072,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
         handler.action = auto sub (Socket s, int session_id, int stream_id) {
             for (int i = 0; i < 3; ++i) {
                 handler.go.get();
-                handler.results.push(readAll(s, session_id, stream_id, Burst));
+                handler.results.push(readMany(s, session_id, stream_id, Burst));
             }
             return True;
         };
@@ -2045,6 +2082,7 @@ class Http3DatagramLimitsTest inherits QUnit::Test {
             sendAll(s, repeat(req.stream, Burst), LargeSize, i * Burst);
             checkKept(req, Burst, Burst * LargeSize, 0);
             handler.go.push(True);
+            waitRead();
             checkResult((map i * Burst + $1, xrange(Burst)));
         }
         checkResult(True);
