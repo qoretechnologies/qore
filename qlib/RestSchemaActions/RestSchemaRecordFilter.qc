@@ -85,6 +85,9 @@ public hashdecl RestSchemaRecordFilterSplit {
     |a number in a field for a date|a search takes it as a count of seconds since the epoch; see below
     |text that cannot be read as the declared type|unknown: see below
     |no value|as in the DataProvider module: it is not an error
+    |no value in a field for a date, compared with a number or a boolean value|unknown: a search does not find the \
+        record, also when the comparison is negated; if the field is in the list of \c in or "not in", a match with \
+        another element is known; an update or a delete is refused
     |no value in the list of \c in or "not in"|in a search as in SQL, if a value was sent as text: without a match the \
         result is unknown, so that "not in" finds no record; an update or a delete with such a list is refused
 
@@ -92,8 +95,10 @@ public hashdecl RestSchemaRecordFilterSplit {
     negated.  In this case an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before
     it changes anything; the description has \c WHERE-ERROR and the name of the field.  The same error is raised if
     the condition compares a field for a date in which the record has a number, whichever operand of the comparison
-    the field is, or a date with a number or a boolean value, as the unit of the number is not known.  Only the
-    question if the field has a value (\c == or \c != with @ref nothing or @ref null) is answered.
+    the field is, or a date with a number or a boolean value, as the unit of the number is not known.  A field for a
+    date counts as a date here also if the record has no value in it, and if the condition itself has the number or the
+    boolean value, the update or the delete is refused before any record is read.  Only the question if the field has a
+    value (\c == or \c != with @ref nothing or @ref null) is answered.
 
     A comparison or a boolean field that is an argument of another operator or function, and \c between, \c in
     and "not in" with a value as their first argument, use the values as the service sent them; in the latter an
