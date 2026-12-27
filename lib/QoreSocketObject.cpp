@@ -1885,6 +1885,8 @@ public:
             int status_code, const QoreHashNode* headers, InputStream* input_stream, int64_t content_length)
             : sock(sock), action(Action::StreamingResponseWithStream), stream_id(stream_id),
             status_code(status_code), input_stream(input_stream), content_length(content_length) {
+        // the caller can release its reference although the session has the body: the wait can be canceled after that
+        input_stream->ref();
         qore_socket_object_set_h2_headers(header_map, headers, text_error);
         sock->ref();
     }
@@ -2023,9 +2025,10 @@ public:
             case Action::StreamingResponseWithStream:
                 output = h2->submitResponseStreaming(stream_id, status_code, header_map, xsink);
                 if (!output && !*xsink) {
-                    h2->setStreamInputStream(stream_id, input_stream, xsink, content_length);
+                    h2->setStreamInputStream(stream_id, *input_stream, xsink, content_length);
                     if (!*xsink) {
-                        input_stream = nullptr;
+                        // the session has the reference now
+                        input_stream.release();
                     }
                 }
                 break;
@@ -2103,7 +2106,7 @@ private:
     qore_http_header_pairs_t header_map;
     std::vector<std::pair<std::string, std::string>> request_headers;
     SimpleRefHolder<BinaryNode> body;
-    InputStream* input_stream = nullptr;
+    SimpleRefHolder<InputStream> input_stream;
     int64_t content_length = -1;
     bool end_stream = false;
     //! true if the data is the application's WebSocket close frame (see Http2Session::sendStreamCloseFrame())
@@ -6705,8 +6708,8 @@ int QoreSocketObject::submitHttp2StreamingResponseWithStream(int32_t stream_id, 
         return 1;
     }
 
-    // Transfer ownership of InputStream to the session for I/O thread reading
-    // The handler thread unassigns before calling; I/O thread will reassign on first read
+    // The session gets a reference of its own for reading in the I/O thread, also if the wait of this thread for the
+    // operation is canceled after that; the I/O thread assigns the stream to itself with its first read
     body->unassignThread(xsink);
     if (*xsink) {
         return -1;

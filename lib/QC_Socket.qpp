@@ -9642,14 +9642,8 @@ int Socket::submitHttp2StreamingResponseWithStream(int stream_id, int status_cod
     if (socket_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return QoreValue();
     }
-    // Pass raw pointer; only release from SimpleRefHolder if C++ takes ownership (rv == 0).
-    // If rv == 1 (not I/O-thread-safe), the SimpleRefHolder destructor will deref the body.
-    int rv = s->submitHttp2StreamingResponseWithStream((int32_t)stream_id, status_code, headers,
-        *body, xsink);
-    if (!rv && !*xsink) {
-        body.release();
-    }
-    return rv;
+    // the session takes a reference of its own, as with submitQuicStreamingResponseWithStream()
+    return s->submitHttp2StreamingResponseWithStream((int32_t)stream_id, status_code, headers, *body, xsink);
 }
 
 //! Returns a poll operation that flushes pending HTTP/2 outgoing data
