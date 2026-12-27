@@ -449,6 +449,9 @@ module RestSchemaActions {
       @ref RestSchemaActions::RestSchemaFieldOverlayInfo::merge "merge": the type had the inner properties in the
       enclosing object, but the value kept them in the inner one
       (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+    - a merged property and a property of the enclosing object with the same name are refused in either order; if the
+      latter came later in the document, it replaced the merged one
+    - a property that a merged object has but does not declare no longer replaces one of the enclosing object
 
     @section restschemaactionsv1_9 RestSchemaActions v1.9
     - the import of a vendor's document can keep operations that a new document does not declare any more (see

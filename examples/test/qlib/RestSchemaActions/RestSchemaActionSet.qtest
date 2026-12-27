@@ -2024,8 +2024,9 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
 
     #! An envelope inside another one: both are merged into the object that carries the outer one
     private nestedMergeTest() {
-        code<RestSchemaActionOperation (*hash<auto>, *hash<auto>)> get_op
-                = RestSchemaActionOperation sub (*hash<auto> outer, *hash<auto> detail_fields) {
+        code<RestSchemaActionOperation (*hash<auto>, *hash<auto>, *hash<auto>, *bool)> get_op
+                = RestSchemaActionOperation sub (*hash<auto> outer, *hash<auto> detail_fields, *hash<auto> outer_overlay,
+                    bool outer_first = False) {
             hash<auto> detail = {
                 "type": "object",
                 "properties": {"color": {"type": "string"}} + detail_fields,
@@ -2040,7 +2041,8 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
             };
             hash<auto> job = {
                 "type": "object",
-                "properties": {"id": {"type": "string"}, "attributes": attributes} + outer,
+                "properties": (outer_first ? outer : NOTHING)
+                    + {"id": {"type": "string"}, "attributes": attributes} + outer,
             };
             hash<auto> doc = {
                 "openapi": "3.0.1",
@@ -2074,7 +2076,7 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
                         },
                     },
                 },
-            };
+            } + outer_overlay;
             return new RestSchemaActionSet(OpenApi3::OpenApi3Loader::fromString(make_json(doc), True),
                 (<RestSchemaActionInfo>{
                     "action": "set_job",
@@ -2107,13 +2109,61 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
             assertEq({"job": row[1]}, op.flatten(wire));
         }
 
-        # an own property with the name of an inner envelope would be lost when that is opened
-        assertThrows("REST-SCHEMA-ACTION-ERROR", "has a property named \"definition\" as well", get_op,
-            ({"definition": {"type": "string"}},));
-        assertThrows("REST-SCHEMA-ACTION-ERROR", "has a property named \"detail\" as well", get_op,
-            ({"detail": {"type": "string"}},));
+        # a property of the object that has the name of an envelope inside the merged one
+        op = get_op({"definition": {"type": "string"}, "detail": {"type": "integer"}});
+        checkMerged(op, {"id": "1", "definition": "own", "detail": 3,
+            "attributes": {"state": "on", "definition": {"name": "n", "detail": {"color": "red"}}}},
+            {"id": "1", "definition": "own", "detail": 3, "state": "on", "name": "n", "color": "red"});
+        checkMerged(op, {"definition": "own"}, {"definition": "own"});
+        checkMerged(op, {"attributes": {"definition": {"name": "n"}}}, {"name": "n"});
+
+        hash<auto> size = {"type": "object", "properties": {"size": {"type": "string"}}};
+        hash<auto> merge = {"merge": True};
+        foreach bool outer_first in (False, True) {
+            string order = sprintf("outer first: %y", outer_first);
+            # another envelope with the name of an inner one
+            op = get_op({"definition": size}, NOTHING, {"definition": cast<hash<RestSchemaFieldOverlayInfo>>(merge)},
+                outer_first);
+            assertEq(("color", "created", "id", "name", "size", "state"), sort(keys op.getResponseType().getFields()),
+                order);
+            checkMerged(op, {"definition": {"size": "L"}, "attributes": {"definition": {"name": "n"}}},
+                {"size": "L", "name": "n"}, order);
+            checkMerged(op, {"definition": {"size": "L"}}, {"size": "L"}, order);
+            checkMerged(op, {"attributes": {"definition": {"name": "n"}}}, {"name": "n"}, order);
+
+            # another envelope with the name of a property inside the merged one
+            op = get_op({"state": size}, NOTHING, {"state": cast<hash<RestSchemaFieldOverlayInfo>>(merge)},
+                outer_first);
+            checkMerged(op, {"state": {"size": "L"}, "attributes": {"state": "on"}}, {"size": "L", "state": "on"},
+                order);
+            checkMerged(op, {"state": {"size": "L"}}, {"size": "L"}, order);
+            checkMerged(op, {"attributes": {"state": "on"}}, {"state": "on"}, order);
+
+            # two published properties of one name are refused, wherever the other one is
+            foreach hash<auto> i in ({"state": "of a merged one", "name": "of one inside it"}.pairIterator()) {
+                assertThrows("REST-SCHEMA-ACTION-ERROR", "two properties named \"" + i.key + "\"", get_op,
+                    ({i.key: {"type": "string"}}, NOTHING, NOTHING, outer_first), i.value + ", " + order);
+                assertThrows("REST-SCHEMA-ACTION-ERROR", "two properties named \"" + i.key + "\"", get_op,
+                    ({"other": {"type": "object", "properties": {i.key: {"type": "string"}}}}, NOTHING,
+                        {"other": cast<hash<RestSchemaFieldOverlayInfo>>(merge)}, outer_first),
+                    i.value + ", in two merged ones, " + order);
+            }
+        }
         assertThrows("REST-SCHEMA-ACTION-ERROR", "two properties named \"name\"", get_op,
             (NOTHING, {"name": {"type": "string"}}));
+
+        # a property that the document does not declare does not replace one that it declares
+        assertEq({"id": "1", "state": "on"}, get_op().processResponse({"id": "1",
+            "attributes": {"state": "on", "id": "2"}}));
+    }
+
+    #! Checks that a value is opened as the type declares it, and that a request puts it together again
+    private checkMerged(RestSchemaActionOperation op, hash<auto> wire, hash<auto> flat, *string what) {
+        string msg = sprintf("%y %s", wire, what);
+        assertEq(flat, op.processResponse(wire), msg);
+        hash<auto> req = op.unflatten({"job": flat});
+        assertEq({"job": wire}, req.req.body, msg);
+        assertEq({"job": flat}, op.flatten(req), msg);
     }
 
     private liftTest() {
