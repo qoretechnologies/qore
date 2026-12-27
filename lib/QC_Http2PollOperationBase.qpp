@@ -105,7 +105,8 @@ QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
     // the references of the registrations that end in this step, released after op_lock; an exception of a destructor
     // that this runs is reported as unhandled, as it is no error of the connection
     ReleasedRegistrations released;
-    // the streams of the bodies that end in this step are released after op_lock too (qore#9742)
+    // the streams of the bodies that end in this step are released after op_lock too (qore#9742); an exception of a
+    // destructor that this runs is discarded, as with HTTP/3
     QuicReleaseScope release_scope;
     AutoLocker al(op_lock);
     // take the results of watched responses written in this cycle on every exit, while op_lock is held; responses
