@@ -35,10 +35,10 @@
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
 %requires reflection
 # for non-blocking FTP retrieval; FtpClientIo requires nothing from this module, so there is no cycle
-%requires FtpClientIo
+%requires FtpClientIo >= 1.1
 
 module FileLocationHandler {
-    version = "3.19";
+    version = "3.20";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -363,7 +363,7 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
     with the connection's value, and raise the same error, so that a location cannot be used to test a guess.  A
     connection fixes its security settings in this way, so that a location string cannot send the connection's
     requests and credentials elsewhere or weaken how the server is authenticated:
-    - an FTP connection fixes \c ssl_verify_cert
+    - an FTP connection fixes \c ssl_ca_cert_data and \c ssl_verify_cert, and keeps \c ssl_ca_file secret
     - an HTTP connection fixes \c max_response_body_size, \c ssl_cert_data, \c ssl_pinned_cert and
       \c ssl_verify_cert, and keeps \c proxy, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password and
       \c ssl_key_path secret (the paths name local files, which a location cannot confirm by a guess either)
@@ -709,6 +709,12 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_20 FileLocationHandler v3.20
+    - \c ftps locations take the \c ssl_ca_file and \c ssl_ca_cert_data options: the server is verified against these CA
+      certificates in place of those of the process; the location in \c ssl_ca_file is checked for the calling code, as
+      the \c swagger option of \c rest locations is
+      (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @section filelocationhandler_v3_19 FileLocationHandler v3.19
     - a handler module of \c QORE_FILE_LOCATION_HANDLERS that the code that needs a handler first cannot load, as its

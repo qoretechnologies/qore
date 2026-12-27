@@ -49,7 +49,7 @@ class CaTrustOptionsProtocolTest inherits QUnit::Test {
         addTestCase("a missing file is refused", \missingFile());
         addTestCase("the schemes list the options", \schemeOptions());
         addTestCase("the clients take the options", \clientOptions());
-        addTestCase("the FTP connection does not take the options", \ftpOptions());
+        addTestCase("the FTP connection takes the CA options", \ftpOptions());
         set_return_value(main());
     }
 
@@ -323,9 +323,12 @@ class CaTrustOptionsProtocolTest inherits QUnit::Test {
     }
 
     ftpOptions() {
-        # FtpClient has no per-connection CA certificates: the option is refused as unknown, not ignored
+        # FTPS connections take the CA options (qore#10227, see FtpsCaTrustOptions.qtest); an option that they do not
+        # have is refused as unknown, not ignored
         hash<auto> info = ConnectionSchemeCache::getScheme("ftps");
-        foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data", "ssl_ca_path", "ssl_trust_store") {
+        assertTrue(info.options.hasKey("ssl_ca_file"));
+        assertTrue(info.options.hasKey("ssl_ca_cert_data"));
+        foreach string opt in ("ssl_ca_path", "ssl_trust_store") {
             assertFalse(info.options.hasKey(opt), opt);
             assertThrows("CONNECTION-OPTION-ERROR", opt, sub () {
                 new FtpConnection("ftp-ca", "", "ftps://127.0.0.1:1", {}, {opt: pkis.good_file});

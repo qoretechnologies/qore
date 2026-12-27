@@ -749,8 +749,9 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         }, "f.txt", False);
         assertEq("ftps", r.scheme);
         assertEq("ftp.example.com/base/f.txt", r.location);
-        # the TLS verification is the connection's, also without a setting (qore#8744)
-        assertEq(("ssl_verify_cert",), r.fixed_opts);
+        # the TLS verification and the CA certificates are the connection's, also without a setting (qore#8744,
+        # qore#10227)
+        assertEq(("ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert"), r.fixed_opts);
         assertFalse(exists r.opts);
 
         # credentials supplied as options rather than in the URL are merged in

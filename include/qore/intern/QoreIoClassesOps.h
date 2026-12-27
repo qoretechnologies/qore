@@ -39,6 +39,8 @@
 
 #include <utility>
 
+class QoreSSLTrustStore;
+
 /** The non-virtual DLLLOCAL member functions of QoreSocket, SocketSource, QoreFile, QoreFtpClient and QoreQueue were declared in the public headers although no module can call them (they are
     not exported); they are members of the classes below, in the implementation of the library.  Each class is a friend
     of the class it serves; call an operation through a temporary object:
@@ -378,6 +380,19 @@ public:
     DLLLOCAL static void setTimeoutImpl(QoreFtpClient* b, int timeout_ms);
     DLLLOCAL void setTimeout(int timeout_ms) {
         setTimeoutImpl(b, timeout_ms);
+    }
+
+    //! Sets or clears the trust store that verifies the server in the TLS connections of the client
+    /** @param ts the trust store, or nullptr to verify the server with the CA certificates of the process; the client
+        takes a reference of its own
+
+        The trust store is applied when a connection is set up; the verification mode is not changed (qore#10227).
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static void setSslTrustStoreImpl(QoreFtpClient* b, QoreSSLTrustStore* ts);
+    DLLLOCAL void setSslTrustStore(QoreSSLTrustStore* ts) {
+        setSslTrustStoreImpl(b, ts);
     }
 
 };

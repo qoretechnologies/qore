@@ -110,10 +110,11 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         @param location the location string without the scheme
         @param ssl_verify_cert the TLS verification setting; @ref nothing: the process-wide TLS verification mode
         applies
+        @param ssl_trust_store the CA certificates that the server is verified against, if not those of the process
 
         @throw LOCATION-ERROR the location does not name a file
     */
-    constructor(string scheme, string location, *bool ssl_verify_cert) {
+    constructor(string scheme, string location, *bool ssl_verify_cert, *SSLTrustStore ssl_trust_store) {
         url = scheme + "://" + location;
         hash<UrlInfo> url_info = parse_url(url);
         if (url_info.path.val()) {
@@ -129,7 +130,8 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
         op = new FtpClientIo::FtpClientPollOperation(url_info.host, url_info.port ?? DefaultFtpPort, secure,
             secure, decode_url_userinfo(url_info.username, False, "FTP-URL-ERROR"),
-            decode_url_userinfo(url_info.password, True, "FTP-URL-ERROR"), NOTHING, ssl_verify_cert);
+            decode_url_userinfo(url_info.password, True, "FTP-URL-ERROR"), NOTHING, ssl_verify_cert,
+            ssl_trust_store);
     }
 
     #! Returns the goal of the operation
@@ -218,6 +220,19 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
                 "type": "string",
                 "desc": "the encoding of the file's data (read / write)",
             },
+            "ssl_ca_cert_data": <FileHandlerOptionInfo>{
+                "type": "data",
+                "desc": "CA certificates in PEM format (string), or one in DER format (binary); if set, the server's "
+                    "certificate is verified against these CA certificates instead of the default CA certificates of "
+                    "the system (ftps:// locations; since FileLocationHandler 3.20)",
+            },
+            "ssl_ca_file": <FileHandlerOptionInfo>{
+                "type": "string",
+                "desc": "the location of a file with CA certificates in PEM format; if set, the server's certificate "
+                    "is verified against these CA certificates instead of the default CA certificates of the system; "
+                    "with `ssl_ca_cert_data`, against the certificates of both (ftps:// locations; since "
+                    "FileLocationHandler 3.20)",
+            },
             "ssl_verify_cert": <FileHandlerOptionInfo>{
                 "type": "bool",
                 "desc": "the server's certificate will only be accepted if it's verified; if not set, the "
@@ -233,9 +248,24 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
         };
     }
 
-    #! The network for the code that calls it (qore#6959)
+    #! The network for the code that calls it (qore#6959), and the domains of the location of the CA certificates
     private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
-        return DOM_NETWORK;
+        return DOM_NETWORK | AbstractFileLocationHandler::getOptionCallerDomains(opts);
+    }
+
+    #! Returns the trust store of the CA certificate options, if any (qore#10227)
+    /** The options are processed by the \c HttpClientIo module, as those of connections are, so that they give the same
+        results and errors; the module is loaded only if an option is set, as this module declares no dependency on it
+
+        @throw LOCATION-ERROR an option has a value of the wrong type or holds no valid CA certificates
+    */
+    private static *SSLTrustStore getCaTrustStore(*hash<auto> opts) {
+        if (!opts.ssl_ca_cert_data.val() && !opts.ssl_ca_file.val()) {
+            return;
+        }
+        load_module("HttpClientIo");
+        return call_function("HttpClientIo::http_client_ca_trust_store",
+            opts{"ssl_ca_cert_data", "ssl_ca_file"}, "LOCATION-ERROR");
     }
 
     #! Retrieves a text file from the given location
@@ -283,9 +313,11 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
     private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
             *hash<auto> opts) {
         # the value is read only as a boolean value, as for a location string (qore#8909)
+        # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
+        *SSLTrustStore store = FileLocationHandlerFtp::getCaTrustStore(opts);
         return new FileLocationHandlerFtpPollOperation(scheme, location, exists opts.ssl_verify_cert
             ? location_bool_option(scheme + "://" + location, "ssl_verify_cert", opts.ssl_verify_cert)
-            : NOTHING);
+            : (store ? True : NOTHING), store);
     }
 
     #! Returns a stream reader for the file's data at the given location
@@ -414,6 +446,13 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
         # verification off (qore#8909)
         if (exists opts.ssl_verify_cert) {
             f.setSslVerifyCert(location_bool_option(location, "ssl_verify_cert", opts.ssl_verify_cert));
+        }
+        # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
+        if (*SSLTrustStore store = FileLocationHandlerFtp::getCaTrustStore(opts)) {
+            f.setSslTrustStore(store);
+            if (!exists opts.ssl_verify_cert) {
+                f.setSslVerifyCert(True);
+            }
         }
         f.connect();
         string dir = dirname(url_info.path);

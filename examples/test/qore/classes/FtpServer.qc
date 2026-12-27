@@ -112,6 +112,13 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
         bool direct;
 
+        #! the certificate and the key of the control connection
+        string tls_cert = TestCert;
+        string tls_key = TestCert;
+        #! the certificate and the key of the data connections, if they are others than those of the control connection
+        *string data_tls_cert;
+        *string data_tls_key;
+
         #! if True, EPSV is refused so clients must fall back to PASV
         bool no_epsv;
         #! refuse REST, as servers that cannot restart transfers do
@@ -177,6 +184,44 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     */
     setNoEpsv(bool v = True) {
         no_epsv = v;
+    }
+
+    #! Sets the certificates of the server for FTPS
+    /** @param cert the certificate of the server
+        @param key the key of the certificate
+        @param data_cert the certificate for the data connections, if it is another one
+        @param data_key the key of \a data_cert
+    */
+    setTlsCertificate(string cert, string key, *string data_cert, *string data_key) {
+        tls_cert = cert;
+        tls_key = key;
+        data_tls_cert = data_cert;
+        data_tls_key = data_key;
+    }
+
+    #! Makes the server side of the TLS handshake of a data connection
+    private upgradeDataConnection(Socket ns) {
+        ns.setCertificate(data_tls_cert ?? tls_cert);
+        ns.setPrivateKey(data_tls_key ?? tls_key);
+        ns.upgradeServerToSSL();
+    }
+
+    #! Starts TLS on an active-mode data connection; the server is the TLS server here too (RFC 4217, 7)
+    /** Called after the 150 reply: a client may wait for it before it accepts the data connection.
+
+        @return @ref False if the client refused the TLS connection
+    */
+    private bool upgradeActive(Socket data) {
+        try {
+            upgradeDataConnection(data);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isSocketDisconnectError(ex, "SOCKET-SSL-ERROR") && ex.err != "SOCKET-SSL-ERROR") {
+                rethrow;
+            }
+        }
+        data.close();
+        return False;
     }
 
     #! Refuse REST, so that a client restarting a transfer gets an error
@@ -367,11 +412,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # the 234 goes out in the clear; the handshake follows immediately on the same socket
                 ftpSend(ns, 234, "Proceed with negotiation.");
                 try {
-                    ns.setCertificate(TestCert);
-                    ns.setPrivateKey(TestCert);
+                    ns.setCertificate(tls_cert);
+                    ns.setPrivateKey(tls_key);
                     ns.upgradeServerToSSL();
                 } catch (hash<ExceptionInfo> ex) {
-                    if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR")) {
+                    # a client that refuses the certificate ends the handshake with a TLS error
+                    if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR") || ex.err == "SOCKET-SSL-ERROR") {
                         return;
                     }
                     rethrow;
@@ -510,6 +556,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
             if (cmd =~ /^STOR .+$/i) {
                 string file = (cmd =~ x/^STOR (.+)$/i)[0];
+                bool start_tls = False;
                 if (!data.isOpen()) {
                     if (port_info) {
                         if (broken.PORT) {
@@ -517,6 +564,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         }
                         # connect to the remote socket
                         data.connectINET(port_info.ip, port_info.port, 10s);
+                        start_tls = prot_p ?? False;
                     } else {
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
@@ -544,6 +592,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     return;
                 }
                 ftpSend(ns, 150, "Opening BINARY mode data connection for %s.", file);
+                if (start_tls && !upgradeActive(data)) {
+                    ftpSend(ns, 425, "The TLS data connection was refused.");
+                    continue;
+                }
 
                 if (doBroken("stor", data))
                     break;
@@ -579,10 +631,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # the restart offset applies to this transfer only
                 int offset = rest_offset;
                 rest_offset = 0;
+                bool start_tls = False;
                 if (!data.isOpen()) {
                     if (port_info) {
                         # active mode: connect to the address given with PORT
                         data.connectINET(port_info.ip, port_info.port, 10s);
+                        start_tls = prot_p ?? False;
                     } else {
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
@@ -615,6 +669,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     return;
                 }
                 ftpSend(ns, 150, "Opening BINARY mode data connection for %s.", file);
+                if (start_tls && !upgradeActive(data)) {
+                    ftpSend(ns, 425, "The TLS data connection was refused.");
+                    continue;
+                }
 
                 if (doBroken("retr", data))
                     break;
@@ -668,10 +726,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     }
                     continue;
                 }
+                bool start_tls = False;
                 if (!data.isOpen()) {
                     if (port_info) {
                         # active mode: connect to the address given with PORT
                         data.connectINET(port_info.ip, port_info.port, 10s);
+                        start_tls = prot_p ?? False;
                     } else {
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
@@ -688,6 +748,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     return;
                 }
                 ftpSend(ns, 150, "Here comes the directory listing.");
+                if (start_tls && !upgradeActive(data)) {
+                    ftpSend(ns, 425, "The TLS data connection was refused.");
+                    continue;
+                }
 
                 if (doBroken(long_list ? "list" : "nlst", data))
                     break;
@@ -1028,13 +1092,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # PROT P was negotiated: the client upgrades the data connection as soon as it
                     # connects, so the server has to meet it there or both sides wait for each other
                     try {
-                        ns.setCertificate(TestCert);
-                        ns.setPrivateKey(TestCert);
-                        ns.upgradeServerToSSL();
+                        upgradeDataConnection(ns);
                     } catch (hash<ExceptionInfo> ex) {
                         # a client that gave up on the transfer leaves a half-open data connection;
                         # treat it as no connection rather than killing the connection thread
-                        if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR")) {
+                        if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR") || ex.err == "SOCKET-SSL-ERROR") {
                             return;
                         }
                         rethrow;

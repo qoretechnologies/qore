@@ -48,12 +48,14 @@ public namespace ConnectionProvider {
     neither a data provider option nor a \c ssl_verify_cert option of a \c conn:// file location can set another
     verification than the connection's
 
-    The CA certificate options of other connections (\c ssl_ca_file and \c ssl_ca_cert_data, see
-    @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames) are not offered by this connection, and a
-    connection created with one raises \c CONNECTION-OPTION-ERROR for an unknown option: the FTP client of the Qore
-    library has no per-connection CA certificates, so that an FTPS server with a private CA is verified with the
-    CA certificates of the process (\c SSL_CERT_FILE and \c SSL_CERT_DIR) or its certificate verification is turned
-    off with \c ssl_verify_cert (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+    The \c ssl_ca_file and \c ssl_ca_cert_data connection options (see
+    @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames) give the CA certificates that the server is
+    verified against in the control and data connections of \c ftps connections, in place of the CA certificates of the
+    process; as with the other connections that take them, they turn the verification on unless \c ssl_verify_cert is
+    @ref False "False".  They apply to the same clients, file locations and data providers as \c ssl_verify_cert, and a
+    data provider option or an option of a \c conn:// file location cannot set other CA certificates than the
+    connection's; neither can give \c ssl_ca_file at all, as it names a file of the system
+    (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
     handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
@@ -79,9 +81,11 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            # FtpClient takes disable_automatic_pings, ssl_verify_cert, timeout, username, and password (qore#9124, qore#9749)
+            # the options that FtpClient takes (qore#9124, qore#9749), and those of the CA certificates (qore#10227)
             "options": {
                 "disable_automatic_pings": HttpConnection::ConnectionScheme.options.disable_automatic_pings,
+                "ssl_ca_cert_data": HttpConnection::ConnectionScheme.options.ssl_ca_cert_data,
+                "ssl_ca_file": HttpConnection::ConnectionScheme.options.ssl_ca_file,
                 "ssl_verify_cert": HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "timeout": HttpConnection::ConnectionScheme.options.timeout,
                 "password": <ConnectionOptionInfo>{
@@ -126,6 +130,18 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         #! The data provider subtype options that name the server, directory and login (qore#7874)
         const SubtypeTargetOptions = ("url", "username", "password");
 
+        #! The connection options that its file locations take, and that a location cannot change (qore#10227)
+        const list<string> FileLocationOptions = (
+            "ssl_ca_cert_data",
+            "ssl_ca_file",
+            "ssl_verify_cert",
+        );
+
+        #! Options of FileLocationOptions that a location cannot give: they name a file of the system
+        const list<string> FileLocationSecretOptions = (
+            "ssl_ca_file",
+        );
+
         #! The default FTP port
         const DefaultPort = 21;
 
@@ -153,6 +169,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {},
             *LoggerInterface logger)
             : AbstractConnectionWithInfo(name, description, url, attributes, options, logger) {
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! Strips previously accepted HTTP-only options with a warning so stored FTP connections still open (qore#9749)
@@ -195,6 +212,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! returns \c "ftp"
@@ -253,7 +271,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
         valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
-        login than the connection's; the \c "ssl_verify_cert" constructor option is not the connection's
+        login than the connection's; the \c "ssl_verify_cert" or \c "ssl_ca_cert_data" constructor option is not
+        the connection's; the \c "ssl_ca_file" constructor option is given
         @throw CONNECTION-OPTION-ERROR the \c "ssl_verify_cert" constructor option is a string that is not a boolean
         value (see @ref connectionprovider_bool_options)
 
@@ -276,10 +295,16 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # and is told so rather than having its option replaced, as the poller deletes or moves the files that it
         # finds (qore#7874)
         checkSubtypeTarget(subtype, constructor_options);
-        # the subtype takes the connection's TLS verification, which a caller's ssl_verify_cert option can only
-        # repeat (qore#8744)
-        return create_object(conf."class", getSubtypeOptions(subtype_info{subtype},
-            constructor_options - SubtypeTargetOptions - "ssl_verify_cert") + {"url": url});
+        # the subtype takes the connection's TLS verification and CA certificates (qore#8744, qore#10227); the
+        # connection reads the certificates itself, as for its clients, so that code that may not read files can use
+        # the subtype of a connection that it was lent
+        hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
+            constructor_options - SubtypeTargetOptions - "ssl_verify_cert"
+                - HttpConnection::ProtocolTrustOptionNames) + {"url": url};
+        if (*SSLTrustStore store = getCaTrustStore(opts)) {
+            opts.ssl_trust_store = store;
+        }
+        return create_object(conf."class", opts - HttpConnection::ProtocolTrustOptionNames);
     }
 
     #! Refuses data provider subtype options that name another server, directory or login (qore#7874)
@@ -320,6 +345,17 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the TLS verification of "
                 "the connection; the \"ssl_verify_cert\" option cannot set another one; use a connection with that "
                 "setting instead", name, subtype);
+        }
+        # the CA certificates that the server is verified against are the connection's as well (qore#10227); the file
+        # cannot be given at all, as in a conn:// location, and the value is not given in the error, as it can name a
+        # file of the system
+        foreach string key in (HttpConnection::ProtocolTrustOptionNames) {
+            auto cv = constructor_options{key};
+            if (exists cv && cv !== "" && (key == "ssl_ca_file" || cv !== ropts{key})) {
+                throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the CA certificates "
+                    "of the connection; the %y option cannot set other ones; use a connection with that setting instead",
+                    name, subtype, key);
+            }
         }
 
         auto v = constructor_options.url;
@@ -455,8 +491,13 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # create the object and perform post processing if necessary
         FtpClient fc(url);
         # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
-        if (exists opts.ssl_verify_cert) {
-            fc.setSslVerifyCert(opts.ssl_verify_cert);
+        # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
+        *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
+        if (store) {
+            fc.setSslTrustStore(store);
+        }
+        if (exists opts.ssl_verify_cert || store) {
+            fc.setSslVerifyCert(opts.ssl_verify_cert ?? True);
         }
         if (exists opts.timeout) {
             fc.setTimeout(opts.timeout);
@@ -505,8 +546,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         bool secure = urlh.protocol == "ftps";
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8744)
+        # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
+        *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
         return new FtpClientIo::FtpClientPollOperation(urlh.host, urlh.port ?? 21, secure, secure,
-            username, password, rtpath, opts.ssl_verify_cert);
+            username, password, rtpath, opts.ssl_verify_cert ?? (store ? True : NOTHING), store);
     }
 
     #! Returns an \c "ftp" or \c "ftps" scheme redirect for the given path
@@ -514,8 +557,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @param write @ref True if the location will be written to
 
         @return a @ref FileLocationRedirect hash for the connection's FTP scheme; its \c fixed_opts names
-        \c ssl_verify_cert, so that the options of a \c conn:// location cannot set another TLS verification than the
-        connection's
+        \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data, so that the options of a \c conn:// location cannot
+        set another TLS verification or other CA certificates than the connection's, and its \c secret_opts names
+        \c ssl_ca_file, which a location cannot give at all
 
         @throw LOCATION-ERROR empty path; path resolves outside the connection's base path; the path contains a
         \c "\@", which could be taken for the end of user information and change the target of the location (an FTP
@@ -553,13 +597,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             authority += sprintf(":%d", urlh.port);
         }
 
-        # the connection's TLS verification setting, only when set: without it, the process-wide TLS verification
-        # mode applies (qore#8744); a location option cannot set another one, as for the ftppoller data provider
+        # the connection's TLS verification setting and CA certificates, only when set: without them, the process-wide
+        # TLS verification mode and CA certificates apply (qore#8744, qore#10227); a location option cannot set other
+        # ones, as for the ftppoller data provider
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
-            "opts": exists opts.ssl_verify_cert ? {"ssl_verify_cert": opts.ssl_verify_cert} : NOTHING,
-            "fixed_opts": ("ssl_verify_cert",),
+            "opts": (map {$1: opts{$1}}, FileLocationOptions, exists opts{$1}) ?* NOTHING,
+            "fixed_opts": FileLocationOptions,
+            "secret_opts": FileLocationSecretOptions,
         };
     }
 

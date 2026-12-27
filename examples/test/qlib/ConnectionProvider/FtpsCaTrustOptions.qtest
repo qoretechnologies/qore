@@ -1,0 +1,719 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of FTPS connections with per-connection CA certificates (OpenSSL, sockets)
+# test-loopback: localhost - the FTPS servers listen on 127.0.0.1 only and the clients connect to that address
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+# required for Program::loadApplyToUserModule(), used to give the ConnectionProvider module the test's connections
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ConnectionProvider
+%requires FileLocationHandler
+%requires FtpClientIo
+%requires FtpPoller
+%requires ../../TestConnectionCount.qm
+%requires ../../CaTrustOptionsFixture.qm
+%requires ../../ServiceTlsTestPki.qm
+%include ../../qore/classes/FtpServer.qc
+
+%exec-class FtpsCaTrustOptionsTest
+
+#! A poller that is not started: it connects to the server when it is created
+class FtpsCaTestPoller inherits FtpPoller::FtpPoller {
+    constructor(hash<auto> conf) : FtpPoller(conf) {
+    }
+
+    constructor(FtpClient ftp, hash<auto> conf) : FtpPoller(ftp, conf) {
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+}
+
+#! The CA certificates of FTPS clients, connections, file locations and pollers (qore#10227)
+class FtpsCaTrustOptionsTest inherits QUnit::Test {
+    private {
+        *CaTrustOptionsFixture::CaTrustPkis pkis;
+
+        #! the servers: "good" (the good CA), "wrong_host" (the good CA, for another host), "other_ca" (another CA) and
+        #! "other_data" (the good CA, but another CA for the data connections)
+        hash<string, FtpServer> servers;
+
+        #! the Program that gives the ConnectionProvider module its environment
+        Program conn_pgm;
+
+        const FileName = "file.txt";
+        #! large enough for several TLS records
+        const FileContent = strmul("0123456789abcdef\n", 5000);
+
+        #! the ways to open a data connection
+        const Modes = {
+            "EPSV": sub (FtpClient f) { f.setModeEPSV(); },
+            "PASV": sub (FtpClient f) { f.setModePASV(); },
+            "PORT": sub (FtpClient f) { f.setModePORT(); },
+        };
+
+        #! the error of a refused server
+        const Refused = "SOCKET-SSL-ERROR";
+    }
+
+    constructor() : QUnit::Test("FtpsCaTrustOptions", "1.0") {
+        addTestCase("FtpClient: control connection", \clientControl());
+        foreach string mode in (keys Modes) {
+            addTestCase("FtpClient: data connections, " + mode, \clientData(), mode);
+        }
+        addTestCase("FtpClient: the trust store is changed", \clientChange());
+        addTestCase("FtpClient: the trust store does not change the verification mode", \clientMode());
+        addTestCase("poll operations", \pollOperations());
+        addTestCase("connection: clients", \connectionClients());
+        addTestCase("connection: code that may not read files", \connectionRestricted());
+        addTestCase("connection: invalid options", \connectionInvalid());
+        addTestCase("connection: the options are described", \connectionInfo());
+        addTestCase("ftps locations", \locations());
+        addTestCase("ftps locations: invalid options", \locationsInvalid());
+        addTestCase("ftps locations: domains of the calling code", \locationDomains());
+        addTestCase("conn locations", \connLocations());
+        addTestCase("poller", \poller());
+        addTestCase("poller of a connection", \connectionPoller());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (CaTrustOptionsFixture::CaTrustPkis::unavailable()) {
+            return;
+        }
+        pkis = new CaTrustOptionsFixture::CaTrustPkis();
+        addServer("good", pkis.good.localhost_cert, pkis.good.localhost_key);
+        addServer("wrong_host", pkis.good.other_cert, pkis.good.other_key);
+        addServer("other_ca", pkis.other.localhost_cert, pkis.other.localhost_key);
+        addServer("other_data", pkis.good.localhost_cert, pkis.good.localhost_key, pkis.other.localhost_cert,
+            pkis.other.localhost_key);
+
+        setenv("FTPS_CA_TEST_URL", getUrl("good"));
+        setenv("FTPS_CA_TEST_FILE", pkis.good_file);
+        setenv("FTPS_CA_TEST_OTHER_FILE", pkis.other.ca_file);
+        conn_pgm = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        conn_pgm.setGlobalVarValue("ENV", ENV + {
+            "QORE_CONNECTION_PROVIDERS": get_script_dir() + "ftps-ca/FtpsCaConnectionProvider.qm",
+        });
+        conn_pgm.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"), True);
+    }
+
+    private addServer(string name, string cert, string key, *string data_cert, *string data_key) {
+        FtpServer serv(0, 0, "127.0.0.1");
+        serv.setFs();
+        serv.setPwd(serv.getLocalDir());
+        serv.setTlsCertificate(cert, key, data_cert, data_key);
+        File f();
+        f.open2(serv.getLocalDir() + DirSep + FileName, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(FileContent);
+        f.close();
+        servers{name} = serv;
+    }
+
+    globalTearDown() {
+        map $1.shutdown(), servers.iterator();
+        delete servers;
+        delete pkis;
+    }
+
+    setUp() {
+        if (!pkis) {
+            testSkip(CaTrustOptionsFixture::CaTrustPkis::unavailable() ?? "no PKI");
+        }
+    }
+
+    private string getUrl(string server) {
+        return sprintf("ftps://user:pass@127.0.0.1:%d", servers{server}.getPort());
+    }
+
+    #! Returns the path of a file on a server, as it is given in a location
+    private string getLocation(string server, string file = FileName) {
+        return getUrl(server) + "/" + file;
+    }
+
+    private static SSLTrustStore getStore(string pem) {
+        return new SSLTrustStore((new SSLCertificate(pem),));
+    }
+
+    #! Returns the error of the code, or "OK"
+    private static string try_call(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "OK";
+    }
+
+    private assertRefused(code c, string label) {
+        string err = try_call(c);
+        assertRegex("^" + Refused + ": .*certificate", err, label);
+    }
+
+    private FtpClient getClient(string server, *SSLTrustStore store) {
+        FtpClient f(getUrl(server));
+        f.setTimeout(20s);
+        if (store) {
+            f.setSslTrustStore(store);
+        }
+        f.setSslVerifyCert(True);
+        return f;
+    }
+
+    clientControl() {
+        SSLTrustStore store = getStore(pkis.good.ca_pem);
+        FtpClient f = getClient("good", store);
+        f.connect();
+        assertTrue(f.isSecure());
+        assertEq(FileContent, f.getAsString(FileName));
+
+        assertRefused(sub () { getClient("good").connect(); }, "the CA certificates of the process");
+        assertRefused(sub () { getClient("other_ca", store).connect(); }, "another CA");
+        assertRefused(sub () { getClient("wrong_host", store).connect(); }, "another host");
+        assertRefused(sub () { getClient("good", getStore(pkis.other.ca_pem)).connect(); }, "not in the store");
+        # a store of several CAs
+        getClient("other_ca", new SSLTrustStore((new SSLCertificate(pkis.good.ca_pem),
+            new SSLCertificate(pkis.other.ca_pem)))).connect();
+        # the empty store trusts nobody
+        assertRefused(sub () { getClient("good", SSLTrustStore::getEmpty()).connect(); }, "the empty store");
+    }
+
+    clientData(string mode) {
+        SSLTrustStore store = getStore(pkis.good.ca_pem);
+        FtpClient f = getClient("good", store);
+        Modes{mode}(f);
+        f.connect();
+        assertEq(FileContent, f.getAsString(FileName), "get");
+        string name = "up-" + mode + ".txt";
+        f.putData(FileContent, name);
+        assertEq(FileContent, ReadOnlyFile::readTextFile(servers.good.getLocalDir() + DirSep + name), "put");
+        assertRegex(FileName, f.nlst(), "list");
+        f.disconnect();
+
+        # the data connections are verified with the store as well
+        f = getClient("other_data", store);
+        Modes{mode}(f);
+        f.connect();
+        string err = try_call(sub () { f.getAsString(FileName); });
+        assertRegex("certificate", err, "data connection of another CA");
+        assertNeq("OK", err, "data connection of another CA");
+        # the reply to the refused transfer is not taken for that to the next command: the client connects again
+        f.setSslVerifyCert(False);
+        assertRegex("^/", f.pwd(), "the next command");
+        assertRegex("^/", f.pwd(), "the command after it");
+        f.disconnect();
+        # and with verification off they are not
+        f = getClient("other_data", store);
+        f.setSslVerifyCert(False);
+        Modes{mode}(f);
+        f.connect();
+        assertEq(FileContent, f.getAsString(FileName), "not verified");
+    }
+
+    clientChange() {
+        FtpClient f = getClient("good", getStore(pkis.good.ca_pem));
+        f.connect();
+        # an established connection is not affected; the next one is
+        f.setSslTrustStore(getStore(pkis.other.ca_pem));
+        assertEq("/", substr(f.pwd(), 0, 1));
+        f.disconnect();
+        assertRefused(sub () { f.connect(); }, "replaced");
+        f.setSslTrustStore(getStore(pkis.good.ca_pem));
+        f.connect();
+        f.disconnect();
+        f.setSslTrustStore();
+        assertRefused(sub () { f.connect(); }, "cleared");
+
+        # the client keeps the store
+        SSLTrustStore store = getStore(pkis.good.ca_pem);
+        f.setSslTrustStore(store);
+        delete store;
+        f.connect();
+        assertEq(FileContent, f.getAsString(FileName));
+
+        # another thread can set the store during a transfer
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            for (int i = 0; i < 200; ++i) {
+                f.setSslTrustStore(getStore(pkis.good.ca_pem));
+            }
+        }();
+        for (int i = 0; i < 5; ++i) {
+            assertEq(FileContent, f.getAsString(FileName), "transfer " + i);
+        }
+        done.waitForZero();
+    }
+
+    clientMode() {
+        FtpClient f(getUrl("good"));
+        f.setSslTrustStore(getStore(pkis.other.ca_pem));
+        assertNothing(f.getSslVerifyCert());
+        # the server is verified by default
+        assertRefused(sub () { f.connect(); }, "default");
+        f.setSslVerifyCert(False);
+        f.connect();
+        assertFalse(f.getSslVerifyCert());
+    }
+
+    #! Drives an operation to the end of its phase
+    private static drive(FtpClientIo::FtpClientPollOperation op) {
+        date limit = now_us() + 30s;
+        while (True) {
+            AbstractPollOperation cur = op.getCurrentPollOp();
+            *hash<SocketPollInfo> pi = cur.continuePoll();
+            if (op.currentOpReady()) {
+                if (op.advancePhase()) {
+                    return;
+                }
+                continue;
+            }
+            if (now_us() > limit) {
+                throw "TIMEOUT", cur.getState();
+            }
+            if (pi) {
+                list<hash<SocketPollInfo>> l = (pi,);
+                Socket::poll(l, 5s);
+            }
+        }
+    }
+
+    private FtpClientIo::FtpClientPollOperation getOp(string server, *SSLTrustStore store, *bool verify) {
+        FtpClientIo::FtpClientPollOperation op("127.0.0.1", servers{server}.getPort(), True, True, "user", "pass",
+            NOTHING, verify, store);
+        drive(op);
+        return op;
+    }
+
+    #! Reads and writes a file with an operation that is logged in
+    private checkTransfers(FtpClientIo::FtpClientPollOperation op, string label) {
+        op.submitGet(FileName);
+        drive(op);
+        assertEq(binary(FileContent), op.getTransferResult().data, label + ": get");
+        string name = "op-" + get_random_string() + ".txt";
+        op.submitPut(name, binary(FileContent));
+        drive(op);
+        assertEq(226, op.getTransferResult().code, label + ": put");
+        assertEq(FileContent, ReadOnlyFile::readTextFile(servers.good.getLocalDir() + DirSep + name), label);
+    }
+
+    pollOperations() {
+        SSLTrustStore store = getStore(pkis.good.ca_pem);
+        checkTransfers(getOp("good", store, True), "operation");
+        checkTransfers(getOp("good", store), "without a verification setting");
+        assertRefused(sub () { getOp("good", NOTHING, True); }, "the CA certificates of the process");
+        assertRefused(sub () { getOp("other_ca", store, True); }, "another CA");
+        assertRefused(sub () { getOp("wrong_host", store, True); }, "another host");
+        # the data connections: receive and send
+        assertRefused(sub () {
+            FtpClientIo::FtpClientPollOperation op = getOp("other_data", store, True);
+            op.submitGet(FileName);
+            drive(op);
+        }, "data connection, get");
+        assertRefused(sub () {
+            FtpClientIo::FtpClientPollOperation op = getOp("other_data", store, True);
+            op.submitPut("refused.txt", binary(FileContent));
+            drive(op);
+        }, "data connection, put");
+        assertFalse(is_file(servers.other_data.getLocalDir() + DirSep + "refused.txt")
+            && ReadOnlyFile::readTextFile(servers.other_data.getLocalDir() + DirSep + "refused.txt") == FileContent);
+    }
+
+    #! The options that give the good CA
+    private hash<string, hash<auto>> getGoodOptions() {
+        return {
+            "path": {"ssl_ca_file": pkis.good_file},
+            "location": {"ssl_ca_file": "file://" + pkis.good_file},
+            "data": {"ssl_ca_cert_data": pkis.good.ca_pem},
+            "both": {"ssl_ca_file": pkis.other.ca_file, "ssl_ca_cert_data": pkis.good.ca_pem},
+            "with verification": {"ssl_ca_file": pkis.good_file, "ssl_verify_cert": True},
+        };
+    }
+
+    #! The options that do not give the good CA
+    private hash<string, hash<auto>> getBadOptions() {
+        return {
+            "none": {},
+            "empty": {"ssl_ca_file": "", "ssl_ca_cert_data": ""},
+            "another CA in a file": {"ssl_ca_file": pkis.other.ca_file},
+            "another CA in data": {"ssl_ca_cert_data": pkis.other.ca_pem},
+        };
+    }
+
+    private FtpConnection getConnection(string server, *hash<auto> opts) {
+        return new FtpConnection("ftps-ca", "", getUrl(server), {"monitor": False}, {"timeout": 20s} + opts);
+    }
+
+    connectionClients() {
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            FtpConnection conn = getConnection("good", i.value);
+            assertEq(FileContent, conn.get().getAsString(FileName), i.key);
+            FtpClientIo::FtpClientPollOperation op = conn.getAsync();
+            drive(op);
+            checkTransfers(op, i.key);
+            assertRefused(sub () { getConnection("other_data", i.value - "ssl_ca_file"
+                + {"ssl_ca_cert_data": pkis.good.ca_pem}).get().getAsString(FileName); }, i.key + ", data connection");
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            FtpConnection conn = getConnection("good", i.value);
+            assertRefused(sub () { conn.get(); }, i.key);
+            assertRefused(sub () { drive(conn.getAsync()); }, i.key + ", async");
+        }
+        # the options turn the verification on unless it is off
+        FtpConnection conn = getConnection("good", {"ssl_ca_file": pkis.other.ca_file, "ssl_verify_cert": False});
+        assertEq(FileContent, conn.get().getAsString(FileName));
+        drive(conn.getAsync());
+        assertTrue(getConnection("good", {"ssl_ca_file": pkis.good_file}).get(False).getSslVerifyCert());
+        assertNothing(getConnection("good").get(False).getSslVerifyCert());
+        # an ftp connection takes the options as well, and does not use them
+        FtpConnection plain("ftp-ca", "", replace(getUrl("good"), "ftps://", "ftp://"), {"monitor": False},
+            {"ssl_ca_file": pkis.good_file});
+        assertEq(FileContent, plain.get().getAsString(FileName));
+    }
+
+    #! The connection gives the file: code that may not read files can use the connection that it is given
+    connectionRestricted() {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("string sub get(object conn, string name) { return conn.get().getAsString(name); }", "tenant");
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            assertEq(FileContent, p.callFunction("get", getConnection("good", i.value), FileName), i.key);
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { p.callFunction("get", getConnection("good", i.value), FileName); }, i.key);
+        }
+    }
+
+    connectionInvalid() {
+        assertThrows("CONNECTION-OPTION-ERROR", "private key", sub () {
+            getConnection("good", {"ssl_ca_file": pkis.key_file});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
+            getConnection("good", {"ssl_ca_file": pkis.junk_file});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            getConnection("good", {"ssl_ca_cert_data": "junk"});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
+            getConnection("good", {"ssl_ca_file": 1});
+        });
+        # a location with a scheme is read when the client is created
+        FtpConnection conn = getConnection("good", {"ssl_ca_file": "file://" + pkis.junk_file});
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () { conn.get(); });
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () { conn.getAsync(); });
+        # the other trust options are not offered
+        foreach string opt in ("ssl_ca_path", "ssl_trust_store") {
+            assertThrows("CONNECTION-OPTION-ERROR", opt, sub () { getConnection("good", {opt: pkis.dir}); });
+        }
+    }
+
+    connectionInfo() {
+        foreach string scheme in ("ftp", "ftps") {
+            hash<auto> info = ConnectionSchemeCache::getScheme(scheme);
+            assertEq("file-as-string", info.options.ssl_ca_file.type, scheme);
+            assertEq("data", info.options.ssl_ca_cert_data.type, scheme);
+            foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data") {
+                assertTrue(info.options{opt}.desc.val(), scheme + ": " + opt);
+                assertFalse(info.options{opt}.required ?? False, scheme + ": " + opt);
+            }
+        }
+    }
+
+    locations() {
+        string loc = getLocation("good");
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            hash<auto> opts = i.value;
+            assertEq(FileContent, readText(loc, opts), i.key);
+            assertEq(binary(FileContent), readResource(loc, opts), i.key);
+        }
+        # the other functions take the options in the location string
+        foreach string opts in ("{ssl_ca_file=" + pkis.good_file + "}", "{ssl_ca_file=file://" + pkis.good_file + "}",
+                "{ssl_ca_file=" + pkis.other.ca_file + ",ssl_verify_cert=false}") {
+            string oloc = loc + opts;
+            assertEq(FileContent, FileLocationHandler::getTextFileFromLocation(oloc), opts);
+            assertEq(binary(FileContent), FileLocationHandler::getBinaryFileFromLocation(oloc), opts);
+            assertEq(binary(FileContent), readPoller(FileLocationHandler::getIoPollerForLocation(oloc)), opts);
+            assertEq(FileContent, FileLocationHandler::getStreamReaderFromLocation(oloc).readString(-1), opts);
+            string name = "loc-" + get_random_string() + ".txt";
+            string path = servers.good.getLocalDir() + DirSep + name;
+            FileLocationHandler::writeFileToLocation(getLocation("good", name) + opts, "written");
+            assertEq("written", ReadOnlyFile::readTextFile(path), opts);
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(getLocation("good", name) + opts);
+            os.write(binary("streamed"));
+            os.close();
+            assertEq("streamed", ReadOnlyFile::readTextFile(path), opts);
+        }
+        foreach string opts in ("{ssl_ca_file=" + pkis.other.ca_file + "}", "") {
+            string oloc = loc + opts;
+            assertRefused(sub () { FileLocationHandler::getTextFileFromLocation(oloc); }, "text " + opts);
+            assertRefused(sub () { FileLocationHandler::getBinaryFileFromLocation(oloc); }, "binary " + opts);
+            assertRefused(sub () { readPoller(FileLocationHandler::getIoPollerForLocation(oloc)); }, "poll " + opts);
+            assertRefused(sub () { FileLocationHandler::getStreamReaderFromLocation(oloc).readString(-1); },
+                "stream " + opts);
+            assertRefused(sub () { FileLocationHandler::writeFileToLocation(oloc, "refused"); }, "write " + opts);
+        }
+        assertEq(FileContent, ReadOnlyFile::readTextFile(servers.good.getLocalDir() + DirSep + FileName));
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            hash<auto> opts = i.value;
+            assertRefused(sub () { readText(loc, opts); }, i.key);
+            assertRefused(sub () { readResource(loc, opts); }, i.key);
+        }
+        # verification off
+        assertEq(FileContent, readText(loc, {"ssl_ca_file": pkis.other.ca_file, "ssl_verify_cert": False}));
+        assertEq(binary(FileContent), readResource(loc, {"ssl_ca_file": pkis.other.ca_file, "ssl_verify_cert": False}));
+        assertRefused(sub () {
+            readText(getLocation("wrong_host"), {"ssl_ca_file": pkis.good_file});
+        }, "another host");
+    }
+
+    #! Reads a file with the given options
+    private static string readText(string loc, *hash<auto> opts) {
+        return FileLocationHandler::getTextResourceFromLocation(loc, opts).text;
+    }
+
+    #! Reads a file with the given options with a poller
+    private static binary readResource(string loc, *hash<auto> opts) {
+        return readPoller(FileLocationHandler::getResourcePollerForLocation(loc, opts)).data;
+    }
+
+    #! Returns the output of a poller
+    private static auto readPoller(AbstractPollOperation op) {
+        date limit = now_us() + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (now_us() > limit) {
+                throw "TIMEOUT", op.getState();
+            }
+            if (pi) {
+                list<hash<SocketPollInfo>> l = (pi,);
+                Socket::poll(l, 5s);
+            }
+        }
+        return op.getOutput();
+    }
+
+    locationsInvalid() {
+        string loc = getLocation("good");
+        hash<string, hash<auto>> invalid = {
+            "junk data": {"ssl_ca_cert_data": "junk"},
+            "junk file": {"ssl_ca_file": pkis.junk_file},
+            "a private key": {"ssl_ca_file": pkis.key_file},
+            "a number": {"ssl_ca_file": 1},
+        };
+        foreach hash<auto> i in (invalid.pairIterator()) {
+            string opt = i.value.firstKey();
+            assertThrows("LOCATION-ERROR", opt, sub () {
+                readText(loc, i.value);
+            }, NOTHING, i.key);
+            assertThrows("LOCATION-ERROR", opt, sub () {
+                FileLocationHandler::getResourcePollerForLocation(loc, i.value);
+            }, NOTHING, i.key);
+        }
+        # the error names the option, and not the file
+        string err = try_call(sub () {
+            readText(loc, {"ssl_ca_file": pkis.dir + "/no-such-file"});
+        });
+        assertRegex("ssl_ca_file", err);
+        assertEq(-1, err.find("no-such-file"));
+    }
+
+    locationDomains() {
+        assertEq(DOM_NETWORK, FileLocationHandler::getLocationCallerDomains("ftps://h/f"));
+        assertEq(DOM_NETWORK, FileLocationHandler::getLocationCallerDomains("ftps://h/f{ssl_verify_cert=true}"));
+        assertEq(DOM_NETWORK | DOM_FILESYSTEM,
+            FileLocationHandler::getLocationCallerDomains("ftps://h/f{ssl_ca_file=/ca.pem}"));
+        assertEq(DOM_NETWORK | DOM_FILESYSTEM,
+            FileLocationHandler::getLocationCallerDomains("ftps://h/f{ssl_ca_file=file:///ca.pem}"));
+        assertEq(DOM_NETWORK, FileLocationHandler::getLocationCallerDomains("ftps://h/f", True,
+            {"ssl_ca_file": "https://h/ca.pem"}));
+
+        # code that may not read files cannot have the handler read one for it, but can give the certificates
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.loadModule("FileLocationHandler");
+        p.parse("string sub get(string loc, hash<auto> opts) { return "
+            "FileLocationHandler::getTextResourceFromLocation(loc, opts).text; }", "tenant");
+        string loc = getLocation("good");
+        string err = try_call(sub () { p.callFunction("get", loc, {"ssl_ca_file": pkis.good_file}); });
+        assertRegex("^PERMISSION-DENIED: .*FILESYSTEM", err);
+        assertEq(-1, err.find(pkis.good_file));
+        assertEq(FileContent, p.callFunction("get", loc, {"ssl_ca_cert_data": pkis.good.ca_pem}));
+    }
+
+    connLocations() {
+        foreach string name in ("ca-file", "ca-data") {
+            string loc = "conn://" + name + "/" + FileName;
+            assertEq(FileContent, FileLocationHandler::getTextFileFromLocation(loc), name);
+            assertEq(binary(FileContent), readPoller(FileLocationHandler::getIoPollerForLocation(loc)), name);
+        }
+        foreach string name in ("other-ca", "no-ca") {
+            assertRefused(sub () { FileLocationHandler::getTextFileFromLocation("conn://" + name + "/" + FileName); },
+                name);
+        }
+        # a location cannot set other CA certificates than the connection's
+        foreach string name in ("ca-file", "ca-data", "other-ca", "no-ca") {
+            string loc = "conn://" + name + "/" + FileName;
+            foreach string data in ((pkis.good.ca_pem, pkis.other.ca_pem)) {
+                if (name != "ca-data" || data != pkis.good.ca_pem) {
+                    string err = try_call(sub () { readText(loc, {"ssl_ca_cert_data": data}); });
+                    assertRegex("^LOCATION-ERROR: .*sets the \"ssl_ca_cert_data\" option", err, name);
+                }
+            }
+            # the file cannot be given at all, not even the connection's own
+            foreach string file in ((pkis.good_file, pkis.other.ca_file)) {
+                string err = try_call(sub () {
+                    readText(loc, {"ssl_ca_file": file});
+                });
+                assertRegex("^LOCATION-ERROR: .*ssl_ca_file", err, name);
+                assertEq(-1, err.find(file), name);
+            }
+        }
+        # the connection's own data can be repeated
+        assertEq(FileContent, readText("conn://ca-data/" + FileName, {"ssl_ca_cert_data": pkis.good.ca_pem}));
+    }
+
+    private hash<auto> getPollerOptions(string server) {
+        return {"protocol": "ftps", "host": "127.0.0.1", "port": servers{server}.getPort(), "user": "user",
+            "pass": "pass", "poll_interval": 1, "mask": FileName};
+    }
+
+    poller() {
+        # the test server has one working directory for all sessions, which other cases change
+        servers.good.setPwd(servers.good.getLocalDir());
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            FtpsCaTestPoller poller(getPollerOptions("good") + i.value);
+            on_exit delete poller;
+            assertEq((FileName,), (map $1.name, poller.getFiles("")), i.key);
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { new FtpsCaTestPoller(getPollerOptions("good") + i.value); }, i.key);
+        }
+        {
+            FtpsCaTestPoller poller(getPollerOptions("good") + {"ssl_ca_file": pkis.other.ca_file,
+                "ssl_verify_cert": False});
+            delete poller;
+        }
+        assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "ssl_ca_file", sub () {
+            new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_ca_file": pkis.junk_file});
+        });
+        assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "ssl_ca_cert_data", sub () {
+            new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_ca_cert_data": "junk"});
+        });
+        # a trust store in place of the options
+        {
+            FtpsCaTestPoller poller(getPollerOptions("good") + {"ssl_trust_store": getStore(pkis.good.ca_pem)});
+            on_exit delete poller;
+            assertEq((FileName,), (map $1.name, poller.getFiles("")));
+        }
+        assertRefused(sub () {
+            new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_trust_store": getStore(pkis.other.ca_pem)});
+        }, "a trust store with another CA");
+        assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "expecting an SSLTrustStore", sub () {
+            new FtpsCaTestPoller(getPollerOptions("good") + {"ssl_trust_store": pkis.good.ca_pem});
+        });
+        foreach hash<auto> i in ({"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data": pkis.good.ca_pem}
+                .pairIterator()) {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "cannot be combined", sub () {
+                new FtpsCaTestPoller(getPollerOptions("good") + {i.key: i.value,
+                    "ssl_trust_store": getStore(pkis.good.ca_pem)});
+            }, NOTHING, i.key);
+        }
+        # a given client has its own CA certificates
+        foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data", "ssl_trust_store") {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", opt, sub () {
+                new FtpsCaTestPoller(getClient("good", getStore(pkis.good.ca_pem)), {opt: pkis.good.ca_pem});
+            });
+        }
+        FtpsCaTestPoller poller(getClient("good", getStore(pkis.good.ca_pem)), {"mask": FileName});
+        delete poller;
+
+        # code that may not read files cannot have the poller read one for it, but can give the certificates
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.loadModule("FtpPoller");
+        p.parse("class TenantPoller inherits FtpPoller::FtpPoller { "
+            "constructor(hash<auto> conf) : FtpPoller(conf) {} "
+            "singleFileEvent(hash<FtpPollerFileEventInfo> event) {} "
+            "postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {} } "
+            "sub make(hash<auto> conf) { TenantPoller poller(conf); delete poller; }", "tenant");
+        hash<auto> conf = getPollerOptions("good");
+        string err = try_call(sub () { p.callFunction("make", conf + {"ssl_ca_file": pkis.good_file}); });
+        assertRegex("^PERMISSION-DENIED: .*FILESYSTEM", err);
+        assertEq(-1, err.find(pkis.good_file));
+        assertEq("OK", try_call(sub () { p.callFunction("make", conf + {"ssl_ca_cert_data": pkis.good.ca_pem}); }));
+    }
+
+    connectionPoller() {
+        hash<auto> opts = {"remote_file_disposition": "NONE", "mask": FileName};
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            FtpConnection conn = getConnection("good", i.value);
+            object dp = conn.getDataProvider("ftppoller", opts);
+            assertEq("FtpDelayedPollerDataProvider", dp.className(), i.key);
+            delete dp;
+            # the connection's own values can be repeated, except for the file, which cannot be given at all
+            dp = conn.getDataProvider("ftppoller", opts + i.value - "ssl_ca_file");
+            delete dp;
+            if (exists i.value.ssl_ca_file) {
+                string err = try_call(sub () { conn.getDataProvider("ftppoller", opts + i.value); });
+                assertRegex("^DATA-PROVIDER-ERROR: .*ssl_ca_file", err, i.key);
+                assertEq(-1, err.find(i.value.ssl_ca_file), i.key);
+            }
+            foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data") {
+                string err = try_call(sub () { conn.getDataProvider("ftppoller", opts + {opt: pkis.both_file}); });
+                assertRegex("^DATA-PROVIDER-ERROR: .*" + opt, err, i.key);
+                assertEq(-1, err.find(pkis.both_file), i.key);
+            }
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { getConnection("good", i.value).getDataProvider("ftppoller", opts); }, i.key);
+        }
+        # a trust store of the caller does not replace the connection's certificates
+        assertRefused(sub () {
+            getConnection("good", {"ssl_ca_file": pkis.other.ca_file}).getDataProvider("ftppoller",
+                opts + {"ssl_trust_store": getStore(pkis.good.ca_pem)});
+        }, "a trust store of the caller");
+        {
+            object dp = getConnection("good", {"ssl_ca_file": pkis.good_file}).getDataProvider("ftppoller",
+                opts + {"ssl_trust_store": getStore(pkis.other.ca_pem)});
+            delete dp;
+        }
+        # an invalid file is an error of the connection's option
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
+            getConnection("good", {"ssl_ca_file": "file://" + pkis.junk_file}).getDataProvider("ftppoller", opts);
+        });
+
+        # code that may not read files can use the poller of a connection that it was lent; it may not give options
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("string sub get(object conn, *hash<auto> opts) { "
+            "object dp = conn.getDataProvider('ftppoller', opts); on_exit delete dp; return dp.className(); }",
+            "tenant");
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            assertEq("FtpDelayedPollerDataProvider", p.callFunction("get", getConnection("good", i.value)),
+                "lent: " + i.key);
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { p.callFunction("get", getConnection("good", i.value)); }, "lent: " + i.key);
+        }
+        foreach hash<auto> h in ({"ssl_ca_file": pkis.good_file}, {"ssl_trust_store": getStore(pkis.good.ca_pem)}) {
+            string err = try_call(sub () { p.callFunction("get", getConnection("good"), h); });
+            assertRegex("^PERMISSION-DENIED: .*" + h.firstKey(), err);
+            assertEq(-1, err.find(pkis.good_file), h.firstKey());
+        }
+        # the options are the connection's, not those of an action of the connection's application
+        hash<string, hash<DataProviderOptionInfo>> info = FtpPollerDataProviderBase::ConstructorOptions;
+        assertTrue(info.hasKey("ssl_ca_file"));
+        assertTrue(info.hasKey("ssl_ca_cert_data"));
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("FTP", "ftp-file-event");
+        assertFalse(action.options.hasKey("ssl_ca_file"));
+        assertFalse(action.options.hasKey("ssl_ca_cert_data"));
+        assertTrue(action.options.hasKey("mask"));
+    }
+}

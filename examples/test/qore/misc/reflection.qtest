@@ -1605,16 +1605,18 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedConstructorVariantCount("FilePollOperation", ("file", "path", "as_string", "num_bytes"));
         assertNamedConstructorVariantCount("SocketPollOperation", ("socket", "goal", "options"));
         assertNamedConstructorVariantCount("FtpControlPollOperation",
-            ("host", "port", "secure", "secure_data", "username", "password", "ssl_verify_cert"));
+            ("host", "port", "secure", "secure_data", "username", "password", "ssl_verify_cert",
+            "ssl_trust_store"));
         assertNamedClassMethodVariantCount("FtpControlPollOperation", "submitCommand",
             ("command", "argument"));
         assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "secure_data", "ssl_verify_cert",
-            "ssl_verify_host"));
+            "ssl_verify_host", "ssl_trust_store"));
         assertNamedConstructorVariantCount("FtpDataPollOperation", ("host", "port", "data", "secure_data",
-            "ssl_verify_cert", "ssl_verify_host"));
+            "ssl_verify_cert", "ssl_verify_host", "ssl_trust_store"));
         assertNamedConstructorVariantCount("FtpPortAcceptPollOperation",
             ("listener_socket", "accept_operation", "secure_data"));
         assertNamedConstructorVariantCount("FtpClient", ("url",));
+        assertNamedClassMethodVariantCount("FtpClient", "setSslTrustStore", ("store",));
         assertNamedClassMethodVariantCount("FtpClient", "list", ("path",));
         assertNamedClassMethodVariantCount("FtpClient", "nlst", ("path",));
         assertNamedClassMethodVariantCount("FtpClient", "cwd", ("path",));
