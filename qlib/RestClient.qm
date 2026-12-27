@@ -11860,7 +11860,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # the headers whose values are redacted; each masking reads them itself, so that a failure to read them
             # fails it (see MaskingLoggerWrapper::maskHandledException(); qore#9668)
             code req_headers = *hash<auto> sub () {
-                *hash<auto> req_hdrs = getEchoRequestHeaders(AbstractRestClient::mergeRequestHeaders(headers, hdr));
+                # with the cancellation of the thread deferred: the loop of the merge would raise a requested one, and
+                # then nothing of the exception could be given (qore#9668)
+                *hash<auto> req_hdrs = defer_thread_cancel(*hash<auto> sub () {
+                    return getEchoRequestHeaders(AbstractRestClient::mergeRequestHeaders(headers, hdr));
+                });
                 if (exists signature) {
                     # the send path adds it to the headers; the server can return it with a body that cannot be used
                     req_hdrs{as.alt_token_signer_header} = signature;
