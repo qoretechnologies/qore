@@ -38,7 +38,7 @@
 module RedisDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Redis servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -216,6 +216,14 @@ module RedisDataProvider {
     - @ref RedisDataProvider::RedisDataProviderFactory "RedisDataProviderFactory" - Factory class
 
     @section redisdataprovider_relnotes Release Notes
+
+    @subsection redisdataprovider_v1_6 RedisDataProvider v1.6
+    - added \c max_response_size (default 0, no limit), \c max_array_depth (default 64, protecting the call stack),
+      and \c max_array_elements (default 0, no limit) options to @ref RedisDataProvider::RedisClient "RedisClient"
+      and @ref RedisDataProvider::RedisConnection "RedisConnection"; bulk strings are read in bounded chunks so a
+      stated length never reserves memory before data arrives, and exceeding any limit raises
+      \c REDIS-RESPONSE-TOO-LARGE and disconnects the client so the connection is not reused
+      (<a href="https://github.com/qoretechnologies/qore/issues/10297">issue 10297</a>)
 
     @subsection redisdataprovider_v1_5 RedisDataProvider v1.5
     - @ref RedisDataProvider::RedisClient::connect() now applies \c setSendTimeout() and \c setRecvTimeout() after

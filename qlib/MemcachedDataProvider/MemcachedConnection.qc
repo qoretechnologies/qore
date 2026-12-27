@@ -83,6 +83,14 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
                 "desc": "I/O timeout in milliseconds for read/write operations (default: 15000)",
                 "default_value": 15000,
             },
+            "max_response_size": <ConnectionOptionInfo>{
+                "display_name": "Maximum Response Size",
+                "short_desc": "Maximum response body size in bytes (0 = no limit)",
+                "type": "int",
+                "desc": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); "
+                    "0 disables the limit",
+                "default_value": MemcachedClient::DefaultMaxResponseSize,
+            },
             # the CA certificates that verify the server, in a file or in the option itself (qore#8969)
             "ssl_ca_cert_data": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_ca_cert_data,
             "ssl_ca_file": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_ca_file,
@@ -102,6 +110,7 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
             : AbstractConnectionWithInfo(name, desc, url, attributes, options) {
         # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkLimitOptions();
     }
 
     #! Creates the connection object from a hash
@@ -111,6 +120,15 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
         # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkLimitOptions();
+    }
+
+    #! Validates non-negative integer response limit options
+    private checkLimitOptions() {
+        if (exists opts.max_response_size && opts.max_response_size < 0) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("option \"max_response_size\" must be a non-negative integer; "
+                "got %d", opts.max_response_size);
+        }
     }
 
     #! Returns the connection type

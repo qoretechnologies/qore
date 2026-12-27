@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires MemcachedDataProvider
+
+%exec-class MemcachedResponseSizeLimitTest
+
+public class MemcachedResponseSizeLimitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MemcachedResponseSizeLimitTest", "1.0") {
+        addTestCase("stated 32-bit body length checked before allocation and connection not reused",
+            \testStatedBodyLimit());
+        addTestCase("multiGet cumulative body total checked against max_response_size",
+            \testMultiGetLimit());
+        addTestCase("MemcachedConnection option forwarding, 0 disables limit, negative rejected",
+            \testConnectionAndOptions());
+        addTestCase("default options do not pre-allocate on stated 1 GiB body",
+            \testDefaultOptionsNoPreallocation());
+        set_return_value(main());
+    }
+
+    private binary makeRespHeader(int opcode, int key_len, int extras_len, int status, int total_body) {
+        binary h = binary();
+        h += chr(0x81);
+        h += chr(opcode);
+        h += chr((key_len >> 8) & 0xff) + chr(key_len & 0xff);
+        h += chr(extras_len);
+        h += chr(0);
+        h += chr((status >> 8) & 0xff) + chr(status & 0xff);
+        h += chr((total_body >> 24) & 0xff) + chr((total_body >> 16) & 0xff)
+            + chr((total_body >> 8) & 0xff) + chr(total_body & 0xff);
+        h += <00000000>; # opaque
+        h += <0000000000000000>; # cas
+        return h;
+    }
+
+    private hash<auto> startMockServer(code handler) {
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        int port = ls.getSocketInfo().port;
+        Counter done(1);
+        background sub () {
+            on_exit {
+                ls.close();
+                done.dec();
+            }
+            try {
+                Socket cs = ls.accept(10s);
+                on_exit cs.close();
+                handler(cs);
+            } catch () {
+            }
+        }();
+        return {"port": port, "done": done};
+    }
+
+    testStatedBodyLimit() {
+        # Server states 1 GiB (0x40000000) body in 24-byte header and sends NO body bytes
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recvBinary(25, 5s); # 24-byte header + 1-byte key "k"
+            cs.send(makeRespHeader(0x00, 0, 4, 0x0000, 0x40000000));
+            try {
+                cs.recvBinary(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        MemcachedClient c({"host": "127.0.0.1", "port": srv.port, "max_response_size": 64, "io_timeout": 5s});
+        c.connect();
+        assertTrue(c.isConnected());
+        *hash<ExceptionInfo> caught;
+        try {
+            c.get("k");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "stated 1 GiB body raises immediately");
+        assertEq("MEMCACHED-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("64") >= 0, "error names max_response_size limit: " + caught.desc);
+        assertFalse(c.isConnected(), "client disconnects after response-too-large refusal");
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () {
+            c.get("k");
+        }, NOTHING, "refused connection is not reused");
+
+        # Under-limit response succeeds
+        hash<auto> srv_ok = startMockServer(sub (Socket cs) {
+            cs.recvBinary(25, 5s);
+            cs.send(makeRespHeader(0x00, 0, 4, 0x0000, 9) + <00000000> + binary("hello"));
+        });
+        on_exit srv_ok.done.waitForZero(5s);
+        MemcachedClient c_ok({"host": "127.0.0.1", "port": srv_ok.port, "max_response_size": 64, "io_timeout": 5s});
+        c_ok.connect();
+        hash<auto> r = c_ok.get("k");
+        assertTrue(r.found);
+        assertEq(binary("hello"), r.value);
+        c_ok.disconnect();
+    }
+
+    testMultiGetLimit() {
+        # Two responses of 40 bytes each (total 80 > limit 64): second response is refused before reading its body
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recvBinary(52, 5s); # 2 * (24 + 2-byte key)
+            # Frame 1: OP_GETKQ (0x0d), extras=4, key="k1" (2), value=34 bytes -> total_body=40
+            cs.send(makeRespHeader(0x0d, 2, 4, 0x0000, 40) + <00000000> + binary("k1") + binary(strmul("a", 34)));
+            # Frame 2: OP_GETK (0x0c), total_body=40 (header only, no body needed)
+            cs.send(makeRespHeader(0x0c, 2, 4, 0x0000, 40));
+            try {
+                cs.recvBinary(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        MemcachedClient c({"host": "127.0.0.1", "port": srv.port, "max_response_size": 64, "io_timeout": 5s});
+        c.connect();
+        *hash<ExceptionInfo> caught;
+        try {
+            c.multiGet(("k1", "k2"));
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MEMCACHED-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("64") >= 0, "multiGet error names limit: " + caught.desc);
+        assertFalse(c.isConnected(), "client disconnects after multiGet total limit exceeded");
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () {
+            c.get("k1");
+        });
+    }
+
+    testConnectionAndOptions() {
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recvBinary(25, 5s);
+            binary val = binary(strmul("z", 128));
+            cs.send(makeRespHeader(0x00, 0, 4, 0x0000, 4 + val.size()) + <00000000> + val);
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        MemcachedConnection conn("mtest", "mtest", sprintf("memcached://127.0.0.1:%d", srv.port), {}, {
+            "max_response_size": 0,
+        });
+        MemcachedClient c = conn.get(True);
+        assertEq(0, c.getMaxResponseSize());
+        assertEq(128, c.get("k").value.size(), "max_response_size=0 disables limit");
+        c.disconnect();
+
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () {
+            new MemcachedClient({"host": "127.0.0.1", "max_response_size": -1});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new MemcachedConnection("bad", "bad", "memcached://127.0.0.1:11211", {}, {"max_response_size": -1});
+        });
+    }
+
+    testDefaultOptionsNoPreallocation() {
+        # Default options: max_response_size=0; server states 1 GiB body and closes without sending it
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recvBinary(25, 5s);
+            cs.send(makeRespHeader(0x00, 0, 4, 0x0000, 0x40000000));
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        MemcachedClient c({"host": "127.0.0.1", "port": srv.port, "io_timeout": 5s});
+        assertEq(0, c.getMaxResponseSize());
+        c.connect();
+        *hash<ExceptionInfo> caught;
+        try {
+            c.get("k");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "default options fail cleanly on truncated 1 GiB Memcached body");
+        assertFalse(c.isConnected(), "client disconnects on truncated 1 GiB Memcached body");
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () {
+            c.get("k");
+        });
+    }
+}

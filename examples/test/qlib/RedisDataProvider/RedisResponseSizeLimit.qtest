@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires RedisDataProvider
+
+%exec-class RedisResponseSizeLimitTest
+
+public class RedisResponseSizeLimitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RedisResponseSizeLimitTest", "1.0") {
+        addTestCase("stated bulk length checked before allocation and connection not reused",
+            \testBulkStringLimit());
+        addTestCase("streaming line length checked while data arrives",
+            \testLineLimit());
+        addTestCase("array element count and nesting depth limits",
+            \testArrayLimits());
+        addTestCase("RedisConnection options, 0 disables limit, negative rejected",
+            \testConnectionAndOptions());
+        addTestCase("default options do not pre-allocate on stated 1 GiB bulk string or 1B array",
+            \testDefaultOptionsNoPreallocation());
+        set_return_value(main());
+    }
+
+    private hash<auto> startMockServer(code handler) {
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        int port = ls.getSocketInfo().port;
+        Counter done(1);
+        background sub () {
+            on_exit {
+                ls.close();
+                done.dec();
+            }
+            try {
+                Socket cs = ls.accept(10s);
+                on_exit cs.close();
+                handler(cs);
+            } catch () {
+            }
+        }();
+        return {"port": port, "done": done};
+    }
+
+    testBulkStringLimit() {
+        # Server states a 1 GiB bulk string ($1073741824\r\n) and sends NO body bytes
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$1073741824\r\n");
+            # keep socket open briefly; client must refuse immediately without waiting for 1 GiB
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisClient c({"host": "127.0.0.1", "port": srv.port, "max_response_size": 64, "timeout": 5s});
+        assertTrue(c.isConnected());
+        *hash<ExceptionInfo> caught;
+        try {
+            c.command("GET", "k");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "stated 1 GiB bulk string raises exception immediately");
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("64") >= 0, "error names max_response_size limit: " + caught.desc);
+        assertFalse(c.isConnected(), "client disconnects after response-too-large refusal");
+        assertThrows("REDIS-NOT-CONNECTED", sub () {
+            c.command("PING");
+        }, NOTHING, "refused connection is not reused");
+
+        # Under-limit bulk string succeeds
+        hash<auto> srv_ok = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$5\r\nhello\r\n");
+        });
+        on_exit srv_ok.done.waitForZero(5s);
+        RedisClient c_ok({"host": "127.0.0.1", "port": srv_ok.port, "max_response_size": 64, "timeout": 5s});
+        assertEq("hello", c_ok.command("GET", "k"));
+        c_ok.disconnect();
+    }
+
+    testLineLimit() {
+        # Server sends a simple string longer than max_response_size (64 bytes)
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("+" + strmul("a", 200) + "\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisClient c({"host": "127.0.0.1", "port": srv.port, "max_response_size": 64, "timeout": 5s});
+        *hash<ExceptionInfo> caught;
+        try {
+            c.command("PING");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("64") >= 0, "line error names limit: " + caught.desc);
+        assertFalse(c.isConnected(), "client disconnects after oversized line");
+        assertThrows("REDIS-NOT-CONNECTED", sub () {
+            c.command("PING");
+        });
+    }
+
+    testArrayLimits() {
+        # 1. Stated array count over max_array_elements (*999999999\r\n) with NO elements sent
+        hash<auto> srv1 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*999999999\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv1.done.waitForZero(5s);
+
+        RedisClient c1({"host": "127.0.0.1", "port": srv1.port, "max_array_elements": 10, "timeout": 5s});
+        *hash<ExceptionInfo> caught1;
+        try {
+            c1.command("LRANGE", "k", 0, -1);
+        } catch (hash<ExceptionInfo> ex) {
+            caught1 = ex;
+        }
+        assertTrue(exists caught1);
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught1.err);
+        assertTrue(caught1.desc.find("10") >= 0, "array element error names limit: " + caught1.desc);
+        assertFalse(c1.isConnected());
+
+        # 2. Nested array exceeding max_array_depth (depth 4 > limit 3)
+        hash<auto> srv2 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*1\r\n*1\r\n*1\r\n*1\r\n:1\r\n");
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv2.done.waitForZero(5s);
+
+        RedisClient c2({"host": "127.0.0.1", "port": srv2.port, "max_array_depth": 3, "timeout": 5s});
+        *hash<ExceptionInfo> caught2;
+        try {
+            c2.command("EVAL", "return {{{{1}}}}", 0);
+        } catch (hash<ExceptionInfo> ex) {
+            caught2 = ex;
+        }
+        assertTrue(exists caught2);
+        assertEq("REDIS-RESPONSE-TOO-LARGE", caught2.err);
+        assertTrue(caught2.desc.find("3") >= 0, "array depth error names limit: " + caught2.desc);
+        assertFalse(c2.isConnected());
+
+        # 3. Nested array within depth and element limits succeeds
+        hash<auto> srv3 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*1\r\n*1\r\n*1\r\n:42\r\n");
+        });
+        on_exit srv3.done.waitForZero(5s);
+
+        RedisClient c3({"host": "127.0.0.1", "port": srv3.port, "max_array_depth": 3, "max_array_elements": 3, "timeout": 5s});
+        assertEq((((42,),),), c3.command("EVAL", "return {{{42}}}", 0));
+        c3.disconnect();
+    }
+
+    testConnectionAndOptions() {
+        # RedisConnection forwards max_response_size, max_array_depth, max_array_elements
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$128\r\n" + strmul("x", 128) + "\r\n");
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisConnection conn("rtest", "rtest", sprintf("redis://127.0.0.1:%d", srv.port), {}, {
+            "max_response_size": 0,
+            "max_array_depth": 0,
+            "max_array_elements": 0,
+        });
+        RedisClient c = conn.get(True);
+        assertEq(0, c.getMaxResponseSize());
+        assertEq(0, c.getMaxArrayDepth());
+        assertEq(0, c.getMaxArrayElements());
+        assertEq(128, c.command("GET", "k").size(), "max_response_size=0 allows response without limit");
+        c.disconnect();
+
+        # Negative options rejected on both RedisClient and RedisConnection
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"host": "127.0.0.1", "no_connect": True, "max_response_size": -1});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"host": "127.0.0.1", "no_connect": True, "max_array_depth": -1});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"host": "127.0.0.1", "no_connect": True, "max_array_elements": -1});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new RedisConnection("bad", "bad", "redis://127.0.0.1:6379", {}, {"max_response_size": -1});
+        });
+    }
+
+    testDefaultOptionsNoPreallocation() {
+        # Default options: max_response_size=0, max_array_elements=0, max_array_depth=64
+        # 1. Server states 1 GiB bulk string and closes without sending body: must not pre-allocate 1 GiB
+        hash<auto> srv1 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$1073741824\r\n");
+        });
+        on_exit srv1.done.waitForZero(5s);
+
+        RedisClient c1({"host": "127.0.0.1", "port": srv1.port, "timeout": 5s});
+        assertEq(0, c1.getMaxResponseSize());
+        assertEq(0, c1.getMaxArrayElements());
+        assertEq(64, c1.getMaxArrayDepth());
+        *hash<ExceptionInfo> ex1;
+        try {
+            c1.command("GET", "k");
+        } catch (hash<ExceptionInfo> ex) {
+            ex1 = ex;
+        }
+        assertTrue(exists ex1, "default options fail cleanly on truncated 1 GiB bulk string");
+        assertFalse(c1.isConnected(), "client disconnects on truncated 1 GiB bulk string");
+        assertThrows("REDIS-NOT-CONNECTED", sub () {
+            c1.command("PING");
+        });
+
+        # 2. Server states 1B-element array and closes without sending elements: must not pre-allocate 1B elements
+        hash<auto> srv2 = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("*1000000000\r\n");
+        });
+        on_exit srv2.done.waitForZero(5s);
+
+        RedisClient c2({"host": "127.0.0.1", "port": srv2.port, "timeout": 5s});
+        *hash<ExceptionInfo> ex2;
+        try {
+            c2.command("LRANGE", "k", 0, -1);
+        } catch (hash<ExceptionInfo> ex) {
+            ex2 = ex;
+        }
+        assertTrue(exists ex2, "default options fail cleanly on truncated 1B-element array");
+        assertFalse(c2.isConnected(), "client disconnects on truncated 1B-element array");
+    }
+}

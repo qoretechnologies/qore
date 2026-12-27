@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires TelnetClient
+
+%exec-class TelnetResponseSizeLimitTest
+
+public class TelnetResponseSizeLimitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TelnetResponseSizeLimitTest", "1.0") {
+        addTestCase("getAvailableData enforces max_response_size and disconnects without reuse",
+            \testDataLimit());
+        addTestCase("NEW-ENVIRON subnegotiation enforces max_response_size",
+            \testNewEnvironLimit());
+        addTestCase("TelnetConnection option forwarding, 0 disables limit, negative rejected",
+            \testConnectionAndOptions());
+        addTestCase("default options allow large text output but bound subnegotiation at 64 KiB",
+            \testDefaultOptionsSubnegotiationLimit());
+        set_return_value(main());
+    }
+
+    private hash<auto> startMockServer(code handler) {
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        int port = ls.getSocketInfo().port;
+        Counter done(1);
+        background sub () {
+            on_exit {
+                ls.close();
+                done.dec();
+            }
+            try {
+                Socket cs = ls.accept(10s);
+                on_exit cs.close();
+                handler(cs);
+            } catch () {
+            }
+        }();
+        return {"port": port, "done": done};
+    }
+
+    testDataLimit() {
+        # Server sends 128 bytes when client limit is 32
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.send(strmul("A", 128));
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        TelnetClient c("127.0.0.1", srv.port, NOTHING, NOTHING, {"max_response_size": 32});
+        c.connect(5s);
+        assertTrue(c.isConnected());
+        *hash<ExceptionInfo> caught;
+        try {
+            c.getAvailableData(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "oversized Telnet data raises exception");
+        assertEq("TELNET-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("32") >= 0, "error names max_response_size limit: " + caught.desc);
+        assertFalse(c.isConnected(), "TelnetClient disconnects after response-too-large refusal");
+        assertThrows("NOT-CONNECTED-EXCEPTION", sub () {
+            c.sendTextData("hi\n");
+        }, NOTHING, "refused Telnet connection is not reused");
+
+        # Under-limit data succeeds
+        hash<auto> srv_ok = startMockServer(sub (Socket cs) {
+            cs.send("hello");
+            try {
+                cs.recv(1, 1s);
+            } catch () {
+            }
+        });
+        on_exit srv_ok.done.waitForZero(5s);
+        TelnetClient c_ok("127.0.0.1", srv_ok.port, NOTHING, NOTHING, {"max_response_size": 32});
+        c_ok.connect(5s);
+        assertEq("hello", c_ok.getAvailableData(5s));
+        c_ok.disconnect();
+    }
+
+    testNewEnvironLimit() {
+        # Server sends IAC SB NEW-ENVIRON(39) SEND(1) followed by 100 bytes without IAC SE
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            binary payload = binary(chr(TelnetClient::IAC)) + binary(chr(TelnetClient::SB))
+                + binary(chr(TelnetClient::TOPT_ENVIR_NEW)) + binary(chr(1))
+                + binary(strmul("X", 100));
+            cs.send(payload);
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        TelnetClient c("127.0.0.1", srv.port, NOTHING, NOTHING, {"max_response_size": 32});
+        c.connect(5s);
+        *hash<ExceptionInfo> caught;
+        try {
+            c.getAvailableData(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "oversized NEW-ENVIRON subnegotiation raises exception");
+        assertEq("TELNET-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find("32") >= 0, "NEW-ENVIRON error names limit: " + caught.desc);
+        assertFalse(c.isConnected(), "TelnetClient disconnects after oversized NEW-ENVIRON");
+        assertThrows("NOT-CONNECTED-EXCEPTION", sub () {
+            c.sendTextData("hi\n");
+        });
+    }
+
+    testConnectionAndOptions() {
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.send(strmul("B", 128));
+            try {
+                cs.recv(1, 1s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        TelnetConnection conn("ttest", "ttest", sprintf("telnet://127.0.0.1:%d", srv.port), {}, {
+            "max_response_size": 0,
+        });
+        TelnetClient c = conn.get(True);
+        assertEq(0, c.getMaxResponseSize());
+        assertEq(128, c.getAvailableData(5s).size(), "max_response_size=0 disables limit");
+        c.disconnect();
+
+        assertThrows("TELNET-OPTION-ERROR", sub () {
+            new TelnetClient("127.0.0.1", 23, NOTHING, NOTHING, {"max_response_size": -1});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new TelnetConnection("bad", "bad", "telnet://127.0.0.1:23", {}, {"max_response_size": -1});
+        });
+    }
+
+    testDefaultOptionsSubnegotiationLimit() {
+        # Default options: max_response_size=0, DefaultMaxSubnegotiationSize=65536
+        # Server sends IAC SB NEW-ENVIRON SEND + 70000 bytes without IAC SE
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            binary payload = binary(chr(TelnetClient::IAC)) + binary(chr(TelnetClient::SB))
+                + binary(chr(TelnetClient::TOPT_ENVIR_NEW)) + binary(chr(1))
+                + binary(strmul("X", 70000));
+            cs.send(payload);
+            try {
+                cs.recv(1, 2s);
+            } catch () {
+            }
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        TelnetClient c("127.0.0.1", srv.port);
+        assertEq(0, c.getMaxResponseSize());
+        c.connect(5s);
+        *hash<ExceptionInfo> caught;
+        try {
+            c.getAvailableData(5s);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "default options bound unterminated NEW-ENVIRON subnegotiation");
+        assertEq("TELNET-RESPONSE-TOO-LARGE", caught.err);
+        assertTrue(caught.desc.find(string(TelnetClient::DefaultMaxSubnegotiationSize)) >= 0,
+            "error names default subnegotiation limit: " + caught.desc);
+        assertFalse(c.isConnected(), "TelnetClient disconnects on oversized default subnegotiation");
+        assertThrows("NOT-CONNECTED-EXCEPTION", sub () {
+            c.sendTextData("hi\n");
+        });
+    }
+}

@@ -91,6 +91,29 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "desc": "The Redis database number to select (0-15 by default, configurable per server)",
                     "default_value": 0,
                 },
+                "max_array_depth": <ConnectionOptionInfo>{
+                    "display_name": "Maximum Array Depth",
+                    "short_desc": "Maximum nesting depth for RESP arrays (0 = no limit)",
+                    "type": "int",
+                    "desc": "Maximum nesting depth for RESP arrays in server responses (default 64, protecting the "
+                        "call stack from deeply nested replies); 0 disables the limit",
+                    "default_value": RedisClient::DefaultMaxArrayDepth,
+                },
+                "max_array_elements": <ConnectionOptionInfo>{
+                    "display_name": "Maximum Array Elements",
+                    "short_desc": "Maximum total elements in a RESP array response (0 = no limit)",
+                    "type": "int",
+                    "desc": "Maximum total elements decoded in a RESP array response; 0 disables the limit",
+                    "default_value": RedisClient::DefaultMaxArrayElements,
+                },
+                "max_response_size": <ConnectionOptionInfo>{
+                    "display_name": "Maximum Response Size",
+                    "short_desc": "Maximum response size in bytes (0 = no limit)",
+                    "type": "int",
+                    "desc": "Maximum size in bytes of a Redis response (checked before reading stated bulk lengths "
+                        "and while reading lines); 0 disables the limit",
+                    "default_value": RedisClient::DefaultMaxResponseSize,
+                },
                 "password": <ConnectionOptionInfo>{
                     "display_name": "Password",
                     "short_desc": "Sets the password for authentication",
@@ -138,6 +161,7 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
             : AbstractConnectionWithInfo(name, description, url, attributes, options, logger) {
         # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkLimitOptions();
     }
 
     #! creates the RedisConnection object
@@ -161,6 +185,17 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
         # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkLimitOptions();
+    }
+
+    #! Validates non-negative integer response limit options
+    private checkLimitOptions() {
+        foreach string opt in (("max_response_size", "max_array_depth", "max_array_elements")) {
+            if (exists opts{opt} && opts{opt} < 0) {
+                throw "CONNECTION-OPTION-ERROR", sprintf("option %y must be a non-negative integer; got %d",
+                    opt, opts{opt});
+            }
+        }
     }
 
     #! returns \c "redis"
@@ -281,6 +316,15 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
         }
         if (opts.timeout) {
             client_opts.timeout = seconds(opts.timeout);
+        }
+        if (exists opts.max_response_size) {
+            client_opts.max_response_size = opts.max_response_size;
+        }
+        if (exists opts.max_array_depth) {
+            client_opts.max_array_depth = opts.max_array_depth;
+        }
+        if (exists opts.max_array_elements) {
+            client_opts.max_array_elements = opts.max_array_elements;
         }
 
         return client_opts;
