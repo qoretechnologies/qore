@@ -793,6 +793,9 @@ public:
     */
     DLLLOCAL unsigned beginExit();
 
+    //! Posts a cross-thread release of a scoped thread value to the owning thread \a tid if still active
+    DLLLOCAL void postCrossThreadScopedValueRelease(int tid, int64_t token);
+
     //! acquires the lock before fork() (see QoreForkHandlers.h)
     DLLLOCAL void forkPrepare() {
         lck.lock();

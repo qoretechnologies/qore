@@ -76,6 +76,7 @@
 #include "qore/intern/QoreDotEvalOperatorNode.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreCancelScope.h"
+#include "qore/intern/QoreScopedThreadValue.h"
 
 // to register object types
 #include "qore/intern/QC_Queue.h"
@@ -833,6 +834,10 @@ struct QoreScopeClassFrame {
 };
 
 class ThreadData;
+
+//! Process-wide count of exceptions suppressed while draining retired scoped-value destructors (see
+//! QoreScopedThreadValue.h)
+static std::atomic<uint64_t> g_scoped_val_retired_dtor_exceptions{0};
 
 namespace {
 //! The values of the thread_local variables of every thread, by variable
@@ -2214,6 +2219,32 @@ public:
     //! ProgramThreadCountContextHelper::enterSwitched()); a scope linked in such a call is released when it returns
     unsigned cancel_scope_call_depth = 0;
 
+    // per-thread scoped values linked to this thread (see QoreScopedThreadValue.h); owned exclusively by this thread
+    // except cross_thread_releases / has_cross_thread_releases / scoped_val_thread_gen
+    qore_scoped_val* scoped_val_head = nullptr;
+    qore_scoped_val* scoped_val_tail = nullptr;
+    //! intrusive singly-linked retired list (using all_next); drained outside unwinding with a real ExceptionSink
+    qore_scoped_val* retired_scoped_val_head = nullptr;
+    //! true while drainRetiredScopedValues() runs
+    bool scoped_val_draining = false;
+    //! number of currently linked scoped values on this thread (at most QORE_SCOPED_VAL_MAX_PER_THREAD)
+    unsigned scoped_val_count = 0;
+    //! monotonic per-thread sequence for linked scoped values
+    int64 scoped_val_seq = 0;
+    //! sequence mark for ThreadPool / async I/O task-end cleanup (see end_thread_cancellation())
+    int64 scoped_val_task_mark = 0;
+    //! process-unique thread generation assigned lazily on first scoped value entry (for TID-reuse-safe cross-thread
+    //! release)
+    std::atomic<uint64_t> scoped_val_thread_gen{0};
+    //! per-slot intrusive stacks indexed by registered slot_id
+    std::vector<QoreScopedValSlotStack> scoped_val_slots;
+    //! set to true with release ordering when another thread posts a token to cross_thread_releases
+    std::atomic<bool> has_cross_thread_releases{false};
+    //! serializes cross_thread_releases between the owning thread and releasing threads
+    std::mutex cross_thread_release_lock;
+    //! tokens of scoped values destroyed on another thread, drained on the owning thread
+    std::vector<int64_t> cross_thread_releases;
+
     // the sandbox context of the thread that started the operation that this thread is continuing; when set, it
     // governs the code that the operation runs, together with the sandboxes of the Programs entered after it was
     // applied (see QoreSandboxContextHelper and find_thread_sandbox_stack_ref_intern())
@@ -2801,9 +2832,200 @@ public:
         }
     }
 
+    //! Links a scoped value node into both the thread-wide active list and its per-slot stack
+    DLLLOCAL void linkScopedValNode(qore_scoped_val* n) noexcept {
+        assert(!n->linked);
+        n->all_prev = scoped_val_tail;
+        n->all_next = nullptr;
+        if (scoped_val_tail) {
+            scoped_val_tail->all_next = n;
+        } else {
+            scoped_val_head = n;
+        }
+        scoped_val_tail = n;
+
+        QoreScopedValSlotStack& st = scoped_val_slots[n->slot_id];
+        n->slot_prev = st.tail;
+        n->slot_next = nullptr;
+        if (st.tail) {
+            st.tail->slot_next = n;
+        } else {
+            st.head = n;
+        }
+        st.tail = n;
+
+        n->linked = true;
+        ++scoped_val_count;
+    }
+
+    //! Unlinks a scoped value node from both intrusive lists without discarding its value (noexcept, zero destructors)
+    DLLLOCAL void unlinkScopedValNode(qore_scoped_val* n) noexcept {
+        if (!n->linked) {
+            return;
+        }
+        if (n->all_prev) {
+            n->all_prev->all_next = n->all_next;
+        } else {
+            scoped_val_head = n->all_next;
+        }
+        if (n->all_next) {
+            n->all_next->all_prev = n->all_prev;
+        } else {
+            scoped_val_tail = n->all_prev;
+        }
+        n->all_prev = nullptr;
+        n->all_next = nullptr;
+
+        QoreScopedValSlotStack& st = scoped_val_slots[n->slot_id];
+        if (n->slot_prev) {
+            n->slot_prev->slot_next = n->slot_next;
+        } else {
+            st.head = n->slot_next;
+        }
+        if (n->slot_next) {
+            n->slot_next->slot_prev = n->slot_prev;
+        } else {
+            st.tail = n->slot_prev;
+        }
+        n->slot_prev = nullptr;
+        n->slot_next = nullptr;
+
+        n->linked = false;
+        assert(scoped_val_count);
+        --scoped_val_count;
+    }
+
+    //! Pushes an already-unlinked scoped value node onto the intrusive retired list (noexcept, zero allocation)
+    DLLLOCAL void pushRetiredScopedVal(qore_scoped_val* n) noexcept {
+        assert(!n->linked);
+        n->all_next = retired_scoped_val_head;
+        retired_scoped_val_head = n;
+    }
+
+    //! Unlinks all scoped values created inside sandboxed calls deeper than \a depth (noexcept, zero destructors)
+    /** Only sandboxed Programs (qore_program_is_sandboxed()) increment cancel_scope_call_depth; parse-option-only
+        Programs without a SandboxManager set no barrier (by design, matching CancellationScope).
+    */
+    DLLLOCAL void unlinkScopedValuesAbove(unsigned depth) noexcept {
+        while (scoped_val_tail && scoped_val_tail->call_depth > depth) {
+            qore_scoped_val* n = scoped_val_tail;
+            unlinkScopedValNode(n);
+            pushRetiredScopedVal(n);
+        }
+    }
+
+    //! Unlinks all scoped values linked with link_seq > \a mark (noexcept, zero destructors; for task/thread end)
+    /** A mark is the last number that was used when it was set; 0 means all values
+    */
+    DLLLOCAL void unlinkScopedValues(int64 mark) noexcept {
+        for (qore_scoped_val* n = scoped_val_tail; n;) {
+            qore_scoped_val* prev = n->all_prev;
+            if (n->link_seq > mark) {
+                unlinkScopedValNode(n);
+                pushRetiredScopedVal(n);
+            }
+            n = prev;
+        }
+    }
+
+    //! Unlinks the scoped values linked since the piece of work that the thread runs began, and starts the next one
+    DLLLOCAL void unlinkWorkScopedValues() noexcept {
+        if (scoped_val_tail) {
+            unlinkScopedValues(scoped_val_task_mark);
+        }
+        scoped_val_task_mark = scoped_val_seq;
+    }
+
+    //! Returns true if a scoped value linked since the current piece of work began, or an unlinked one, is left
+    /** Not an unlinked one while drainRetiredScopedValues() runs, which releases it: a release of the thread's
+        values that one of its destructors starts could not
+    */
+    DLLLOCAL bool hasWorkScopedValues() const noexcept {
+        return (retired_scoped_val_head && !scoped_val_draining)
+            || (scoped_val_tail && scoped_val_tail->link_seq > scoped_val_task_mark);
+    }
+
+    //! Applies any cross-thread releases posted by other threads that destroyed helpers owned by this thread
+    DLLLOCAL void drainCrossThreadReleases() {
+        if (!has_cross_thread_releases.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::vector<int64_t> pending;
+        {
+            std::lock_guard<std::mutex> rg(cross_thread_release_lock);
+            pending.swap(cross_thread_releases);
+            has_cross_thread_releases.store(false, std::memory_order_release);
+        }
+        for (int64_t tok : pending) {
+            for (qore_scoped_val* n = scoped_val_tail; n; n = n->all_prev) {
+                if (n->token == tok) {
+                    unlinkScopedValNode(n);
+                    pushRetiredScopedVal(n);
+                    break;
+                }
+            }
+        }
+    }
+
+    //! Discards and frees all retired scoped value nodes outside of any unwinding step.
+    //! Called from qore_scoped_val_enter(), qore_scoped_val_leave(), qore_scoped_val_get(), release_values_of_task(),
+    //! qore_release_main_thread_values() and end_thread_data().
+    //! Destructor exceptions are logged, counted in g_scoped_val_retired_dtor_exceptions, and cleared per item
+    //! so unrelated host calls are not disrupted and remaining retired values are still freed.
+    //! A value that a destructor leaves is released in a further pass; the bound of the release refuses new values
+    //! after too many passes, so that the release ends (see qore_scoped_val_enter() and
+    //! design/release-loop-bounds.md).  A drain that such a destructor starts does nothing: the values are left to the
+    //! next pass of the one that runs
+    DLLLOCAL void drainRetiredScopedValues(ExceptionSink* xsink) {
+        if (scoped_val_draining) {
+            return;
+        }
+        struct DrainingHelper {
+            bool& draining;
+            explicit DrainingHelper(bool& d) : draining(d) {
+                draining = true;
+            }
+            ~DrainingHelper() {
+                draining = false;
+            }
+        } draining_helper(scoped_val_draining);
+        QoreReleaseBoundScope bound_scope;
+        for (bool first = true; retired_scoped_val_head; first = false) {
+            if (!first) {
+                bound_scope.nextPass();
+            }
+            qore_scoped_val* list = retired_scoped_val_head;
+            retired_scoped_val_head = nullptr;
+            while (list) {
+                qore_scoped_val* next = list->all_next;
+                QoreValue v = list->val;
+                list->val = QoreValue();
+                delete list;
+                v.discard(xsink);
+                if (xsink && *xsink) {
+                    g_scoped_val_retired_dtor_exceptions.fetch_add(1, std::memory_order_relaxed);
+                    QoreStringValueHelper err(xsink->getExceptionErr());
+                    QoreStringValueHelper desc(xsink->getExceptionDesc());
+                    printd(5, "ThreadData::drainRetiredScopedValues() tid=%d suppressed retired scoped-value "
+                        "destructor exception %s: %s\n", tid, err->c_str(), desc->c_str());
+                    xsink->clear();
+                }
+                list = next;
+            }
+        }
+    }
+
     DLLLOCAL ~ThreadData() {
         // a backstop: every site that ends a thread releases its scopes first (end_thread_cancellation())
         releaseCancelScopes(0);
+        // released by end_thread_data().  The release of a value can run code, which needs the data of the thread that
+        // is gone now: a value that was still here is dropped, and its reference leaks
+        assert(!scoped_val_tail && !retired_scoped_val_head);
+        unlinkScopedValues(0);
+        while (qore_scoped_val* n = retired_scoped_val_head) {
+            retired_scoped_val_head = n->all_next;
+            delete n;
+        }
 #ifdef QORE_MANAGE_STACK
         // the thread has no limit without its data; deleted by the thread itself
         if (stack_limit_tls) {
@@ -7263,6 +7485,33 @@ void purge_thread_resources(ExceptionSink* xsink) {
 }
 
 // documented in qore_thread_intern.h
+void qore_release_main_thread_values(ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreReleaseBoundScope bound_scope;
+    for (bool first = true; ; first = false) {
+        if (!first) {
+            bound_scope.nextPass();
+        }
+        if (td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+            td->drainCrossThreadReleases();
+        }
+        td->unlinkScopedValues(0);
+        if (td->retired_scoped_val_head) {
+            ExceptionSink retired_xsink;
+            td->drainRetiredScopedValues(&retired_xsink);
+            retired_xsink.clear();
+        }
+        // also those that a destructor above has set
+        purge_thread_resources(xsink);
+        // the cleanup of a resource can have left a scoped value
+        if (!td->scoped_val_tail && !td->retired_scoped_val_head
+                && !td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+            break;
+        }
+    }
+}
+
+// documented in qore_thread_intern.h
 void end_thread_resources(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     // all the steps of the end of the thread share one bound (see end_thread_data())
@@ -11572,6 +11821,9 @@ void ProgramThreadCountContextHelper::finishExitWork() {
         --td->cancel_scope_call_depth;
         // the scopes linked during the call into the sandboxed Program; those linked before it stay
         td->releaseCancelScopesAbove(td->cancel_scope_call_depth);
+        if (td->scoped_val_tail) {
+            td->unlinkScopedValuesAbove(td->cancel_scope_call_depth);
+        }
     }
     if (exit_work & EXIT_DEFER_SUSPENDED) {
         ThreadData* td = thread_data.get();
@@ -14790,6 +15042,9 @@ void qore_thread_pop_foreign_code_entry(const QoreProgram* code_pgm) {
                 assert(td->cancel_scope_call_depth);
                 --td->cancel_scope_call_depth;
                 td->releaseCancelScopesAbove(td->cancel_scope_call_depth);
+                if (td->scoped_val_tail) {
+                    td->unlinkScopedValuesAbove(td->cancel_scope_call_depth);
+                }
             }
             return;
         }
@@ -25967,6 +26222,26 @@ void qore_dbg_hold_next_thread_finish(int ms) {
         std::memory_order_release);
 }
 
+//! the time that the calling thread is held at its end, if positive: before its data is deleted, and after it has
+//! released its TID
+static constinit thread_local int dbg_own_data_end_hold_ms = 0;
+static constinit thread_local int dbg_own_tid_released_hold_ms = 0;
+
+//! Arms a hold of the calling thread
+static void qore_dbg_arm_own_hold(int& own_ms, int ms) {
+    std::lock_guard<std::mutex> l(dbg_finish_hold->m);
+    dbg_finish_hold->released = false;
+    own_ms = ms;
+}
+
+void qore_dbg_hold_thread_data_end(int ms) {
+    qore_dbg_arm_own_hold(dbg_own_data_end_hold_ms, ms);
+}
+
+void qore_dbg_hold_thread_tid_released(int ms) {
+    qore_dbg_arm_own_hold(dbg_own_tid_released_hold_ms, ms);
+}
+
 bool qore_dbg_wait_thread_finish_held(int timeout_ms) {
     std::unique_lock<std::mutex> l(dbg_finish_hold->m);
     return dbg_finish_hold->cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
@@ -26028,6 +26303,29 @@ static void qore_dbg_arm_thread_tls_hold() {
     }
 }
 
+//! Holds the calling thread until it is released, for up to \a ms milliseconds
+static void qore_dbg_hold_finishing_thread(std::unique_lock<std::mutex>& l, int ms) {
+    dbg_finish_hold->held = true;
+    dbg_finish_hold->cv.notify_all();
+    dbg_finish_hold->cv.wait_for(l, std::chrono::milliseconds(ms), [] () { return dbg_finish_hold->released; });
+    if (!dbg_finish_hold->released) {
+        // the test fails on this output: the hold must end by the exit() wait or the static releaser
+        fputs("qore-dbg: a finishing thread hold ended by its timeout\n", stderr);
+    }
+    dbg_finish_hold->held = false;
+    dbg_finish_hold->cv.notify_all();
+}
+
+//! Holds the calling thread if it armed the given hold for itself
+static void qore_dbg_hold_own_thread(int& own_ms) {
+    if (own_ms > 0) {
+        std::unique_lock<std::mutex> l(dbg_finish_hold->m);
+        int ms = own_ms;
+        own_ms = 0;
+        qore_dbg_hold_finishing_thread(l, ms);
+    }
+}
+
 static void qore_dbg_hold_thread_finish() {
     // every thread that finishes gets here: no lock is taken unless a hold is armed (qore#6543)
     if (!dbg_finish_hold->armed.load(std::memory_order_acquire)) {
@@ -26040,15 +26338,7 @@ static void qore_dbg_hold_thread_finish() {
     }
     dbg_finish_hold->hold_ms = 0;
     dbg_finish_hold->armed.store(dbg_finish_hold->tls_hold_ms > 0, std::memory_order_release);
-    dbg_finish_hold->held = true;
-    dbg_finish_hold->cv.notify_all();
-    dbg_finish_hold->cv.wait_for(l, std::chrono::milliseconds(ms), [] () { return dbg_finish_hold->released; });
-    if (!dbg_finish_hold->released) {
-        // the test fails on this output: the hold must end by the exit() wait or the static releaser
-        fputs("qore-dbg: a finishing thread hold ended by its timeout\n", stderr);
-    }
-    dbg_finish_hold->held = false;
-    dbg_finish_hold->cv.notify_all();
+    qore_dbg_hold_finishing_thread(l, ms);
 }
 
 //! Releases a held finishing thread because exit() waits for it (see qore_exit_wait_finishing_threads())
@@ -26062,6 +26352,9 @@ static void qore_dbg_release_finishing_hold() {
 
 void qore_dbg_release_thread_finish_hold() {
     qore_dbg_release_finishing_hold();
+    // returns when the held thread has continued, so that a later wait for a hold does not find this one
+    std::unique_lock<std::mutex> l(dbg_finish_hold->m);
+    dbg_finish_hold->cv.wait(l, [] () { return !dbg_finish_hold->held; });
 }
 
 void qore_dbg_hold_next_reaper_release(int ms) {
@@ -26188,6 +26481,10 @@ void end_thread_cancellation(bool terminating) {
             td->releaseCancelScopes(terminating ? 0 : td->cancel_scope_task_mark);
         }
         td->cancel_scope_task_mark = td->cancel_scope_seq;
+        if (td->scoped_val_tail) {
+            td->unlinkScopedValues(terminating ? 0 : td->scoped_val_task_mark);
+        }
+        td->scoped_val_task_mark = td->scoped_val_seq;
     }
     if (terminating) {
         // no request delivered from here on can take effect either; the deferral needs no matching
@@ -26297,6 +26594,18 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_rep
         if (!first && !td->end_bound.limitReached()) {
             bound_scope.nextPass();
         }
+        if (td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+            td->drainCrossThreadReleases();
+        }
+        // those that the code of the last round left: nothing of the thread's work is running
+        if (td->scoped_val_tail) {
+            td->unlinkScopedValues(0);
+        }
+        if (td->retired_scoped_val_head) {
+            ExceptionSink retired_xsink;
+            td->drainRetiredScopedValues(&retired_xsink);
+            retired_xsink.clear();
+        }
         td->releaseProgramData(&xsink);
         bool reported = xsink.isException();
         before_report();
@@ -26310,7 +26619,10 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_rep
             // the exceptions of the handlers are reported in the next round
             end_thread_resources(&xsink);
         }
-        if (!reported && !resources) {
+        // a destructor can have left a scoped value, which is released while the thread still has its data.  When the
+        // bound has reached its limit, a new value is refused before it is linked, so none is left in the end
+        if (!reported && !resources && !td->scoped_val_tail && !td->retired_scoped_val_head
+                && !td->has_cross_thread_releases.load(std::memory_order_acquire)) {
             break;
         }
     }
@@ -26322,8 +26634,12 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink) {
 
 #ifdef DEBUG
 //! Returns true if end_thread_data() has nothing to do
+/** Releases of scoped values that other threads post are not tested: one can arrive at any time until the thread's data
+    is deleted, and names no value that is still linked
+*/
 static bool thread_data_ended(ThreadData* td, const ExceptionSink& xsink) {
-    return !xsink.isException() && td->trlist->empty() && !td->trlist->prev && td->programDataEmpty();
+    return !xsink.isException() && td->trlist->empty() && !td->trlist->prev && !td->scoped_val_tail
+        && !td->retired_scoped_val_head && td->programDataEmpty();
 }
 #endif
 
@@ -27434,6 +27750,9 @@ namespace {
                 sandbox.reset();
                 // no Qore code runs here, as the starting code's options and sandbox do not govern the thread any
                 // more: what is released holds its Programs with dependency references
+#ifdef DEBUG
+                qore_dbg_hold_own_thread(dbg_own_data_end_hold_ms);
+#endif
                 assert(thread_data_ended(td, xsink));
 
                 // the thread has ended: it publishes FINISHED while it still holds its TID, so a thread that reuses
@@ -27451,6 +27770,7 @@ namespace {
         thread_cleanup.run();
 #ifdef DEBUG
         // the thread has released its TID and is not counted by thread_list any more (issue #6405)
+        qore_dbg_hold_own_thread(dbg_own_tid_released_hold_ms);
         qore_dbg_hold_thread_finish();
         // a hold in a thread-local destructor, which runs after this function returns (issue #6412)
         qore_dbg_arm_thread_tls_hold();
@@ -28570,10 +28890,11 @@ private:
 }
 
 //! Releases the values of a thread that goes on with other code: a worker between two tasks, or the signal thread
-/** The thread_local values, the thread-local data and the thread resources are released in rounds: the code that a
-    round runs (destructors and the cleanup of thread resources) can store new values after the place where the round
-    released their kind.  Each further round is a pass of the bound, which refuses the values of a Program whose code
-    stores new ones in too many passes, so that the release ends.  The exceptions of each step are reported.
+/** The scoped values, the thread_local values, the thread-local data and the thread resources are released in rounds:
+    the code that a round runs (destructors and the cleanup of thread resources) can store new values after the place
+    where the round released their kind.  Each further round is a pass of the bound, which refuses the values of a
+    Program whose code stores new ones in too many passes, so that the release ends.  The exceptions of each step are
+    reported, except those of the scoped values (see drainRetiredScopedValues()).
 
     @param td the data of the calling thread
     @param bound_scope the scope of the thread's current bound
@@ -28586,6 +28907,22 @@ static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_
     for (bool first = true; ; first = false) {
         if (!first) {
             bound_scope.nextPass();
+        }
+
+        // the scoped values of the work, and those that the code of the last round set: the thread would hold them
+        // until its next use of a scoped value (see QoreScopedThreadValue.h).  They are the first, as their destructors
+        // can use the other data of the work, and what they store there is released by the steps below in the same
+        // round.  Those of the code around the work are kept.  The turns of the drain are passes of the same bound: it
+        // goes on with the values that ended while it ran, and this loop with those that are still set then, so none is
+        // counted twice
+        if (td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+            td->drainCrossThreadReleases();
+        }
+        td->unlinkWorkScopedValues();
+        if (td->retired_scoped_val_head) {
+            ExceptionSink xsink;
+            td->drainRetiredScopedValues(&xsink);
+            xsink.clear();
         }
 
         // while the task's thread_local values are released, the destructors that the release runs cannot give the
@@ -28617,8 +28954,9 @@ static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_
         }
 
         // the code run since the release of the variables can have assigned them, or looked them up, which gave the
-        // thread entries without values
-        if (!again && td->tlvmap.empty()) {
+        // thread entries without values; any step can have left a scoped value
+        if (!again && td->tlvmap.empty() && !td->hasWorkScopedValues()
+                && !td->has_cross_thread_releases.load(std::memory_order_acquire)) {
             break;
         }
     }
@@ -28656,7 +28994,7 @@ void clear_late_thread_local_data() {
     ThreadData* td = thread_data.get();
     // most items leave nothing: this costs one lock and a look at the data of each Program family
     if (td && (!td->tlvmap.empty() || !td->trlist->empty() || td->trlist->prev || !td->failed_commits.empty()
-            || td->tpd->hasThreadData())) {
+            || td->hasWorkScopedValues() || td->tpd->hasThreadData())) {
         clear_all_program_thread_local_data();
     }
 }
@@ -28669,6 +29007,7 @@ void end_signal_thread() {
     // which the host makes a fresh owner in each pass run without end (qore#9751)
     QoreReleaseBound signal_bound(QoreReleaseBound::RB_THREAD_END);
     QoreReleaseBoundScope bound_scope(&signal_bound);
+    // also the scoped values that the handler left: the mark was set when the last release ended
     release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
         td->tpd->del(xsink);
         // the signal thread runs the next handler with the same data (qore#7025)
@@ -32631,3 +32970,269 @@ bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const Exce
     ExceptionSink& x = const_cast<ExceptionSink&>(xsink);
     return qore_cancel_scope_exception_is_own(scope, x.getExceptionErr(), x.getExceptionArg());
 }
+
+// ============================================================================
+// Internal per-thread scoped value primitive (QoreScopedThreadValue.h)
+// ============================================================================
+
+namespace {
+// Slot registry: each slot is owned by an unrestricted module Program ID; lock-free reads via atomic owner array
+QoreNeverDestroyed<std::mutex> g_scoped_val_slot_lock_storage;
+static std::mutex& g_scoped_val_slot_lock = g_scoped_val_slot_lock_storage.value;
+QoreNeverDestroyed<QoreForkStdMutex> g_scoped_val_slot_fork_handler(g_scoped_val_slot_lock, QFLR_LEAF,
+    "scoped_val_slots");
+QoreNeverDestroyed<std::unordered_map<std::string, uint32_t>> g_scoped_val_slot_map_storage;
+static std::unordered_map<std::string, uint32_t>& g_scoped_val_slot_map = g_scoped_val_slot_map_storage.value;
+std::atomic<uint32_t> g_scoped_val_slot_count{0};
+std::atomic<qore_program_id_t> g_scoped_val_slot_owners[QORE_SCOPED_VAL_MAX_SLOTS];
+// Monotonic generation assigned lazily to each ThreadData on its first scoped value entry (21 bits, 1..0x1FFFFF)
+std::atomic<uint64_t> g_scoped_val_next_thread_gen{1};
+
+constexpr uint64_t SCOPED_VAL_SEQ_BITS = 28;
+constexpr uint64_t SCOPED_VAL_GEN_BITS = 21;
+constexpr uint64_t SCOPED_VAL_TID_SHIFT = SCOPED_VAL_SEQ_BITS + SCOPED_VAL_GEN_BITS; // 49
+constexpr uint64_t SCOPED_VAL_SEQ_MASK = (1ULL << SCOPED_VAL_SEQ_BITS) - 1;
+constexpr uint64_t SCOPED_VAL_GEN_MASK = (1ULL << SCOPED_VAL_GEN_BITS) - 1;
+constexpr uint64_t SCOPED_VAL_TID_MASK = 0x3FFFULL; // 14 bits (up to 16383)
+
+// Validates that the immediate caller is an unrestricted, unsandboxed module Program (and optionally owns slot_id &
+// helper)
+QoreProgram* qore_scoped_val_check_caller(ThreadData* td, const QoreObject* helper, bool check_slot, int64 slot_id,
+        const char* op, ExceptionSink* xsink) {
+    // Check what the primitive actually needs: the immediate caller is a module's own Program that is not sandboxed,
+    // and (if not a library module) is not restricted by parse options (a library module may have host parse-option
+    // masks applied via load_module_masked / set_module_parse_option_mask / add_module_parse_option_mask), with no
+    // foreign calling code or restricted calling class
+    const QoreStackLocation* own = td ? qore_innermost_builtin_frame(td) : nullptr;
+    QoreProgram* pgm = own ? own->getProgram() : nullptr;
+    if (!pgm || own == td->foreign_call_ref_frame || !qore_immediate_caller_is_module_pgm(pgm)
+            || qore_program_is_sandboxed(pgm)
+            || (!qore_program_is_library_module(pgm) && qore_program_code_is_untrusted(pgm))
+            || qore_foreign_calling_code_program()
+            || qore_calling_class_is_restricted()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted module code may %s scoped thread values", op);
+        return nullptr;
+    }
+    const QoreStackLocation* caller = own->getNext();
+    if (td->call_site_lost || !td->call_site_records.empty() || !caller || caller->getCallType() != CT_USER) {
+        if (qore_get_builtin_call_site_program() != pgm) {
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted module code may %s scoped thread values",
+                op);
+            return nullptr;
+        }
+    }
+    if (check_slot) {
+        if (slot_id < 0 || slot_id >= static_cast<int64>(QORE_SCOPED_VAL_MAX_SLOTS)
+                || g_scoped_val_slot_owners[slot_id].load(std::memory_order_acquire) != pgm->getProgramId()) {
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "scoped thread value slot " QLLD " is not owned by this "
+                "module", slot_id);
+            return nullptr;
+        }
+    }
+    if (helper) {
+        const qore_class_private* cls = qore_class_private::get(*helper->getClass());
+        bool owns = (cls->spgm.load() == pgm);
+        if (!owns) {
+            if (const BCSMList* sml = cls->getBCSMList()) {
+                for (auto& i : sml->view()) {
+                    if (qore_class_private::get(*i.first)->spgm.load() == pgm) {
+                        owns = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!owns) {
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "helper class '%s' does not belong to the calling module",
+                helper->getClassName());
+            return nullptr;
+        }
+    }
+    return pgm;
+}
+
+uint64_t alloc_scoped_val_thread_gen() {
+    uint64_t g = g_scoped_val_next_thread_gen.fetch_add(1, std::memory_order_relaxed) & SCOPED_VAL_GEN_MASK;
+    if (!g) {
+        g = g_scoped_val_next_thread_gen.fetch_add(1, std::memory_order_relaxed) & SCOPED_VAL_GEN_MASK;
+        if (!g) {
+            g = 1;
+        }
+    }
+    return g;
+}
+} // anonymous namespace
+
+void QoreThreadList::postCrossThreadScopedValueRelease(int tid, int64_t token) {
+    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+        return;
+    }
+    AutoLocker al(lck);
+    ThreadEntry& e = entry[tid];
+    if (!e.active() || !e.thread_data) {
+        return;
+    }
+    ThreadData* owner_td = e.thread_data;
+    std::lock_guard<std::mutex> rg(owner_td->cross_thread_release_lock);
+    // Do not filter by scoped_val_thread_gen: the owning thread may have advanced its generation on a 28-bit
+    // sequence wrap while pre-wrap entries are still live; drainCrossThreadReleases() matches the exact full 64-bit
+    // token (which embeds the entry's generation), so tokens from an exited thread whose TID was reused match nothing.
+    owner_td->cross_thread_releases.push_back(token);
+    owner_td->has_cross_thread_releases.store(true, std::memory_order_release);
+}
+
+int64 qore_scoped_val_register_slot(const char* name, size_t len, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreProgram* pgm = qore_scoped_val_check_caller(td, nullptr, false, -1, "register", xsink);
+    if (!pgm) {
+        return -1;
+    }
+    qore_program_id_t pgm_id = pgm->getProgramId();
+    std::string key;
+    key.reserve(24 + len);
+    key.append(std::to_string(pgm_id));
+    key.push_back('\0');
+    key.append(name, len);
+
+    std::lock_guard<std::mutex> lg(g_scoped_val_slot_lock);
+    auto it = g_scoped_val_slot_map.find(key);
+    if (it != g_scoped_val_slot_map.end()) {
+        return static_cast<int64>(it->second);
+    }
+    uint32_t next_id = g_scoped_val_slot_count.load(std::memory_order_relaxed);
+    if (next_id >= QORE_SCOPED_VAL_MAX_SLOTS) {
+        xsink->raiseException("SCOPED-THREAD-VALUE-LIMIT-ERROR", "maximum number of scoped thread value slots (%zu) "
+            "exceeded", QORE_SCOPED_VAL_MAX_SLOTS);
+        return -1;
+    }
+    g_scoped_val_slot_owners[next_id].store(pgm_id, std::memory_order_release);
+    g_scoped_val_slot_map[std::move(key)] = next_id;
+    g_scoped_val_slot_count.store(next_id + 1, std::memory_order_release);
+    return static_cast<int64>(next_id);
+}
+
+int64 qore_scoped_val_enter(const QoreObject* helper, int64 slot_id, QoreValue val, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    if (!qore_scoped_val_check_caller(td, helper, true, slot_id, "enter", xsink)) {
+        return 0;
+    }
+    if (!td) {
+        xsink->raiseException("THREAD-ERROR", "no active thread data for scoped thread value");
+        return 0;
+    }
+    // the release of a value can run code that sets another one: counted as the other values stored by a release
+    if (td->release_bound && qore_check_set_thread_resource(xsink, "set a scoped thread value")) {
+        return 0;
+    }
+    if (td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+        td->drainCrossThreadReleases();
+    }
+    if (td->retired_scoped_val_head) {
+        ExceptionSink retired_xsink;
+        td->drainRetiredScopedValues(&retired_xsink);
+        retired_xsink.clear();
+    }
+    if (td->scoped_val_count >= QORE_SCOPED_VAL_MAX_PER_THREAD) {
+        xsink->raiseException("SCOPED-THREAD-VALUE-LIMIT-ERROR", "a thread can have at most %u active scoped thread "
+            "value helpers at once", QORE_SCOPED_VAL_MAX_PER_THREAD);
+        return 0;
+    }
+    uint32_t sid = static_cast<uint32_t>(slot_id);
+    if (td->scoped_val_slots.size() <= sid) {
+        td->scoped_val_slots.resize(sid + 1);
+    }
+    uint64_t gen = td->scoped_val_thread_gen.load(std::memory_order_relaxed);
+    uint64_t seq = static_cast<uint64_t>(++td->scoped_val_seq) & SCOPED_VAL_SEQ_MASK;
+    if (!gen || !seq) {
+        std::lock_guard<std::mutex> rg(td->cross_thread_release_lock);
+        gen = alloc_scoped_val_thread_gen();
+        td->scoped_val_thread_gen.store(gen, std::memory_order_release);
+        if (!seq) {
+            seq = static_cast<uint64_t>(++td->scoped_val_seq) & SCOPED_VAL_SEQ_MASK;
+        }
+    }
+    int64_t token = static_cast<int64_t>((static_cast<uint64_t>(td->tid) << SCOPED_VAL_TID_SHIFT)
+        | (gen << SCOPED_VAL_SEQ_BITS) | seq);
+    qore_scoped_val* node = new qore_scoped_val(token, sid, td->cancel_scope_call_depth, td->scoped_val_seq,
+        val.refSelf());
+    td->linkScopedValNode(node);
+    return token;
+}
+
+void qore_scoped_val_leave(const QoreObject* helper, int64 slot_id, int64 token, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    if (!qore_scoped_val_check_caller(td, helper, true, slot_id, "leave", xsink) || !token) {
+        return;
+    }
+    if (!td) {
+        return;
+    }
+    uint64_t utok = static_cast<uint64_t>(token);
+    int owner_tid = static_cast<int>((utok >> SCOPED_VAL_TID_SHIFT) & SCOPED_VAL_TID_MASK);
+    if (owner_tid != td->tid) {
+        // Cross-thread destruction (or owner thread already exited): never touch this thread's stack
+        thread_list.postCrossThreadScopedValueRelease(owner_tid, token);
+        return;
+    }
+    if (td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+        td->drainCrossThreadReleases();
+    }
+    uint32_t sid = static_cast<uint32_t>(slot_id);
+    if (sid < td->scoped_val_slots.size()) {
+        for (qore_scoped_val* n = td->scoped_val_slots[sid].tail; n; n = n->slot_prev) {
+            if (n->token == token) {
+                td->unlinkScopedValNode(n);
+                QoreValue v = n->val;
+                n->val = QoreValue();
+                delete n;
+                v.discard(xsink);
+                break;
+            }
+        }
+    }
+    if (td->retired_scoped_val_head) {
+        ExceptionSink retired_xsink;
+        td->drainRetiredScopedValues(&retired_xsink);
+        retired_xsink.clear();
+    }
+}
+
+QoreValue qore_scoped_val_get(int64 slot_id, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    if (!qore_scoped_val_check_caller(td, nullptr, true, slot_id, "read", xsink)) {
+        return QoreValue();
+    }
+    if (!td) {
+        return QoreValue();
+    }
+    if (td->has_cross_thread_releases.load(std::memory_order_acquire)) {
+        td->drainCrossThreadReleases();
+    }
+    if (td->retired_scoped_val_head) {
+        ExceptionSink retired_xsink;
+        td->drainRetiredScopedValues(&retired_xsink);
+        retired_xsink.clear();
+    }
+    if (!td->scoped_val_tail) {
+        return QoreValue();
+    }
+    uint32_t sid = static_cast<uint32_t>(slot_id);
+    if (sid >= td->scoped_val_slots.size()) {
+        return QoreValue();
+    }
+    qore_scoped_val* top = td->scoped_val_slots[sid].tail;
+    return top ? top->val.refSelf() : QoreValue();
+}
+
+uint64_t qore_scoped_val_get_retired_dtor_exceptions() {
+    return g_scoped_val_retired_dtor_exceptions.load(std::memory_order_relaxed);
+}
+
+#ifdef DEBUG
+void qore_scoped_val_dbg_set_seq(int64 seq) {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        td->scoped_val_seq = seq;
+    }
+}
+#endif

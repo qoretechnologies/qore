@@ -855,6 +855,14 @@ private:
 // if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
+
+//! Releases the scoped values and the resources of the main thread in the library cleanup
+/** At its start, after the del functions of the modules, after the data of each module is cleared and after the targets
+    of their opaque references are cleared: before the modules are deleted, as the destructors of the values need the
+    Programs of the modules (see QoreScopedThreadValue.h).  Both are released until neither is left, in passes of the
+    thread's current bound.
+*/
+DLLLOCAL void qore_release_main_thread_values(ExceptionSink* xsink);
 //! Cleans up the resources of the calling thread, which is ending, and those that their cleanup sets
 /** When the code of a Program has used up the passes in which it can store values (see QoreReleaseBound), this returns
     with resources left: the caller must release the thread's data and then the rest of the resources, as
@@ -3678,6 +3686,12 @@ DLLLOCAL void qore_dbg_fail_next_carried_lent_record();
 //! Holds the next background thread that releases its TID for up to \a ms milliseconds before it leaves
 //! thread_counter, or until the static objects are destroyed (issue #6405)
 DLLLOCAL void qore_dbg_hold_next_thread_finish(int ms);
+//! Holds the calling background thread for up to \a ms milliseconds at its end, when its data has been released and
+//! before it is deleted; waited for and released as the hold above
+DLLLOCAL void qore_dbg_hold_thread_data_end(int ms);
+//! Holds the calling background thread for up to \a ms milliseconds at its end, when it has released its TID; waited
+//! for and released in the same way.  One thread at a time can have one of these holds
+DLLLOCAL void qore_dbg_hold_thread_tid_released(int ms);
 //! Holds the next background thread that ends for up to \a ms milliseconds in a thread-local destructor, after it
 //! has returned from its thread function, or until the static objects are destroyed (issue #6412)
 DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);
@@ -6483,6 +6497,7 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
     - The thread-local hash (tld) for all QorePrograms this thread has data in
     - All global thread_local variable values (ThreadData::tlvmap)
     - Thread resources
+    - The scoped values that the work left (see QoreScopedThreadValue.h)
 
     Unlike delete_thread_local_data(), this does not unregister the thread from any
     QoreProgram or set the finalizing flag — the thread continues to be available for

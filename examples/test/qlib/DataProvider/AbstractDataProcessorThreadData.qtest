@@ -1,0 +1,248 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class AbstractDataProcessorThreadDataTest
+
+class MutatingProcessor inherits AbstractDataProvider {
+    private {
+        *hash<auto> replacement;
+        bool do_replace = False;
+        bool do_throw = False;
+    }
+
+    public {
+        bool seen_suppressed_in_impl = False;
+    }
+
+    constructor(*hash<auto> initial_tld, bool do_replace = False, *hash<auto> replacement, bool do_throw = False) {
+        if (exists initial_tld) {
+            setThreadLocalData(initial_tld);
+        }
+        self.do_replace = do_replace;
+        self.replacement = replacement;
+        self.do_throw = do_throw;
+    }
+
+    string getName() {
+        return "mutating-processor";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "mutating-processor"};
+    }
+
+    private nothing mutateImpl() {
+        seen_suppressed_in_impl = DataProviderRetryUtil::retriesSuppressed();
+        if (do_replace) {
+            setThreadLocalData(replacement);
+        }
+        if (do_throw) {
+            throw "PROC-ERR", "boom";
+        }
+    }
+
+    private nothing submitImpl(code enqueue, auto _data) {
+        mutateImpl();
+        enqueue(_data);
+    }
+
+    private *auto processRecordImpl(auto record) {
+        mutateImpl();
+        return record;
+    }
+
+    private *list<auto> processRecordsImpl(list<auto> records) {
+        mutateImpl();
+        return records;
+    }
+
+    private *hash<auto> processRecordsBulkImpl(hash<auto> records) {
+        mutateImpl();
+        return records;
+    }
+
+    private *auto processRecordsShapeImpl(auto records, DataProviderShape shape) {
+        mutateImpl();
+        return records;
+    }
+
+    private *list<auto> flushRecordsImpl() {
+        mutateImpl();
+        return ({"flushed": True},);
+    }
+}
+
+class NestedOuterProcessor inherits AbstractDataProvider {
+    private {
+        MutatingProcessor inner;
+    }
+
+    public {
+        bool seen_suppressed_after_inner = False;
+    }
+
+    constructor(MutatingProcessor inner) {
+        self.inner = inner;
+        setThreadLocalData({DataProviderRetryUtil::SuppressRetriesKey: 1});
+    }
+
+    string getName() {
+        return "nested-outer";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "nested-outer"};
+    }
+
+    private nothing submitImpl(code enqueue, auto _data) {
+        inner.submit(enqueue, _data);
+        seen_suppressed_after_inner = DataProviderRetryUtil::retriesSuppressed();
+    }
+}
+
+class AbstractDataProcessorThreadDataTest inherits QUnit::Test {
+    private {
+        const AllMethods = ("submit", "processRecord", "processRecords", "processRecordsBulk",
+            "processRecordsShape", "flushRecords");
+    }
+
+    constructor() : Test("AbstractDataProcessorThreadDataTest", "1.0") {
+        addTestCase("clearing thread_local_data inside *Impl restores DataProvider thread data", \clearInsideImplTest());
+        addTestCase("clearing thread_local_data inside runWithoutRetries restores host state", \clearInsideHostScopeTest());
+        addTestCase("replacing thread_local_data keys inside *Impl cleans original keys only", \replaceInsideImplTest());
+        addTestCase("exception after clearing thread_local_data still restores thread data", \exceptionAfterClearTest());
+        addTestCase("nested processors restore outer then host thread data", \nestedProcessorsTest());
+        addTestCase("sandboxed subclass cannot leave thread_local_data on host thread", \sandboxedSubclassTest());
+        addTestCase("normal and empty thread_local_data control", \normalControlTest());
+        set_return_value(main());
+    }
+
+    private runMethod(string mname, MutatingProcessor p) {
+        switch (mname) {
+            case "submit":
+                p.submit(sub (auto x) {}, {"a": 1});
+                break;
+            case "processRecord":
+                p.processRecord({"a": 1});
+                break;
+            case "processRecords":
+                p.processRecords(({"a": 1},));
+                break;
+            case "processRecordsBulk":
+                p.processRecordsBulk({"a": (1,)});
+                break;
+            case "processRecordsShape":
+                p.processRecordsShape(({"a": 1},), DataProviderShape::RowRecords);
+                break;
+            case "flushRecords":
+                p.flushRecords();
+                break;
+        }
+    }
+
+    clearInsideImplTest() {
+        foreach string mname in (AllMethods) {
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(), mname + ": clean before call");
+            MutatingProcessor p({DataProviderRetryUtil::SuppressRetriesKey: 1}, True, NOTHING);
+            runMethod(mname, p);
+            assertTrue(p.seen_suppressed_in_impl, mname + ": saw thread_local_data inside impl");
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(),
+                mname + ": thread_local_data removed after setThreadLocalData(NOTHING)");
+        }
+    }
+
+    clearInsideHostScopeTest() {
+        foreach string mname in (AllMethods) {
+            DataProviderRetryUtil::runWithoutRetries(sub () {
+                assertTrue(DataProviderRetryUtil::retriesSuppressed(), mname + ": suppressed in host scope");
+                MutatingProcessor p({DataProviderRetryUtil::SuppressRetriesKey: 0}, True, NOTHING);
+                runMethod(mname, p);
+                assertFalse(p.seen_suppressed_in_impl, mname + ": saw overridden value inside impl");
+                assertTrue(DataProviderRetryUtil::retriesSuppressed(),
+                    mname + ": host scope value restored after setThreadLocalData(NOTHING)");
+            });
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(), mname + ": clean after host scope");
+        }
+    }
+
+    replaceInsideImplTest() {
+        foreach string mname in (AllMethods) {
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(), mname + ": clean before call");
+            MutatingProcessor p({DataProviderRetryUtil::SuppressRetriesKey: 1}, True, {"other_key": 99});
+            runMethod(mname, p);
+            assertTrue(p.seen_suppressed_in_impl, mname + ": saw thread_local_data inside impl");
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(),
+                mname + ": original key removed even when keys were replaced inside impl");
+        }
+    }
+
+    exceptionAfterClearTest() {
+        foreach string mname in (AllMethods) {
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(), mname + ": clean before call");
+            MutatingProcessor p({DataProviderRetryUtil::SuppressRetriesKey: 1}, True, NOTHING, True);
+            assertThrows("PROC-ERR", \runMethod(), (mname, p));
+            assertTrue(p.seen_suppressed_in_impl, mname + ": saw thread_local_data before throw");
+            assertFalse(DataProviderRetryUtil::retriesSuppressed(),
+                mname + ": thread_local_data removed after throw + setThreadLocalData(NOTHING)");
+        }
+    }
+
+    nestedProcessorsTest() {
+        assertFalse(DataProviderRetryUtil::retriesSuppressed(), "clean before nested call");
+        MutatingProcessor inner({DataProviderRetryUtil::SuppressRetriesKey: 0}, True, NOTHING);
+        NestedOuterProcessor outer(inner);
+        outer.submit(sub (auto x) {}, {"a": 1});
+        assertFalse(inner.seen_suppressed_in_impl, "inner saw its own 0 value");
+        assertTrue(outer.seen_suppressed_after_inner, "outer saw its 1 restored after inner cleared its tld");
+        assertFalse(DataProviderRetryUtil::retriesSuppressed(), "host clean after outer returns");
+    }
+
+    sandboxedSubclassTest() {
+        assertFalse(DataProviderRetryUtil::retriesSuppressed(), "clean before sandboxed call");
+        Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.loadModule("DataProvider");
+        pgm.parse("
+class SandboxProc inherits DataProvider::AbstractDataProvider {
+    constructor() {
+        setThreadLocalData({DataProvider::DataProviderRetryUtil::SuppressRetriesKey: 1});
+    }
+    string getName() { return \"sb-proc\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"sb-proc\"};
+    }
+    private nothing submitImpl(code enqueue, auto _data) {
+        setThreadLocalData(NOTHING);
+        enqueue(_data);
+    }
+}
+sub run_proc() {
+    SandboxProc p();
+    p.submit(sub (auto x) {}, 1);
+}
+", "sandbox-proc");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-a");
+        pgm.setSandboxManager(sm);
+
+        pgm.callFunction("run_proc");
+        assertFalse(DataProviderRetryUtil::retriesSuppressed(),
+            "sandboxed subclass clearing thread_local_data cannot leave SuppressRetriesKey on host thread");
+    }
+
+    normalControlTest() {
+        assertFalse(DataProviderRetryUtil::retriesSuppressed(), "clean before control");
+        MutatingProcessor p({DataProviderRetryUtil::SuppressRetriesKey: 1}, False);
+        p.submit(sub (auto x) {}, {"a": 1});
+        assertTrue(p.seen_suppressed_in_impl);
+        assertFalse(DataProviderRetryUtil::retriesSuppressed());
+
+        MutatingProcessor empty_p(NOTHING, False);
+        empty_p.submit(sub (auto x) {}, {"a": 1});
+        assertFalse(DataProviderRetryUtil::retriesSuppressed());
+    }
+}

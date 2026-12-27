@@ -24,32 +24,46 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
-#! Current data provider data context
-thread_local auto _thread_data_ctx;
-
 #! Data provider context helper
 public class DataProviderDataContextHelper {
     public {}
 
-    private {
-        auto old;
+    private:internal {
+        int _scope_token = 0;
+        # keeps a reference to the value until the helper itself is destroyed so unwinding never runs its destructor
+        auto _val;
     }
 
     constructor(auto dat) {
-        old = _thread_data_ctx;
-        _thread_data_ctx = dat;
+        _val = dat;
+        if (!exists Priv::DataCtxSlot) {
+            Priv::DataCtxSlot = SandboxManager::registerScopedThreadValueSlot("data_ctx");
+        }
+        _scope_token = SandboxManager::enterScopedThreadValue(self, Priv::DataCtxSlot, dat);
     }
 
     destructor() {
-        _thread_data_ctx = old;
+        if (_scope_token) {
+            SandboxManager::leaveScopedThreadValue(self, Priv::DataCtxSlot, _scope_token);
+            _scope_token = 0;
+        }
+    }
+
+    copy() {
+        throw "DATA-PROVIDER-CONTEXT-COPY-ERROR", "objects of class DataProviderDataContextHelper cannot be copied";
     }
 
     static auto get() {
-        return _thread_data_ctx;
+        return exists Priv::DataCtxSlot ? SandboxManager::getScopedThreadValue(Priv::DataCtxSlot) : NOTHING;
     }
 
     static *hash<auto> getHash() {
-        return _thread_data_ctx.typeCode() == NT_HASH ? _thread_data_ctx : NOTHING;
+        auto val = exists Priv::DataCtxSlot ? SandboxManager::getScopedThreadValue(Priv::DataCtxSlot) : NOTHING;
+        return val.typeCode() == NT_HASH ? val : NOTHING;
     }
 }
+}
+
+namespace Priv {
+our *int DataCtxSlot;
 }

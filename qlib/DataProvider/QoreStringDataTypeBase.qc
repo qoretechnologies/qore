@@ -112,7 +112,7 @@ public class QoreStringDataTypeBase inherits QoreDataType {
         if (custom_type_conversion) {
             return QoreDataType::acceptsValue(value);
         }
-        if (_flexible_type_handling && exists value && value.typeCode() != NT_STRING) {
+        if (exists value && value.typeCode() != NT_STRING && Priv::getFlexibleTypeHandling()) {
             value = SuperSoftStringDataType::getStringValue(value);
             checkConstraints(value);
             return value;

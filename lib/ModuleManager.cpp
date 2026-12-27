@@ -9936,6 +9936,17 @@ void QoreModuleManager::orderModulesDependentsFirst(std::vector<std::string>& na
     }
 }
 
+//! Releases the scoped values and the resources that module code has left in the main thread during the module cleanup
+/** While the Programs of all modules exist, as their destructors need them; with a bound of the same kind as the
+    release at the start of the library cleanup (see qore_cleanup())
+*/
+static void release_values_left_by_modules() {
+    ExceptionSink xsink;
+    QoreReleaseBound cleanup_bound(QoreReleaseBound::RB_THREAD_END);
+    QoreReleaseBoundScope cleanup_scope(&cleanup_bound);
+    qore_release_main_thread_values(&xsink);
+}
+
 // deletes only user modules
 void QoreModuleManager::delUser() {
     //md_map.show("md_map");
@@ -9963,6 +9974,8 @@ void QoreModuleManager::delUser() {
         // run here too, while all module data exists (qore#6015)
         qore_aot_run_all_module_del_closures();
     }
+    // the values that the del functions have left in this thread
+    release_values_left_by_modules();
 
     // calls into module code take the thread count of the module's Program again from now on, and the threads in
     // module code entered without it leave it first, so that the teardown below waits for every thread in it (see
@@ -10023,6 +10036,9 @@ void QoreModuleManager::delUser() {
                 continue;
             }
             qore_program_private::get(*pgm)->clearNamespaceData(&xsink);
+            // and the values that the destructors of the module's data have left in this thread, while the data of the
+            // modules that it requires exists
+            release_values_left_by_modules();
             // the destructors of the module's data can cancel asynchronous I/O operations for the cleanup, whose
             // onComplete() and references enter the Programs of other modules, also of those whose teardown barrier
             // has passed: that work ends before the next module's Program is waited for (qore#6928)
@@ -10035,6 +10051,7 @@ void QoreModuleManager::delUser() {
         }
         // the AOT user modules that are not in the module map, if any (the data of a Program is cleared once)
         qore_aot_clear_all_module_namespace_data(xsink);
+        release_values_left_by_modules();
         qore_module_cleanup_drain_work();
         // the cleanup stopped waiting for work handed over to other threads, which can still run in the Programs of
         // the modules: they are left as they are (see qore_cleanup(), qore#7239)
@@ -10057,6 +10074,8 @@ void QoreModuleManager::delUser() {
         }
         // the AOT user modules that are not in the module map, if any (the targets of the others are cleared)
         qore_aot_clear_all_module_opaque_targets(xsink);
+        // and what the destructors of these targets have left in this thread, before the modules are deleted
+        release_values_left_by_modules();
         qore_module_cleanup_drain_work();
         // the cleanup stopped waiting for work handed over to other threads, which can still run in the Programs of
         // the modules: they are left as they are (see qore_cleanup(), qore#7239)

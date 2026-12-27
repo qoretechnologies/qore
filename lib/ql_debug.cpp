@@ -85,6 +85,7 @@
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/WeakListReferenceNode.h"
+#include "qore/intern/QoreScopedThreadValue.h"
 
 #include <bit>
 #include <clocale>
@@ -64385,6 +64386,21 @@ static QoreValue f_dbg_hold_next_thread_finish(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Holds the calling background thread for up to the given milliseconds at its end, between the release of its data and
+//! the deletion; for dbg_wait_thread_finish_held() and dbg_release_thread_finish_hold()
+static QoreValue f_dbg_hold_thread_data_end(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_hold_thread_data_end(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Holds the calling background thread for up to the given milliseconds at its end, after it has released its TID, so
+//! that it is not in thread_list() any more; for the same two functions
+static QoreValue f_dbg_hold_thread_tid_released(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_thread_tid_released(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Holds the next background thread that ends for up to the given milliseconds in a thread-local destructor, after its
 //! thread function has returned (issue #6412)
 static QoreValue f_dbg_hold_next_thread_tls_exit(const QoreListNode* params, RuntimeConfig& rc,
@@ -67565,6 +67581,20 @@ static QoreValue f_dbg_load_module_fault(const QoreListNode* params, RuntimeConf
     return rv.release();
 }
 
+#ifdef DEBUG
+//! Debug-only: sets the current thread's scoped-value sequence counter for testing 28-bit wrap behavior
+static QoreValue f_dbg_set_scoped_thread_value_seq(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    qore_scoped_val_dbg_set_seq(HARD_QORE_VALUE_INT(params, 0));
+    return QoreValue();
+}
+
+//! Debug-only: returns the process-wide count of suppressed retired scoped-value destructor exceptions
+static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const QoreListNode*, RuntimeConfig&,
+        ExceptionSink*) {
+    return static_cast<int64>(qore_scoped_val_get_retired_dtor_exceptions());
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_namespace_merge_fault", f_dbg_namespace_merge_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "source", QC_PROGRAM->getTypeInfo(),
@@ -67994,6 +68024,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_file_redirect_rendezvous_result", f_dbg_file_redirect_rendezvous_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_thread_data_end", f_dbg_hold_thread_data_end, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_hold_thread_tid_released", f_dbg_hold_thread_tid_released, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_hold_next_thread_tls_exit", f_dbg_hold_next_thread_tls_exit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_wait_thread_finish_held", f_dbg_wait_thread_finish_held, QCF_NO_FLAGS,
@@ -70047,6 +70081,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "path_pgm");
     qns.addBuiltinVariant("dbg_debug_call_gap", f_dbg_debug_call_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         anyTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "op", timeoutTypeInfo, QoreValue(10000), "timeout_ms");
+    qns.addBuiltinVariant("dbg_set_scoped_thread_value_seq", f_dbg_set_scoped_thread_value_seq, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "seq");
+    qns.addBuiltinVariant("dbg_get_scoped_thread_value_retired_dtor_exceptions",
+        f_dbg_get_scoped_thread_value_retired_dtor_exceptions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
 #endif
 }
 

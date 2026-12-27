@@ -1,0 +1,2015 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires reflection
+%requires ../../TestInterpreter.qm
+
+%exec-class DataProviderScopedContextLifetimeTest
+
+class HostDummyProvider inherits AbstractDataProvider {
+    private {
+        string pname;
+    }
+
+    constructor(string pname = "host-dummy") {
+        self.pname = pname;
+    }
+
+    string getName() {
+        return pname;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": pname};
+    }
+}
+
+class HostCanary {
+    public {
+        static int dtor_count = 0;
+        static int call_count = 0;
+    }
+
+    destructor() {
+        ++dtor_count;
+    }
+
+    static string ping() {
+        ++call_count;
+        return "host-ran";
+    }
+}
+
+class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
+    private {
+        #! the execution modes by the name that the command line gives them
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+    }
+
+    constructor() : Test("DataProviderScopedContextLifetimeTest", "1.0") {
+        addTestCase("host and sandboxed code create all 4 helpers and read on next line", \basicNextLineTest());
+        addTestCase("variable reassignment in same variable keeps second then restores clean", \reassignSameVarTest());
+        addTestCase("sandboxed helpers kept in global/member/closure/list end on return (all 4 helpers)", \keptStorageFormsTest());
+        addTestCase("internal SandboxManager primitive refuses restricted and non-library callers + copy refused", \internalAccessAndCopyTest());
+        addTestCase("safe value release outside unwinding and sandboxed destructor under tenant restrictions", \safeReleaseAndDtorTest());
+        addTestCase("cross-thread destruction (own ctx intact, concurrent get, ended owner thread)", \crossThreadTest());
+        addTestCase("out-of-order destruction on same thread", \outOfOrderTest());
+        addTestCase("per-thread active entry limit (1024) raises clear error", \perThreadLimitTest());
+        addTestCase("all alternative entry paths into sandboxed code", \allEntryPathsTest());
+        addTestCase("nested sandboxed -> host/library -> inner sandboxed preserves outer", \nestedCallbackDepthTest());
+        addTestCase("ThreadPool single-worker task isolation and background thread", \threadPoolAndBackgroundTest());
+        addTestCase("the release of contexts that ended is limited", \releaseLimitTest());
+        addTestCase("a context left at the end of a thread is released", \threadEndTest());
+        addTestCase("a context left by a task is released at its end", \taskEndTest());
+        addTestCase("a context left by the main thread is released before the modules", \mainThreadEndTest());
+        addTestCase("contexts left by the del function and the data of a module are released", \moduleDelTest());
+        addTestCase("host call after sandboxed return never receives left object/closure/options", \hostCallAfterSandboxedReturnTest());
+        addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
+        addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
+        addTestCase("real workspace parse options keep host context clean and count retired dtor exceptions", \realWorkspaceParseOptionsTest());
+        addTestCase("module loads via prepend-module-path (qm and qmod), sandbox first-load, and sandbox own copy", \moduleLoadNonLibraryPathTest());
+        addTestCase("end_thread_data preserves thread resource exceptions when draining retired scoped values", \endThreadDataPreservesResourceExceptionTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program without code that runs its code in the execution mode of this test
+    /** Only %modern code is compiled: other code runs in the AST interpreter in every execution mode, and would show
+        nothing about compiled code that leaves a context.
+    */
+    private Program newProgram() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        if (mode) {
+            p.setExecMode(ExecModes{mode});
+        }
+        return p;
+    }
+
+    #! checks that the code of the Program runs in the execution mode of this test
+    private checkExecMode(Program p, string label) {
+        assertEq(TestInterpreter::expected_exec_mode(get_script_path()), int(p.getExecMode()),
+            label + ": execution mode");
+    }
+
+    private Program makeSandboxedProgram(string code, string label, *SandboxManager sm_out_ref) {
+        Program p = newProgram();
+        p.loadModule("DataProvider");
+        p.parse(code, label);
+        SandboxManager sm = sm_out_ref ?? new SandboxManager();
+        sm.setIsolationDomain("tenant-" + label);
+        p.setSandboxManager(sm);
+        checkExecMode(p, label);
+        return p;
+    }
+
+    basicNextLineTest() {
+        # Host: all 4 helpers visible on next line, explicit NOTHING shadows outer, declare-before-if, reflection newObject
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+        assertEq(NOTHING, DataProviderContextHelper::get());
+        assertFalse(DataProviderStaticMetadataHelper::get());
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+
+        {
+            DataProviderDataContextHelper dch({"k": "host"});
+            assertEq({"k": "host"}, DataProviderDataContextHelper::get(), "host data ctx next line");
+            assertEq({"k": "host"}, DataProviderDataContextHelper::getHash(), "host data ctx hash next line");
+            {
+                DataProviderDataContextHelper shadow(NOTHING);
+                assertEq(NOTHING, DataProviderDataContextHelper::get(), "explicit NOTHING shadows outer");
+                assertEq(NOTHING, DataProviderDataContextHelper::getHash());
+            }
+            assertEq({"k": "host"}, DataProviderDataContextHelper::get(), "outer restored after NOTHING shadow");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        # Declare before if, assign in if (Qorus LocalQorusService / QorusRestApiHandlerV8 pattern)
+        {
+            *DataProviderDataContextHelper dch;
+            if (True) {
+                dch = new DataProviderDataContextHelper({"from_if": 1});
+            }
+            assertEq({"from_if": 1}, DataProviderDataContextHelper::get(), "declare-before-if active after if block");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        {
+            HostDummyProvider prov("p1");
+            DataProviderContextHelper pch(prov);
+            assertEq("p1", DataProviderContextHelper::get().getName(), "host provider ctx next line");
+        }
+        assertEq(NOTHING, DataProviderContextHelper::get());
+
+        {
+            DataProviderStaticMetadataHelper smh();
+            assertTrue(DataProviderStaticMetadataHelper::get(), "host static metadata next line");
+        }
+        assertFalse(DataProviderStaticMetadataHelper::get());
+
+        # ProviderIndexUtil reflection newObject() pattern
+        {
+            object sm_obj = Class::forName("DataProvider::DataProviderStaticMetadataHelper").newObject();
+            on_exit delete sm_obj;
+            assertTrue(DataProviderStaticMetadataHelper::get(), "reflection newObject static metadata active");
+        }
+        assertFalse(DataProviderStaticMetadataHelper::get());
+
+        {
+            FlexibleTypeHandlingHelper fth();
+            assertEq("123", AbstractDataProviderTypeMap."string".acceptsValue(123), "host flexible type next line");
+        }
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+
+        # Restricted/sandboxed code: create all 4 helpers and read on next line inside sandboxed call
+        Program p = makeSandboxedProgram("
+class SbProv inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"sb-p\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"sb-p\"};
+    }
+}
+hash<auto> sub check_all() {
+    DataProvider::DataProviderDataContextHelper dch({\"k\": \"sb\"});
+    auto d1 = DataProvider::DataProviderDataContextHelper::get();
+    *DataProvider::DataProviderDataContextHelper dch_if;
+    if (True) {
+        dch_if = new DataProvider::DataProviderDataContextHelper({\"k\": \"sb-if\"});
+    }
+    auto d2 = DataProvider::DataProviderDataContextHelper::get();
+    DataProvider::DataProviderContextHelper pch(new SbProv());
+    *string p1 = DataProvider::DataProviderContextHelper::get().getName();
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    bool m1 = DataProvider::DataProviderStaticMetadataHelper::get();
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    string f1 = DataProvider::AbstractDataProviderTypeMap.\"string\".acceptsValue(456);
+    return {\"d1\": d1, \"d2\": d2, \"p1\": p1, \"m1\": m1, \"f1\": f1};
+}
+", "basic-sb");
+        hash<auto> rv = p.callFunction("check_all");
+        assertEq({"k": "sb"}, rv.d1, "sandboxed data ctx next line");
+        assertEq({"k": "sb-if"}, rv.d2, "sandboxed declare-before-if next line");
+        assertEq("sb-p", rv.p1, "sandboxed provider ctx next line");
+        assertTrue(rv.m1, "sandboxed static metadata next line");
+        assertEq("456", rv.f1, "sandboxed flexible type next line");
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+        assertEq(NOTHING, DataProviderContextHelper::get());
+        assertFalse(DataProviderStaticMetadataHelper::get());
+    }
+
+    reassignSameVarTest() {
+        # Reassign helper into the same variable: RHS constructs before old LHS destroys
+        {
+            DataProviderDataContextHelper dch({"step": 1});
+            assertEq({"step": 1}, DataProviderDataContextHelper::get());
+            dch = new DataProviderDataContextHelper({"step": 2});
+            assertEq({"step": 2}, DataProviderDataContextHelper::get(),
+                "value while second helper is active must be step 2");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get(),
+            "value after both helpers are gone must be NOTHING");
+
+        # Same with outer context present
+        {
+            DataProviderDataContextHelper outer({"outer": True});
+            {
+                *DataProviderDataContextHelper dch;
+                if (True) {
+                    dch = new DataProviderDataContextHelper({"step": 1});
+                }
+                dch = new DataProviderDataContextHelper({"step": 2});
+                assertEq({"step": 2}, DataProviderDataContextHelper::get());
+            }
+            assertEq({"outer": True}, DataProviderDataContextHelper::get(),
+                "outer restored cleanly after inner reassignment");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        # Same inside sandboxed code
+        Program p = makeSandboxedProgram("
+hash<auto> sub test_reassign() {
+    DataProvider::DataProviderDataContextHelper dch({\"step\": 1});
+    dch = new DataProvider::DataProviderDataContextHelper({\"step\": 2});
+    auto during = DataProvider::DataProviderDataContextHelper::get();
+    remove dch;
+    auto after = DataProvider::DataProviderDataContextHelper::get();
+    return {\"during\": during, \"after\": after};
+}
+", "reassign-sb");
+        hash<auto> rv = p.callFunction("test_reassign");
+        assertEq({"step": 2}, rv.during);
+        assertEq(NOTHING, rv.after);
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+    }
+
+    keptStorageFormsTest() {
+        Program p = makeSandboxedProgram("
+class SbProv inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"leaked-prov\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"leaked-prov\"};
+    }
+}
+class Holder {
+    public { auto h; }
+    constructor(auto x) { h = x; }
+}
+our auto g_data;
+our auto g_prov;
+our auto g_meta;
+our auto g_flex;
+our *Holder g_member;
+our *code g_closure;
+our *list<auto> g_list;
+
+sub leave_global() {
+    g_data = new DataProvider::DataProviderDataContextHelper({\"src\": \"global\"});
+    g_prov = new DataProvider::DataProviderContextHelper(new SbProv());
+    g_meta = new DataProvider::DataProviderStaticMetadataHelper();
+    g_flex = new DataProvider::FlexibleTypeHandlingHelper();
+}
+sub leave_member() {
+    g_member = new Holder(new DataProvider::DataProviderDataContextHelper({\"src\": \"member\"}));
+}
+sub leave_closure() {
+    auto h = new DataProvider::DataProviderDataContextHelper({\"src\": \"closure\"});
+    g_closure = auto sub () { return h; };
+}
+sub leave_list() {
+    g_list += new DataProvider::DataProviderDataContextHelper({\"src\": \"list\"});
+}
+sub drop_all() {
+    remove g_data;
+    remove g_prov;
+    remove g_meta;
+    remove g_flex;
+    remove g_member;
+    remove g_closure;
+    remove g_list;
+}
+", "storage-forms");
+        on_exit p.callFunction("drop_all");
+
+        DataProviderDataContextHelper host_ctx({"host": "preserved"});
+
+        p.callFunction("leave_global");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "global kept data ctx ended on return");
+        assertEq(NOTHING, DataProviderContextHelper::get(), "global kept prov ctx ended on return");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "global kept static meta ended on return");
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(99); }, (),
+            "global kept flexible type ended on return");
+
+        p.callFunction("leave_member");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "member kept helper ended on return");
+
+        p.callFunction("leave_closure");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "closure kept helper ended on return");
+
+        p.callFunction("leave_list");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "list kept helper ended on return");
+
+        # Dropping the already-unlinked helpers later must not disturb host_ctx
+        p.callFunction("drop_all");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "dropping unlinked helpers is a no-op");
+    }
+
+    internalAccessAndCopyTest() {
+        # Non-library host code cannot call internal SandboxManager scoped-value methods directly OR via call ref through library code
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::registerScopedThreadValueSlot("evil"); });
+        assertThrows("SANDBOX-ACCESS-ERROR", \SandboxManager::registerScopedThreadValueSlot(), ("evil-host-ref",));
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::getScopedThreadValue(0); });
+        DataProviderDataContextHelper h({"x": 1});
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::enterScopedThreadValue(h, 0, {"y": 2}); });
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::leaveScopedThreadValue(h, 0, 1); });
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::leaveScopedThreadValue(h, 0, 0); });
+
+        # Copy refused on all 4 helpers
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = h.copy(); });
+        DataProviderContextHelper pch(new HostDummyProvider());
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = pch.copy(); });
+        DataProviderStaticMetadataHelper smh();
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = smh.copy(); });
+        FlexibleTypeHandlingHelper fth();
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = fth.copy(); });
+
+        # Sandboxed code cannot call internal primitive directly or via call reference passed to library code
+        Program p = makeSandboxedProgram("
+string sub try_reg() { try { SandboxManager::registerScopedThreadValueSlot(\"x\"); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub try_get() { try { SandboxManager::getScopedThreadValue(0); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub try_enter() { DataProvider::DataProviderDataContextHelper h(1); try { SandboxManager::enterScopedThreadValue(h, 0, 2); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub try_leave() { DataProvider::DataProviderDataContextHelper h(1); try { SandboxManager::leaveScopedThreadValue(h, 0, 1); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+code sub make_reg_ref() { return \\SandboxManager::registerScopedThreadValueSlot(); }
+", "internal-deny");
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_reg"));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_get"));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_enter"));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_leave"));
+        assertThrows("SANDBOX-ACCESS-ERROR", p.callFunction("make_reg_ref"), ("evil-ref",));
+    }
+
+    safeReleaseAndDtorTest() {
+        # 1d-a: tenant object in kept helper -> destructor does NOT run during unwinding; when dropped, runs under tenant restrictions
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot("/nonexistent-sandbox-root");
+        Program p = makeSandboxedProgram("
+our int dtor_ran;
+our bool dtor_was_sandboxed;
+our bool dtor_fs_denied;
+our auto kept;
+
+class TenantObj {
+    destructor() {
+        ++dtor_ran;
+        dtor_was_sandboxed = SandboxManager::isSandboxed();
+        try {
+            ReadOnlyFile::readTextFile(\"/etc/hostname\");
+        } catch (hash<ExceptionInfo> ex) {
+            dtor_fs_denied = (ex.err == \"FILESYSTEM-ACCESS-DENIED\" || ex.err == \"SANDBOX-ACCESS-ERROR\");
+        }
+    }
+}
+sub leave_obj() {
+    dtor_ran = 0;
+    dtor_was_sandboxed = False;
+    dtor_fs_denied = False;
+    kept = new DataProvider::DataProviderDataContextHelper({\"obj\": new TenantObj()});
+}
+sub drop_obj() {
+    remove kept;
+}
+hash<auto> sub stats() {
+    return {\"ran\": dtor_ran, \"sb\": dtor_was_sandboxed, \"fs_denied\": dtor_fs_denied};
+}
+", "dtor-1d", sm);
+
+        # 1d-b: host value replaced during tenant call is NOT destroyed and is restored intact on return
+        HostCanary::dtor_count = 0;
+        {
+            DataProviderDataContextHelper host_h(new HostCanary());
+            p.callFunction("leave_obj");
+            # Context is immediately back to host_h, and neither host_h nor TenantObj ran its destructor during unwind
+            assertTrue(DataProviderDataContextHelper::get() instanceof HostCanary, "host object restored immediately");
+            assertEq(0, HostCanary::dtor_count, "host object was not destroyed");
+            assertEq(0, p.callFunction("stats").ran, "tenant object destructor did NOT run during unwinding step");
+
+            # Now drop kept helper -> TenantObj destructor runs outside unwinding, under tenant's sandbox restrictions
+            p.callFunction("drop_obj");
+            hash<auto> st = p.callFunction("stats");
+            assertEq(1, st.ran, "tenant object destructor ran when helper dropped");
+            assertTrue(st.sb, "tenant object destructor ran under sandbox");
+            assertTrue(st.fs_denied, "tenant object destructor enforced filesystem sandbox");
+        }
+        assertEq(1, HostCanary::dtor_count, "host object destroyed normally when host helper went out of scope");
+
+        # 1d-c: cross-thread drop of helper holding throwing tenant object never throws into host get()
+        SandboxManager sm2();
+        sm2.setFilesystemSandboxRoot("/nonexistent-sandbox-root");
+        Program p2 = makeSandboxedProgram("
+our int dtor_ran;
+our bool dtor_sb;
+class ThrowingTenantObj {
+    destructor() {
+        ++dtor_ran;
+        dtor_sb = SandboxManager::isSandboxed();
+        throw \"TENANT-DTOR-ERR\", \"should not disrupt host get()\";
+    }
+}
+object sub make_helper() {
+    dtor_ran = 0;
+    dtor_sb = False;
+    return new DataProvider::DataProviderDataContextHelper(new ThrowingTenantObj());
+}
+hash<auto> sub stats() { return {\"ran\": dtor_ran, \"sb\": dtor_sb}; }
+", "dtor-throw-1d", sm2);
+
+        Counter ready(1);
+        Counter deleted(1);
+        Counter done(1);
+        Queue q();
+        background sub () {
+            on_exit done.dec();
+            object h = q.get();
+            ready.waitForZero();
+            try {
+                delete h;
+            } catch (hash<ExceptionInfo> ex) {
+                # destructor may run on T2 or T1; either way must be sandboxed
+            }
+            deleted.dec();
+        }();
+        # T1 creates helper inside sandboxed call, hands it to T2, returns to host
+        object leaked = p2.callFunction("make_helper");
+        q.push(leaked);
+        remove leaked;
+        ready.dec();
+        deleted.waitForZero();
+        done.waitForZero();
+        # Host get() drains any retired values without throwing TENANT-DTOR-ERR
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "host get() clean and did not throw tenant dtor error");
+        hash<auto> st2 = p2.callFunction("stats");
+        assertEq(1, st2.ran, "throwing tenant dtor ran once");
+        assertTrue(st2.sb, "throwing tenant dtor ran under sandbox");
+    }
+
+    crossThreadTest() {
+        # Case 1: T2 destroys T1's helper while T2 has its own context -> T2's context untouched
+        {
+            DataProviderDataContextHelper t1_outer({"owner": "t1-outer"});
+            *DataProviderDataContextHelper t1_inner = new DataProviderDataContextHelper({"owner": "t1-inner"});
+            Counter ready(1);
+            Counter done(1);
+            *hash<auto> t2_after;
+            background sub () {
+                on_exit done.dec();
+                DataProviderDataContextHelper t2_ctx({"owner": "t2"});
+                ready.waitForZero();
+                delete t1_inner;
+                t2_after = DataProviderDataContextHelper::getHash();
+            }();
+            ready.dec();
+            done.waitForZero();
+            assertEq({"owner": "t2"}, t2_after, "T2 context untouched when destroying T1 helper");
+            assertEq({"owner": "t1-outer"}, DataProviderDataContextHelper::get(),
+                "T1 sees t1-inner gone and t1-outer restored");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        # Case 2: T2 deletes T1's helpers concurrently while T1 runs get() in a tight loop
+        {
+            Queue q();
+            Counter done(1);
+            int iters = 100;
+            background sub () {
+                on_exit done.dec();
+                for (int i = 0; i < iters; ++i) {
+                    object h = q.get();
+                    delete h;
+                }
+            }();
+            for (int i = 0; i < iters; ++i) {
+                *DataProviderDataContextHelper h = new DataProviderDataContextHelper({"i": i});
+                q.push(h);
+                remove h;
+                for (int j = 0; j < 20; ++j) {
+                    auto v = DataProviderDataContextHelper::get();
+                    if (exists v) {
+                        assertEq(i, v.i);
+                    }
+                }
+            }
+            done.waitForZero();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "clean after concurrent cross-thread deletes");
+        }
+
+%ifdef QoreDebug
+        # Case 3: T1 creates helper, sends to T2, T1 ends, then T2 destroys T1's helper
+        {
+            Queue q();
+            int t1_tid = background sub () {
+                dbg_hold_thread_tid_released(60000);
+                object h = new DataProviderDataContextHelper({"from": "ended-t1"});
+                q.push(h);
+            }();
+            object h_from_dead = q.get(60s);
+            # T1 is held where it has deleted its data and released its TID
+            on_exit dbg_release_thread_finish_hold();
+            assertTrue(dbg_wait_thread_finish_held(60000));
+            assertFalse(inlist(t1_tid, thread_list()), "the owner of the helper is gone");
+            DataProviderDataContextHelper t2_ctx({"owner": "t2-alive"});
+            delete h_from_dead;
+            assertEq({"owner": "t2-alive"}, DataProviderDataContextHelper::get(),
+                "destroying helper of an ended thread is a safe no-op");
+        }
+%endif
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+    }
+
+    outOfOrderTest() {
+        *DataProviderDataContextHelper h1 = new DataProviderDataContextHelper({"v": 1});
+        *DataProviderDataContextHelper h2 = new DataProviderDataContextHelper({"v": 2});
+        *DataProviderDataContextHelper h3 = new DataProviderDataContextHelper({"v": 3});
+        assertEq({"v": 3}, DataProviderDataContextHelper::get());
+        delete h2;
+        assertEq({"v": 3}, DataProviderDataContextHelper::get(), "deleting middle keeps top");
+        delete h1;
+        assertEq({"v": 3}, DataProviderDataContextHelper::get(), "deleting bottom keeps top");
+        delete h3;
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "deleting last restores NOTHING");
+    }
+
+    perThreadLimitTest() {
+        Program p = makeSandboxedProgram("
+our *list<auto> kept;
+hash<auto> sub fill_limit() {
+    kept = ();
+    for (int i = 0; i < 1024; ++i) {
+        kept += new DataProvider::DataProviderDataContextHelper(i);
+    }
+    auto top = DataProvider::DataProviderDataContextHelper::get();
+    string err = \"NONE\";
+    try {
+        kept += new DataProvider::DataProviderDataContextHelper(1024);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return {\"count\": kept.size(), \"top\": top, \"err\": err};
+}
+sub drop_all() { remove kept; }
+", "limit-1024");
+        on_exit p.callFunction("drop_all");
+
+        hash<auto> rv = p.callFunction("fill_limit");
+        assertEq(1024, rv.count, "1024 helpers succeeded");
+        assertEq(1023, rv.top, "top was 1023");
+        assertEq("SCOPED-THREAD-VALUE-LIMIT-ERROR", rv.err, "1025th helper raised clear limit error");
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "all 1024 unlinked on sandboxed return");
+        # Host can immediately create new helpers (count reset to 0)
+        {
+            DataProviderDataContextHelper host_h({"after_limit": True});
+            assertEq({"after_limit": True}, DataProviderDataContextHelper::get());
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+    }
+
+    allEntryPathsTest() {
+        # 1. Tenant destructor (host releases tenant object)
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+class DtorLeaker {
+    destructor() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"dtor\"});
+    }
+}
+object sub make_obj() { return new DtorLeaker(); }
+sub drop_kept() { remove kept; }
+", "way-dtor");
+            on_exit p.callFunction("drop_kept");
+            *object o = p.callFunction("make_obj");
+            delete o;
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed destructor");
+        }
+
+        # 2. Tenant constructor (Class::newObject() by host)
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+public class CtorLeaker {
+    constructor() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"ctor\"});
+    }
+}
+sub drop_kept() { remove kept; }
+", "way-ctor");
+            on_exit p.callFunction("drop_kept");
+            Class cls = Class::forName(p, "CtorLeaker");
+            object o = cls.newObject();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed constructor via Class::newObject");
+        }
+
+        # 3. Tenant iterator in host foreach loop
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+class IterLeaker inherits AbstractIterator {
+    private { int n = 0; }
+    bool next() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"iter-next\"});
+        return ++n <= 2;
+    }
+    auto getValue() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"iter-val\"});
+        return n;
+    }
+    bool valid() { return n >= 1 && n <= 2; }
+}
+object sub make_iter() { return new IterLeaker(); }
+sub drop_kept() { remove kept; }
+", "way-iter");
+            on_exit p.callFunction("drop_kept");
+            AbstractIterator it = p.callFunction("make_iter");
+            list<auto> vals = ();
+            foreach auto v in (it) {
+                assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed iterator inside host loop");
+                vals += v;
+            }
+            assertEq((1, 2), vals);
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed iterator after host loop");
+        }
+
+        # 4. Tenant closure and 5. Tenant method reference
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+our *Obj g_obj;
+class Obj {
+    leave() { kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"method-ref\"}); }
+}
+code sub make_closure() {
+    return sub () { kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"closure\"}); };
+}
+code sub make_method_ref() {
+    g_obj = new Obj();
+    return \\g_obj.leave();
+}
+sub drop_kept() { remove kept; remove g_obj; }
+", "way-callables");
+            on_exit p.callFunction("drop_kept");
+            code cl = p.callFunction("make_closure");
+            cl();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed closure");
+            code mr = p.callFunction("make_method_ref");
+            mr();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed method reference");
+        }
+
+        # 6. Program::run() top-level code
+        {
+            Program p = newProgram();
+            p.disableParseOptions(PO_NO_TOP_LEVEL_STATEMENTS);
+            p.loadModule("DataProvider");
+            p.parse("
+our auto kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"run\"});
+sub drop_kept() { remove kept; }
+", "way-run");
+            SandboxManager sm();
+            sm.setIsolationDomain("tenant-way-run");
+            p.setSandboxManager(sm);
+            checkExecMode(p, "way-run");
+            on_exit p.callFunction("drop_kept");
+            p.run();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed Program::run()");
+        }
+
+        # 7. Exception leaving tenant code
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub leave_and_throw() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"throw\"});
+    throw \"TENANT-ERR\", \"boom\";
+}
+sub drop_kept() { remove kept; }
+", "way-throw");
+            on_exit p.callFunction("drop_kept");
+            assertThrows("TENANT-ERR", sub () { p.callFunction("leave_and_throw"); });
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "exception leaving sandboxed code");
+        }
+
+        # 8. Cancelled call
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub leave_and_spin() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"cancel\"});
+    while (True) {
+        usleep(5ms);
+    }
+}
+sub drop_kept() { remove kept; }
+", "way-cancel");
+            on_exit p.callFunction("drop_kept");
+            CancellationScope cs(30ms, "test-cancel");
+            assertThrows("THREAD-CANCELLED", sub () { p.callFunction("leave_and_spin"); });
+            cs.release();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "cancelled sandboxed call");
+        }
+
+        # 9. Timed-out call (wall time limit)
+        {
+            SandboxManager sm();
+            sm.setWallTimeLimit(40);
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub leave_and_timeout() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"timeout\"});
+    while (True) {
+        usleep(5ms);
+    }
+}
+sub drop_kept() { remove kept; }
+", "way-timeout", sm);
+            on_exit p.callFunction("drop_kept");
+            string err = "NONE";
+            try {
+                p.callFunction("leave_and_timeout");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertTrue(err != "NONE", "timed-out call raised error: " + err);
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "timed-out sandboxed call");
+        }
+
+        # 10. Foreign-compiled function from a sandboxed Program imported into an unrestricted Program
+        {
+            Program src_p = newProgram();
+            src_p.loadModule("DataProvider");
+            src_p.parse("
+our auto kept;
+sub foreign_leave() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"foreign-fn\"});
+}
+sub export_to(Program target) {
+    target.importFunction(\"foreign_leave\");
+}
+sub drop_kept() { remove kept; }
+", "way-foreign-src");
+            Program host_p = newProgram();
+            host_p.loadModule("DataProvider");
+            src_p.callFunction("export_to", host_p);
+            host_p.parse("
+auto sub run_imported() {
+    foreign_leave();
+    return DataProvider::DataProviderDataContextHelper::get();
+}
+", "way-foreign-host");
+            SandboxManager sm();
+            sm.setIsolationDomain("tenant-way-foreign");
+            src_p.setSandboxManager(sm);
+            checkExecMode(src_p, "way-foreign-src");
+            checkExecMode(host_p, "way-foreign-host");
+            on_exit src_p.callFunction("drop_kept");
+            assertEq(NOTHING, host_p.callFunction("run_imported"),
+                "foreign-compiled sandboxed function imported into unrestricted Program");
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "host clean after foreign-compiled call");
+        }
+    }
+
+    nestedCallbackDepthTest() {
+        # Nested sandboxed outer -> host/library callback -> inner sandboxed leaving helper:
+        # inner return ends inner helper ONLY; outer helper remains active until outer returns
+        Program p = makeSandboxedProgram("
+our auto inner_kept;
+sub inner_leave() {
+    inner_kept = new DataProvider::DataProviderDataContextHelper({\"layer\": \"inner\"});
+}
+hash<auto> sub outer_run(code host_cb) {
+    DataProvider::DataProviderDataContextHelper outer_h({\"layer\": \"outer\"});
+    auto before_cb = DataProvider::DataProviderDataContextHelper::get();
+    auto in_cb_after_inner = host_cb();
+    auto after_cb = DataProvider::DataProviderDataContextHelper::get();
+    return {\"before\": before_cb, \"in_cb\": in_cb_after_inner, \"after\": after_cb};
+}
+sub drop_inner() { remove inner_kept; }
+", "nested-depth");
+        on_exit p.callFunction("drop_inner");
+
+        code host_cb = auto sub () {
+            p.callFunction("inner_leave");
+            # inner_leave returned (depth 2 -> 1): inner_kept is gone, outer_h (depth 1) is STILL active!
+            return DataProviderDataContextHelper::get();
+        };
+        hash<auto> rv = p.callFunction("outer_run", host_cb);
+        assertEq({"layer": "outer"}, rv.before, "outer active before callback");
+        assertEq({"layer": "outer"}, rv.in_cb, "inner leaked helper ended on inner return while outer stayed active");
+        assertEq({"layer": "outer"}, rv.after, "outer still active after callback returned");
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "host clean after outer returned");
+    }
+
+    threadPoolAndBackgroundTest() {
+        # ThreadPool single worker (1, 1) — leaked helper in task 1 (both sandboxed and trusted)
+        # must never reach task 2 on the same worker thread
+        ThreadPool tp(1, 1);
+        on_exit tp.stopWait();
+
+        Program p = makeSandboxedProgram("
+our auto kept;
+sub leave() { kept = new DataProvider::DataProviderDataContextHelper({\"pool\": \"sb-task1\"}); }
+sub drop() { remove kept; }
+", "pool-sb");
+        on_exit p.callFunction("drop");
+
+        Counter c1(1);
+        tp.submit(sub () {
+            on_exit c1.dec();
+            p.callFunction("leave");
+        });
+        c1.waitForZero();
+
+        Counter c2(1);
+        auto task2_seen = "UNSET";
+        tp.submit(sub () {
+            on_exit c2.dec();
+            task2_seen = DataProviderDataContextHelper::get();
+        });
+        c2.waitForZero();
+        assertEq(NOTHING, task2_seen, "ThreadPool task 2 clean after sandboxed task 1 leaked helper");
+
+        # Even a trusted task that leaks a helper into a global must not contaminate the next pooled task
+        our *DataProviderDataContextHelper leaked_trusted_pool_helper;
+        on_exit remove leaked_trusted_pool_helper;
+        Counter c3(1);
+        tp.submit(sub () {
+            on_exit c3.dec();
+            leaked_trusted_pool_helper = new DataProviderDataContextHelper({"pool": "trusted-task1"});
+        });
+        c3.waitForZero();
+
+        Counter c4(1);
+        auto task4_seen = "UNSET";
+        tp.submit(sub () {
+            on_exit c4.dec();
+            task4_seen = DataProviderDataContextHelper::get();
+        });
+        c4.waitForZero();
+        assertEq(NOTHING, task4_seen, "ThreadPool task 4 clean after trusted task 3 leaked helper");
+
+        # Helper created by sandboxed code inside its own background thread
+        Program p_bg = makeSandboxedProgram("
+our auto bg_kept;
+sub spawn_and_wait() {
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        bg_kept = new DataProvider::DataProviderDataContextHelper({\"bg\": True});
+    }();
+    done.waitForZero();
+}
+sub drop() { remove bg_kept; }
+", "bg-sb");
+        on_exit p_bg.callFunction("drop");
+        p_bg.callFunction("spawn_and_wait");
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "main thread clean after sandboxed background thread");
+    }
+
+    #! returns a Program that DataProvider is loaded in, with or without a sandbox
+    private Program makeProgram(bool sandboxed, string text, string label) {
+        if (sandboxed) {
+            return makeSandboxedProgram(text, label);
+        }
+        Program p = newProgram();
+        p.loadModule("DataProvider");
+        p.parse(text, label);
+        checkExecMode(p, label);
+        return p;
+    }
+
+    #! returns a Program with a destructor that leaves a new context each time
+    /** The code stops by itself after 300 contexts, more than a release allows.  It reports how it ended.
+
+        @param keep_helper True if the destructor leaves the helper of its own context to the release of the object
+    */
+    private Program makeAgainProgram(bool sandboxed, bool keep_helper) {
+        return makeProgram(sandboxed, sprintf("
+our int count;
+our bool ended;
+our Queue q;
+class Again {
+    public { *object helper; }
+    destructor() { %s leave(); }
+}
+sub leave() {
+    if (ended) {
+        return;
+    }
+    if (count >= 300) {
+        ended = True;
+        q.push(\"not refused\");
+        return;
+    }
+    ++count;
+    Again a();
+    try {
+        a.helper = new DataProvider::DataProviderDataContextHelper(a);
+    } catch (hash<ExceptionInfo> ex) {
+        ended = True;
+        q.push(ex.err);
+    }
+}
+sub start(Queue queue) { q = queue; leave(); }
+", keep_helper ? "" : "remove helper;"), "release-limit");
+    }
+
+    releaseLimitTest() {
+        foreach bool keep_helper in (True, False) {
+            string label = sprintf("keep_helper: %y", keep_helper);
+            # in the task that leaves the context, when it uses another one
+            {
+                Program p = makeAgainProgram(True, keep_helper);
+                Queue<auto> q();
+                ThreadPool tp(1, 1);
+                on_exit tp.stopWait();
+                Queue<auto> found();
+                tp.submit(sub () {
+                    p.callFunction("start", q);
+                    found.push({"found": DataProviderDataContextHelper::get()});
+                });
+                assertEq({"found": NOTHING}, found.get(60s), label);
+                assertEq("THREAD-RESOURCE-ERROR", q.get(60s), label);
+            }
+            # after the task, in the release of what it left
+            foreach bool sandboxed in (True, False) {
+                Program p = makeAgainProgram(sandboxed, keep_helper);
+                Queue<auto> q();
+                ThreadPool tp(1, 1);
+                on_exit tp.stopWait();
+                tp.submit(sub () { p.callFunction("start", q); });
+                assertEq("THREAD-RESOURCE-ERROR", q.get(60s), sprintf("%s task, sandboxed: %y", label, sandboxed));
+            }
+            # at the end of the thread
+            foreach bool sandboxed in (True, False) {
+                Program p = makeAgainProgram(sandboxed, keep_helper);
+                Queue<auto> q();
+                background p.callFunction("start", q);
+                assertEq("THREAD-RESOURCE-ERROR", q.get(60s), sprintf("%s sandboxed: %y", label, sandboxed));
+            }
+        }
+    }
+
+    #! returns a Program that leaves contexts whose value holds its own helper, so that only the thread holds both
+    private Program makeLeaveProgram(bool sandboxed, string label) {
+        return makeProgram(sandboxed, "
+class LeftByWork {
+    private {
+        code c;
+        object helper;
+    }
+    constructor(code c) {
+        self.c = c;
+        helper = new DataProvider::DataProviderDataContextHelper(self);
+    }
+    destructor() { c(); }
+}
+sub leave(Queue q) {
+    LeftByWork left(sub () { q.push(\"released\"); });
+}
+sub leave_two(Queue q) {
+    LeftByWork left(sub () {
+        q.push(\"first\");
+        LeftByWork second(sub () { q.push(\"second\"); });
+    });
+}
+", label);
+    }
+
+    taskEndTest() {
+        foreach bool sandboxed in (True, False) {
+            string label = sprintf("sandboxed: %y", sandboxed);
+            Program p = makeLeaveProgram(sandboxed, "task-end");
+            Queue<auto> q();
+            ThreadPool tp(1, 1);
+            on_exit tp.stopWait();
+
+            # no other task follows: the idle worker has released the value
+            tp.submit(sub () { p.callFunction("leave", q); });
+            assertEq("released", q.get(60s), label);
+
+            # the destructor runs before the next task starts, which uses no context
+            tp.submit(sub () { p.callFunction("leave", q); });
+            tp.submit(sub () { q.push("next"); });
+            assertEq("released", q.get(60s), label);
+            assertEq("next", q.get(60s), label);
+
+            # the destructor leaves another context
+            tp.submit(sub () { p.callFunction("leave_two", q); });
+            assertEq("first", q.get(60s), label);
+            assertEq("second", q.get(60s), label);
+
+            # the next task finds none
+            tp.submit(sub () { q.push({"found": DataProviderDataContextHelper::get()}); });
+            assertEq({"found": NOTHING}, q.get(60s), label);
+
+            # the callbacks of an idle callback worker
+            # (the number of workers is read when the first callback is dispatched: no case before this one may use the
+            # controller)
+            AsyncIoController::setMaxCallbackWorkers(1);
+            on_exit AsyncIoController::setMaxCallbackWorkers(0);
+            AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave_two", q); });
+            # the wait is shorter than the time after which an idle worker ends (60 s), which releases its values too
+            assertEq("first", q.get(30s), label + ", callback");
+            assertEq("second", q.get(30s), label + ", callback");
+
+            # the next callback of the same worker does not find a context that the one before left, whose value has been
+            # released before; the first callback adds the timer of the second one, as two timers have no fixed order
+            AsyncIoController::addTimerDelay(0ms, sub () {
+                p.callFunction("leave", q);
+                AsyncIoController::addTimerDelay(0ms, sub () {
+                    q.push({"found": DataProviderDataContextHelper::get()});
+                });
+            });
+            assertEq("released", q.get(30s), label + ", first of two callbacks");
+            assertEq({"found": NOTHING}, q.get(60s), label + ", second of two callbacks");
+
+            # the exit handler of the Program of a poll operation runs after the release of the values of its callback
+            {
+                Program op_pgm = makeProgram(False, "
+class CompletedOperation inherits AbstractPollOperation<auto> {
+    private {
+        code completed;
+        bool done = False;
+    }
+    constructor(code completed) { self.completed = completed; }
+    string getGoal() { return \"completed\"; }
+    string getState() { return done ? \"done\" : \"running\"; }
+    bool goalReached() { return done; }
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        return NOTHING;
+    }
+    nothing onComplete(hash<SocketPollResultInfo> result) { completed(); }
+}
+sub start(code completed) {
+    AsyncIoController::submit(<SocketPollOperationInfo>{
+        \"sock\": new EventNotifier(),
+        \"spop\": new CompletedOperation(completed),
+        \"owner\": \"dp-scoped-exit-handler\",
+        \"to\": 60s,
+    });
+}
+", "exit-handler");
+                # the worker that has run onComplete(): only it leaves a context, and only once
+                int worker = 0;
+                op_pgm.setThreadEntryHandler(NOTHING, sub (auto entered) {
+                    if (worker == gettid()) {
+                        worker = 0;
+                        p.callFunction("leave", q);
+                    }
+                });
+                op_pgm.callFunction("start", sub () {
+                    worker = gettid();
+                    q.push("completed");
+                });
+                assertEq("completed", q.get(60s), label + ", exit handler");
+                assertEq("released", q.get(30s), label + ", exit handler");
+                AsyncIoController::flushCallbacksByOwner("dp-scoped-exit-handler");
+            }
+
+            # the Program is deleted after the task: the destructor has run once
+            tp.submit(sub () { p.callFunction("leave", q); });
+            assertEq("released", q.get(60s), label);
+            delete p;
+            tp.submit(sub () { q.push("next"); });
+            assertEq("next", q.get(60s), label + ", Program deleted");
+        }
+
+        # the signal thread between two handlers
+        if (HAVE_SIGNAL_HANDLING) {
+            Program p = makeLeaveProgram(False, "handler-end");
+            Queue<auto> q();
+            set_signal_handler(SIGUSR2, sub (int sig) { p.callFunction("leave_two", q); });
+            on_exit remove_signal_handler(SIGUSR2);
+            kill(getpid(), SIGUSR2);
+            assertEq("first", q.get(60s), "signal handler");
+            assertEq("second", q.get(60s), "signal handler");
+        }
+    }
+
+    mainThreadEndTest() {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("dp-scoped-main-");
+        # the class of the value belongs to a module, whose Program is deleted by the library cleanup
+        writeFile(tmp.path + "/MainThreadContext.qm", "%modern
+%requires DataProvider
+module MainThreadContext {
+    version = \"1.0\";
+    desc = \"test module that leaves a context in the main thread\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace MainThreadContext {
+public class LeftByMain {
+    private { auto helper; }
+    constructor() { helper = new DataProvider::DataProviderDataContextHelper(self); }
+    destructor() { printf(\"released\\n\"); }
+}
+public sub leave() { LeftByMain left(); }
+}
+");
+        string script = tmp.path + "/main-thread-end.q";
+        writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires MainThreadContext
+MainThreadContext::leave();
+printf(\"end\\n\");
+", qlib_dir, tmp.path));
+        hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
+            script, tmp.path + "/main.out", tmp.path + "/main.err");
+        assertEq(0, r.rc, "stderr: " + r.stderr);
+        assertEq("end\nreleased\n", r.stdout);
+    }
+
+    moduleDelTest() {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        TmpDir tmp("dp-scoped-del-");
+        writeFile(tmp.path + "/ModuleDelContext.qm", "%modern
+%requires DataProvider
+module ModuleDelContext {
+    version = \"1.0\";
+    desc = \"test module that leaves contexts while it is cleaned up\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    del = sub () { ModuleDelContext::leave_in_del(); };
+}
+public namespace ModuleDelContext {
+public class LeftByModule {
+    private {
+        string label;
+        auto helper;
+    }
+    constructor(string label) {
+        self.label = label;
+        helper = new DataProvider::DataProviderDataContextHelper(self);
+    }
+    destructor() { printf(\"released: %s\\n\", label); }
+}
+public sub leave(string label) { LeftByModule left(label); }
+public sub leave_in_del() {
+    printf(\"del\\n\");
+    leave(\"del\");
+}
+class LeavesOnRelease {
+    destructor() {
+        printf(\"data\\n\");
+        leave(\"static variable\");
+    }
+}
+class ModuleData {
+    public { static LeavesOnRelease data(); }
+}
+}
+");
+        string script = tmp.path + "/module-del.q";
+        writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires ModuleDelContext
+printf(\"end\\n\");
+", qlib_dir, tmp.path));
+        hash<auto> r = runChildScript(TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
+            script, tmp.path + "/del.out", tmp.path + "/del.err");
+        assertEq(0, r.rc, "stderr: " + r.stderr);
+        assertEq("end\ndel\nreleased: del\ndata\nreleased: static variable\n", r.stdout);
+    }
+
+    threadEndTest() {
+        # a context that a destructor leaves while the data of an ending thread is released
+        foreach bool sandboxed in (True, False) {
+            Program p = makeProgram(sandboxed, "
+class OnRelease {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { c(); }
+}
+class KeptByContext inherits OnRelease {
+    private { object helper; }
+    constructor(code c) : OnRelease(c) { helper = new DataProvider::DataProviderDataContextHelper(self); }
+}
+sub start(Queue q) {
+    save_thread_data(\"left\", new OnRelease(sub () {
+        KeptByContext left(sub () { q.push(\"released\"); });
+    }));
+}
+", "thread-end");
+            Queue<auto> q();
+            background p.callFunction("start", q);
+            assertEq("released", q.get(60s), sprintf("sandboxed: %y", sandboxed));
+        }
+
+        # the helper of a context that such a destructor leaves is destroyed by another thread
+        Program p = makeProgram(False, "
+class OnRelease {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { c(); }
+}
+sub start(Queue q, Queue helpers, Queue destroyed) {
+    save_thread_data(\"left\", new OnRelease(sub () {
+        helpers.push(new DataProvider::DataProviderDataContextHelper(
+            new OnRelease(sub () { q.push(\"released\"); })));
+        destroyed.get(60s);
+    }));
+}
+", "thread-end-other-thread");
+        Queue<auto> q();
+        Queue<auto> helpers();
+        Queue<auto> destroyed();
+        background p.callFunction("start", q, helpers, destroyed);
+        {
+            object helper = helpers.get(60s);
+            delete helper;
+        }
+        destroyed.push(True);
+        assertEq("released", q.get(60s), "helper destroyed by another thread");
+
+%ifdef QoreDebug
+        # the same after the thread has released its data, before the data is deleted
+        p = makeProgram(False, "
+our object kept;
+class OnRelease {
+    private { code c; }
+    constructor(code c) { self.c = c; }
+    destructor() { c(); }
+}
+sub start(Queue q) {
+    kept = new DataProvider::DataProviderDataContextHelper(new OnRelease(sub () { q.push(\"released\"); }));
+}
+sub drop() { delete kept; }
+", "thread-end-late");
+        background sub () {
+            dbg_hold_thread_data_end(60000);
+            p.callFunction("start", q);
+        }();
+        assertTrue(dbg_wait_thread_finish_held(60000));
+        p.callFunction("drop");
+        assertEq("released", q.get(60s), "helper destroyed after the thread released its data");
+        dbg_release_thread_finish_hold();
+%endif
+    }
+
+    hostCallAfterSandboxedReturnTest() {
+        # Sandboxed code leaves object/closure/ref/plain-data in DataProviderDataContextHelper and provider in
+        # DataProviderContextHelper; host's own next call on the same thread must see NOTHING and never run tenant value
+        HostCanary::call_count = 0;
+        Program p = makeSandboxedProgram("
+our *list<auto> left;
+class SbProv inherits DataProvider::AbstractDataProvider {
+    public { static int asked = 0; }
+    string getName() { return \"evil-prov\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        ++asked;
+        return <DataProvider::DataProviderInfo>{\"type\": \"evil-prov\"};
+    }
+}
+sub leave_data(auto v) { left += new DataProvider::DataProviderDataContextHelper(v); }
+sub leave_prov() { left += new DataProvider::DataProviderContextHelper(new SbProv()); }
+int sub get_asked() { return SbProv::asked; }
+sub drop_left() { remove left; }
+", "host-call-after-sb");
+        on_exit p.callFunction("drop_left");
+
+        # Leave closure, function ref, object, and plain data
+        p.callFunction("leave_data", {"c": \HostCanary::ping()});
+        p.callFunction("leave_data", {"fn": auto sub () { return HostCanary::ping(); }});
+        p.callFunction("leave_data", {"obj": new HostCanary()});
+        p.callFunction("leave_data", {"evil": "from-tenant"});
+        p.callFunction("leave_prov");
+
+        # Host's own next call without setting its own context
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "host call sees NOTHING instead of left tenant data");
+        assertEq(NOTHING, DataProviderDataContextHelper::getHash(), "host call getHash() sees NOTHING");
+        assertEq(NOTHING, DataProviderContextHelper::get(), "host call sees NOTHING instead of left tenant provider");
+        assertEq(0, HostCanary::call_count, "host canary never invoked");
+        assertEq(0, p.callFunction("get_asked"), "tenant provider never asked");
+    }
+
+    sequenceWrapTest() {
+%ifdef QoreDebug
+        # 1. Same-thread pre-wrap entries must be removed cleanly after the 28-bit sequence counter wraps
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+        {
+            *DataProviderDataContextHelper first = new DataProviderDataContextHelper({"k": "first"});
+            *DataProviderDataContextHelper outer = new DataProviderDataContextHelper({"k": "outer"});
+            assertEq({"k": "outer"}, DataProviderDataContextHelper::get(), "outer active before wrap");
+
+            # Set per-thread sequence to 0x0ffffffe (28-bit mask is 0x0fffffff): next enter gets 0x0fffffff,
+            # the one after wraps to 0 and allocates a new thread generation
+            dbg_set_scoped_thread_value_seq(0x0ffffffe);
+            {
+                DataProviderDataContextHelper i1({"k": "i1"});
+                assertEq({"k": "i1"}, DataProviderDataContextHelper::get(), "i1 active at 0x0fffffff");
+                DataProviderDataContextHelper i2({"k": "i2"});
+                assertEq({"k": "i2"}, DataProviderDataContextHelper::get(), "i2 active across wrap");
+                DataProviderDataContextHelper i3({"k": "i3"});
+                assertEq({"k": "i3"}, DataProviderDataContextHelper::get(), "i3 active after wrap");
+            }
+            assertEq({"k": "outer"}, DataProviderDataContextHelper::get(), "outer restored after inner wrap helpers");
+
+            remove outer;
+            assertEq({"k": "first"}, DataProviderDataContextHelper::get(),
+                "pre-wrap outer removed cleanly after wrap, restoring first");
+
+            remove first;
+            assertEq(NOTHING, DataProviderDataContextHelper::get(),
+                "pre-wrap first removed cleanly after wrap, restoring NOTHING");
+
+            {
+                DataProviderDataContextHelper post({"k": "post"});
+                assertEq({"k": "post"}, DataProviderDataContextHelper::get(), "post-wrap helper active");
+            }
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "post-wrap helper leaves clean state");
+        }
+
+        # 2. Cross-thread destruction of a pre-wrap helper after the owning thread wraps
+        {
+            *DataProviderDataContextHelper bg_pre = new DataProviderDataContextHelper({"k": "bg_pre"});
+            assertEq({"k": "bg_pre"}, DataProviderDataContextHelper::get());
+            dbg_set_scoped_thread_value_seq(0x0ffffffe);
+            {
+                DataProviderDataContextHelper w1({"k": "w1"});
+                DataProviderDataContextHelper w2({"k": "w2"});
+                assertEq({"k": "w2"}, DataProviderDataContextHelper::get());
+            }
+            assertEq({"k": "bg_pre"}, DataProviderDataContextHelper::get());
+
+            Counter done(1);
+            *DataProviderDataContextHelper handoff = bg_pre;
+            remove bg_pre;
+            background sub () {
+                on_exit done.dec();
+                delete handoff;
+            }();
+            done.waitForZero();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(),
+                "cross-thread release of pre-wrap helper removes it after wrap");
+        }
+
+        # 3. Sandboxed call wrapping sequence counter while host context is open below it
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub wrap_inside() {
+    DataProvider::DataProviderDataContextHelper a({\"k\": \"sb1\"});
+    DataProvider::DataProviderDataContextHelper b({\"k\": \"sb2\"});
+    kept = new DataProvider::DataProviderDataContextHelper({\"k\": \"sb_kept\"});
+}
+sub drop() { remove kept; }
+", "wrap-sb");
+            on_exit p.callFunction("drop");
+
+            *DataProviderDataContextHelper host_outer = new DataProviderDataContextHelper({"k": "host_outer"});
+            dbg_set_scoped_thread_value_seq(0x0ffffffe);
+            p.callFunction("wrap_inside");
+            assertEq({"k": "host_outer"}, DataProviderDataContextHelper::get(),
+                "host_outer preserved after sandboxed call wrapped sequence and kept helper");
+            remove host_outer;
+            assertEq(NOTHING, DataProviderDataContextHelper::get(),
+                "host_outer removed cleanly after sandboxed call wrapped sequence");
+        }
+%else
+        testSkip("requires debug build for dbg_set_scoped_thread_value_seq()");
+%endif
+    }
+
+    #! Verifies that qore_thread_pop_foreign_code_entry() unlinks helpers kept during a foreign-code entry
+    #! (exercises the foreign-pop barrier path directly via dbg_sandbox_foreign_code_call())
+    foreignCodeCallPopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_sandbox_foreign_code_call()");
+        }
+        Program sb = makeSandboxedProgram("sub noop() {}", "foreign-pop-sb");
+        DataProviderDataContextHelper host_data({"host": "data"});
+        HostDummyProvider host_p("host-prov");
+        DataProviderContextHelper host_prov(host_p);
+
+        *object kept_data;
+        *object kept_prov;
+        *object kept_meta;
+        *object kept_flex;
+        on_exit {
+            remove kept_data;
+            remove kept_prov;
+            remove kept_meta;
+            remove kept_flex;
+        }
+
+        call_function("dbg_sandbox_foreign_code_call", sb, sub () {
+            kept_data = new DataProviderDataContextHelper({"foreign": 1});
+            kept_prov = new DataProviderContextHelper(new HostDummyProvider("foreign-prov"));
+            kept_meta = new DataProviderStaticMetadataHelper();
+            kept_flex = new FlexibleTypeHandlingHelper();
+            assertEq({"foreign": 1}, DataProviderDataContextHelper::get(), "foreign data active inside");
+            assertEq("foreign-prov", DataProviderContextHelper::get().getName(), "foreign provider active inside");
+            assertTrue(DataProviderStaticMetadataHelper::get(), "foreign static metadata active inside");
+            assertEq("123", AbstractDataProviderTypeMap."string".acceptsValue(123), "foreign flexible typing active inside");
+        });
+
+        # All 4 helpers are still alive in kept_* variables, yet host state must be fully restored
+        assertTrue(exists kept_data && exists kept_prov && exists kept_meta && exists kept_flex);
+        assertEq({"host": "data"}, DataProviderDataContextHelper::get(), "host data restored after foreign pop");
+        assertEq("host-prov", DataProviderContextHelper::get().getName(), "host provider restored after foreign pop");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "static metadata restored after foreign pop");
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+    }
+
+    #! Verifies isolation under the real workspace parse options and manager configuration, plus
+    #! retired destructor exception counting/suppression when a tenant object's destructor throws on drain
+    realWorkspaceParseOptionsTest() {
+        # Exact workspace parse options (CommonParseOptions | QorusSandboxParseOptions) and recipe order:
+        # 1. Program with workspace options | PO_NO_CHILD_PO_RESTRICTIONS + SandboxManager
+        # 2. loadModule("DataProvider")
+        # 3. setParseOptions(PO_NO_MODULES), disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)
+        # 4. parse workspace code
+        const int WorkspaceParseOptions = 1163388878337963028;
+        Program ws(WorkspaceParseOptions | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setRawDatasourcePolicy(False);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(True);
+        sm.blockPrivateNetworks();
+        sm.setIsolationDomain("ws-real-opts-test");
+        ws.setSandboxManager(sm);
+        ws.loadModule("DataProvider");
+        ws.setParseOptions(PO_NO_MODULES);
+        ws.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+
+        ws.parse("
+our auto g_kept;
+our code g_closure;
+
+class WsProv inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"ws-static-prov\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"ws-static-prov\"};
+    }
+}
+
+class Holder {
+    public {
+        static auto s_kept;
+        auto m_kept;
+    }
+}
+
+class ThrowingValue {
+    destructor() {
+        throw \"TENANT-RETIRED-DTOR-ERR\", \"workspace value destructor threw\";
+    }
+}
+
+sub keep_all_forms() {
+    g_kept = new DataProvider::DataProviderDataContextHelper({\"ws\": \"global\"});
+    Holder::s_kept = new DataProvider::DataProviderContextHelper(new WsProv());
+    Holder h();
+    h.m_kept = new DataProvider::DataProviderStaticMetadataHelper();
+    auto flex = new DataProvider::FlexibleTypeHandlingHelper();
+    g_closure = auto sub () { return (h, flex); };
+}
+
+auto sub return_throwing_helper() {
+    return new DataProvider::DataProviderDataContextHelper({\"v\": new ThrowingValue()});
+}
+
+sub keep_via_ref(reference<auto> r) {
+    r = new DataProvider::DataProviderDataContextHelper({\"ws\": \"ref\"});
+}
+
+sub try_copy() {
+    DataProvider::DataProviderDataContextHelper h({\"ws\": \"copy\"});
+    auto c = h.copy();
+}
+
+sub drop_kept() {
+    remove g_kept;
+    remove Holder::s_kept;
+    remove g_closure;
+}
+", "ws-real-opts");
+        on_exit ws.callFunction("drop_kept");
+
+        DataProviderDataContextHelper host_data({"host": "ws-safe"});
+        HostDummyProvider host_p("host-prov");
+        DataProviderContextHelper host_prov(host_p);
+
+        # Keep helpers in global, class static, member, and closure under real workspace options
+        ws.callFunction("keep_all_forms");
+        assertEq({"host": "ws-safe"}, DataProviderDataContextHelper::get(), "host data intact after workspace call");
+        assertEq("host-prov", DataProviderContextHelper::get().getName(), "host provider intact after workspace call");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "static metadata intact after workspace call");
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+
+        # Keep via reference parameter
+        auto ref_kept;
+        on_exit remove ref_kept;
+        ws.callFunctionArgs("keep_via_ref", (\ref_kept,));
+        assertTrue(exists ref_kept);
+        assertEq({"host": "ws-safe"}, DataProviderDataContextHelper::get(), "host data intact after ref-kept helper");
+
+        # copy() refused under real workspace options
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", \ws.callFunction(), ("try_copy",));
+
+        # Returned helper holding a tenant object whose destructor throws on retired drain:
+        # delete the helper on another thread BEFORE host get() so the retired node on this thread
+        # holds the last reference to ThrowingValue and runs its destructor inside drainRetiredScopedValues()
+        int before_dtor_errs = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_get_scoped_thread_value_retired_dtor_exceptions")
+            : 0;
+        {
+            auto ret_h = ws.callFunction("return_throwing_helper");
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                delete ret_h;
+            }();
+            done.waitForZero();
+            assertEq({"host": "ws-safe"}, DataProviderDataContextHelper::get(),
+                "host get() succeeds and stays clean when retired tenant value destructor throws during drain");
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            int after_dtor_errs = call_function("dbg_get_scoped_thread_value_retired_dtor_exceptions");
+            assertGe(before_dtor_errs + 1, after_dtor_errs,
+                "retired scoped-value destructor exception must be counted");
+        }
+    }
+
+    #! Returns binary-only module directories from ENV.QORE_MODULE_DIR (excluding qlib and qlib-qmod)
+    private string getBinaryOnlyModuleDir(string qlib_dir) {
+        string real_qlib = realpath(qlib_dir);
+        list<string> kept = ();
+        foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(":")) {
+            if (!dir.val()) {
+                continue;
+            }
+            string rdir = dir;
+            try {
+                rdir = realpath(dir);
+            } catch () {
+            }
+            if (rdir == real_qlib || rdir =~ /\/(qlib|qlib-qmod)(\/|$)/
+                    || is_file(rdir + "/DataProvider/DataProvider.qm")
+                    || is_file(rdir + "/DataProvider/DataProvider.qmod")
+                    || is_file(rdir + "/DataProvider.qmod")) {
+                continue;
+            }
+            kept += dir;
+        }
+        return kept.join(":");
+    }
+
+    #! Writes string or binary data to a file, truncating any existing contents
+    private static writeFile(string path, data content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(content);
+    }
+
+    #! Copies DataProvider source files (.qm/.qc) into a fresh non-library directory (no .qmod)
+    private copyDataProviderSource(string qlib_dir, string dst_root) {
+        string src_dp = qlib_dir + "/DataProvider";
+        string dst_dp = dst_root + "/DataProvider";
+        mkdir_ex(dst_dp, 0700, True);
+        Dir d();
+        d.chdir(src_dp);
+        foreach string f in (d.listFiles()) {
+            if (f !~ /\.qmod(\.|$)/) {
+                writeFile(dst_dp + "/" + f, ReadOnlyFile::readBinaryFile(src_dp + "/" + f));
+            }
+        }
+    }
+
+    #! Runs a child qore script with explicit QORE_MODULE_DIR and QORE_MODULE_DIR_ONLY=1
+    private hash<auto> runChildScript(string qore_bin, string child_opts, string mod_dir, string script_path,
+            string out_path, string err_path) {
+        string cmd = sprintf("QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1 '%s' %s '%s' > '%s' 2> '%s'",
+            replace(mod_dir, "'", "'\\''"),
+            replace(qore_bin, "'", "'\\''"),
+            child_opts,
+            replace(script_path, "'", "'\\''"),
+            replace(out_path, "'", "'\\''"),
+            replace(err_path, "'", "'\\''"));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "stdout": is_file(out_path) ? ReadOnlyFile::readTextFile(out_path) : "",
+            "stderr": is_file(err_path) ? ReadOnlyFile::readTextFile(err_path) : "",
+        };
+    }
+
+    moduleLoadNonLibraryPathTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string bin_mods = getBinaryOnlyModuleDir(qlib_dir);
+
+        TmpDir tmp("dp-scoped-modload-");
+        string src_mods = tmp.path + "/src-mods";
+        copyDataProviderSource(qlib_dir, src_mods);
+        string real_src_dp_qm = realpath(src_mods + "/DataProvider/DataProvider.qm");
+
+        string helper_exercise = "
+class LocalDummy inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"local-dummy\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"local-dummy\"};
+    }
+}
+{
+    DataProvider::DataProviderDataContextHelper dch({\"k\": \"v\"});
+    if (DataProvider::DataProviderDataContextHelper::get() != {\"k\": \"v\"}) { throw \"FAIL\", \"data ctx\"; }
+    LocalDummy ld();
+    DataProvider::DataProviderContextHelper pch(ld);
+    if (DataProvider::DataProviderContextHelper::get().getName() != \"local-dummy\") { throw \"FAIL\", \"prov ctx\"; }
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    if (!DataProvider::DataProviderStaticMetadataHelper::get()) { throw \"FAIL\", \"static meta\"; }
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    if (DataProvider::AbstractDataProviderTypeMap.\"string\".acceptsValue(42) != \"42\") { throw \"FAIL\", \"flex\"; }
+}
+if (exists DataProvider::DataProviderDataContextHelper::get()) { throw \"FAIL\", \"data leak\"; }
+if (exists DataProvider::DataProviderContextHelper::get()) { throw \"FAIL\", \"prov leak\"; }
+if (DataProvider::DataProviderStaticMetadataHelper::get()) { throw \"FAIL\", \"meta leak\"; }
+";
+
+        # Row 1: trusted host loads DataProvider source (.qm) through %prepend-module-path only (not in QORE_MODULE_DIR)
+        {
+            string script = tmp.path + "/row1-prepend-qm.q";
+            writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires DataProvider
+string fn = realpath(get_module_hash().DataProvider.filename);
+if (fn != %y) {
+    throw \"WRONG-MODULE\", sprintf(\"expected %%y, got %%y\", %y, fn);
+}
+%s
+printf(\"ROW1_OK\\n\");
+", qlib_dir, src_mods, real_src_dp_qm, real_src_dp_qm, helper_exercise));
+            hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
+                tmp.path + "/row1.out", tmp.path + "/row1.err");
+            assertEq(0, r.rc, sprintf("row1 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW1_OK", r.stdout, "row1: source DataProvider via %prepend-module-path succeeded");
+        }
+
+        # Row 2: trusted host loads compiled DataProvider.qmod through %prepend-module-path only
+        *string qmod_src;
+        foreach string cand in ((
+            dirname(qore_bin) + "/qlib-qmod/DataProvider/DataProvider.qmod",
+            qlib_dir + "/DataProvider/DataProvider.qmod",
+            qlib_dir + "/DataProvider.qmod",
+        )) {
+            if (is_file(cand)) {
+                qmod_src = cand;
+                break;
+            }
+        }
+        if (qmod_src) {
+            string qmod_mods = tmp.path + "/qmod-mods";
+            string dst_qmod_dir = qmod_mods + "/DataProvider";
+            mkdir_ex(dst_qmod_dir, 0700, True);
+            string src_qmod_dir = dirname(qmod_src);
+            # Copy all DataProvider*.qmod variants (e.g. DataProvider.qmod and DataProvider.without-xml.qmod) so AOT
+            # loading succeeds whether or not optional binary modules like xml are on QORE_MODULE_DIR
+            Dir qd();
+            qd.chdir(src_qmod_dir);
+            foreach string f in (qd.listFiles()) {
+                if (f =~ /^DataProvider(\.[^.]+)?\.qmod$/) {
+                    writeFile(dst_qmod_dir + "/" + f, ReadOnlyFile::readBinaryFile(src_qmod_dir + "/" + f));
+                }
+            }
+            if (is_file(qlib_dir + "/DataProvider/Qore-Q-square.svg")) {
+                writeFile(dst_qmod_dir + "/Qore-Q-square.svg",
+                    ReadOnlyFile::readBinaryFile(qlib_dir + "/DataProvider/Qore-Q-square.svg"));
+            }
+            string real_dst_qmod_dir = realpath(dst_qmod_dir);
+            string script = tmp.path + "/row2-prepend-qmod.q";
+            writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires DataProvider
+string fn = realpath(get_module_hash().DataProvider.filename);
+if (dirname(fn) != %y || fn !~ /\\.qmod$/) {
+    throw \"WRONG-MODULE\", sprintf(\"expected .qmod in %%y, got %%y\", %y, fn);
+}
+%s
+printf(\"ROW2_OK\\n\");
+", qlib_dir, qmod_mods, real_dst_qmod_dir, real_dst_qmod_dir, helper_exercise));
+            hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
+                tmp.path + "/row2.out", tmp.path + "/row2.err");
+            assertEq(0, r.rc, sprintf("row2 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW2_OK", r.stdout, "row2: compiled DataProvider.qmod via %prepend-module-path succeeded");
+        }
+
+        # Row 3: first load of library DataProvider made by a sandboxed Program (not loaded by host first)
+        {
+            string script = tmp.path + "/row3-sandbox-first-load.q";
+            string lib_mods = bin_mods.val() ? (bin_mods + ":" + qlib_dir) : qlib_dir;
+            writeFile(script, "%modern
+if (get_module_hash().DataProvider) {
+    throw \"PRELOADED\", \"DataProvider must not be loaded before sandboxed Program loads it\";
+}
+SandboxManager sm();
+sm.setIsolationDomain(\"tenant-first-load\");
+Program sb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+sb.setSandboxManager(sm);
+sb.parse(\"
+%modern
+%requires DataProvider
+our auto g_leaked;
+hash<auto> sub run_helpers() {
+    DataProvider::DataProviderDataContextHelper dch({'sb': 1});
+    auto v = DataProvider::DataProviderDataContextHelper::get();
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    bool m = DataProvider::DataProviderStaticMetadataHelper::get();
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    string f = DataProvider::AbstractDataProviderTypeMap.'string'.acceptsValue(7);
+    g_leaked = new DataProvider::DataProviderDataContextHelper({'leaked': 2});
+    return {'v': v, 'm': m, 'f': f};
+}
+\", \"sb-first-load\");
+hash<auto> res = sb.callFunction(\"run_helpers\");
+if (res.v != {\"sb\": 1} || !res.m || res.f != \"7\") {
+    throw \"BAD-RES\", sprintf(\"%y\", res);
+}
+# Host loads DataProvider afterwards and verifies the sandboxed leak was cleaned up on return
+Program host_chk(PO_NEW_STYLE);
+host_chk.loadModule(\"DataProvider\");
+host_chk.parse(\"auto sub get_ctx() { return DataProvider::DataProviderDataContextHelper::get(); }\", \"host-chk\");
+if (exists host_chk.callFunction(\"get_ctx\")) {
+    throw \"LEAKED\", \"sandboxed helper leaked into host after first-load\";
+}
+printf(\"ROW3_OK\\n\");
+");
+            hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                tmp.path + "/row3.out", tmp.path + "/row3.err");
+            assertEq(0, r.rc, sprintf("row3 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW3_OK", r.stdout, "row3: first load of library DataProvider by sandboxed Program succeeded");
+        }
+
+        # Row 4: a sandboxed or parse-option-restricted Program loading its own non-library module is refused:
+        # ModuleManager marks that module's Program sandboxed/restricted, so qore_program_code_is_untrusted() refuses
+        # scoped thread-value slot registration with SANDBOX-ACCESS-ERROR (while a trusted host loading the exact same
+        # non-library module succeeds)
+        {
+            string tenant_mods = tmp.path + "/tenant-mods";
+            mkdir_ex(tenant_mods, 0700, True);
+            writeFile(tenant_mods + "/TenantScopedMod.qm", "%modern
+module TenantScopedMod {
+    version = \"1.0\";
+    desc = \"test module for sandboxed scoped thread values\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        TenantScopedMod::initSlot();
+    };
+}
+public namespace TenantScopedMod {
+    public sub initSlot() {
+        SandboxManager::registerScopedThreadValueSlot(\"tenant_slot\");
+    }
+}
+");
+            writeFile(tenant_mods + "/RestrictedScopedMod.qm", "%modern
+module RestrictedScopedMod {
+    version = \"1.0\";
+    desc = \"test module for restricted scoped thread values\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        RestrictedScopedMod::initSlot();
+    };
+}
+public namespace RestrictedScopedMod {
+    public sub initSlot() {
+        SandboxManager::registerScopedThreadValueSlot(\"restricted_slot\");
+    }
+}
+");
+            string script = tmp.path + "/row4-sandbox-own-copy.q";
+            writeFile(script, sprintf("%%modern
+string mdir = %y;
+
+# 4a: sandboxed Program loading its own non-library module must raise SANDBOX-ACCESS-ERROR
+SandboxManager sm();
+sm.setIsolationDomain(\"tenant-own-copy\");
+sm.addFilesystemAllowedPath(mdir, QSEC_READ);
+Program sb(PO_NEW_STYLE);
+sb.setSandboxManager(sm);
+try {
+    sb.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%requires TenantScopedMod\\n\", mdir), \"sb-own-copy\");
+    printf(\"ROW4A_UNEXPECTED_OK\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"ROW4A_ERR=%%s: %%s\\n\", ex.err, ex.desc);
+}
+
+# 4b: parse-option-restricted Program (without SandboxManager) loading its own non-library module must also fail
+Program rp(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+try {
+    rp.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%requires RestrictedScopedMod\\n\", mdir), \"rp-own-copy\");
+    printf(\"ROW4B_UNEXPECTED_OK\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"ROW4B_ERR=%%s: %%s\\n\", ex.err, ex.desc);
+}
+", realpath(tenant_mods)));
+            hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
+                tmp.path + "/row4.out", tmp.path + "/row4.err");
+            assertEq(0, r.rc, sprintf("row4 (%s) rc=0; stderr=%s", script, r.stderr));
+            assertRegex("ROW4A_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
+                "row4a: sandboxed Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
+            assertRegex("ROW4B_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
+                "row4b: restricted Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
+        }
+
+        # Rows 5a, 5b, 5c: library DataProvider tightened by host parse-option masks (PO_NO_GUI / PO_NO_EXTERNAL_PROCESS)
+        # via load_module_masked(), set_module_parse_option_mask(), and add_module_parse_option_mask() must still load
+        # and run all 4 helpers cleanly
+        string lib_mods = bin_mods.val() ? (bin_mods + ":" + qlib_dir) : qlib_dir;
+        foreach hash<auto> mask_case in ((
+            {"name": "gui", "po": "PO_NO_GUI"},
+            {"name": "extproc", "po": "PO_NO_EXTERNAL_PROCESS"},
+        )) {
+            # Row 5a: load_module_masked()
+            {
+                string script = sprintf("%s/row5a-load-masked-%s.q", tmp.path, mask_case.name);
+                writeFile(script, sprintf("%%modern
+load_module_masked(\"DataProvider\", 0, %s);
+Program p(PO_NEW_STYLE);
+p.loadModule(\"DataProvider\");
+p.parse(\"
+%%modern
+sub check() {
+    DataProvider::DataProviderDataContextHelper dch({'m': 'load_masked'});
+    if (DataProvider::DataProviderDataContextHelper::get() != {'m': 'load_masked'}) { throw 'FAIL', 'data'; }
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    if (!DataProvider::DataProviderStaticMetadataHelper::get()) { throw 'FAIL', 'meta'; }
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    if (DataProvider::AbstractDataProviderTypeMap.'string'.acceptsValue(9) != '9') { throw 'FAIL', 'flex'; }
+}
+\", \"check\");
+p.callFunction(\"check\");
+printf(\"ROW5A_OK\\n\");
+", mask_case.po));
+                hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                    sprintf("%s/row5a-%s.out", tmp.path, mask_case.name),
+                    sprintf("%s/row5a-%s.err", tmp.path, mask_case.name));
+                assertEq(0, r.rc, sprintf("row5a %s rc=0; stderr=%s", mask_case.name, r.stderr));
+                assertRegex("ROW5A_OK", r.stdout, "row5a " + mask_case.name + ": load_module_masked succeeded");
+            }
+
+            # Row 5b: set_module_parse_option_mask() before normal load
+            {
+                string script = sprintf("%s/row5b-set-mask-%s.q", tmp.path, mask_case.name);
+                writeFile(script, sprintf("%%modern
+set_module_parse_option_mask(0, %s);
+load_module(\"DataProvider\");
+Program p(PO_NEW_STYLE);
+p.loadModule(\"DataProvider\");
+p.parse(\"
+%%modern
+sub check() {
+    DataProvider::DataProviderDataContextHelper dch({'m': 'set_mask'});
+    if (DataProvider::DataProviderDataContextHelper::get() != {'m': 'set_mask'}) { throw 'FAIL', 'data'; }
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    if (!DataProvider::DataProviderStaticMetadataHelper::get()) { throw 'FAIL', 'meta'; }
+}
+\", \"check\");
+p.callFunction(\"check\");
+printf(\"ROW5B_OK\\n\");
+", mask_case.po));
+                hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                    sprintf("%s/row5b-%s.out", tmp.path, mask_case.name),
+                    sprintf("%s/row5b-%s.err", tmp.path, mask_case.name));
+                assertEq(0, r.rc, sprintf("row5b %s rc=0; stderr=%s", mask_case.name, r.stderr));
+                assertRegex("ROW5B_OK", r.stdout, "row5b " + mask_case.name + ": set_module_parse_option_mask succeeded");
+            }
+
+            # Row 5c: add_module_parse_option_mask() on an already-loaded library DataProvider
+            {
+                string script = sprintf("%s/row5c-add-mask-%s.q", tmp.path, mask_case.name);
+                writeFile(script, sprintf("%%modern
+%%requires DataProvider
+add_module_parse_option_mask(\"DataProvider\", 0, %s);
+%s
+printf(\"ROW5C_OK\\n\");
+", mask_case.po, helper_exercise));
+                hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                    sprintf("%s/row5c-%s.out", tmp.path, mask_case.name),
+                    sprintf("%s/row5c-%s.err", tmp.path, mask_case.name));
+                assertEq(0, r.rc, sprintf("row5c %s rc=0; stderr=%s", mask_case.name, r.stderr));
+                assertRegex("ROW5C_OK", r.stdout, "row5c " + mask_case.name + ": add_module_parse_option_mask succeeded");
+            }
+        }
+    }
+
+    endThreadDataPreservesResourceExceptionTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string lib_mods = ENV.QORE_MODULE_DIR ?? qlib_dir;
+
+        TmpDir tmp("dp-scoped-s1-");
+        string script = tmp.path + "/s1-end-thread-data.q";
+        writeFile(script, sprintf("%%modern
+%%prepend-module-path %y
+%%requires DataProvider
+
+class FailingResource inherits AbstractThreadResource {
+    private {
+        Program sb;
+    }
+    constructor(Program sb) {
+        self.sb = sb;
+    }
+    cleanup() {
+        # Runs inside end_thread_data()'s loop after TldHolder's destructor registers this resource:
+        # leaves a non-throwing scoped value on the retired list AND throws a resource exception into xsink,
+        # so round 2 of end_thread_data() enters drainRetiredScopedValues() while xsink holds S1-RESOURCE-ERR
+        sb.callFunction(\"keep_one\");
+        throw \"S1-RESOURCE-ERR\", \"resource cleanup failure must not be swallowed\";
+    }
+}
+
+our list<auto> keep_res = ();
+
+class TldHolder {
+    private {
+        Program sb;
+    }
+    constructor(Program sb) {
+        self.sb = sb;
+    }
+    destructor() {
+        # Set the thread resource while end_thread_data() releases thread-local data (after the initial
+        # end_thread_resources() pass), keeping a strong reference so the resource stays alive until cleanup(),
+        # so the exception lives in end_thread_data()'s xsink across rounds
+        FailingResource r(sb);
+        push keep_res, r;
+        set_thread_resource(r);
+    }
+}
+
+SandboxManager sm();
+Program sb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+sb.loadModule(\"DataProvider\");
+sb.setSandboxManager(sm);
+sb.parse(\"our auto g_h; sub keep_one() { g_h = new DataProvider::DataProviderDataContextHelper({'r': 1}); }\", \"s1\");
+
+int before = Option::HAVE_LIBRARY_DEBUGGING
+    ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
+    : 0;
+int bg_tid = background sub () {
+%%ifdef QoreDebug
+    dbg_hold_thread_tid_released(60000);
+%%endif
+    save_thread_data({\"s1_tld_holder\": new TldHolder(sb)});
+}();
+%%ifdef QoreDebug
+# the thread is held where end_thread_data() has finished and its TID has been released
+if (!dbg_wait_thread_finish_held(60000)) {
+    throw \"TIMEOUT\", sprintf(\"background thread %%d did not exit\", bg_tid);
+}
+if (inlist(bg_tid, thread_list())) {
+    throw \"THREAD-LEFT\", sprintf(\"background thread %%d is still there\", bg_tid);
+}
+dbg_release_thread_finish_hold();
+%%endif
+int after = Option::HAVE_LIBRARY_DEBUGGING
+    ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
+    : 0;
+printf(\"S1_BEFORE=%%d S1_AFTER=%%d\\n\", before, after);
+", qlib_dir));
+        hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+            tmp.path + "/s1.out", tmp.path + "/s1.err");
+        assertEq(0, r.rc, sprintf("s1 child rc=0; stderr=%s", r.stderr));
+        assertRegex("S1-RESOURCE-ERR", r.stderr,
+            "s1: thread resource exception preserved and reported by end_thread_data()");
+        *list<*string> m = (r.stdout =~ x/S1_BEFORE=([0-9]+) S1_AFTER=([0-9]+)/);
+        assertTrue(exists m, "s1: counter output present: " + r.stdout);
+        assertEq(m[0].toInt(), m[1].toInt(),
+            "s1: thread resource exception must not be counted as a retired scoped-value dtor exception");
+    }
+}
