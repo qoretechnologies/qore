@@ -8,9 +8,10 @@ HttpServerAsyncIo module (`httpserverasyncio_connection_threads`).
 
 `Priv::HttpConnectionPlaces` (`qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc`) counts the requests of each
 connection that have a handler. A request takes a `Priv::HttpRequestPlace` when it is dispatched and gives it back when
-its task ends, on every way out: the return or an exception of the handler, a canceled thread (`release()` runs under
-`defer_thread_cancel()`), a submission or a preparation that fails, a dispatch context that cannot be saved, a deleted
-target, and a task that the pool cancels. `HttpRequestPlaceState` makes a second release do nothing.
+its task ends (or later, see "Bodies that a thread reads"), on every way out: the return or an exception of the
+handler, a canceled thread (`release()` runs under `defer_thread_cancel()`), a submission or a preparation that fails,
+a dispatch context that cannot be saved, a deleted target, and a task that the pool cancels. `HttpRequestPlaceState`
+makes a second release do nothing.
 
 - **Key.** An HTTP/2 connection has the unique hash of its socket, an HTTP/3 connection that of the listener with the
   session ID. The place holds the socket object, so no other connection can get the key while a handler of this one
@@ -40,6 +41,21 @@ target, and a task that the pool cancels. `HttpRequestPlaceState` makes a second
   canceled thread on an HTTP/1.x connection, whose answer the thread sends itself: that connection is closed. A
   handler that raises an exception after it has begun the answer on the stream itself leaves the stream as it is: no
   error answer can follow, and the stream is not reset.
+- **Bodies that a thread reads.** The I/O thread does not read a body whose class can block or runs Qore code: a
+  `StreamResponseProducer` reads it on a thread of its own, and that thread gives the place back
+  (`HttpRequestPlace::body_thread`) when the body has been read. Only the place waits for it. The record of the stream
+  is released when the handler has returned, as for any other answer: this stops the client from sending the rest of a
+  request body that nobody reads, and gives the credit of the HTTP/3 connection for it back. If it waited for the
+  answer, a few slow answers could stop the uploads of the whole connection, and a stop would wait for a read whose
+  client has left. The thread is not one of the handler pool: it does not count against `max_handler_threads`, and
+  nothing ends a read that blocks. If no thread can be started, the stream is reset, and the place is given back as for
+  any other answer. An answer with a `response_delay` has no place any more when it is sent; it is not counted if its
+  body has a class whose `isIoThreadSafe()` is overridden to return True, but which the library reads on a thread all
+  the same.
+- **After the I/O controller has stopped.** A start that the I/O controller discards with its timers leaves the entry
+  of the connection in the tables of the places and of the collected bodies. The key is never used again, so no limit
+  is wrong; the entry goes with the HTTP controller. The tables cannot be cleared at the stop, as a thread that reads a
+  body can still give its place back then.
 - **Leaving.** The request has the listener of its stream while it waits (`HttpWaitingStream::watch()`); a request
   with a collected body leaves that to the body, which has the listener already (`HttpDeferredBody::setPlace()`).
   `leave()` and the start change the state under one lock, so a request either starts or leaves.

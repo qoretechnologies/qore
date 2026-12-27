@@ -222,8 +222,11 @@ module HttpServerAsyncIo {
     limit.
 
     - A request, also an extended CONNECT request, counts from its dispatch until its handler has returned, whether its
-      stream is still open or not.
-    - A request above the limit waits, and is handled when a handler of the connection returns; the requests get the
+      stream is still open or not.  If the answer has a body that a thread must read (an
+      @ref Qore::InputStream "InputStream" of a class that is written in %Qore, for example), the request counts until
+      that body has been read and sent.  An answer with \c response_delay and such a body whose class declares that
+      the I/O thread may read it is not counted after the return of the handler.
+    - A request above the limit waits, and is handled when another request of the connection ends; the requests get the
       free places in the order in which they arrived.  No error is sent.  A request whose stream the client ends while
       it waits is not handled.
     - When the server stops, the requests that wait are still started until the drain ends (see
@@ -232,8 +235,9 @@ module HttpServerAsyncIo {
       request again.
     - One warning is logged when a request of a connection has to wait.
 
-    A client reaches the default only if handlers run on after their streams have ended: the client has ended the
-    requests, or the handlers go on working after they have sent the whole response.
+    A client reaches the default only if requests count after their streams have ended: the client has ended the
+    requests while their handlers run or the bodies of their answers are read, or the handlers go on working after they
+    have sent the whole response.
 
     With HTTP/3, a stream counts against the 100 streams until its handler has returned, also after its end, so that a
     client that ends requests early can open the next streams only when handlers return.  One warning is logged for a
@@ -247,11 +251,13 @@ module HttpServerAsyncIo {
     A handler that waits for another request of the same connection, such as a cancellation or an answer, can take the
     last place that this request needs; both then wait until the first handler gives up.  With the default, this takes
     clients that end requests early; do not set a low limit for such handlers.  A request that belongs to a persistent
-    session does not wait: it is given to the thread of the session.
+    session does not wait: it is given to the thread of the session.  The same applies to the body of an answer that a
+    thread must read, if reading it waits for another request of the connection.
 
     @par All connections together
     The limit is one for each connection.  The option \c max_handler_threads limits the threads of all connections;
-    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread.
+    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread.  It does
+    not limit the threads that read the bodies of answers.
 
     @section httpserverasyncio_relnotes Release Notes
 
@@ -260,6 +266,11 @@ module HttpServerAsyncIo {
       ones wait: new option \c max_connection_handler_threads (see @ref httpserverasyncio_connection_threads)
     - an HTTP/2 or HTTP/3 request for which the filter of a persistent session raises an error is handled outside the
       session; before, it got no answer
+    - an HTTP/2 or HTTP/3 request whose answer has a body that a thread must read has its place until that body has
+      been read; before, no limit counted the threads that read such bodies
+    - a target that takes HTTP/3 requests from a queue registered with \c register_persistent_queue must call
+      @ref Qore::Socket::cleanupQuicStream() "Socket::cleanupQuicStream()" for each of them, also for one without a
+      body: the client can open the next stream only then
 
     @subsection httpserverasyncio_v1_15 Version 1.15
     - the end of an HTTP/2 or HTTP/3 connection without stream listeners and watched responses starts no thread to notify

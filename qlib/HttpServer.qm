@@ -1540,7 +1540,7 @@ public hashdecl HttpServerOptionInfo {
     #! The most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time; 0 = no limit
     /** A client can reset the stream of a request and send the next one while the handler of the first runs on, so the
         limit of the open streams of a connection does not limit its handler threads.  With this limit, the next
-        requests of the connection wait until a handler returns; no request is answered with an error.  The default is
+        requests of the connection wait until another one ends; no request is answered with an error.  The default is
         @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads" (128).
 
         With \c max_handler_threads, set this option to a lower value, or one connection can take every thread.

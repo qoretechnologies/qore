@@ -10614,8 +10614,13 @@ int Socket::getQuicSessionId() [guard=none] {
     sock.cancelQuicStream(session_id, stream_id);
     @endcode
 
+    A server must still call @ref cleanupQuicStream() for a stream whose request was taken with the option
+    \c "headers_only", also after this call: the client can open the next stream only then.
+
     @param session_id the QUIC session ID
     @param stream_id the stream ID to cancel
+
+    @see @ref cleanupQuicStream()
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active
 
