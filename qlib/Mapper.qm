@@ -162,6 +162,7 @@ list: (2 elements)
       - \c "output_key_path": gives the output path for hash output values; each element in the list is a string key name
       - \c "runtime": a reference to @ref mapper_runtime_handling current status. The value is key in the current runtime structure.
       - \c "struct": the value of this key gives the location of the input field in an input hash in dot notation, ex: <tt>&quot;element.name&quot;</tt> would look for the field's value in the \c "name" key of the \c "element" hash in the input record; cannot be used with the \c "constant" or \c "index" keys; this option is only necessary in place of the \c "name" option if the \a allow_dot option is set, otherwise use \c "name" instead
+      - \c "submapper": the name of a submapper to apply to the field's value (requires the \c "submapper_get" option); with bulk output (\c output_provider_bulk), each parent record writes one block before the parent's own block
       - \c "trunc": assign to boolean @ref True "True" if the field should be truncated if over the maximum field length; this key can only be set to @ref True "True" if the \c "maxlen" key is also given
       - \c "type": this gives the output field type, can be:
         - \c "date": date/time field
