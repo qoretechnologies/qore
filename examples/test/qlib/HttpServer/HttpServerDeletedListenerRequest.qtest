@@ -1559,19 +1559,21 @@ public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
             }
         };
         if (phase == "drain") {
-            HttpAsyncSocketIoController::dbgSetDrainSnapshotHook(sub (HttpAsyncSocketIoController controller) {
-                delete_listener();
-            });
-        } else {
-            HttpAsyncSocketIoController::dbgSetStopPhaseHook(sub (HttpAsyncSocketIoController controller, string p) {
-                if (p == phase) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDrainSnapshotHook",
+                sub (HttpAsyncSocketIoController controller) {
                     delete_listener();
-                }
-            });
+                });
+        } else {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+                sub (HttpAsyncSocketIoController controller, string p) {
+                    if (p == phase) {
+                        delete_listener();
+                    }
+                });
         }
         on_exit {
-            HttpAsyncSocketIoController::dbgSetDrainSnapshotHook();
-            HttpAsyncSocketIoController::dbgSetStopPhaseHook();
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDrainSnapshotHook");
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
         }
         server.stop();
         assertEq(1, deleted, "the listener was deleted in the stop");
@@ -1596,17 +1598,19 @@ public class HttpServerDeletedListenerRequestTest inherits QUnit::Test {
         int closings = 0;
         int drains = 0;
         bool counted_in_time = False;
-        HttpListener::dbgSetStopPhaseHook(sub (HttpListener l, string phase) {
-            if (phase == "connections-closed" && !closings++) {
-                counted_in_time = !counted.waitForZero(HangGuard);
-            }
-        });
-        on_exit HttpListener::dbgSetStopPhaseHook();
-        HttpAsyncSocketIoController::dbgSetDrainSnapshotHook(sub (HttpAsyncSocketIoController controller) {
-            ++drains;
-            counted.dec();
-        });
-        on_exit HttpAsyncSocketIoController::dbgSetDrainSnapshotHook();
+        call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook",
+            sub (HttpListener l, string phase) {
+                if (phase == "connections-closed" && !closings++) {
+                    counted_in_time = !counted.waitForZero(HangGuard);
+                }
+            });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook");
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDrainSnapshotHook",
+            sub (HttpAsyncSocketIoController controller) {
+                ++drains;
+                counted.dec();
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDrainSnapshotHook");
         assertEq("closed", request(mgr, url), "the connection is closed");
         server.stop();
         assertEq(1, drains, "the server had a drain");
