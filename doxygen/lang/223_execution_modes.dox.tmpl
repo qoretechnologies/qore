@@ -63,6 +63,19 @@ qore --exec-mode=ir script.qr
     AST tier: unlike a script's, it is not reported as an error, so that a module that loads in the AST interpreter
     loads in every mode; set \c QORE_IR_TRACE_FALLBACK to \c 1 to report every fall back to the AST tier on stderr.
 
+    @subsection exec_mode_closures Closures
+
+    In the IR, JIT and tiered modes, a @ref closure "closure" whose source is parsed when the program runs starts on
+    the AST tier.  It is lowered to IR on its 100th call, and that call and the following ones run on the IR tier; from
+    then on it can be compiled to native code as a function can in the same mode.  <tt>--jit-ir-threshold=N</tt> sets
+    the number of the call in all three modes; with \c 1, a closure runs on the IR tier from its first call.  A loop in
+    a closure that runs on the AST tier is not compiled to native code while it runs, so a closure that is called only
+    a few times but loops for long can run faster with a lower number.  The results are the same on every tier.
+
+    A test that must cover a closure's IR or native code in one of these modes has to call the closure often enough, or
+    set the number to \c 1; \c QORE_IR_TRACE_AST_TIER reports each call that runs on the AST tier (see
+    @ref environment_variables).
+
     @section exec_mode_jit JIT Execution Mode
 
     JIT mode lowers code to Qore IR and then to LLVM IR for native execution.
@@ -355,8 +368,8 @@ QORE_JIT_SPLIT_MIN_INSTS=0 qore --exec-mode=jit script.qr
     validated for IR lowerability when parsing is committed; lowering gaps are
     reported as parse-time errors because \c %%modern is the contract for
     optimized execution (except in the code of a user module, which then runs on the AST tier; see
-    @ref exec_mode_module_code). Function bodies start with cached IR and can promote to
-    JIT:
+    @ref exec_mode_module_code). Function and method bodies start with cached IR and can promote to
+    JIT (closures start on the AST tier; see @ref exec_mode_closures):
 
     - IR -> JIT after <tt>--jit-jit-threshold=N</tt> calls, default \c 1000
 
