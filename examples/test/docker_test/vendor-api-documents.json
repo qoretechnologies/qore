@@ -161,7 +161,7 @@
     },
     {
       "module": "IntercomDataProvider",
-      "url": "https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/main/descriptions/2.16/api.intercom.io.yaml",
+      "url": "https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/HEAD/descriptions/2.16/api.intercom.io.yaml",
       "spec": "intercom-import.yaml",
       "actions": "IntercomSchema::getActionSet()"
     },

@@ -376,8 +376,8 @@
           "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку…"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку значення."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Прийнятні оператори, якими можна визначити спосіб пошуку значення. Підтримка операторів залежить від типу даних поля. Наведений нижче розподіл стосується пошуку контактів; інші кінцеві точки пошуку, що використовують цю схему, приймають інший набір для кожного поля:\n- поля `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: лише `=` і `!=`. Будь-який інший оператор повертає помилку.\n- поля `boolean`: `=`, `!=`, `IN`, `NIN`\n- поля `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- поля `date` (усі стандартні атрибути міток часу та власні атрибути дати): лише `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` і `NIN` не підтримуються та повертають помилку."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -399,9 +399,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -500,8 +508,8 @@
           "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку значення."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Прийнятні оператори, якими можна визначити спосіб пошуку значення. Підтримка операторів залежить від типу даних поля. Наведений нижче розподіл стосується пошуку контактів; інші кінцеві точки пошуку, що використовують цю схему, приймають інший набір для кожного поля:\n- поля `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: лише `=` і `!=`. Будь-який інший оператор повертає помилку.\n- поля `boolean`: `=`, `!=`, `IN`, `NIN`\n- поля `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- поля `date` (усі стандартні атрибути міток часу та власні атрибути дати): лише `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` і `NIN` не підтримуються та повертають помилку."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -523,9 +531,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1071,10 +1087,6 @@
           "source": "user",
           "message": "користувач"
         },
-        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "contact",
-          "message": "контакт"
-        },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Ym9keQ.display_name": {
           "source": "Message",
           "message": "Повідомлення"
@@ -1122,6 +1134,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Y3JlYXRlZF9hdA.desc": {
           "source": "The time the conversation was created as a UTC Unix timestamp. If not provided, the current time will be used. This field is only recommneded for migrating past conversations from another source into Intercom.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
           "message": "Час створення розмови як мітка часу Unix UTC. Якщо не вказано, використовуватиметься поточний час. Це поле рекомендовано лише для перенесення минулих розмов з іншого джерела до Intercom.\n\nЦе значення надсилається як ціле число секунд з 1970-01-01Z."
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.display_name": {
+          "source": "Message type",
+          "message": "Тип повідомлення"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.short_desc": {
+          "source": "The type of message to create",
+          "message": "Тип повідомлення, яке потрібно створити"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.desc": {
+          "source": "The type of message to create. Set to `email` to create the conversation on the email channel; `subject` is then required. When omitted, the conversation is created as an in-app message.",
+          "message": "Тип повідомлення, яке потрібно створити. Задайте `email`, щоб створити розмову в каналі електронної пошти; тоді `subject` є обов'язковим. Якщо пропущено, розмова створюється як повідомлення в застосунку."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.YnJhbmRfaWQ.display_name": {
           "source": "Brand ID",
@@ -1172,8 +1196,8 @@
           "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку значення."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Прийнятні оператори, якими можна визначити спосіб пошуку значення. Підтримка операторів залежить від типу даних поля. Наведений нижче розподіл стосується пошуку контактів; інші кінцеві точки пошуку, що використовують цю схему, приймають інший набір для кожного поля:\n- поля `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: лише `=` і `!=`. Будь-який інший оператор повертає помилку.\n- поля `boolean`: `=`, `!=`, `IN`, `NIN`\n- поля `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- поля `date` (усі стандартні атрибути міток часу та власні атрибути дати): лише `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` і `NIN` не підтримуються та повертають помилку."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1195,9 +1219,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1296,8 +1328,8 @@
           "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Дозволені оператори, які можна використовувати для визначення способу пошуку значення."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Прийнятні оператори, якими можна визначити спосіб пошуку значення. Підтримка операторів залежить від типу даних поля. Наведений нижче розподіл стосується пошуку контактів; інші кінцеві точки пошуку, що використовують цю схему, приймають інший набір для кожного поля:\n- поля `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: лише `=` і `!=`. Будь-який інший оператор повертає помилку.\n- поля `boolean`: `=`, `!=`, `IN`, `NIN`\n- поля `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- поля `date` (усі стандартні атрибути міток часу та власні атрибути дати): лише `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` і `NIN` не підтримуються та повертають помилку."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1319,9 +1351,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1384,8 +1424,8 @@
           "message": "Якщо true, відповідь міститиме масив 'monitor_evaluations' для…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9tb25pdG9ycw.desc": {
-          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with any QA monitor results that flagged it.",
-          "message": "Якщо встановлено значення true, відповідь міститиме масив `monitor_evaluations` для кожної розмови з усіма результатами моніторингу QA, які позначили її."
+          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with the latest QA monitor evaluation for each monitor that has evaluated it.",
+          "message": "Якщо задано true, відповідь міститиме для кожної розмови масив `monitor_evaluations` з останньою оцінкою монітора QA для кожного монітора, який її оцінив."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9zY29yZWNhcmRz.display_name": {
           "source": "Include scorecards",
@@ -1444,8 +1484,8 @@
           "message": "Колега, від якого надіслано повідомлення"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.desc": {
-          "source": "The sender of the message. If not provided, the default sender will be used.",
-          "message": "Відправник повідомлення. Якщо не вказано, використовуватиметься відправник за замовчуванням."
+          "source": "The sender of the message. Required. A request without `from` returns a `400` error.",
+          "message": "Відправник повідомлення. Обов'язково. Запит без `from` повертає помилку `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.aWQ.display_name": {
           "source": "Teammate",
@@ -1474,6 +1514,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFkbWlu.display_name": {
           "source": "admin",
           "message": "admin"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.display_name": {
+          "source": "WhatsApp number",
+          "message": "Номер WhatsApp"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.short_desc": {
+          "source": "For 'whatsapp' messages, the WhatsApp number of your workspace to send from,…",
+          "message": "Для повідомлень 'whatsapp' номер WhatsApp вашого робочого простору, з якого надсилати,…"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.desc": {
+          "source": "For `whatsapp` messages, the WhatsApp number of your workspace to send from, in international format. If you leave it out, a WhatsApp number in your workspace that has the template is used. A number that isn't valid, or isn't registered in your workspace, returns a `400` error.",
+          "message": "Для повідомлень `whatsapp` номер WhatsApp вашого робочого простору, з якого надсилати, у міжнародному форматі. Якщо його не вказати, буде використано номер WhatsApp вашого робочого простору, який має цей шаблон. Недійсний або не зареєстрований у вашому робочому просторі номер повертає помилку `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dG8.display_name": {
           "source": "To",
@@ -1576,12 +1628,12 @@
           "message": "Шаблон"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.short_desc": {
-          "source": "The style of the outgoing message",
-          "message": "Стиль вихідного повідомлення"
+          "source": "For 'email' messages, the style of the outgoing message",
+          "message": "Для повідомлень 'email' стиль вихідного повідомлення"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.desc": {
-          "source": "The style of the outgoing message. Possible values `plain` or `personal`.",
-          "message": "Стиль вихідного повідомлення. Можливі значення: `plain` або `personal`."
+          "source": "For `email` messages, the style of the outgoing message. Possible values `plain` or `personal`. For `whatsapp` messages, the name of the WhatsApp message template to send. A template that doesn't exist returns a `400` error.",
+          "message": "Для повідомлень `email` стиль вихідного повідомлення. Можливі значення: `plain` або `personal`. Для повідомлень `whatsapp` назва шаблону повідомлення WhatsApp для надсилання. Неіснуючий шаблон повертає помилку `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlZF9hdA.display_name": {
           "source": "Created at",
@@ -1740,8 +1792,8 @@
           "message": "Чи слід відкривати розмову у вхідних для повідомлення без…"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlX2NvbnZlcnNhdGlvbl93aXRob3V0X2NvbnRhY3RfcmVwbHk.desc": {
-          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided.",
-          "message": "Чи слід відкривати розмову у вхідних для повідомлення без відповіді контакту. За замовчуванням false, якщо не вказано."
+          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided. For `whatsapp` messages, a conversation is always opened and this field is ignored.",
+          "message": "Чи слід відкрити розмову у вхідних для повідомлення без відповіді контакту. Якщо не вказано, за замовчуванням false. Для повідомлень `whatsapp` розмова відкривається завжди, а це поле ігнорується."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.display_name": {
           "source": "Submit data event",
@@ -2956,12 +3008,12 @@
           "message": "Електронну пошту підтверджено"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.short_desc": {
-          "source": "Whether the contact's email address has been verified",
-          "message": "Чи підтверджено адресу електронної пошти контакту"
+          "source": "Whether the contact has proved they own this email address, for example…",
+          "message": "Чи довів контакт, що ця адреса електронної пошти належить йому, наприклад…"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.desc": {
-          "source": "Whether the contact's email address has been verified. Set to true to indicate you have verified the contact owns this email address, or false to mark it as unverified. Must be supplied together with an email in the same request; sending it without an email returns a 400.",
-          "message": "Чи підтверджено адресу електронної пошти контакту. Вкажіть true, щоб позначити, що ви підтвердили належність адреси контакту, або false, щоб позначити її непідтвердженою. Повинно передаватися разом із email в одному запиті; передача без email повертає помилку 400."
+          "source": "Whether the contact has proved they own this email address, for example through a confirmation link or one-time code you sent. Send it together with `email`. `email_verified` without `email` is rejected.\n\nChanging a contact's email resets it to not verified. Intercom reuses leads with a verified email when an inbound email, conversation or ticket matches the address.",
+          "message": "Чи довів контакт, що ця адреса електронної пошти належить йому, наприклад через надіслане вами посилання для підтвердження або одноразовий код. Надсилайте разом з `email`. `email_verified` без `email` відхиляється.\n\nЗміна адреси електронної пошти контакту скидає її до непідтвердженої. Intercom повторно використовує ліди з підтвердженою адресою, коли вхідний лист, розмова або запит збігається з цією адресою."
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.cGhvbmU.display_name": {
           "source": "Phone",
@@ -3416,8 +3468,8 @@
           "message": "Чи буде стаття мати стан 'published' чи 'draft'"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.desc": {
-          "source": "Whether the article will be `published` or will be a `draft`. Defaults to draft. For multilingual articles, this will be the state of the default language's content.",
-          "message": "Чи буде стаття `published` чи `draft`. За замовчуванням — draft. Для багатомовних статей це буде стан вмісту мовою за замовчуванням."
+          "source": "Whether the article will be `published` or will be a `draft`. Omitting this field leaves the publish state unchanged, so a draft stays a draft and an edit to a published article goes live immediately unless that article already has a pending draft or a scheduled publish time is set in the same request. The `PUT /articles/{id}/draft` endpoint ignores this field and always stages a draft. For multilingual articles, this will be the state of the default language's content.",
+          "message": "Чи буде стаття `published`, чи `draft`. Якщо пропустити це поле, стан публікації не зміниться, тож чернетка залишиться чернеткою, а редагування опублікованої статті відразу набуде чинності, якщо тільки стаття вже не має неопублікованої чернетки або в тому самому запиті не задано запланований час публікації. Кінцева точка `PUT /articles/{id}/draft` ігнорує це поле й завжди готує чернетку. Для багатомовних статей це буде стан вмісту мовою за замовчуванням."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.allowed-value.c3RyaW5nOnB1Ymxpc2hlZA.display_name": {
           "source": "published",

@@ -30,7 +30,7 @@ paths:
       operationId: "listAdmins"
       description: "You can fetch a list of admins for a given workspace."
       responses:
-        200:
+        "200":
           description: "Successful response"
           content:
             application/json:
@@ -49,7 +49,7 @@ paths:
                       team_ids: []
               schema:
                 $ref: "#/components/schemas/admin_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -89,7 +89,7 @@ paths:
       operationId: "listArticles"
       description: "You can fetch a list of all articles by making a GET request to `https://api.intercom.io/articles`.\n\n> \U0001F4D8 How are the articles sorted and ordered?\n>\n> Articles will be returned in descending order on the `updated_at` attribute. This means if you need to iterate through results then we'll show the most recently updated articles first.\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -121,7 +121,7 @@ paths:
                       url: "http://help-center.test/myapp-64/en/articles/39-this-is-the-article-title"
               schema:
                 $ref: "#/components/schemas/article_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -147,7 +147,7 @@ paths:
       operationId: "createArticle"
       description: "You can create a new article by making a POST request to `https://api.intercom.io/articles`.\n\n> \U0001F4D8 Tags cannot be managed via the Articles API\n>\n> Article tags are read-only in responses. To create, update, or delete tags, use the Intercom UI or the Tags API endpoints.\n"
       responses:
-        200:
+        "200":
           description: "article created"
           content:
             application/json:
@@ -179,7 +179,7 @@ paths:
                     url: "http://help-center.test/myapp-68/en/articles/42-thanks-for-everything"
               schema:
                 $ref: "#/components/schemas/article"
-        400:
+        "400":
           description: "Bad Request"
           content:
             application/json:
@@ -193,7 +193,7 @@ paths:
                       message: "author_id must be in the main body or default locale translated_content object"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -257,7 +257,7 @@ paths:
       operationId: "retrieveArticle"
       description: "You can fetch the details of a single article by making a GET request to `https://api.intercom.io/articles/<id>`."
       responses:
-        200:
+        "200":
           description: "Article found"
           content:
             application/json:
@@ -289,7 +289,7 @@ paths:
                     url: "http://help-center.test/myapp-74/en/articles/45-this-is-the-article-title"
               schema:
                 $ref: "#/components/schemas/article"
-        404:
+        "404":
           description: "Article not found"
           content:
             application/json:
@@ -303,7 +303,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -336,7 +336,7 @@ paths:
       operationId: "updateArticle"
       description: "You can update the details of a single article by making a PUT request to `https://api.intercom.io/articles/<id>`.\n\n> \U0001F4D8 Tags cannot be managed via the Articles API\n>\n> Article tags are read-only in responses. To create, update, or delete tags, use the Intercom UI or the Tags API endpoints.\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -368,7 +368,7 @@ paths:
                     url: "http://help-center.test/myapp-80/en/articles/48-christmas-is-here"
               schema:
                 $ref: "#/components/schemas/article"
-        404:
+        "404":
           description: "Article Not Found"
           content:
             application/json:
@@ -382,7 +382,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -431,7 +431,7 @@ paths:
       operationId: "deleteArticle"
       description: "You can delete a single article by making a DELETE request to `https://api.intercom.io/articles/<id>`."
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -443,7 +443,7 @@ paths:
                     deleted: true
               schema:
                 $ref: "#/components/schemas/deleted_article_object"
-        404:
+        "404":
           description: "Article Not Found"
           content:
             application/json:
@@ -457,7 +457,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -497,7 +497,7 @@ paths:
       operationId: "listAllCollections"
       description: "You can fetch a list of all collections by making a GET request to `https://api.intercom.io/help_center/collections`.\n\nCollections will be returned in descending order on the `updated_at` attribute. This means if you need to iterate through results then we'll show the most recently updated collections first.\n"
       responses:
-        200:
+        "200":
           description: "Successful"
           content:
             application/json:
@@ -536,7 +536,7 @@ paths:
                       total_pages: 1
               schema:
                 $ref: "#/components/schemas/collection_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -570,7 +570,7 @@ paths:
       operationId: "retrieveCollection"
       description: "You can fetch the details of a single collection by making a GET request to `https://api.intercom.io/help_center/collections/<id>`."
       responses:
-        200:
+        "200":
           description: "Collection found"
           content:
             application/json:
@@ -590,7 +590,7 @@ paths:
                     help_center_id: 84
               schema:
                 $ref: "#/components/schemas/collection"
-        404:
+        "404":
           description: "Collection not found"
           content:
             application/json:
@@ -604,7 +604,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -631,7 +631,7 @@ paths:
       operationId: "createOrUpdateCompany"
       description: "You can create or update a company.\n\nCompanies will be only visible in Intercom when there is at least one associated user.\n\nCompanies are looked up via `company_id` in a `POST` request, if not found via `company_id`, the new company will be created, if found, that company will be updated.\n\n{% admonition type=\"warning\" name=\"Using `company_id`\" %}\n  You can set a unique `company_id` value when creating a company. However, it is not possible to update `company_id`. Be sure to set a unique value once upon creation of the company.\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "Successful"
           content:
             application/json:
@@ -660,7 +660,7 @@ paths:
                       industry: "manufacturing"
               schema:
                 $ref: "#/components/schemas/company"
-        400:
+        "400":
           description: "Bad Request"
           content:
             application/json:
@@ -674,7 +674,7 @@ paths:
                       message: "bad 'test' parameter"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -724,7 +724,7 @@ paths:
       operationId: "RetrieveACompanyById"
       description: "You can fetch a single company."
       responses:
-        200:
+        "200":
           description: "Successful"
           content:
             application/json:
@@ -752,7 +752,7 @@ paths:
                     custom_attributes: {}
               schema:
                 $ref: "#/components/schemas/company"
-        404:
+        "404":
           description: "Company Not Found"
           content:
             application/json:
@@ -766,7 +766,7 @@ paths:
                       message: "Company Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -814,7 +814,7 @@ paths:
                 value:
                   test: "invalid"
       responses:
-        200:
+        "200":
           description: "Successful"
           content:
             application/json:
@@ -842,7 +842,7 @@ paths:
                     custom_attributes: {}
               schema:
                 $ref: "#/components/schemas/company"
-        404:
+        "404":
           description: "Company Not Found"
           content:
             application/json:
@@ -856,7 +856,7 @@ paths:
                       message: "Company Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -887,9 +887,9 @@ paths:
       tags:
       - "Companies"
       operationId: "deleteCompany"
-      description: "Delete a single company.\n\nThis endpoint does not permanently remove the company. It archives the company record and detaches any contacts attached to it; the contacts themselves are not deleted. A `company.deleted` webhook is sent once archival completes.\n\nThe endpoint returns `200` with `\"deleted\": true` as soon as the request is accepted — archival is processed asynchronously.\n\n{% admonition type=\"warning\" %}\nThird-party integrations that sync companies into Intercom (for example, Salesforce or Chargebee) will recreate any company deleted through this endpoint on their next sync. To prevent recreation, remove or filter the company at the source integration before deleting it via the API.\n{% /admonition %}\n"
+      description: "Delete a single company.\n\nThe company record is kept in your workspace, but all contacts are detached. The contacts themselves are not deleted. Detaching contacts is permanent and can't be reversed. A `company.deleted` webhook is sent when the company is deleted. These changes may take some time to be reflected in your workspace.\n\n{% admonition type=\"warning\" %}\nThird-party integrations that sync companies into Intercom (for example, Salesforce or Chargebee) will recreate any company deleted through this endpoint on their next sync. To prevent recreation, remove or filter the company at the source integration before deleting it via the API.\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "Successful"
           content:
             application/json:
@@ -901,7 +901,7 @@ paths:
                     deleted: true
               schema:
                 $ref: "#/components/schemas/deleted_company_object"
-        404:
+        "404":
           description: "Company Not Found"
           content:
             application/json:
@@ -915,7 +915,7 @@ paths:
                       message: "Company Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -963,7 +963,7 @@ paths:
       operationId: "listAllCompanies"
       description: "You can list companies. The company list is sorted by the `last_request_at` field and by default is ordered descending, most recently requested first.\n\nNote that the API does not include companies who have no associated users in list responses.\n\nWhen using the Companies endpoint and the pages object to iterate through the returned companies, there is a limit of 10,000 Companies that can be returned. If you need to list or iterate on more than 10,000 Companies, please use the [Scroll API](https://developers.intercom.com/reference#iterating-over-all-companies).\n{% admonition type=\"warning\" name=\"Pagination\" %}\n  You can use pagination to limit the number of results returned. The default is `20` results per page.\n  See the [pagination section](https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/pagination/#pagination-for-list-apis) for more details on how to use the `starting_after` param.\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "Successful"
           content:
             application/json:
@@ -1000,7 +1000,7 @@ paths:
                     total_count: 1
               schema:
                 $ref: "#/components/schemas/company_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1035,7 +1035,7 @@ paths:
       operationId: "createNote"
       description: "You can add a note to a single contact."
       responses:
-        200:
+        "200":
           description: "Successful response"
           content:
             application/json:
@@ -1058,7 +1058,7 @@ paths:
                     body: "<p>Hello</p>"
               schema:
                 $ref: "#/components/schemas/note"
-        404:
+        "404":
           description: "Contact not found"
           content:
             application/json:
@@ -1135,7 +1135,7 @@ paths:
       operationId: "listTagsForAContact"
       description: "You can fetch a list of all tags that are attached to a specific contact."
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1153,7 +1153,7 @@ paths:
                         id: "456"
               schema:
                 $ref: "#/components/schemas/tag_list"
-        404:
+        "404":
           description: "Contact not found"
           content:
             application/json:
@@ -1167,7 +1167,7 @@ paths:
                       message: "User Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1201,7 +1201,7 @@ paths:
       operationId: "attachTagToContact"
       description: "You can tag a specific contact. This will return a tag object for the tag that was added to the contact."
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1217,7 +1217,7 @@ paths:
                       id: "456"
               schema:
                 $ref: "#/components/schemas/tag"
-        404:
+        "404":
           description: "Tag not found"
           content:
             application/json:
@@ -1238,7 +1238,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1305,7 +1305,7 @@ paths:
       operationId: "detachTagFromContact"
       description: "You can remove tag from a specific contact. This will return a tag object for the tag that was removed from the contact."
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1321,7 +1321,7 @@ paths:
                       id: "456"
               schema:
                 $ref: "#/components/schemas/tag"
-        404:
+        "404":
           description: "Tag not found"
           content:
             application/json:
@@ -1342,7 +1342,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1384,7 +1384,7 @@ paths:
       operationId: "UpdateContact"
       description: "You can update an existing contact (ie. user or lead).\n\n{% admonition type=\"info\" %}\n  This endpoint handles both **contact updates** and **custom object associations**.\n\n  See _`update a contact with an association to a custom object instance`_ in the request/response examples to see the custom object association format.\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1585,7 +1585,7 @@ paths:
                     nullable: true
                     description: "If the user has enabled push messaging."
                     example: true
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1643,7 +1643,7 @@ paths:
       operationId: "ShowContact"
       description: "You can fetch the details of a single contact.\n\n{% admonition type=\"info\" name=\"Merged contacts return 410 Gone\" %}\n  If a contact has been merged into another contact via the Merge endpoint (`POST /contacts/merge`), requesting it by its original ID will return **HTTP 410 Gone** with a `Link` header pointing to the canonical (merged-into) contact.\n\n  **Response headers:**\n  ```\n  Link: </contacts/{canonical_id}>; rel=\"canonical\"\n  ```\n\n  **Response body:**\n  ```json\n  {\n    \"type\": \"error.list\",\n    \"errors\": [{ \"code\": \"contact_merged\", \"message\": \"This contact has been merged. See the 'Link' header for the canonical contact.\" }]\n  }\n  ```\n\n  The `Link` header contains the path to the final merge target, resolving multi-hop merge chains (up to 3 hops).\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1745,7 +1745,7 @@ paths:
                     nullable: true
                     description: "If the user has enabled push messaging."
                     example: true
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1759,7 +1759,7 @@ paths:
                       message: "Access Token Invalid"
               schema:
                 $ref: "#/components/schemas/error"
-        410:
+        "410":
           description: "Contact Merged"
           headers:
             Link:
@@ -1797,13 +1797,13 @@ paths:
       operationId: "DeleteContact"
       description: "You can delete a single contact."
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/contact_deleted"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1835,9 +1835,9 @@ paths:
       tags:
       - "Contacts"
       operationId: "SearchContacts"
-      description: "You can search for multiple contacts by the value of their attributes in order to fetch exactly who you want.\n\nTo search for contacts, you need to send a `POST` request to `https://api.intercom.io/contacts/search`.\n\nThis will accept a query object in the body which will define your filters in order to search for contacts.\n\n{% admonition type=\"warning\" name=\"Optimizing search queries\" %}\n  Search queries can be complex, so optimizing them can help the performance of your search.\n  Use the `AND` and `OR` operators to combine multiple filters to get the exact results you need and utilize\n  pagination to limit the number of results returned. The default is `50` results per page.\n  See the [pagination section](https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/pagination/#example-search-conversations-request) for more details on how to use the `starting_after` param.\n{% /admonition %}\n### Merged Contacts\n\nContacts that have been merged (via POST /contacts/merge) are excluded from search results. If a contact was recently merged into another, it will no longer appear in queries filtered by `updated_at` or any other field. Only the target contact from the merge remains searchable.\n\n### Contact Creation Delay\n\nIf a contact has recently been created, there is a possibility that it will not yet be available when searching. This means that it may not appear in the response. This delay can take a few minutes. If you need to be instantly notified it is recommended to use webhooks and iterate to see if they match your search filters.\n\n### Nesting & Limitations\n\nYou can nest these filters in order to get even more granular insights that pinpoint exactly what you need. Example: (1 OR 2) AND (3 OR 4).\nThere are some limitations to the amount of multiple's there can be:\n* There's a limit of max 2 nested filters\n* There's a limit of max 15 filters for each AND or OR group\n\n### Searching for Timestamp Fields\n\nAll timestamp fields (created_at, updated_at etc.) are filtered by UTC calendar day in Contact Search. An equality (=) query on a timestamp matches any contact whose value falls on the same UTC day, so filtering by a value the API returned reliably matches that contact regardless of your workspace's timezone. Comparisons (>, <) are evaluated at UTC day granularity.\nFor example, if you search for all Contacts with a created_at value greater (>) than 1577869200 (the UNIX timestamp for January 1st, 2020 9:00 AM UTC), that will be interpreted as 1577836800 (January 1st, 2020 12:00 AM UTC). The search results will then include Contacts created from January 2nd, 2020 12:00 AM UTC onwards.\nIf you'd like to get contacts created on January 1st, 2020 (UTC) you should search with a created_at value equal (=) to 1577836800 (January 1st, 2020 12:00 AM UTC).\nThis behaviour applies only to timestamps used in search queries. The search results will still contain the full UNIX timestamp and be sorted accordingly.\n\n### Accepted Fields\n\nMost key listed as part of the Contacts Model are searchable, whether writeable or not. The value you search for has to match the accepted type, otherwise the query will fail (ie. as `created_at` accepts a date, the `value` cannot be a string such as `\"foorbar\"`).\n\n| Field                              | Type                           |\n| ---------------------------------- | ------------------------------ |\n| id                                 | String                         |\n| role                               | String<br>Accepts user or lead |\n| name                               | String                         |\n| avatar                             | String                         |\n| owner_id                           | String                         |\n| email                              | String                         |\n| email_domain                       | String                         |\n| phone                              | String                         |\n| formatted_phone                    | String                         |\n| external_id                        | String                         |\n| created_at                         | Date (UNIX Timestamp)          |\n| signed_up_at                       | Date (UNIX Timestamp)          |\n| updated_at                         | Date (UNIX Timestamp)          |\n| last_seen_at                       | Date (UNIX Timestamp)          |\n| last_contacted_at                  | Date (UNIX Timestamp)          |\n| last_replied_at                    | Date (UNIX Timestamp)          |\n| last_email_opened_at               | Date (UNIX Timestamp)          |\n| last_email_clicked_at              | Date (UNIX Timestamp)          |\n| language_override                  | String                         |\n| browser                            | String                         |\n| browser_language                   | String                         |\n| os                                 | String                         |\n| location.country                   | String                         |\n| location.region                    | String                         |\n| location.city                      | String                         |\n| unsubscribed_from_emails           | Boolean                        |\n| marked_email_as_spam               | Boolean                        |\n| has_hard_bounced                   | Boolean                        |\n| ios_last_seen_at                   | Date (UNIX Timestamp)          |\n| ios_app_version                    | String                         |\n| ios_device                         | String                         |\n| ios_app_device                     | String                         |\n| ios_os_version                     | String                         |\n| ios_app_name                       | String                         |\n| ios_sdk_version                    | String                         |\n| android_last_seen_at               | Date (UNIX Timestamp)          |\n| android_app_version                | String                         |\n| android_device                     | String                         |\n| android_app_name                   | String                         |\n| andoid_sdk_version                 | String                         |\n| segment_id                         | String                         |\n| tag_id                             | String                         |\n| custom_attributes.{attribute_name} | String                         |\n\n### Accepted Operators\n\n{% admonition type=\"warning\" name=\"Searching based on `created_at`\" %}\n  You cannot use the `<=` or `>=` operators to search by `created_at`.\n{% /admonition %}\n\nThe table below shows the operators you can use to define how you want to search for the value.  The operator should be put in as a string (`\"=\"`). The operator has to be compatible with the field's type (eg. you cannot search with `>` for a given string value as it's only compatible for integer's and dates).\n\n| Operator | Valid Types                      | Description                                                      |\n| :------- | :------------------------------- | :--------------------------------------------------------------- |\n| =        | All                              | Equals                                                           |\n| !=       | All                              | Doesn't Equal                                                    |\n| IN       | All                              | In<br>Shortcut for `OR` queries<br>Values must be in Array       |\n| NIN      | All                              | Not In<br>Shortcut for `OR !` queries<br>Values must be in Array |\n| >        | Integer<br>Date (UNIX Timestamp) | Greater than                                                     |\n| <       | Integer<br>Date (UNIX Timestamp) | Lower than                                                       |\n| ~        | String                           | Contains                                                         |\n| !~       | String                           | Doesn't Contain                                                  |\n| ^        | String                           | Starts With                                                      |\n| $        | String                           | Ends With                                                        |\n"
+      description: "You can search for multiple contacts by the value of their attributes in order to fetch exactly who you want.\n\nTo search for contacts, you need to send a `POST` request to `https://api.intercom.io/contacts/search`.\n\nThis will accept a query object in the body which will define your filters in order to search for contacts.\n\n{% admonition type=\"warning\" name=\"Optimizing search queries\" %}\n  Search queries can be complex, so optimizing them can help the performance of your search.\n  Use the `AND` and `OR` operators to combine multiple filters to get the exact results you need and utilize\n  pagination to limit the number of results returned. The default is `50` results per page.\n  See the [pagination section](https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/pagination/#example-search-conversations-request) for more details on how to use the `starting_after` param.\n{% /admonition %}\n### Merged Contacts\n\nContacts that have been merged (via POST /contacts/merge) are excluded from search results. If a contact was recently merged into another, it will no longer appear in queries filtered by `updated_at` or any other field. Only the target contact from the merge remains searchable.\n\n### Contact Creation Delay\n\nIf a contact has recently been created, there is a possibility that it will not yet be available when searching. This means that it may not appear in the response. This delay can take a few minutes. If you need to be instantly notified it is recommended to use webhooks and iterate to see if they match your search filters.\n\n### Nesting & Limitations\n\nYou can nest these filters in order to get even more granular insights that pinpoint exactly what you need. Example: (1 OR 2) AND (3 OR 4).\nThere are some limitations to the amount of multiple's there can be:\n* There's a limit of max 2 nested filters\n* There's a limit of max 15 filters for each AND or OR group\n\n### Searching for Timestamp Fields\n\nTimestamp fields (`created_at`, `updated_at` etc.) and Date custom attributes are matched by calendar day. Sub-day precision (hour, minute, second) is not supported.\n\nThe day boundary uses **your workspace's timezone**, so the same query can return different results on two workspaces in different timezones.\n\nBecause the value is truncated to a day:\n\n* `=` matches the whole day.\n* `>` matches from the start of the *next* day, not from the instant you passed.\n* `<` matches everything before the start of that day.\n\nThe `!=`, `>=`, `<=`, `IN` and `NIN` operators are not supported on Date fields and return an error.\n\n**Example**, on a workspace set to UTC. Searching for `created_at` greater than `1577869200` (January 1st, 2020 9:00 AM UTC) truncates that value to `1577836800` (January 1st, 2020 12:00 AM UTC). Because `>` starts at the next day, the results begin from January 2nd, 2020 12:00 AM UTC - not from 9:00 AM on January 1st. On a workspace in another timezone, the boundaries fall on that timezone's midnight instead.\n\nTo get contacts created on January 1st, 2020, search for `created_at` equal to `1577836800`.\n\nOnly search queries behave this way. Responses still carry the full UNIX timestamp, and sorting uses the full value.\n\n### Accepted Fields\n\nMost key listed as part of the Contacts Model are searchable, whether writeable or not. The value you search for has to match the accepted type, otherwise the query will fail (ie. as `created_at` accepts a date, the `value` cannot be a string such as `\"foorbar\"`).\n\n| Field                              | Type                           |\n| ---------------------------------- | ------------------------------ |\n| id                                 | String                         |\n| role                               | String<br>Accepts user or lead |\n| name                               | String                         |\n| avatar                             | String                         |\n| owner_id                           | String                         |\n| email                              | String                         |\n| email_domain                       | String                         |\n| phone                              | String                         |\n| formatted_phone                    | String                         |\n| external_id                        | String                         |\n| created_at                         | Date (UNIX Timestamp)          |\n| signed_up_at                       | Date (UNIX Timestamp)          |\n| updated_at                         | Date (UNIX Timestamp)          |\n| last_seen_at                       | Date (UNIX Timestamp)          |\n| last_contacted_at                  | Date (UNIX Timestamp)          |\n| last_replied_at                    | Date (UNIX Timestamp)          |\n| last_email_opened_at               | Date (UNIX Timestamp)          |\n| last_email_clicked_at              | Date (UNIX Timestamp)          |\n| language_override                  | String                         |\n| browser                            | String                         |\n| browser_language                   | String                         |\n| os                                 | String                         |\n| location.country                   | String                         |\n| location.region                    | String                         |\n| location.city                      | String                         |\n| unsubscribed_from_emails           | Boolean                        |\n| marked_email_as_spam               | Boolean                        |\n| has_hard_bounced                   | Boolean                        |\n| ios_last_seen_at                   | Date (UNIX Timestamp)          |\n| ios_app_version                    | String                         |\n| ios_device                         | String                         |\n| ios_app_device                     | String                         |\n| ios_os_version                     | String                         |\n| ios_app_name                       | String                         |\n| ios_sdk_version                    | String                         |\n| android_last_seen_at               | Date (UNIX Timestamp)          |\n| android_app_version                | String                         |\n| android_device                     | String                         |\n| android_app_name                   | String                         |\n| andoid_sdk_version                 | String                         |\n| segment_id                         | String                         |\n| tag_id                             | String                         |\n| custom_attributes.{attribute_name} | String                         |\n\n### Accepted Operators\n\n{% admonition type=\"warning\" name=\"Operators not supported on Date fields\" %}\n  Date fields (`created_at`, `updated_at`, and any Date custom attribute) do not support the `!=`, `>=`, or `<=` operators. Using them returns an error.\n{% /admonition %}\n\nThe table below shows the operators you can use to define how you want to search for the value. The operator should be put in as a string (`\"=\"`). Which operators are valid depends on the field's type - see the \"Valid Types\" column below. Searching by `tag_id` supports only the `=` and `!=` operators.\n\n| Operator | Valid Types                        | Description                                                            |\n| :------- | :---------------------------------- | :----------------------------------------------------------------------|\n| =        | All                                  | Equals                                                                  |\n| !=       | All except Date                      | Doesn't Equal                                                           |\n| IN       | All except Date and tag_id           | In<br>Shortcut for `OR` queries<br>Values must be in Array              |\n| NIN      | All except Date and tag_id           | Not In<br>Shortcut for `OR !` queries<br>Values must be in Array        |\n| >        | Integer<br>Date             | Greater than<br>On Date fields, matches from the start of the next day |\n| <        | Integer<br>Date             | Lower than<br>On Date fields, matches before the start of the day      |\n| >=       | Integer                     | Greater than or equal to<br>Not supported on Date fields               |\n| <=       | Integer                     | Lower than or equal to<br>Not supported on Date fields                 |\n| ~        | String                               | Contains                                                                |\n| !~       | String                               | Doesn't Contain                                                         |\n| ^        | String                               | Starts With                                                             |\n| $        | String                               | Ends With                                                               |\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1854,7 +1854,7 @@ paths:
                       total_pages: 0
               schema:
                 $ref: "#/components/schemas/contact_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1868,7 +1868,7 @@ paths:
                       message: "Access Token Invalid"
               schema:
                 $ref: "#/components/schemas/error"
-        400:
+        "400":
           description: "Bad Request"
           content:
             application/json:
@@ -1933,9 +1933,9 @@ paths:
       tags:
       - "Contacts"
       operationId: "ListContacts"
-      description: "You can fetch a list of all contacts (ie. users or leads) in your workspace.\n{% admonition type=\"info\" name=\"Merged contacts\" %}\n  Contacts that have been merged (via POST /contacts/merge) will not appear in list results. Only the target contact from the merge remains accessible.\n{% /admonition %}\n{% admonition type=\"warning\" name=\"Pagination\" %}\n  You can use pagination to limit the number of results returned. The default is `50` results per page.\n  See the [pagination section](https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/pagination/#pagination-for-list-apis) for more details on how to use the `starting_after` param.\n{% /admonition %}\n"
+      description: "You can fetch a list of all contacts (ie. users or leads) in your workspace.\n{% admonition type=\"info\" name=\"Merged contacts\" %}\n  Contacts that have been merged (via POST /contacts/merge) will not appear in list results. Only the target contact from the merge remains accessible.\n{% /admonition %}\n{% admonition type=\"warning\" name=\"Pagination\" %}\n  You can use pagination to limit the number of results returned. The default is `10` results per page, with a maximum of `150`.\n  See the [pagination section](https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/pagination/#pagination-for-list-apis) for more details on how to use the `starting_after` param.\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -1952,7 +1952,7 @@ paths:
                       total_pages: 0
               schema:
                 $ref: "#/components/schemas/contact_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -1977,9 +1977,9 @@ paths:
       tags:
       - "Conversations"
       operationId: "createConversation"
-      description: "You can create a conversation that has been initiated by a contact (ie. user or lead).\nThe conversation can be an in-app message only.\n\n{% admonition type=\"info\" name=\"Sending for visitors\" %}\nYou can also send a message from a visitor by specifying their `user_id` or `id` value in the `from` field, along with a `type` field value of `contact`.\nThis visitor will be automatically converted to a contact with a lead role once the conversation is created.\n{% /admonition %}\n\nThis will return the Message model that has been created.\n\n"
+      description: "You can create a conversation that has been initiated by a contact (ie. user or lead).\nBy default, the conversation is created as an in-app message. Set `message_type` to `email` to create it on the email channel instead; `subject` is then required.\n\n{% admonition type=\"info\" name=\"Sending for visitors\" %}\nYou can also send a message from a visitor by specifying their `user_id` or `id` value in the `from` field, along with a `type` field value of `contact`.\nThis visitor will be automatically converted to a contact with a lead role once the conversation is created.\n{% /admonition %}\n\nThis will return the Message model that has been created.\n\n"
       responses:
-        200:
+        "200":
           description: "conversation created"
           content:
             application/json:
@@ -1997,7 +1997,7 @@ paths:
                 - $ref: "#/components/schemas/message"
                 required:
                 - "conversation_id"
-        404:
+        "404":
           description: "Contact Not Found"
           content:
             application/json:
@@ -2011,7 +2011,7 @@ paths:
                       message: "User Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2025,7 +2025,7 @@ paths:
                       message: "Access Token Invalid"
               schema:
                 $ref: "#/components/schemas/error"
-        403:
+        "403":
           description: "API plan restricted"
           content:
             application/json:
@@ -2093,7 +2093,7 @@ paths:
       operationId: "retrieveConversation"
       description: "\nYou can fetch the details of a single conversation.\n\nThis will return a single Conversation model with all its conversation parts.\n\n{% admonition type=\"warning\" name=\"Hard limit of 500 parts\" %}\nThe maximum number of conversation parts that can be returned via the API is 500. If you have more than that we will return the 500 most recent conversation parts.\n{% /admonition %}\n\nFor AI agent conversation metadata, please note that you need to have the agent enabled in your workspace, which is a [paid feature](https://www.intercom.com/help/en/articles/8205718-fin-resolutions#h_97f8c2e671).\n"
       responses:
-        200:
+        "200":
           description: "conversation found"
           content:
             application/json:
@@ -2168,9 +2168,7 @@ paths:
                         created_at: 1663597223
                         updated_at: 1663597260
                         notified_at: 1663597260
-                        assigned_to:
-                          type: "contact"
-                          id: "1a2b3c"
+                        assigned_to: null
                         author:
                           type: "admin"
                           id: "274"
@@ -2187,6 +2185,10 @@ paths:
                           name: "Test tag"
                         event_details: null
                         app_package_code: null
+                        translations:
+                          original: "en"
+                          en: "<p>Okay!</p>"
+                          es: "<p>¡Vale!</p>"
                       - type: "conversation_part"
                         id: 2
                         part_type: "custom_action_started"
@@ -2262,7 +2264,7 @@ paths:
                       total_count: 4
               schema:
                 $ref: "#/components/schemas/conversation"
-        404:
+        "404":
           description: "Not found"
           content:
             application/json:
@@ -2276,7 +2278,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2290,7 +2292,7 @@ paths:
                       message: "Access Token Invalid"
               schema:
                 $ref: "#/components/schemas/error"
-        403:
+        "403":
           description: "API plan restricted"
           content:
             application/json:
@@ -2315,7 +2317,7 @@ paths:
       - name: "include_monitors"
         in: "query"
         required: false
-        description: "If set to true, the response will include a `monitor_evaluations` array on each conversation with any QA monitor results that flagged it."
+        description: "If set to true, the response will include a `monitor_evaluations` array on each conversation with the latest QA monitor evaluation for each monitor that has evaluated it."
         example: true
         schema:
           type: "boolean"
@@ -2333,7 +2335,7 @@ paths:
       operationId: "searchConversations"
       description: "You can search for multiple conversations by the value of their attributes in order to fetch exactly which ones you want.\n\nTo search for conversations, you need to send a `POST` request to `https://api.intercom.io/conversations/search`.\n\nThis will accept a query object in the body which will define your filters in order to search for conversations.\n{% admonition type=\"warning\" name=\"Optimizing search queries\" %}\n  Search queries can be complex, so optimizing them can help the performance of your search.\n  Use the `AND` and `OR` operators to combine multiple filters to get the exact results you need and utilize\n  pagination to limit the number of results returned. The default is `20` results per page and maximum is `150`.\n  See the [pagination section](https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/pagination/#example-search-conversations-request) for more details on how to use the `starting_after` param.\n{% /admonition %}\n\n### Nesting & Limitations\n\nYou can nest these filters in order to get even more granular insights that pinpoint exactly what you need. Example: (1 OR 2) AND (3 OR 4).\nThere are some limitations to the amount of multiple's there can be:\n- There's a limit of max 2 nested filters\n- There's a limit of max 15 filters for each AND or OR group\n\n### Accepted Fields\n\nMost keys listed in the conversation model are searchable, whether writeable or not. The value you search for has to match the accepted type, otherwise the query will fail (ie. as `created_at` accepts a date, the `value` cannot be a string such as `\"foorbar\"`).\nThe `source.body` field is unique as the search will not be performed against the entire value, but instead against every element of the value separately. For example, when searching for a conversation with a `\"I need support\"` body - the query should contain a `=` operator with the value `\"support\"` for such conversation to be returned. A query with a `=` operator and a `\"need support\"` value will not yield a result.\n\n| Field                                     | Type                                                                                                                                                   |\n| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |\n| id                                        | String                                                                                                                                                 |\n| created_at                                | Date (UNIX timestamp)                                                                                                                                  |\n| updated_at                                | Date (UNIX timestamp)                                                                                                                                  |\n| source.type                               | String<br>Accepted fields are `conversation`, `email`, `facebook`, `instagram`, `phone_call`, `phone_switch`, `push`, `sms`, `twitter` and `whatsapp`. |\n| source.id                                 | String                                                                                                                                                 |\n| source.delivered_as                       | String                                                                                                                                                 |\n| source.subject                            | String                                                                                                                                                 |\n| source.body                               | String                                                                                                                                                 |\n| source.author.id                          | String                                                                                                                                                 |\n| source.author.type                        | String                                                                                                                                                 |\n| source.author.name                        | String                                                                                                                                                 |\n| source.author.email                       | String                                                                                                                                                 |\n| source.url                                | String                                                                                                                                                 |\n| contact_ids                               | String                                                                                                                                                 |\n| teammate_ids                              | String                                                                                                                                                 |\n| admin_assignee_id                         | Integer                                                                                                                                                |\n| team_assignee_id                          | Integer                                                                                                                                                |\n| channel_initiated                         | String                                                                                                                                                 |\n| open                                      | Boolean                                                                                                                                                |\n| read                                      | Boolean                                                                                                                                                |\n| state                                     | String                                                                                                                                                 |\n| waiting_since                             | Date (UNIX timestamp)                                                                                                                                  |\n| snoozed_until                             | Date (UNIX timestamp)                                                                                                                                  |\n| tag_ids                                   | String                                                                                                                                                 |\n| priority                                  | String                                                                                                                                                 |\n| statistics.time_to_assignment             | Integer                                                                                                                                                |\n| statistics.time_to_admin_reply            | Integer                                                                                                                                                |\n| statistics.time_to_first_close            | Integer                                                                                                                                                |\n| statistics.time_to_last_close             | Integer                                                                                                                                                |\n| statistics.median_time_to_reply           | Integer                                                                                                                                                |\n| statistics.first_contact_reply_at         | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.first_assignment_at            | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.first_admin_reply_at           | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.first_close_at                 | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.last_assignment_at             | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.last_assignment_admin_reply_at | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.last_contact_reply_at          | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.last_admin_reply_at            | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.last_close_at                  | Date (UNIX timestamp)                                                                                                                                  |\n| statistics.last_closed_by_id              | String                                                                                                                                                 |\n| statistics.count_reopens                  | Integer                                                                                                                                                |\n| statistics.count_assignments              | Integer                                                                                                                                                |\n| statistics.count_conversation_parts       | Integer                                                                                                                                                |\n| conversation_rating.requested_at          | Date (UNIX timestamp)                                                                                                                                  |\n| conversation_rating.replied_at            | Date (UNIX timestamp)                                                                                                                                  |\n| conversation_rating.score                 | Integer                                                                                                                                                |\n| conversation_rating.remark                | String                                                                                                                                                 |\n| conversation_rating.contact_id            | String                                                                                                                                                 |\n| conversation_rating.admin_d               | String                                                                                                                                                 |\n| ai_agent_participated                     | Boolean                                                                                                                                                |\n| ai_agent.resolution_state                 | String                                                                                                                                                 |\n| ai_agent.last_answer_type                 | String                                                                                                                                                 |\n| ai_agent.rating                           | Integer                                                                                                                                                |\n| ai_agent.rating_remark                    | String                                                                                                                                                 |\n| ai_agent.source_type                      | String                                                                                                                                                 |\n| ai_agent.source_title                     | String                                                                                                                                                 |\n\n### Accepted Operators\n\nThe table below shows the operators you can use to define how you want to search for the value.  The operator should be put in as a string (`\"=\"`). The operator has to be compatible with the field's type  (eg. you cannot search with `>` for a given string value as it's only compatible for integer's and dates).\n\n| Operator | Valid Types                    | Description                                                  |\n| :------- | :----------------------------- | :----------------------------------------------------------- |\n| =        | All                            | Equals                                                       |\n| !=       | All                            | Doesn't Equal                                                |\n| IN       | All                            | In  Shortcut for `OR` queries  Values most be in Array       |\n| NIN      | All                            | Not In  Shortcut for `OR !` queries  Values must be in Array |\n| >        | Integer  Date (UNIX Timestamp) | Greater (or equal) than                                      |\n| <       | Integer  Date (UNIX Timestamp) | Lower (or equal) than                                        |\n| ~        | String                         | Contains                                                     |\n| !~       | String                         | Doesn't Contain                                              |\n| ^        | String                         | Starts With                                                  |\n| $        | String                         | Ends With                                                    |\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -2431,9 +2433,9 @@ paths:
       operationId: "createDataEvent"
       description: "\nYou will need an Access Token that has write permissions to send Events. Once you have a key you can submit events via POST to the Events resource, which is located at https://api.intercom.io/events, or you can send events using one of the client libraries. When working with the HTTP API directly a client should send the event with a `Content-Type` of `application/json`.\n\nWhen using the JavaScript API, [adding the code to your app](http://docs.intercom.io/configuring-Intercom/tracking-user-events-in-your-app) makes the Events API available. Once added, you can submit an event using the `trackEvent` method. This will associate the event with the Lead or currently logged-in user or logged-out visitor/lead and send it to Intercom. The final parameter is a map that can be used to send optional metadata about the event.\n\nWith the Ruby client you pass a hash describing the event to `Intercom::Event.create`, or call the `track_user` method directly on the current user object (e.g. `user.track_event`).\n\n**NB: For the JSON object types, please note that we do not currently support nested JSON structure.**\n\n| Type            | Description                                                                                                                                                                                                     | Example                                                                           |\n| :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- |\n| String          | The value is a JSON String                                                                                                                                                                                      | `\"source\":\"desktop\"`                                                              |\n| Number          | The value is a JSON Number                                                                                                                                                                                      | `\"load\": 3.67`                                                                    |\n| Date            | The key ends with the String `_date` and the value is a [Unix timestamp](http://en.wikipedia.org/wiki/Unix_time), assumed to be in the [UTC](http://en.wikipedia.org/wiki/Coordinated_Universal_Time) timezone. | `\"contact_date\": 1392036272`                                                      |\n| Link            | The value is a HTTP or HTTPS URI.                                                                                                                                                                               | `\"article\": \"https://example.org/ab1de.html\"`                                     |\n| Rich Link       | The value is a JSON object that contains `url` and `value` keys.                                                                                                                                                | `\"article\": {\"url\": \"https://example.org/ab1de.html\", \"value\":\"the dude abides\"}` |\n| Monetary Amount | The value is a JSON object that contains `amount` and `currency` keys. The `amount` key is a positive integer representing the amount in cents. The price in the example to the right denotes €349.99.          | `\"price\": {\"amount\": 34999, \"currency\": \"eur\"}`                                   |\n\n**Lead Events**\n\nWhen submitting events for Leads, you will need to specify the Lead's `id`.\n\n**Metadata behaviour**\n\n- We currently limit the number of tracked metadata keys to 10 per event. Once the quota is reached, we ignore any further keys we receive. The first 10 metadata keys are determined by the order in which they are sent in with the event.\n- It is not possible to change the metadata keys once the event has been sent. A new event will need to be created with the new keys and you can archive the old one.\n- There might be up to 24 hrs delay when you send a new metadata for an existing event.\n\n**Event de-duplication**\n\nThe API may detect and ignore duplicate events. Each event is uniquely identified as a combination of the following data - the Workspace identifier, the Contact external identifier, the Data Event name and the Data Event created time. As a result, it is **strongly recommended** to send a second granularity Unix timestamp in the `created_at` field.\n\nDuplicated events are responded to using the normal `202 Accepted` code - an error is not thrown, however repeat requests will be counted against any rate limit that is in place.\n\n### HTTP API Responses\n\n- Successful responses to submitted events return `202 Accepted` with an empty body.\n- Unauthorised access will be rejected with a `401 Unauthorized` or `403 Forbidden` response code.\n- Events sent about users that cannot be found will return a `404 Not Found`.\n- Event lists containing duplicate events will have those duplicates ignored.\n- Server errors will return a `500` response code and may contain an error message in the body.\n\n"
       responses:
-        202:
+        "202":
           description: "successful"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2505,7 +2507,7 @@ paths:
       operationId: "lisDataEvents"
       description: "\n> \U0001F6A7\n>\n> Please note that you can only 'list' events that are less than 90 days old. Event counts and summaries will still include your events older than 90 days but you cannot 'list' these events individually if they are older than 90 days\n\nThe events belonging to a customer can be listed by sending a GET request to `https://api.intercom.io/events` with a user or lead identifier along with a `type` parameter. The identifier parameter can be one of `user_id`, `email` or `intercom_user_id`. The `type` parameter value must be `user`.\n\n- `https://api.intercom.io/events?type=user&user_id={user_id}`\n- `https://api.intercom.io/events?type=user&email={email}`\n- `https://api.intercom.io/events?type=user&intercom_user_id={id}` (this call can be used to list leads)\n\nThe `email` parameter value should be [url encoded](http://en.wikipedia.org/wiki/Percent-encoding) when sending.\n\nYou can optionally define the result page size as well with the `per_page` parameter.\n"
       responses:
-        200:
+        "200":
           description: "Successful response"
           content:
             application/json:
@@ -2521,7 +2523,7 @@ paths:
                     user_id: "3ecf64d0-9ed1-4e9f-88e1-da7d6e6782f3"
               schema:
                 $ref: "#/components/schemas/data_event_summary"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2546,9 +2548,9 @@ paths:
       tags:
       - "Messages"
       operationId: "createMessage"
-      description: "You can create a message that has been initiated by an admin. The conversation can be either an in-app message, an email or whatsapp.\n\n> \U0001F6A7 Sending for visitors\n>\n> There can be a short delay between when a contact is created and when a contact becomes available to be messaged through the API. A 404 Not Found error will be returned in this case.\n\nThis will return the Message model that has been created.\n\n> \U0001F6A7 Retrieving Associated Conversations\n>\n> As this is a message, there will be no conversation present until the contact responds. Once they do, you will have to search for a contact's conversations with the id of the message.\n"
+      description: "You can create a message that has been initiated by an admin. The conversation can be either an in-app message, an email or whatsapp.\n\n> \U0001F6A7 Sending for visitors\n>\n> There can be a short delay between when a contact is created and when a contact becomes available to be messaged through the API. A 404 Not Found error will be returned in this case.\n\nThis will return the Message model that has been created.\n\n> \U0001F6A7 Retrieving Associated Conversations\n>\n> For in-app and email messages, there will be no conversation present until the contact responds. Once they do, you will have to search for a contact's conversations with the id of the message.\n>\n> For `whatsapp` messages, the conversation is created when the message is sent, and its id is returned as `conversation_id`.\n\n{% admonition type=\"warning\" name=\"Messages from contacts\" %}\n`from` should be an admin. A request with a user or lead as `from` is not rejected: it creates a conversation initiated by that contact, as the Create a conversation endpoint (`POST /conversations`) does, and the `to`, `cc` and `bcc` fields are ignored. To create a conversation initiated by a contact, use `POST /conversations`.\n{% /admonition %}\n"
       responses:
-        200:
+        "200":
           description: "admin message created"
           content:
             application/json:
@@ -2584,10 +2586,26 @@ paths:
                       email: "admin299@email.com"
                       away_mode_enabled: false
                       away_mode_reassign: false
+                admin whatsapp message created:
+                  value:
+                    type: "admin_message"
+                    id: "20"
+                    created_at: 1734537790
+                    body: "Hi Username 123, your account is still active."
+                    message_type: "whatsapp"
+                    conversation_id: "615"
+                    owner:
+                      type: "admin"
+                      id: "991267817"
+                      name: "Ciaran300 Lee"
+                      email: "admin300@email.com"
+                      away_mode_enabled: false
+                      away_mode_reassign: false
+                    whatsapp_message_id: "wamid.abc123"
               schema:
                 $ref: "#/components/schemas/message"
-        400:
-          description: "No body supplied for email message"
+        "400":
+          description: "Invalid request"
           content:
             application/json:
               examples:
@@ -2598,6 +2616,90 @@ paths:
                     errors:
                     - code: "parameter_invalid"
                       message: "Body is required"
+                WhatsApp not enabled for workspace:
+                  value:
+                    type: "error.list"
+                    request_id: "4e1b7c92-3a5d-4f08-b6e2-9d7a0c3f5b18"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "This app is not allowed to send WhatsApp messages"
+                WhatsApp template missing:
+                  value:
+                    type: "error.list"
+                    request_id: "a7d3e5f1-2b64-4c9a-8e17-5f0b3d9c6a24"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "template is required for WhatsApp messages"
+                WhatsApp components missing:
+                  value:
+                    type: "error.list"
+                    request_id: "6c2f9a8d-7e13-4b5c-a0d4-1e8b7f3c2d95"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "Components must be provided for WhatsApp messages"
+                WhatsApp integration not found:
+                  value:
+                    type: "error.list"
+                    request_id: "d9e4b1a6-5c37-4f2e-9b80-3a6d2c7e1f43"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "No WhatsApp integration found for this app"
+                WhatsApp sender number invalid:
+                  value:
+                    type: "error.list"
+                    request_id: "2f8a6d3c-1b95-4e7a-8c42-7d0e5b9a3f61"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "Sender WhatsApp number format is invalid"
+                WhatsApp sender number not registered:
+                  value:
+                    type: "error.list"
+                    request_id: "b3c7e9f2-6a14-4d8b-9e05-2c1f8a4d7b36"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "Sender WhatsApp number is not registered in this workspace"
+                WhatsApp template not found:
+                  value:
+                    type: "error.list"
+                    request_id: "5e0d2a7b-9c63-4f1e-a8b4-6d3c9e2f0a57"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "template 'order_update' does not exist"
+                WhatsApp recipient phone missing:
+                  value:
+                    type: "error.list"
+                    request_id: "8a4f1c6e-3d27-4b9a-b5e1-0f7c2a8d4e69"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "WhatsApp message payload must include phone."
+                WhatsApp recipient phone invalid:
+                  value:
+                    type: "error.list"
+                    request_id: "c1e6a3d8-4f52-4a7b-9d03-8b5e1c7f2a94"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "Recipient does not have a valid phone number."
+                WhatsApp template not available in locale:
+                  value:
+                    type: "error.list"
+                    request_id: "7b9d2e4f-8a16-4c3e-b7a5-1d0f6c3e9b28"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "template 'order_update' is not available in locale 'fr' (available: en, es)"
+                WhatsApp template locale ambiguous:
+                  value:
+                    type: "error.list"
+                    request_id: "e5a8c0b3-2d79-4f6a-8c14-9e3b7d1a5f02"
+                    errors:
+                    - code: "parameter_invalid"
+                      message: "template 'order_update' exists in multiple regional variants (en_GB, en_US); pass an explicit locale"
+                WhatsApp multiple recipients:
+                  value:
+                    type: "error.list"
+                    request_id: "3d6f8b1a-7e42-4c9d-a2b5-4f0e8c6d3a71"
+                    errors:
+                    - code: "data_invalid"
+                      message: "To field must not contains an array of recipients."
                 No body supplied for email message:
                   value:
                     type: "error.list"
@@ -2605,9 +2707,16 @@ paths:
                     errors:
                     - code: "parameter_invalid"
                       message: "Body is required"
+                WhatsApp monthly limit reached:
+                  value:
+                    type: "error.list"
+                    request_id: "1784636f-337d-44ef-8e5f-4aaadac491d5"
+                    errors:
+                    - code: "whatsapp_monthly_limit_reached"
+                      message: "Monthly limit of 100,000 WhatsApp message sends reached. Sending resumes on the 1st of next month. To keep sending, contact your account manager."
               schema:
                 $ref: "#/components/schemas/error"
-        422:
+        "422":
           description: "No subject supplied for email message"
           content:
             application/json:
@@ -2621,7 +2730,7 @@ paths:
                       message: "No subject supplied for email message"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2635,8 +2744,8 @@ paths:
                       message: "Access Token Invalid"
               schema:
                 $ref: "#/components/schemas/error"
-        403:
-          description: "API plan restricted"
+        "403":
+          description: "Forbidden"
           content:
             application/json:
               examples:
@@ -2647,6 +2756,34 @@ paths:
                     errors:
                     - code: "api_plan_restricted"
                       message: "Active subscription needed."
+                WhatsApp recipient blocked:
+                  value:
+                    type: "error.list"
+                    request_id: "9c3e7a1f-5b28-4d6e-8f04-2a9d6c1b7e53"
+                    errors:
+                    - code: "whatsapp_recipient_blocked"
+                      message: "The recipient associated with this phone number has been blocked."
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          description: "Server error"
+          content:
+            application/json:
+              examples:
+                WhatsApp message not sent:
+                  value:
+                    type: "error.list"
+                    request_id: "f2b8d4a6-1c73-4e9f-b0a5-7d3e9c2f6a18"
+                    errors:
+                    - code: "server_error"
+                      message: "Failed to send WhatsApp message: (#131026) Message undeliverable"
+                WhatsApp conversation not created:
+                  value:
+                    type: "error.list"
+                    request_id: "6a1d9f3c-8e54-4b2a-9c07-3f5b1e8d4a26"
+                    errors:
+                    - code: "server_error"
+                      message: "Failed to create WhatsApp conversation - no conversation returned"
               schema:
                 $ref: "#/components/schemas/error"
       requestBody:
@@ -2701,7 +2838,7 @@ paths:
                     type: "admin"
                     id: "991267817"
                   to:
-                    phone: 5547999998888
+                    phone: "+5547999998888"
                     name: "John Doe"
                   message_type: "whatsapp"
                   components:
@@ -2759,7 +2896,7 @@ paths:
       operationId: "listTags"
       description: "You can fetch a list of all tags for a given workspace.\n\n"
       responses:
-        200:
+        "200":
           description: "successful"
           content:
             application/json:
@@ -2773,7 +2910,7 @@ paths:
                       name: "Manual tag 1"
               schema:
                 $ref: "#/components/schemas/tag_list"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2807,7 +2944,7 @@ paths:
       operationId: "findTag"
       description: "You can fetch the details of tags that are on the workspace by their id.\nThis will return a tag object.\n"
       responses:
-        200:
+        "200":
           description: "Tag found"
           content:
             application/json:
@@ -2819,7 +2956,7 @@ paths:
                     name: "Manual tag"
               schema:
                 $ref: "#/components/schemas/tag_basic"
-        404:
+        "404":
           description: "Tag not found"
           content:
             application/json:
@@ -2833,7 +2970,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -2866,9 +3003,9 @@ paths:
       operationId: "deleteTag"
       description: "You can delete the details of tags that are on the workspace by passing in the id."
       responses:
-        200:
+        "200":
           description: "Successful"
-        404:
+        "404":
           description: "Resource not found"
           content:
             application/json:
@@ -2882,7 +3019,7 @@ paths:
                       message: "Resource Not Found"
               schema:
                 $ref: "#/components/schemas/error"
-        400:
+        "400":
           description: "Tag has dependent objects"
           content:
             application/json:
@@ -2896,7 +3033,7 @@ paths:
                       message: "Unable to delete Tag with dependent objects. Segments: Seg 1."
               schema:
                 $ref: "#/components/schemas/error"
-        401:
+        "401":
           description: "Unauthorized"
           content:
             application/json:
@@ -3418,7 +3555,7 @@ components:
     article_statistics:
       title: "Article Statistics"
       type: "object"
-      description: "The statistics of an article."
+      description: "The statistics of an article. Returned on the single-article endpoints (retrieve, create, update, and the draft endpoints); the list and search endpoints leave it out."
       nullable: true
       properties:
         type:
@@ -3430,9 +3567,9 @@ components:
           example: "article_statistics"
         views:
           type: "integer"
-          description: "The number of total views the article has received."
+          description: "The number of views the article has received, as a single total rather than per period."
           example: 10
-        conversions:
+        conversations:
           type: "integer"
           description: "The number of conversations started from the article."
           example: 0
@@ -3952,13 +4089,11 @@ components:
           example: 1571672154
         signed_up_at:
           type: "integer"
-          format: "date-time"
           nullable: true
           description: "(Unix timestamp in seconds) The time specified for when a contact signed up."
           example: 1571672154
         last_seen_at:
           type: "integer"
-          format: "date-time"
           nullable: true
           description: "(Unix timestamp in seconds) The time when the contact was last seen (either where the Intercom Messenger was installed or when specified manually)."
           example: 1571672154
@@ -4497,7 +4632,7 @@ components:
             id: "abc-def-uuid"
         monitor_evaluations:
           type: "array"
-          description: "QA monitor evaluations that flagged this conversation. Only included when `include_monitors=true` is passed as a query parameter."
+          description: "The latest QA monitor evaluation for each monitor that has evaluated this conversation, whatever its result. Only included when `include_monitors=true` is passed as a query parameter."
           items:
             $ref: "#/components/schemas/conversation_monitor_evaluation"
         scorecards:
@@ -4639,7 +4774,7 @@ components:
             id: "abc-def-uuid"
         monitor_evaluations:
           type: "array"
-          description: "QA monitor evaluations that flagged this conversation. Only included when `include_monitors=true` is passed as a query parameter."
+          description: "The latest QA monitor evaluation for each monitor that has evaluated this conversation, whatever its result. Only included when `include_monitors=true` is passed as a query parameter."
           items:
             $ref: "#/components/schemas/conversation_monitor_evaluation"
         scorecards:
@@ -4680,7 +4815,7 @@ components:
       type: "object"
       x-tags:
       - "Conversations"
-      description: "A QA monitor evaluation that flagged this conversation. Returned in the `monitor_evaluations` array on conversation responses when `include_monitors=true` is passed."
+      description: "A QA monitor evaluation of this conversation. Returned in the `monitor_evaluations` array on conversation responses when `include_monitors=true` is passed."
       properties:
         monitor_id:
           type: "string"
@@ -4698,8 +4833,8 @@ components:
           example: "prompt"
         result:
           type: "string"
-          description: "The evaluation outcome reported by the monitor."
-          example: "flagged"
+          description: "The evaluation outcome reported by the monitor: `included` (the conversation matches the monitor's criteria), `excluded`, `error` or `awaiting_async_data`."
+          example: "included"
         explanation:
           type: "string"
           nullable: true
@@ -4931,7 +5066,7 @@ components:
         assigned_to:
           $ref: "#/components/schemas/reference"
           nullable: true
-          description: "The id of the admin that was assigned the conversation by this conversation_part (null if there has been no change in assignment.)"
+          description: "The assignee this conversation_part assigned the conversation to, as a reference whose `type` is `admin`, `team` or `bot`. When the part unassigned the conversation, `type` is `nobody_admin` and `id` is `null`. Null when the part did not change the assignment, or when the assignee has since been deleted."
         author:
           $ref: "#/components/schemas/conversation_part_author"
         attachments:
@@ -4977,6 +5112,21 @@ components:
           nullable: true
           example: "test-integration"
           description: "The app package code if this part was created via API. null if the part was not created via API."
+        translations:
+          type: "object"
+          nullable: true
+          description: "A map of the reply text keyed by locale code. Backs the `conversation.admin.replied.translated` webhook topic. `original` holds the locale code the reply was written in, when it is known; every other key holds the reply translated into that locale."
+          properties:
+            original:
+              type: "string"
+              description: "The locale code identifying the language the reply was originally written in."
+              example: "en"
+          additionalProperties:
+            type: "string"
+          example:
+            original: "en"
+            en: "<p>Hello</p>"
+            fr: "<p>Bonjour</p>"
     conversation_part_author:
       title: "Conversation part author"
       type: "object"
@@ -4993,12 +5143,13 @@ components:
         name:
           type: "string"
           nullable: true
-          description: "The name of the author"
+          description: "The name of the author. `null` if the author is a contact that has since been archived or deleted."
           example: "Operator"
         email:
           type: "string"
           format: "email"
-          description: "The email of the author"
+          nullable: true
+          description: "The email of the author. `null` if the author is a contact that has since been archived or deleted."
           example: "operator+abcd1234@intercom.io"
         from_ai_agent:
           type: "boolean"
@@ -5446,13 +5597,11 @@ components:
               enum:
               - "lead"
               - "user"
-              - "contact"
               description: "The role associated to the contact - user or lead."
               example: "user"
             id:
               type: "string"
               description: "The identifier for the contact which is given by Intercom."
-              format: "uuid"
               minLength: 24
               maxLength: 24
               example: "536e564f316c83104c000020"
@@ -5479,6 +5628,10 @@ components:
           format: "date-time"
           description: "The time the conversation was created as a UTC Unix timestamp. If not provided, the current time will be used. This field is only recommneded for migrating past conversations from another source into Intercom."
           example: 1671028894
+        message_type:
+          type: "string"
+          description: "The type of message to create. Set to `email` to create the conversation on the email channel; `subject` is then required. When omitted, the conversation is created as an in-app message."
+          example: "email"
         brand_id:
           type: "string"
           description: "The unique identifier of the brand to associate with this conversation."
@@ -5559,11 +5712,11 @@ components:
           example: "Hello there"
         template:
           type: "string"
-          description: "The style of the outgoing message. Possible values `plain` or `personal`."
+          description: "For `email` messages, the style of the outgoing message. Possible values `plain` or `personal`. For `whatsapp` messages, the name of the WhatsApp message template to send. A template that doesn't exist returns a `400` error."
           example: "plain"
         from:
           type: "object"
-          description: "The sender of the message. If not provided, the default sender will be used."
+          description: "The sender of the message. Required. A request without `from` returns a `400` error."
           properties:
             type:
               type: "string"
@@ -5575,6 +5728,10 @@ components:
               type: "integer"
               description: "The identifier for the admin which is given by Intercom."
               example: 394051
+            whatsapp_number:
+              type: "string"
+              description: "For `whatsapp` messages, the WhatsApp number of your workspace to send from, in international format. If you leave it out, a WhatsApp number in your workspace that has the template is used. A number that isn't valid, or isn't registered in your workspace, returns a `400` error."
+              example: "+14155550123"
           required:
           - "type"
           - "id"
@@ -5582,7 +5739,7 @@ components:
           oneOf:
           - $ref: "#/components/schemas/recipient"
           - type: "array"
-            description: "The recipients of the message."
+            description: "The recipients of the message. Not accepted for `whatsapp` messages, which take a single recipient. An array returns a `400` error."
             items:
               $ref: "#/components/schemas/recipient"
             example:
@@ -5616,7 +5773,7 @@ components:
           example: 1590000000
         create_conversation_without_contact_reply:
           type: "boolean"
-          description: "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided."
+          description: "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided. For `whatsapp` messages, a conversation is always opened and this field is ignored."
           default: false
           example: true
       anyOf:
@@ -6447,7 +6604,8 @@ components:
           - "inapp"
           - "facebook"
           - "twitter"
-          description: "The type of message that was sent. Can be email, inapp, facebook or twitter."
+          - "whatsapp"
+          description: "The type of message that was sent. Can be email, inapp, facebook, twitter or whatsapp."
           example: "inapp"
         conversation_id:
           type: "string"
@@ -6668,12 +6826,14 @@ components:
           - "IN"
           - "NIN"
           - "<"
+          - "<="
           - ">"
+          - ">="
           - "~"
           - "!~"
           - "^"
           - "$"
-          description: "The accepted operators you can use to define how you want to search for the value."
+          description: "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error."
           example: ">"
         value:
           oneOf:
@@ -6875,7 +7035,7 @@ components:
           example: 1295
         state:
           type: "string"
-          description: "Whether the article will be `published` or will be a `draft`. Defaults to draft. For multilingual articles, this will be the state of the default language's content."
+          description: "Whether the article will be `published` or will be a `draft`. Omitting this field leaves the publish state unchanged, so a draft stays a draft and an edit to a published article goes live immediately unless that article already has a pending draft or a scheduled publish time is set in the same request. The `PUT /articles/{id}/draft` endpoint ignores this field and always stages a draft. For multilingual articles, this will be the state of the default language's content."
           enum:
           - "published"
           - "draft"
@@ -6941,7 +7101,7 @@ components:
         email_verified:
           type: "boolean"
           nullable: true
-          description: "Whether the contact's email address has been verified. Set to true to indicate you have verified the contact owns this email address, or false to mark it as unverified. Must be supplied together with an email in the same request; sending it without an email returns a 400."
+          description: "Whether the contact has proved they own this email address, for example through a confirmation link or one-time code you sent. Send it together with `email`. `email_verified` without `email` is rejected.\n\nChanging a contact's email resets it to not verified. Intercom reuses leads with a verified email when an inbound email, conversation or ticket matches the address."
           example: true
         phone:
           type: "string"
@@ -6960,13 +7120,11 @@ components:
           example: "https://www.example.com/avatar_image.jpg"
         signed_up_at:
           type: "integer"
-          format: "date-time"
           nullable: true
           description: "(Unix timestamp in seconds) The time specified for when a contact signed up."
           example: 1571672154
         last_seen_at:
           type: "integer"
-          format: "date-time"
           nullable: true
           description: "(Unix timestamp in seconds) The time when the contact was last seen (either where the Intercom Messenger was installed or when specified manually)."
           example: 1571672154
@@ -7042,7 +7200,7 @@ tags:
 - name: "Emails"
   description: "Everything about your Email Settings"
 - name: "Fin Agent"
-  description: "Access Fin programmatically via the Fin Agent API endpoints.\n\n&nbsp;\n\n{% admonition type=\"warning\" %}\nPlease reach out to your accounts team to discuss access and tailored, hands-on support.\n{% /admonition %}\n\n&nbsp;\n\nIntegration is centered around two endpoints (`/fin/start` and `/fin/reply`) and a set of events that notify your application of Fin's status and responses. Events can be delivered via webhooks or Server-Sent Events (SSE). You can also record a customer satisfaction rating with `/fin/csat`.\n\n&nbsp;\n\n**Events**\n\nConfigure a webhook endpoint in the Fin Agent API settings to receive events, or use the `sse_subscription_url` from the API response to subscribe via SSE. See the [setup guide](/docs/guides/fin-agent-api/setup) for configuration details.\n\n- `fin_status_updated` - Fired when Fin's status changes (awaiting_user_reply, escalated, resolved, complete)\n- `fin_replied` - Fired when Fin sends a reply to the user\n- `fin_reply_chunk` - SSE-only streaming event fired during reply generation (requires streaming enabled)\n- `csat_requested` - Fired when Fin asks the user to rate the conversation (submit the choice with `POST /fin/csat`)\n\nAll webhook requests include an `X-Fin-Agent-API-Webhook-Signature` header for request validation.\n"
+  description: "Access Fin programmatically via the Fin Agent API endpoints.\n\n&nbsp;\n\n{% admonition type=\"warning\" %}\nTo request access to the Fin Agent API, go to **Settings > Integrations > Fin Agent API** in your workspace and tell us about your use case. Once access is granted, **Fin Agent API** appears under **Fin AI Agent > Deploy**.\n{% /admonition %}\n\n&nbsp;\n\nIntegration centres on the Fin Agent API endpoints — start a conversation with `/fin/start` and continue it with `/fin/reply`, or drive Fin from your own agent with `/fin/capabilities`, `/fin/ask`, `/fin/procedures/{procedure_id}/run`, and `/fin/escalate` — plus a set of events that notify your application of Fin's status and responses. Events are delivered via webhooks. You can also record a customer satisfaction rating with `/fin/csat`.\n\n&nbsp;\n\n**Events**\n\nConfigure a webhook endpoint in the Fin Agent API settings to receive events. See the [setup guide](/docs/guides/fin-agent-api/setup) for configuration details.\n\n- `fin_status_updated` - Fired when Fin's status changes (awaiting_user_reply, escalated, resolved, complete)\n- `fin_replied` - Fired when Fin sends a reply to the user\n- `csat_requested` - Fired when Fin asks the user to rate the conversation (submit the choice with `POST /fin/csat`)\n\nAll webhook requests include an `X-Fin-Agent-API-Webhook-Signature` header for request validation.\n"
 - name: "Help Center"
   description: "Everything about your Help Center"
 - name: "Internal Articles"
@@ -7103,4 +7261,30 @@ x-qore-normalized:
   add_parameters:
   - "per_page"
   - "starting_after"
+  replace_parameters: []
   relax_oneof: []
+  replace_required: []
+  rename_paths: {}
+- reason: "The ID of the contact that starts a conversation is declared as a \"uuid\" of exactly 24 characters, which no value can be: a UUID has 36. The example of the same property, and the IDs that the contact operations return, are 24 hexadecimal digits, so every real contact was refused before the request was made."
+  operations:
+  - "POST /conversations"
+  add_parameters: []
+  replace_parameters: []
+  relax_oneof: []
+  replace_required: []
+  rename_paths: {}
+  replace_values:
+  - pointer: "#/components/schemas/create_conversation_request/properties/from/properties/id"
+    expected:
+      type: "string"
+      description: "The identifier for the contact which is given by Intercom."
+      format: "uuid"
+      minLength: 24
+      maxLength: 24
+      example: "536e564f316c83104c000020"
+    replacement:
+      type: "string"
+      description: "The identifier for the contact which is given by Intercom."
+      minLength: 24
+      maxLength: 24
+      example: "536e564f316c83104c000020"

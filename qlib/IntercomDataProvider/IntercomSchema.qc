@@ -67,8 +67,8 @@ public hashdecl IntercomSchemaProvenanceInfo {
 
 #! Loads and holds the vendored Intercom schema
 /** The schema is pruned to the exported operations and the transitive closure of everything they
-    reference - 15 of the upstream document's 164 paths and 83 of its 338 component schemas, 227 KB of the
-    upstream 1.3 MB.  That is not only a size reduction: parsing the full document is a cost not worth
+    reference - 21 of the upstream document's 170 paths and 103 of its 342 component schemas, 322 KB of the
+    upstream 1.4 MB.  That is not only a size reduction: parsing the full document is a cost not worth
     paying on every data provider construction for an application exporting nineteen operations.
 
     \c "POST /conversations/{conversation_id}/reply" is deliberately absent.  It is the one action this
@@ -105,13 +105,13 @@ public class IntercomSchema {
     public {
         #! Where the vendored schema came from
         const Provenance = <IntercomSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/main/descriptions/2.16/api.intercom.io.yaml",
-            "source_sha256": "57be9a3f321bfc3b67a073f5ed14d1920a9450f5eb11a43caed8dfcdda14a2dc",
-            "source_size": 1319560,
-            "imported": 2026-08-13,
-            "source_paths": 164,
-            "source_operations": 231,
-            "source_schemas": 338,
+            "source_url": "https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/5b910908fe227659f32c6c986b3944c04043e3a8/descriptions/2.16/api.intercom.io.yaml",
+            "source_sha256": "812c23ffe93f401b129595577f6562adad67279e116a8bf51eeda7f5fa800473",
+            "source_size": 1392309,
+            "imported": 2026-12-27,
+            "source_paths": 170,
+            "source_operations": 238,
+            "source_schemas": 342,
             "source_webhooks": 0,
             "api_version": IntercomRestClient::IntercomRestClientBase::ApiVersion,
         };

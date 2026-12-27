@@ -12,7 +12,7 @@
 # a re-import rather than an edit.
 documents:
   - name: Intercom
-    source: https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/main/descriptions/2.16/api.intercom.io.yaml
+    source: https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/5b910908fe227659f32c6c986b3944c04043e3a8/descriptions/2.16/api.intercom.io.yaml
     output: intercom-openapi.yaml
     manifest: IntercomDataProvider:IntercomManifest::Manifest
     provenance: IntercomSchema.qc
@@ -50,3 +50,25 @@ documents:
               previous response. It is opaque and must not be constructed by hand.
             schema:
               type: string
+      - reason: >-
+          The ID of the contact that starts a conversation is declared as a "uuid" of exactly 24 characters, which
+          no value can be: a UUID has 36. The example of the same property, and the IDs that the contact
+          operations return, are 24 hexadecimal digits, so every real contact was refused before the request was
+          made.
+        operations:
+          - POST /conversations
+        replace_values:
+          - pointer: '#/components/schemas/create_conversation_request/properties/from/properties/id'
+            expected:
+              type: string
+              description: The identifier for the contact which is given by Intercom.
+              format: uuid
+              minLength: 24
+              maxLength: 24
+              example: 536e564f316c83104c000020
+            replacement:
+              type: string
+              description: The identifier for the contact which is given by Intercom.
+              minLength: 24
+              maxLength: 24
+              example: 536e564f316c83104c000020

@@ -376,8 +376,8 @@
           "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty…"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Akceptované operátory, ktorými môžete určiť, ako chcete hodnotu vyhľadávať. Podpora operátorov závisí od dátového typu poľa. Nasledujúci rozpis platí pre vyhľadávanie Contacts; ostatné vyhľadávacie koncové body zdieľajúce túto schému akceptujú pre každé pole inú množinu:\n- polia `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: iba `=` a `!=`. Každý iný operátor vráti chybu.\n- polia `boolean`: `=`, `!=`, `IN`, `NIN`\n- polia `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- polia `date` (všetky štandardné atribúty časových pečiatok a vlastné atribúty typu dátum): iba `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` a `NIN` nie sú podporované a vrátia chybu."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -399,9 +399,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -500,8 +508,8 @@
           "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Akceptované operátory, ktorými môžete určiť, ako chcete hodnotu vyhľadávať. Podpora operátorov závisí od dátového typu poľa. Nasledujúci rozpis platí pre vyhľadávanie Contacts; ostatné vyhľadávacie koncové body zdieľajúce túto schému akceptujú pre každé pole inú množinu:\n- polia `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: iba `=` a `!=`. Každý iný operátor vráti chybu.\n- polia `boolean`: `=`, `!=`, `IN`, `NIN`\n- polia `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- polia `date` (všetky štandardné atribúty časových pečiatok a vlastné atribúty typu dátum): iba `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` a `NIN` nie sú podporované a vrátia chybu."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -523,9 +531,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1071,10 +1087,6 @@
           "source": "user",
           "message": "používateľ"
         },
-        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "contact",
-          "message": "kontakt"
-        },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Ym9keQ.display_name": {
           "source": "Message",
           "message": "Správa"
@@ -1122,6 +1134,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Y3JlYXRlZF9hdA.desc": {
           "source": "The time the conversation was created as a UTC Unix timestamp. If not provided, the current time will be used. This field is only recommneded for migrating past conversations from another source into Intercom.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
           "message": "Čas vytvorenia konverzácie ako časová pečiatka UTC Unix. Ak nie je zadaný, použije sa aktuálny čas. Toto pole sa odporúča len pri migrácii minulých konverzácií z iného zdroja do služby Intercom.\n\nTáto hodnota sa odosiela ako celé číslo sekúnd od 1970-01-01Z."
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.display_name": {
+          "source": "Message type",
+          "message": "Typ správy"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.short_desc": {
+          "source": "The type of message to create",
+          "message": "Typ správy, ktorá sa má vytvoriť"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.desc": {
+          "source": "The type of message to create. Set to `email` to create the conversation on the email channel; `subject` is then required. When omitted, the conversation is created as an in-app message.",
+          "message": "Typ správy, ktorá sa má vytvoriť. Ak chcete vytvoriť konverzáciu v e-mailovom kanáli, nastavte `email`; potom je povinný `subject`. Ak je vynechaný, konverzácia sa vytvorí ako správa v aplikácii."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.YnJhbmRfaWQ.display_name": {
           "source": "Brand ID",
@@ -1172,8 +1196,8 @@
           "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Akceptované operátory, ktorými môžete určiť, ako chcete hodnotu vyhľadávať. Podpora operátorov závisí od dátového typu poľa. Nasledujúci rozpis platí pre vyhľadávanie Contacts; ostatné vyhľadávacie koncové body zdieľajúce túto schému akceptujú pre každé pole inú množinu:\n- polia `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: iba `=` a `!=`. Každý iný operátor vráti chybu.\n- polia `boolean`: `=`, `!=`, `IN`, `NIN`\n- polia `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- polia `date` (všetky štandardné atribúty časových pečiatok a vlastné atribúty typu dátum): iba `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` a `NIN` nie sú podporované a vrátia chybu."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1195,9 +1219,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1296,8 +1328,8 @@
           "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Prijaté operátory, ktoré môžete použiť na definovanie spôsobu vyhľadávania hodnoty."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Akceptované operátory, ktorými môžete určiť, ako chcete hodnotu vyhľadávať. Podpora operátorov závisí od dátového typu poľa. Nasledujúci rozpis platí pre vyhľadávanie Contacts; ostatné vyhľadávacie koncové body zdieľajúce túto schému akceptujú pre každé pole inú množinu:\n- polia `string`: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: iba `=` a `!=`. Každý iný operátor vráti chybu.\n- polia `boolean`: `=`, `!=`, `IN`, `NIN`\n- polia `integer`: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- polia `date` (všetky štandardné atribúty časových pečiatok a vlastné atribúty typu dátum): iba `=`, `<`, `>`. `!=`, `<=`, `>=`, `IN` a `NIN` nie sú podporované a vrátia chybu."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1319,9 +1351,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1384,8 +1424,8 @@
           "message": "Ak je true, odpoveď bude obsahovať pole 'monitor_evaluations' pri…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9tb25pdG9ycw.desc": {
-          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with any QA monitor results that flagged it.",
-          "message": "Ak je nastavené na true, odpoveď bude pri každej konverzácii obsahovať pole `monitor_evaluations` so všetkými výsledkami monitorovania kvality, ktoré ju označili."
+          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with the latest QA monitor evaluation for each monitor that has evaluated it.",
+          "message": "Ak je nastavené na true, odpoveď bude pri každej konverzácii obsahovať pole `monitor_evaluations` s posledným vyhodnotením monitora QA od každého monitora, ktorý ju vyhodnotil."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9zY29yZWNhcmRz.display_name": {
           "source": "Include scorecards",
@@ -1444,8 +1484,8 @@
           "message": "Člen tímu, od ktorého správa pochádza"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.desc": {
-          "source": "The sender of the message. If not provided, the default sender will be used.",
-          "message": "Odosielateľ správy. Ak nie je zadaný, použije sa predvolený odosielateľ."
+          "source": "The sender of the message. Required. A request without `from` returns a `400` error.",
+          "message": "Odosielateľ správy. Povinné. Požiadavka bez `from` vráti chybu `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.aWQ.display_name": {
           "source": "Teammate",
@@ -1474,6 +1514,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFkbWlu.display_name": {
           "source": "admin",
           "message": "admin"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.display_name": {
+          "source": "WhatsApp number",
+          "message": "Číslo WhatsApp"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.short_desc": {
+          "source": "For 'whatsapp' messages, the WhatsApp number of your workspace to send from,…",
+          "message": "Pri správach 'whatsapp' číslo WhatsApp vášho pracovného priestoru, z ktorého sa má odosielať,…"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.desc": {
+          "source": "For `whatsapp` messages, the WhatsApp number of your workspace to send from, in international format. If you leave it out, a WhatsApp number in your workspace that has the template is used. A number that isn't valid, or isn't registered in your workspace, returns a `400` error.",
+          "message": "Pri správach `whatsapp` číslo WhatsApp vášho pracovného priestoru, z ktorého sa má odosielať, v medzinárodnom formáte. Ak ho vynecháte, použije sa číslo WhatsApp vo vašom pracovnom priestore, ktoré má danú šablónu. Číslo, ktoré nie je platné alebo nie je zaregistrované vo vašom pracovnom priestore, vráti chybu `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dG8.display_name": {
           "source": "To",
@@ -1576,12 +1628,12 @@
           "message": "Šablóna"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.short_desc": {
-          "source": "The style of the outgoing message",
-          "message": "Štýl odchádzajúcej správy"
+          "source": "For 'email' messages, the style of the outgoing message",
+          "message": "Pri správach 'email' štýl odchádzajúcej správy"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.desc": {
-          "source": "The style of the outgoing message. Possible values `plain` or `personal`.",
-          "message": "Štýl odchádzajúcej správy. Možné hodnoty sú `plain` alebo `personal`."
+          "source": "For `email` messages, the style of the outgoing message. Possible values `plain` or `personal`. For `whatsapp` messages, the name of the WhatsApp message template to send. A template that doesn't exist returns a `400` error.",
+          "message": "Pri správach `email` štýl odchádzajúcej správy. Možné hodnoty sú `plain` alebo `personal`. Pri správach `whatsapp` názov šablóny správy WhatsApp, ktorá sa má odoslať. Šablóna, ktorá neexistuje, vráti chybu `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlZF9hdA.display_name": {
           "source": "Created at",
@@ -1740,8 +1792,8 @@
           "message": "Určuje, či sa má v schránke otvoriť konverzácia pre správu bez odpovede..."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlX2NvbnZlcnNhdGlvbl93aXRob3V0X2NvbnRhY3RfcmVwbHk.desc": {
-          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided.",
-          "message": "Určuje, či sa má v doručenej pošte otvoriť konverzácia pre správu bez odpovede kontaktu. Ak nie je zadané, predvolená hodnota je false."
+          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided. For `whatsapp` messages, a conversation is always opened and this field is ignored.",
+          "message": "Či sa má pre správu otvoriť konverzácia v schránke bez toho, aby kontakt odpovedal. Ak nie je uvedené, predvolená hodnota je false. Pri správach `whatsapp` sa konverzácia otvorí vždy a toto pole sa ignoruje."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.display_name": {
           "source": "Submit data event",
@@ -2956,12 +3008,12 @@
           "message": "E-mail overený"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.short_desc": {
-          "source": "Whether the contact's email address has been verified",
-          "message": "Či bola e-mailová adresa kontaktu overená"
+          "source": "Whether the contact has proved they own this email address, for example…",
+          "message": "Či kontakt preukázal, že táto e-mailová adresa patrí jemu, napríklad…"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.desc": {
-          "source": "Whether the contact's email address has been verified. Set to true to indicate you have verified the contact owns this email address, or false to mark it as unverified. Must be supplied together with an email in the same request; sending it without an email returns a 400.",
-          "message": "Určuje, či bola e-mailová adresa kontaktu overená. Nastavte na true, ak ste overili, že kontakt vlastní túto e-mailovú adresu, alebo na false, ak ju chcete označiť ako neoverenú. Musí sa zadať spolu s e-mailom v rovnakej požiadavke; odoslanie bez e-mailu vráti kód 400."
+          "source": "Whether the contact has proved they own this email address, for example through a confirmation link or one-time code you sent. Send it together with `email`. `email_verified` without `email` is rejected.\n\nChanging a contact's email resets it to not verified. Intercom reuses leads with a verified email when an inbound email, conversation or ticket matches the address.",
+          "message": "Či kontakt preukázal, že táto e-mailová adresa patrí jemu, napríklad prostredníctvom potvrdzovacieho odkazu alebo jednorazového kódu, ktorý ste odoslali. Odosielajte spolu s `email`. `email_verified` bez `email` sa odmietne.\n\nZmenou e-mailu kontaktu sa jeho stav vráti na neoverený. Intercom znova použije potenciálnych zákazníkov s overeným e-mailom, keď adrese zodpovedá prichádzajúci e-mail, konverzácia alebo tiket."
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.cGhvbmU.display_name": {
           "source": "Phone",
@@ -3416,8 +3468,8 @@
           "message": "Určuje, či bude článok „published“ alebo „draft“"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.desc": {
-          "source": "Whether the article will be `published` or will be a `draft`. Defaults to draft. For multilingual articles, this will be the state of the default language's content.",
-          "message": "Určuje, či bude článok `published` alebo `draft`. Predvolená hodnota je draft. Pri viacjazyčných článkoch to bude stav obsahu v predvolenom jazyku."
+          "source": "Whether the article will be `published` or will be a `draft`. Omitting this field leaves the publish state unchanged, so a draft stays a draft and an edit to a published article goes live immediately unless that article already has a pending draft or a scheduled publish time is set in the same request. The `PUT /articles/{id}/draft` endpoint ignores this field and always stages a draft. For multilingual articles, this will be the state of the default language's content.",
+          "message": "Či bude článok `published`, alebo bude `draft`. Vynechanie tohto poľa ponechá stav publikovania bez zmeny, takže koncept zostane konceptom a úprava publikovaného článku sa prejaví okamžite, ak článok ešte nemá čakajúci koncept alebo ak v tej istej požiadavke nie je nastavený naplánovaný čas publikovania. Koncový bod `PUT /articles/{id}/draft` toto pole ignoruje a vždy pripraví koncept. Pri viacjazyčných článkoch ide o stav obsahu v predvolenom jazyku."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.allowed-value.c3RyaW5nOnB1Ymxpc2hlZA.display_name": {
           "source": "published",
