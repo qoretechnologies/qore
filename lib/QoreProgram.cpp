@@ -998,6 +998,7 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
         commit_entry_restricted = false;
         commit_restricted_caller = false;
         commit_initializing = false;
+        rollback_in_progress = false;
     }
     // the other threads of the parent do not exist in the child, whose TIDs can be given to other threads
     // (erased without allocating)
@@ -3510,7 +3511,7 @@ int qore_program_private_base::copyExternalData(ExceptionSink* xsink) {
 }
 
 int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guard, bool nested) {
-    if (checkCommitInitializing(xsink)) {
+    if (checkPendingCodeInUse(xsink)) {
         return -1;
     }
     {
@@ -3594,7 +3595,56 @@ void qore_program_private::resumeParse(QoreParseCreatorSandbox& creator, const P
     }
 }
 
+void qore_program_private::addPendingCaseValue(CaseNode* c) {
+    if (!commit_initializing || !c->val.needsRef()) {
+        return;
+    }
+    switch (c->val.getType()) {
+        case NT_STRING:
+        case NT_NUMBER:
+        case NT_DATE:
+        case NT_BINARY:
+            return;
+        default:
+            break;
+    }
+    assert(!c->value_pgm);
+    pending_case_values.push_back(c);
+    c->value_pgm = this;
+}
+
+void qore_program_private::removePendingCaseValue(const CaseNode* c) {
+    std::vector<CaseNode*>::iterator i = std::find(pending_case_values.begin(), pending_case_values.end(), c);
+    assert(i != pending_case_values.end());
+    if (i != pending_case_values.end()) {
+        pending_case_values.erase(i);
+    }
+}
+
+void qore_program_private::commitPendingCaseValues() {
+    for (CaseNode* c : pending_case_values) {
+        c->value_pgm = nullptr;
+    }
+    pending_case_values.clear();
+}
+
+void qore_program_private::releasePendingCaseValues(ExceptionSink* xsink) {
+    std::vector<QoreValue> values;
+    // no allocation can fail once values are taken: each case has at most two
+    values.reserve(pending_case_values.size() * 2);
+    for (CaseNode* c : pending_case_values) {
+        c->value_pgm = nullptr;
+        c->takeValues(values);
+    }
+    pending_case_values.clear();
+    for (QoreValue& v : values) {
+        v.discard(xsink);
+    }
+}
+
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
+    // the code that the rollback runs changes no pending code
+    RollbackInProgressHelper riph(*this);
     // code that runs while the Program is parsed must not run the code of the parse (the value of an enum member
     // cannot use user code, qore#9207); should code of the parse be run and submitted to the background JIT compiler
     // before the parse is committed, the lowering would read the functions that the rollback deletes: the Program's
@@ -4682,6 +4732,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
             // add pending code again with PO_ALLOW_REPARSE (qore#9230)
             code_pending = false;
+            commitPendingCaseValues();
             ++commit_serial;
             // restores the restrictions of the commit whose code runs this one, or lifts them if there is none, when
             // the commit ends, also with an exception

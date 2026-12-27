@@ -2154,7 +2154,8 @@ while (wh) {
     - Qore::parse()
 
     @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
-    commit or roll back code in the same %Program (since %Qore 3.0)
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -2243,7 +2244,8 @@ pgm.parseCommit();
     - Qore::parse()
 
     @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
-    commit or roll back code in the same %Program (since %Qore 3.0)
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
     stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
@@ -2313,7 +2315,8 @@ pgm.parseCommit();
     - Qore::parse()
 
     @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
-    commit or roll back code in the same %Program (since %Qore 3.0)
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -2516,7 +2519,8 @@ pgm.parseCommit();
     - @ref PO_ALLOW_REPARSE
 
     @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
-    commit or roll back code in the same %Program (since %Qore 3.0)
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program
     object has running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call

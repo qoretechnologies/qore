@@ -7659,6 +7659,19 @@ public:
         }
     }
 
+    //! Releases the values of the static variables and the key-value data of a class whose parse is rolled back
+    /** The variables stay until parseRollback() and derefClass() are called.
+
+        @param ns_vars true if the entry of the class that the rollback took out of its list holds a reference to the
+        values
+        @param xsink for the exceptions that the release of the values raises
+    */
+    DLLLOCAL void parseRollbackValues(bool ns_vars, ExceptionSink* xsink) {
+        if (has_new_user_changes || (ns_vars && var_refs.reference_count() == 1)) {
+            releaseVarValues(xsink);
+        }
+    }
+
     //! Records whether the source Program that releases the class is that of a user module (qore#9252)
     /** @param pgm the Program; the caller holds dataLock()
     */

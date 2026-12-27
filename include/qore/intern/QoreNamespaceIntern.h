@@ -416,6 +416,54 @@ private:
     std::vector<QoreEnumDecl*> entries;
 };
 
+//! The declarations that the rollback of a parse takes out of the namespaces of a Program
+/** No value is released while the namespaces are gone through: the declarations are moved here first, then
+    releaseValues() is called without the lock of the namespaces, and deleteEntries() deletes the declarations, which
+    exist until all the values are released.
+*/
+class QoreRollbackRemoval {
+public:
+    ExceptionSink* const xsink;
+    std::vector<Var*> vars;
+    std::vector<FunctionEntry*> functions;
+    std::vector<cl_rec_t> classes;
+    //! the classes that stay in their lists but are not committed (of an AOT object that a compile loaded)
+    std::vector<QoreClass*> changed_classes;
+    std::vector<ConstantEntry*> constants;
+    std::vector<TypedHashDecl*> hashdecls;
+    std::vector<QoreEnumDecl*> enums;
+    std::vector<TypedefEntry*> typedefs;
+    std::vector<QoreNamespace*> namespaces;
+
+    //! @param pgm the Program that is rolled back
+    //! @param xsink for the exceptions that the release of the values raises
+    DLLLOCAL QoreRollbackRemoval(QoreProgram* pgm, ExceptionSink* xsink) : xsink(xsink), pgm(pgm), released(xsink) {
+    }
+
+    //! Releases and deletes what is left, if the rollback ends with a C++ exception
+    DLLLOCAL ~QoreRollbackRemoval() {
+        releaseValues();
+        deleteEntries();
+    }
+
+    //! Releases the values of the pending code; the declarations exist until deleteEntries() is called
+    DLLLOCAL void releaseValues();
+
+    //! Deletes the declarations; the entries of the constants are deleted with this object, after the code, which
+    //! refers to them without references (RuntimeConstantRefNode)
+    DLLLOCAL void deleteEntries();
+
+private:
+    QoreProgram* pgm;
+    //! the constants whose values are released
+    ConstantReleaseList released;
+    //! set when releaseValues() has been called
+    bool values_released = false;
+
+    QoreRollbackRemoval(const QoreRollbackRemoval&) = delete;
+    QoreRollbackRemoval& operator=(const QoreRollbackRemoval&) = delete;
+};
+
 class qore_ns_private {
     friend class QoreNamespaceMerge;
 
@@ -1234,8 +1282,10 @@ public:
 
     //! Calls parseCheckConstantRedeclarations() in this namespace and in its subnamespaces
     DLLLOCAL int parseCheckConstantRedeclarationTree();
-    //! Removes what the pending parse added to the namespace and its subnamespaces; what was committed before stays
-    DLLLOCAL void parseRollback(ExceptionSink* xsink);
+    //! Moves what the pending parse added to the namespace and its subnamespaces to \a removed
+    /** What was committed before stays.  No value is released here; see QoreRollbackRemoval
+    */
+    DLLLOCAL void parseRollback(QoreRollbackRemoval& removed);
     //! Deletes everything in a namespace that is deleted afterwards (QoreNamespaceList::parseRemove())
     DLLLOCAL void parseReset(ExceptionSink* xsink);
     DLLLOCAL void parseCommit();
@@ -3924,6 +3974,15 @@ public:
 
     //! Rolls back the pending parse: only what it added is removed
     DLLLOCAL void parseRollback(ExceptionSink* xsink) {
+        QoreRollbackRemoval removed(getProgram(), xsink);
+        parseRollbackTake(removed);
+        // the lists and the indexes name none of the removed declarations now, and can be used and changed again
+        removed.releaseValues();
+        removed.deleteEntries();
+    }
+
+    //! Moves what the pending parse added to \a removed and rebuilds the indexes
+    DLLLOCAL void parseRollbackTake(QoreRollbackRemoval& removed) {
         // other threads can be resolving names in this Program while a parse into it is rolled back
         RuntimeNamespaceWriteGuard wg(*this);
         // roll back pending function lookup entries
@@ -3939,7 +3998,7 @@ public:
         parseClearDeferredMethodBinds();
 
         pending_root_redecls.clear();
-        qore_ns_private::parseRollback(xsink);
+        qore_ns_private::parseRollback(removed);
 
         // clear all lookup indices
         fmap.clear();

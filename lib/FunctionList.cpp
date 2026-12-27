@@ -278,10 +278,10 @@ void FunctionList::parseCommit() {
         i->second->parseCommit();
 }
 
-void FunctionList::parseRollback() {
+void FunctionList::parseRollback(std::vector<FunctionEntry*>& removed) {
     for (fl_map_t::iterator i = begin(), e = end(); i != e;) {
         if (i->second->parseRollback()) {
-            i->second->deref();
+            removed.push_back(i->second);
             erase(i++);
             continue;
         }

@@ -65,6 +65,7 @@ extern QoreHashNode* ENV;
 // Forward declaration to avoid circular includes
 class QoreSandboxManager;
 class ConstantReleaseList;
+class CaseNode;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -1585,6 +1586,17 @@ public:
         thread that holds the parse lock, which the commit keeps
     */
     bool commit_initializing = false;
+    //! true while pending code is rolled back, also by a commit that fails
+    /** Code that the rollback runs then cannot parse, commit or roll back code in the Program.  Read and written as
+        \ref commit_initializing
+    */
+    bool rollback_in_progress = false;
+
+    //! the switch cases of the pending code whose values the commit has computed and a rollback must release
+    /** Set while \ref commit_initializing is set; cleared when the code is committed.  A rollback releases the values
+        (releasePendingCaseValues()) before it deletes the code
+    */
+    std::vector<CaseNode*> pending_case_values;
 
     //! Set once the program cleanup callbacks have been run for this Program
     /** There are two teardown entry points - waitForTerminationAndClear() and clearNamespaceData()
@@ -5907,8 +5919,46 @@ public:
         return 0;
     }
 
-    //! Raises an exception if a commit in this thread initializes the pending code; the parse lock must be held
-    DLLLOCAL int checkCommitInitializing(ExceptionSink* xsink) const {
+    //! Records a case of the pending code whose value has been computed, if a rollback must release the value
+    DLLLOCAL void addPendingCaseValue(CaseNode* c);
+
+    //! Forgets a case that is deleted
+    DLLLOCAL void removePendingCaseValue(const CaseNode* c);
+
+    //! Forgets the cases, whose code is committed
+    DLLLOCAL void commitPendingCaseValues();
+
+    //! Releases the values of the cases, which match nothing then
+    DLLLOCAL void releasePendingCaseValues(ExceptionSink* xsink);
+
+    //! Sets rollback_in_progress until the scope ends
+    class RollbackInProgressHelper {
+    public:
+        DLLLOCAL explicit RollbackInProgressHelper(qore_program_private& pp) : pp(pp), old(pp.rollback_in_progress) {
+            pp.rollback_in_progress = true;
+        }
+
+        DLLLOCAL ~RollbackInProgressHelper() {
+            pp.rollback_in_progress = old;
+        }
+
+    private:
+        qore_program_private& pp;
+        const bool old;
+
+        RollbackInProgressHelper(const RollbackInProgressHelper&) = delete;
+        RollbackInProgressHelper& operator=(const RollbackInProgressHelper&) = delete;
+    };
+
+    //! Raises an exception if a commit in this thread initializes the pending code or a rollback removes it
+    /** The parse lock must be held
+    */
+    DLLLOCAL int checkPendingCodeInUse(ExceptionSink* xsink) const {
+        if (rollback_in_progress) {
+            xsink->raiseException("PARSE-ERROR", "code called while the pending code of the Program is being rolled "
+                "back, such as a destructor, cannot parse, commit or roll back code in the same Program");
+            return -1;
+        }
         if (!commit_initializing) {
             return 0;
         }
@@ -6251,7 +6301,7 @@ public:
         if (*xsink) {
             return -1;
         }
-        if (checkCommitInitializing(xsink)) {
+        if (checkPendingCodeInUse(xsink)) {
             return -1;
         }
 
@@ -6663,6 +6713,7 @@ public:
             // the Program had no code pending: what its namespaces have pending was added by the failed expression,
             // such as a declaration after the expression in its code, which is a parse error (issue #6524); it is
             // rolled back, so that a later parse does not find it and a later commit does not commit it
+            RollbackInProgressHelper riph(*this);
             qore_root_ns_private::get(*RootNS)->parseRollback(xsink);
             parsing_in_progress = false;
         }

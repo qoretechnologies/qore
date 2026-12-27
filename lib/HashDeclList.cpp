@@ -342,10 +342,11 @@ bool ConstHashDeclListIterator::isUserPublic() const {
     return typed_hash_decl_private::get(*i->second)->isUserPublic();
 }
 
-void HashDeclList::parseRemove(const char* name) {
+void HashDeclList::parseTake(const char* name, std::vector<TypedHashDecl*>& removed) {
     hm_qth_t::iterator i = hm.find(name);
     if (i != hm.end()) {
-        remove(i);
+        removed.push_back(i->second);
+        hm.erase(i);
     }
 }
 

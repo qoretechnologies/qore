@@ -117,8 +117,8 @@ public:
 
     DLLLOCAL void parseAdd(Var* v);
 
-    //! Removes a variable by name (for parseRollback support)
-    DLLLOCAL void parseRemove(const char* name, ExceptionSink* xsink);
+    //! Takes a variable out of the list, if the list has it, and adds it with its reference to \a removed
+    DLLLOCAL void parseTake(const char* name, std::vector<Var*>& removed);
 
     // xxx DLLLOCAL Var* parseFindCreateVar(const char* name, QoreParseTypeInfo* typeInfo, bool& new_var);
     // xxx DLLLOCAL Var* parseFindCreateVar(const char* name, const QoreTypeInfo* typeInfo, bool& new_var);

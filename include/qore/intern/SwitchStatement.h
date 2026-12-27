@@ -151,6 +151,8 @@ private:
     DLLLOCAL bool equalsConverted(const char* case_str, size_t case_len) const;
 };
 
+class qore_program_private;
+
 class CaseNode {
 private:
     DLLLOCAL virtual bool isCaseNodeImpl() const;
@@ -164,6 +166,8 @@ public:
     uint32_t ascii_str_len = 0;
     bool def;
     bool has_ascii_str = false;
+    //! the Program that has recorded the case in pending_case_values, or nullptr
+    qore_program_private* value_pgm = nullptr;
 
     DLLLOCAL CaseNode(const QoreProgramLocation* loc, QoreValue v, StatementBlock* c, bool def = false)
             : loc(loc), val(v), code(c), def(def) {
@@ -176,6 +180,9 @@ public:
     DLLLOCAL virtual bool isDefault() const {
         return def;
     }
+
+    //! Moves the value to \a values; the case matches nothing afterwards
+    DLLLOCAL virtual void takeValues(std::vector<QoreValue>& values);
 
     DLLLOCAL bool isCaseNode() const;
 };
