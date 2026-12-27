@@ -7378,6 +7378,8 @@ DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* 
 */
 DLLLOCAL void thread_discard_unbound_value(QoreValue& nval) noexcept;
 DLLLOCAL void thread_uninstantiate_lvar(ExceptionSink* xsink);
+//! uninstantiates \a local; see ThreadLocalVariableData::uninstantiate(const LocalVar*, ExceptionSink*)
+DLLLOCAL bool thread_uninstantiate_lvar(const LocalVar* local, ExceptionSink* xsink);
 DLLLOCAL void thread_uninstantiate_self();
 
 DLLLOCAL void thread_set_closure_parse_env(ClosureParseEnvironment* cenv);
@@ -7390,6 +7392,8 @@ DLLLOCAL ClosureVarValue* thread_instantiate_closure_var(const LocalVar* local, 
     QoreValue& nval, bool assign);
 DLLLOCAL void thread_instantiate_closure_var(ClosureVarValue* cvar);
 DLLLOCAL void thread_uninstantiate_closure_var(ExceptionSink* xsink);
+//! uninstantiates the variable \a id; see ThreadClosureVariableStack::uninstantiate(const char*, ExceptionSink*)
+DLLLOCAL void thread_uninstantiate_closure_var(const char* id, ExceptionSink* xsink);
 DLLLOCAL ClosureVarValue* thread_find_closure_var(const char* id);
 //! Returns true if the given ClosureVarValue is already present on the current thread's cvstack
 /** Used by CVecInstantiator to avoid re-pushing CVVs that are already in scope, which would

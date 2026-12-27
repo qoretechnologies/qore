@@ -30656,6 +30656,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             //
             // If IR generation ever allows multiple entry points to a block-scoped variable
             // (e.g., via computed gotos), this assumption would need to be revisited.
+            //
+            // A closure-bound variable (a catch variable that a closure captures) is instantiated by each of its
+            // stores: the body of a block exit handler is lowered at each exit of its block with the same variables,
+            // and the runtime helper does nothing if the current frame has the variable already.
             bool is_entry_local = entry_locals_set.count(key) > 0;
             bool is_pre_instantiated = pre_instantiated_locals && pre_instantiated_locals->count(key);
             // a closure-bound body local of AOT code that has a scope of its own (a catch variable of an on_exit or
@@ -30668,8 +30672,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             if (!is_entry_local && !is_pre_instantiated &&
                     !ir_only_body_locals.count(key) &&
-                    instantiated_non_entry_locals.insert(key).second) {
-                // First store to this non-entry local - emit instantiation
+                    (instantiated_non_entry_locals.insert(key).second
+                        || (linst->local && linst->local->closureUse()))) {
+                // First store to this non-entry local, or a store to a closure-bound one - emit instantiation
                 if (aot_mode) {
                     // Non-closure AOT body locals already have runtime stack
                     // slots created by the frame wrapper.  Duplicating the
@@ -31850,23 +31855,20 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!linst->local || !linst->local->closureUse()) {
                 return true;
             }
-            auto key = reinterpret_cast<const void*>(linst->local);
-            // Only instantiate if not already done
-            if (instantiated_non_entry_locals.insert(key).second) {
-                if (aot_mode) {
-                    auto helper = module.getOrInsertFunction("qore_rt_instantiate_local_aot",
-                            llvm::FunctionType::get(void_type, {ptr_type, i32_type}, false));
-                    int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
-                    builder->CreateCall(helper, {aot_ctx_arg,
-                            llvm::ConstantInt::get(i32_type, slot)});
-                } else {
-                    auto helper = module.getOrInsertFunction("qore_rt_instantiate_local",
-                            llvm::FunctionType::get(void_type, {ptr_type}, false));
-                    llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type,
-                            reinterpret_cast<uint64_t>(linst->local));
-                    llvm::Value* var_as_ptr = builder->CreateIntToPtr(var_ptr, ptr_type);
-                    builder->CreateCall(helper, {var_as_ptr});
-                }
+            // The call is made at every place that instantiates the variable: the body of a block exit handler is
+            // lowered at each exit of its block, each time with the same variables, and a path runs only one of these
+            // places.  The runtime helper does nothing if the current frame has the variable already.
+            if (aot_mode) {
+                auto helper = module.getOrInsertFunction("qore_rt_instantiate_local_aot",
+                        llvm::FunctionType::get(void_type, {ptr_type, i32_type}, false));
+                int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(
+                    reinterpret_cast<const void*>(linst->local));
+                builder->CreateCall(helper, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot)});
+            } else {
+                auto helper = module.getOrInsertFunction("qore_rt_instantiate_local",
+                        llvm::FunctionType::get(void_type, {ptr_type}, false));
+                llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(linst->local));
+                builder->CreateCall(helper, {builder->CreateIntToPtr(var_ptr, ptr_type)});
             }
             return true;
         }

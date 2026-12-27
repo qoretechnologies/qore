@@ -2701,17 +2701,37 @@ bool QoreIRLowering::lowerIfStatement(const IfStatement* if_stmt, std::string& e
     return true;
 }
 
-//! The cleanups of the variables that the head of a for, while or do statement declares
-/** The variables live until the loop ends.  When one can hold an object, whose destructor can raise an exception, they
-    get the cleanups of a block's locals: a return from the body releases them through emitBlockCleanups() (a break or a
-    continue does not: the flow target of the loop is pushed above their entry), an exception out of the loop releases
-    them in their own cleanup block before it reaches the enclosing target, and the exception that their release at the
-    loop's end raises goes to the enclosing target (qore#6084, qore#9860, qore#9916)
+//! Returns true if a closure or a reference binds a variable of a list, which can be null
+static bool qore_ir_has_closure_bound_local(const LVList* lvars) {
+    return lvars && std::any_of(lvars->lv.begin(), lvars->lv.end(),
+        [](const LocalVar* var) { return var->closureUse(); });
+}
+
+//! The instantiation and the cleanups of the variables that the head of a loop declares
+/** It serves the for, while, do and reference foreach statements, and a value foreach statement with a variable that a
+    closure or a reference binds.
+
+    The variables that a closure or a reference binds are instantiated once for each run of the statement, before its
+    head runs, as the AST interpreter instantiates them (LVListInstantiator): the code of the statement can bind a
+    variable whose declaration did not run, as in <tt>while (n < 1 || (int v = f(n)))</tt>.
+
+    The variables live until the statement ends, however it ends.  The function can run the statement again when a
+    handler of the function takes an exception, with new variables that have no value and that no closure has bound; so
+    the variables get the cleanups of a block's locals when an exception target encloses the statement:
+    - an exception out of the loop releases them in their own cleanup block before it reaches the enclosing target
+    - a return from the body releases them through emitBlockCleanups(): an exception that a handler or a destructor
+      raises afterwards can end the return (a break or a continue does not release them: the flow target of the loop is
+      pushed above their entry)
+
+    The body of a handler that is a function of its own (handler_body) needs the second one without a target as well, as
+    a return ends only the handler.  When a variable can hold an object, whose destructor can raise an exception, a
+    return releases them everywhere, and the exception that their release at the loop's end raises goes to the enclosing
+    target (qore#6084, qore#9860, qore#9916)
 */
 class QoreIRLowering::LoopHeadLocals {
 public:
     LoopHeadLocals(QoreIRLowering& lowering, const LVList* lvars, const QoreProgramLocation* loc)
-            : lowering(lowering), lvars(lvars), loc(loc), cleanup(lvars && lvars->mayHoldObject()) {
+            : lowering(lowering), lvars(lvars), loc(loc), may_hold_object(lvars && lvars->mayHoldObject()) {
     }
 
     //! pops the compile-time state pushed for the variables unless the lowering of the statement has completed
@@ -2724,16 +2744,19 @@ public:
 
     //! Called before the head of the loop is lowered; returns false with \a error set if a block cannot be created
     bool push(std::string& error) {
-        if (!cleanup) {
+        if (!lvars) {
             return true;
         }
-        BlockCleanupEntry entry;
-        entry.type = BlockCleanupEntry::Lvars;
-        entry.lvars = lvars;
-        entry.loc = loc;
-        lowering.pushBlockCleanup(entry);
-        has_entry = true;
-        if ((outer_target = lowering.getCurrentExceptionTarget())) {
+        outer_target = lowering.getCurrentExceptionTarget();
+        if (may_hold_object || outer_target || lowering.handler_body) {
+            BlockCleanupEntry entry;
+            entry.type = BlockCleanupEntry::Lvars;
+            entry.lvars = lvars;
+            entry.loc = loc;
+            lowering.pushBlockCleanup(entry);
+            has_entry = true;
+        }
+        if (outer_target) {
             exception_block = lowering.createBlock("loop.lvars.exception.cleanup");
             if (!exception_block) {
                 error = "IR builder failed to create the exception cleanup block of a loop's locals";
@@ -2743,11 +2766,22 @@ public:
             lowering.pushExceptionAnchor(exception_block);
             has_handler = true;
         }
+        for (LocalVar* var : lvars->lv) {
+            if (var->closureUse()) {
+                lowering.builder.createInstantiateLocal(var, loc);
+            }
+        }
         return true;
     }
 
     //! Releases the variables in the exit block of the loop, in the reverse order of their declaration
     void release() {
+        releaseAtEnd();
+        finish();
+    }
+
+    //! The first part of release(): the releases at the end of the loop
+    void releaseAtEnd() {
         pop();
         if (!lvars) {
             return;
@@ -2756,13 +2790,19 @@ public:
         for (int i = static_cast<int>(lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(lvars->lv[i], loc);
         }
-        if (!cleanup) {
-            return;
+        if (may_hold_object) {
+            // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler
+            // registered after the statement was reached (qore#9860)
+            builder.createCheckException(loc)->exception_target = lowering.getCurrentExceptionTarget();
         }
-        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler
-        // registered after the statement was reached (qore#9860)
-        builder.createCheckException(loc)->exception_target = lowering.getCurrentExceptionTarget();
+    }
+
+    //! The second part of release(): the block that an exception out of the loop runs
+    /** It is emitted after the cleanup blocks of the loop that continue to it
+    */
+    void finish() {
         if (exception_block) {
+            QoreIRBuilder& builder = lowering.builder;
             // an exception out of the loop releases the variables before it reaches the enclosing target
             QoreIRBasicBlock* after_block = builder.getBlock();
             builder.getFunction()->moveBlockToEnd(exception_block);
@@ -2783,7 +2823,7 @@ private:
     const LVList* lvars;
     const QoreProgramLocation* loc;
     //! true if a variable can hold an object
-    const bool cleanup;
+    const bool may_hold_object;
     bool has_entry = false;
     bool has_handler = false;
     //! the exception target outside of the loop, if any, and the block that releases the variables before it
@@ -3164,6 +3204,15 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // wrapping for exception safety.  The runtime helpers manage the opaque
     // RefForeachState (init, get entry, record modified value, finalize/cleanup).
     if (foreach_stmt->isRef()) {
+        // the loop variables are instantiated before the reference is evaluated, as in the AST interpreter
+        // (ForEachStatement::execRef()): a closure in its expression can bind one.  They are released however the
+        // statement ends: also when the evaluation of the reference raises an exception, after the write-back on a
+        // return, and when the write-back raises an exception
+        LoopHeadLocals head_locals(*this, foreach_stmt->getLVList(), stmt->loc);
+        if (!head_locals.push(error)) {
+            return false;
+        }
+
         // Phase 0: Initialize ref foreach state from ParseReferenceNode
         QoreValue list_expr = foreach_stmt->getList();
         auto* init_inst = builder.createRefForeachInit(list_expr, stmt->loc);
@@ -3470,10 +3519,9 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         // a catch block in the body whose statement raised the exception is left first (qore#6472)
         emitAnchorCatchLeave(catch_block, stmt->loc);
         builder.createRefForeachCleanup(state, stmt->loc);
-        // the loop variables are released before the exception leaves the statement, as the AST interpreter's
-        // foreach statement releases them when it unwinds, before the handlers of the enclosing blocks run; a
-        // closure-bound variable was otherwise released by the exit of the function, after its handlers
-        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+        // the exception goes on to the cleanup block of the loop variables, if a handler of the function encloses the
+        // statement; otherwise they are released here, before the exception leaves the function
+        if (const LVList* loop_lvars = foreach_stmt->getLVList(); loop_lvars && !getCurrentExceptionTarget()) {
             for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
                 auto* ui = builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
                 ui->is_block_exit = true;
@@ -3492,17 +3540,24 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         builder.getFunction()->moveBlockToEnd(merge_block);
         builder.setBlock(merge_block);
 
-        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
-            for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-                builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-            }
-        }
+        head_locals.release();
         // a body without a $# of the statement reads its index nowhere (qore#7270)
         if (qore_ir_foreach_elides_implicit_element(foreach_stmt)) {
             qore_ir_elide_foreach_implicit_element(builder.getFunction(), old_element);
         }
         return true;
     }
+
+    // a variable that a closure or a reference binds is instantiated before the list expression, which can bind it,
+    // and is released however the statement ends; the other variables get a value before anything reads them, and the
+    // code below releases them
+    const bool bound_head_locals = qore_ir_has_closure_bound_local(foreach_stmt->getLVList());
+    LoopHeadLocals head_locals(*this, bound_head_locals ? foreach_stmt->getLVList() : nullptr, stmt->loc);
+    if (!head_locals.push(error)) {
+        return false;
+    }
+    // the variables that the code below releases, if any
+    const LVList* loop_lvars = bound_head_locals ? nullptr : foreach_stmt->getLVList();
 
     {
         QoreValue list_expr = foreach_stmt->getList();
@@ -3516,7 +3571,8 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         QoreValue foreach_var = foreach_stmt->getVar();
         if (decideLazySelectorSource(base_source, source_stages, {}, &foreach_var, foreach_stmt->getCode())
                 || !source_stages.empty()) {
-            return lowerForeachLazyPipelineFused(foreach_stmt, base_source, source_stages, error);
+            return lowerForeachLazyPipelineFused(foreach_stmt, base_source, source_stages, head_locals, loop_lvars,
+                error);
         }
     }
 
@@ -3690,20 +3746,20 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     QoreIRValue index_val = index_phi->result;
 
     QoreIRValue value_val;
-    // the iterator's next(), which can raise (an AbstractIterator object), branches to the statement's exception
-    // cleanup below once it exists
+    // the instruction that gives the next element, which can raise (an AbstractIterator object), branches to the
+    // statement's exception cleanup below once it exists
     QoreIRInstruction* foreach_next_inst = nullptr;
     if (direct_typed_list) {
         // One fused terminator keeps the interpreter dispatch cost at the
         // same granularity as IteratorNext while AOT emits a direct load.
         // The entry size preserves iterator bounds when the source grows;
         // the fused operation also checks live size to handle removals.
-        auto* next = builder.createTypedForeachNext(list_val, index_val, foreach_limit,
+        foreach_next_inst = builder.createTypedForeachNext(list_val, index_val, foreach_limit,
             element_type, loop_done_block, body_block, stmt->loc);
         if (!exception_stack.empty()) {
-            next->exception_target = exception_stack.back();
+            foreach_next_inst->exception_target = exception_stack.back();
         }
-        value_val = next->result;
+        value_val = foreach_next_inst->result;
         builder.setBlock(body_block);
     } else {
         foreach_next_inst = withExceptionTarget(builder.createIteratorNext(
@@ -3770,16 +3826,18 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // releases the iterator and the variables, and the temp scope of the statement the list.
     // the restoration of the element is the last cleanup of the loop that a return runs
     pushForeachElementCleanup(old_element, element_exception_depth, element_outer_target, stmt->loc);
-    size_t foreach_source_entries = 0;
+    size_t foreach_cleanup_entries = 0;
     // the iterator of keys, a slice or a list of indices keeps a hash or a sequence that can hold an object
-    if (!direct_typed_list && iter_val.isValid() && (source || qore_ir_type_may_hold_object(element_type))) {
-        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+    const bool release_source = !direct_typed_list && iter_val.isValid()
+        && (source || qore_ir_type_may_hold_object(element_type));
+    if (release_source) {
+        if (loop_lvars) {
             BlockCleanupEntry lvars_entry;
             lvars_entry.type = BlockCleanupEntry::Lvars;
             lvars_entry.lvars = loop_lvars;
             lvars_entry.loc = stmt->loc;
             pushBlockCleanup(lvars_entry);
-            ++foreach_source_entries;
+            ++foreach_cleanup_entries;
         }
         BlockCleanupEntry source_entry;
         source_entry.type = BlockCleanupEntry::ForeachSource;
@@ -3789,7 +3847,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
         source_entry.foreach_element = value_val;
         source_entry.loc = stmt->loc;
         pushBlockCleanup(source_entry);
-        ++foreach_source_entries;
+        ++foreach_cleanup_entries;
     }
 
     // Lower the loop body with proper break/continue targets
@@ -3799,13 +3857,12 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // with handlers (see lowerStatementBlock()) - releases the iterator, the list and the loop variables first, as
     // the AST's foreach statement does when the exception unwinds it
     QoreIRBasicBlock* foreach_exception_cleanup_block = nullptr;
-    QoreIRBasicBlock* foreach_saved_exception_target = foreach_source_entries
-        ? getCurrentExceptionTarget() : nullptr;
+    QoreIRBasicBlock* foreach_saved_exception_target = release_source ? getCurrentExceptionTarget() : nullptr;
     if (foreach_saved_exception_target) {
         foreach_exception_cleanup_block = createBlock("foreach.exception.cleanup");
         if (!foreach_exception_cleanup_block) {
             error = "IR builder failed to create the foreach exception cleanup block";
-            cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);
+            cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_cleanup_entries);
             pop_element_anchor();
             return false;
         }
@@ -3894,7 +3951,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
             --loop_depth;
             virtual_implicit = saved_implicit;
             flow_stack.pop_back();
-            cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);  // ForeachElement, source
+            cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_cleanup_entries);  // ForeachElement, source
             if (foreach_exception_cleanup_block) {
                 popExceptionAnchor();
             }
@@ -3905,7 +3962,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     }
     virtual_implicit = saved_implicit;
     flow_stack.pop_back();
-    cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_source_entries);  // ForeachElement, source
+    cleanup_stack.resize(cleanup_stack.size() - 1 - foreach_cleanup_entries);  // ForeachElement, source
     if (foreach_exception_cleanup_block) {
         popExceptionAnchor();
     }
@@ -3987,7 +4044,7 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // The reference that the loop holds to the current element besides the variable's (the value that
     // IteratorNext gave) is released first: native code keeps it until the next element or the end of the frame,
     // so that after a break the element outlived the loop variable when the variable no longer held it
-    if (foreach_source_entries) {
+    if (release_source) {
         if (value_val.isValid()) {
             builder.createReleaseOwnedTemp(value_val, stmt->loc);
         }
@@ -4001,19 +4058,21 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // statement. Clean them up at the loop exit so nested block locals
     // declared before an inner foreach do not pop the inner loop variable
     // out of LIFO order.
-    if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+    if (loop_lvars) {
         for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
         }
     }
+    head_locals.releaseAtEnd();
     // a destructor that the releases ran raises its exception here, as a block's exit does
-    if (foreach_source_entries) {
+    if (release_source) {
         builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
     }
     if (foreach_exception_cleanup_block) {
         emitForeachExceptionCleanup(foreach_exception_cleanup_block, foreach_saved_exception_target, iter_val,
-            list_val, value_val, foreach_stmt->getLVList(), stmt->loc);
+            list_val, value_val, loop_lvars, stmt->loc);
     }
+    head_locals.finish();
     return true;
 }
 
@@ -10969,17 +11028,14 @@ void QoreIRLowering::setReferenceLoadExceptionTarget(QoreIRInstruction* load, co
             ? var->ref.id->getTypeInfo() : nullptr;
         facts.type_info = analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
             ? analysis.known_type : declared_type;
-        // a local that is the target of a reference or captured by a closure can be cleared where the parse does not
-        // see it (see getAnalysis()), so its parse-end state does not make it assigned either
-        bool local_definitely_assigned = parse_context && var->getType() == VT_LOCAL && var->ref.id
-            && !var->ref.id->closureUse() && parse_context->isLocalDefinitelyAssigned(var->ref.id);
-        bool plain_local = declared_type && !QoreTypeInfo::getReferenceTarget(declared_type);
         // a local that delete or remove (also through a reference to it) can leave without a value is NOTHING when
         // it is read after that, whatever its declared type and the parse's flow analysis say (qore#5710)
         bool ever_deleted = (var->getType() == VT_LOCAL || var->getType() == VT_LOCAL_TS
             || var->getType() == VT_CLOSURE) && var->ref.id && var->ref.id->everDeleted();
-        bool definitely_assigned = !ever_deleted && (analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)
-            || (local_definitely_assigned && plain_local));
+        // what the parse has seen of the variable before this read (isAssignedAtRead()): the state at the end of its
+        // scope has the assignments after the read as well, and the IR of a block exit handler, which is not optimized,
+        // keeps the facts that the read gets here
+        bool definitely_assigned = !ever_deleted && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
         // a read where the local may not have a value has its type or NOTHING (qore#5710, qore#5937): the type
         // without NOTHING would let the optimizers take the value as one of the type
         if ((ever_deleted || !definitely_assigned) && facts.type_info) {
@@ -12836,7 +12892,7 @@ QoreIRValue QoreIRLowering::lowerMultiplyEquals(const QoreValue& expr, std::stri
     bool assigned_int_local = !QORE_ENV_IS_SET(
             "QORE_DISABLE_IR_ASSIGNED_COMPOUND_SPECIALIZATION")
         && parse_context && left_var->getType() == VT_LOCAL && left_var->ref.id
-        && parse_context->isLocalDefinitelyAssigned(left_var->ref.id)
+        && isAssignedAtRead(op->getLeft())
         && QoreTypeInfo::isType(left_var->getTypeInfo(), NT_INT)
         && !QoreTypeInfo::getReturnEnum(left_var->getTypeInfo());
     if ((assigned_int_local && (isIntConstant(right_expr)
@@ -16001,6 +16057,7 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
         // storage and preserves the auto-vivification order.
         const bool local_known_assigned = local_var && parse_context
             && parse_context->isLocalDefinitelyAssigned(var->ref.id)
+            && isAssignedAtRead(left_expr)
             && local_type
             && QoreTypeInfo::parseReturns(local_type, NT_NOTHING) == QTI_NOT_EQUAL;
         // the variable of a foreach loop can hold a weak reference, which a push changes as the AST interpreter
@@ -19526,6 +19583,12 @@ bool QoreIRLowering::callArgsMayHaveSideEffects(const QoreParseListNode* parse_a
     return false;
 }
 
+// documented in QoreIRLowering.h
+bool QoreIRLowering::isAssignedAtRead(const QoreValue& expr) const {
+    QoreParseAnalysis analysis;
+    return getAnalysis(expr, analysis) && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
+}
+
 bool QoreIRLowering::callArgumentMayBeRuntimeNothing(const QoreValue& arg) const {
     if (arg.isNothing()) {
         return true;
@@ -19559,6 +19622,8 @@ bool QoreIRLowering::callArgumentMayBeRuntimeNothing(const QoreValue& arg) const
             || local->closureUse()
             || QoreTypeInfo::getReferenceTarget(local->getTypeInfo())
             || !parse_context->isLocalDefinitelyAssigned(local)
+            // not assigned before this read, though it is by the end of its scope
+            || !got_analysis || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)
             || !local_type
             || QoreTypeInfo::parseReturns(
                 local_type, NT_NOTHING) != QTI_NOT_EQUAL;
@@ -30280,7 +30345,8 @@ QoreIRValue QoreIRLowering::lowerStreamingFused(const QoreStreamingOperatorNode*
 }
 
 bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* foreach_stmt,
-        const QoreValue& base_source, const std::vector<LazyPipelineStage>& source_stages, std::string& error) {
+        const QoreValue& base_source, const std::vector<LazyPipelineStage>& source_stages,
+        LoopHeadLocals& head_locals, const LVList* loop_lvars, std::string& error) {
     if (!ensureBuilderContext(error)) {
         return false;
     }
@@ -30322,19 +30388,19 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     // source and the loop variables first, as the AST interpreter unwinds the foreach statement before the handler
     // runs (qore#5655).  It matters only when one of them can hold an object: the base source, a value that a map
     // stage computes (from a source that holds no objects), or the loop variable
-    bool foreach_may_hold_object = static_cast<bool>(source_op)
+    bool foreach_needs_cleanup = static_cast<bool>(source_op)
         || qore_ir_type_may_hold_object(getExprTypeInfo(base_source));
     for (const LazyPipelineStage& stage : stages) {
         if (stage.kind == LazyPipelineStage::Map || stage.kind == LazyPipelineStage::MapSelect) {
-            foreach_may_hold_object = true;
+            foreach_needs_cleanup = true;
         }
     }
-    if (!foreach_may_hold_object) {
+    if (!foreach_needs_cleanup) {
         QoreValue var_expr = foreach_stmt->getVar();
         const auto* var_node = var_expr ? dynamic_cast<const VarRefNode*>(var_expr.getInternalNode()) : nullptr;
-        foreach_may_hold_object = !var_node || qore_ir_type_may_hold_object(getVarRefTypeInfo(var_node));
+        foreach_needs_cleanup = !var_node || qore_ir_type_may_hold_object(getVarRefTypeInfo(var_node));
     }
-    QoreIRBasicBlock* foreach_saved_exception_target = foreach_may_hold_object ? getCurrentExceptionTarget() : nullptr;
+    QoreIRBasicBlock* foreach_saved_exception_target = foreach_needs_cleanup ? getCurrentExceptionTarget() : nullptr;
     // the cleanup before the first element: a take/drop limit that raises (or is negative) or the cancellation check
     // on entering the loop releases the iterator, the source and the loop variables
     QoreIRBasicBlock* foreach_pre_element_cleanup_block = nullptr;
@@ -30887,8 +30953,8 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     // element is the last cleanup of the loop that a return runs (qore#7379)
     pushForeachElementCleanup(old_element, element_exception_depth, element_exception_next, loc);
     size_t foreach_source_entries = 0;
-    if (foreach_may_hold_object) {
-        if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+    if (foreach_needs_cleanup) {
+        if (loop_lvars) {
             BlockCleanupEntry lvars_entry;
             lvars_entry.type = BlockCleanupEntry::Lvars;
             lvars_entry.lvars = loop_lvars;
@@ -31034,11 +31100,12 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         }
     }
 
-    if (const LVList* loop_lvars = foreach_stmt->getLVList()) {
+    if (loop_lvars) {
         for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(loop_lvars->lv[i], loc);
         }
     }
+    head_locals.releaseAtEnd();
     // a destructor that the releases ran raises its exception here, as a block's exit does
     if (foreach_source_entries) {
         builder.createCheckException(loc)->exception_target = getCurrentExceptionTarget();
@@ -31058,7 +31125,7 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         }
         emitForeachExceptionCleanup(foreach_exception_cleanup_block, iteration_element_exception_block
                 ? iteration_element_exception_block : foreach_saved_exception_target, iter_val, source,
-            cleanup_element, foreach_stmt->getLVList(), loc, QoreIRValue(), cleanup_values, predicate_phis);
+            cleanup_element, loop_lvars, loc, QoreIRValue(), cleanup_values, predicate_phis);
         // the releases of the values of the stages and of the Phis of their predicates only run once the iteration
         // has ended on an exception: they are not uses that keep a value from being taken over by a Phi or moved
         // (see qore_ir_is_exception_only_release()), as in the cleanup of a pipeline in an expression
@@ -31077,8 +31144,9 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
             inst->exception_cleanup_release = true;
         }
         emitForeachExceptionCleanup(foreach_pre_element_cleanup_block, foreach_saved_exception_target, iter_val,
-            source, QoreIRValue(), foreach_stmt->getLVList(), loc);
+            source, QoreIRValue(), loop_lvars, loc);
     }
+    head_locals.finish();
     return true;
 }
 

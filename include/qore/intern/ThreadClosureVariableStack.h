@@ -189,6 +189,26 @@ public:
         releaseEntry(curr->var[curr->pos], xsink);
     }
 
+    //! uninstantiates the variable \a id of the frame that runs, whose entry does not have to be the top one
+    /** See ThreadLocalVariableData::uninstantiate(const LocalVar*, ExceptionSink*) (qore#9916)
+    */
+    DLLLOCAL void uninstantiate(const char* id, ExceptionSink* xsink) {
+        uninstantiateIntern();
+        const ClosureStackEntry& entry = curr->var[curr->pos];
+        if (__builtin_expect(entry.cvv && entry.cvv->id == id, 1)) {
+            releaseEntry(entry, xsink);
+            return;
+        }
+        ++curr->pos;
+        uninstantiateBelowTop(id, xsink);
+    }
+
+    //! removes the newest entry of \a id, which is below the top of the stack, and moves those above it down by one
+    /** Searches the current frame only.  An entry that is not there is an error of the caller: an assertion in a debug
+        build, otherwise nothing is removed
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void uninstantiateBelowTop(const char* id, ExceptionSink* xsink);
+
     //! Returns the ClosureVarValue for the given id on the cvstack, or nullptr if not found.
     /** Unlike find(), this method does not assert if the entry is not found.
         Used when the cvstack search should be attempted first but may not have the entry
