@@ -327,8 +327,8 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
             if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
                 rethrow;
             }
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body cannot be read: %s: %s", self.className(),
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body cannot be read: %s", self.className(),
+                log_get_masked_exception_summary(ex));
             return;
         }
         if (parsed.typeCode() != NT_HASH) {
