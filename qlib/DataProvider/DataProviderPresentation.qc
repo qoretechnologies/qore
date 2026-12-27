@@ -608,12 +608,18 @@ public class DataProviderPresentation {
     static hash<string, hash<auto>> buildSourceCatalogs(hash<auto> app,
             list<hash<auto>> actions, bool include_app = True) {
         hash<string, hash<auto>> domain_messages = {};
-        # domain -> action scope -> concrete type object -> seen
+        # domain -> action scope -> concrete type object, or hashdecl with the types above it in the option -> seen
         #
         # Repeated paths to the same object are bounded, while distinct objects
         # claiming the same stable presentation identity are still traversed so
         # addRecordMessages() can reject conflicting source text.
         hash<string, hash<string, hash<string, bool>>> domain_type_seen = {};
+        # the members of hashdecls have new type objects at each reference; they are recognized in all options and
+        # actions
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         string app_domain = appCatalogDomain(app);
         if (include_app) {
             addRecordMessages(\domain_messages{app_domain}, app,
@@ -1069,7 +1075,7 @@ string desc = DataProviderPresentation::describeMessageId(
             }
             if (option.type instanceof AbstractDataProviderType) {
                 addTypeMessages(\messages, catalog_app, action.action,
-                    option_name, option.type, (), (), {}, True, \type_seen);
+                    option_name, option.type, (), (), {}, NOTHING, \type_seen);
             } else if (option.type.typeCode() == NT_LIST) {
                 # DataProviderOptionInfo supports a list of alternative types.
                 # ActionOptionInfo normally contains one type, but accepting
@@ -1079,7 +1085,7 @@ string desc = DataProviderPresentation::describeMessageId(
                     if (option_type instanceof AbstractDataProviderType) {
                         addTypeMessages(\messages, catalog_app,
                             action.action, option_name, option_type, (), (),
-                            {}, True, \type_seen);
+                            {}, NOTHING, \type_seen);
                     }
                 }
             }
@@ -1092,19 +1098,21 @@ string desc = DataProviderPresentation::describeMessageId(
         type DAG: each concrete type object is visited once per action, whichever option reaches it, and its fields
         are identified by its action-scoped identity (@ref actionTypePresentationIdentity()). Distinct objects sharing
         a stable presentation identity are compared so conflicting source text remains a hard extraction error.
+
+        The member of a @ref hashdecl "hashdecl" has a new type object at each reference: the types that only the same
+        hashdecl describes are visited once for each \a option_types, as \a type_path cuts other types below other
+        options. The caller has opened the identities of types (Priv::open_type_identities()).
+
+        @param option_types the types of the option above the first field layer, or @ref nothing in that part of the
+        option, where the messages are identified by the option
     */
     private static addTypeMessages(reference<hash<auto>> messages,
             string catalog_app, string action, string option,
             AbstractDataProviderType type, list<string> field_path,
             list<string> union_path, hash<string, bool> type_path,
-            bool option_scoped,
+            *string option_types,
             reference<hash<string, hash<string, bool>>> type_seen) {
-        string object_identity = get_object_unique_hash(type);
-        # a hashdecl that refers to itself has a new type object at each reference
-        bool first_identity = Priv::open_type_identities();
-        on_exit if (first_identity) {
-            remove Priv::type_identities;
-        }
+        bool option_scoped = !exists option_types;
         string type_identity = Priv::get_described_identity(type);
         if (type_path{type_identity}) {
             return;
@@ -1117,7 +1125,7 @@ string desc = DataProviderPresentation::describeMessageId(
                 addTypeMessages(\messages, catalog_app, action, option,
                     alternative, field_path,
                     union_path + (typePresentationIdentity(alternative),),
-                    type_path, option_scoped, \type_seen);
+                    type_path, option_types, \type_seen);
             }
             return;
         }
@@ -1127,15 +1135,22 @@ string desc = DataProviderPresentation::describeMessageId(
             : actionTypePresentationIdentity(action, type);
         if (!option_scoped) {
             # each concrete type object is visited once per action, whichever option reaches it first
+            # the type of a hashdecl is visited once per action for each option_types
             string seen_key = identitySegment(catalog_app) + ":"
                 + identitySegment(action);
-            if (type_seen{seen_key}{object_identity}) {
+            string seen_identity = get_object_unique_hash(type);
+            if (type_identity != seen_identity) {
+                # the type is identified by its hashdecl
+                seen_identity = option_types + ">" + type_identity;
+            }
+            if (type_seen{seen_key}{seen_identity}) {
                 return;
             }
-            type_seen{seen_key}{object_identity} = True;
+            type_seen{seen_key}{seen_identity} = True;
         }
 
         if (*hash<string, AbstractDataField> fields = type.getFields()) {
+            string nested_option_types = option_types ?? (foldl $1 + "," + $2, keys type_path);
             foreach string field_name in (sort(keys fields)) {
                 AbstractDataField data_field = fields{field_name};
                 list<string> nested_path = field_path + (field_name,);
@@ -1179,14 +1194,13 @@ string desc = DataProviderPresentation::describeMessageId(
                 }
                 addTypeMessages(\messages, catalog_app, action, option,
                     data_field.getDeclaredType(), nested_path, union_path,
-                    type_path,
-                    False, \type_seen);
+                    type_path, nested_option_types, \type_seen);
             }
         }
         if (*AbstractDataProviderType element_type = type.getElementType()) {
             addTypeMessages(\messages, catalog_app, action, option,
                 element_type, field_path, union_path, type_path,
-                option_scoped, \type_seen);
+                option_types, \type_seen);
         }
         # a hash keyed by names its user chooses describes its values with the type of its other fields, whose
         # presentation is reached like an element type's
@@ -1195,7 +1209,7 @@ string desc = DataProviderPresentation::describeMessageId(
                     = cast<HashDataType>(type).getDefaultOtherFieldType()) {
                 addTypeMessages(\messages, catalog_app, action, option,
                     other_type, field_path, union_path, type_path,
-                    option_scoped, \type_seen);
+                    option_types, \type_seen);
             }
         }
     }

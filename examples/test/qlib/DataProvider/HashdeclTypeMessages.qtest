@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# the messages of the types of hashdecls are extracted once for each hashdecl in an action, and not once on each path
+
+%new-style
+%enable-all-warnings
+%require-types
+%strict-args
+
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class HashdeclTypeMessagesTest
+
+class HashdeclTypeMessagesTest inherits QUnit::Test {
+    public {
+        #! The levels of hashdecls; there are 2 ** Levels paths to the last one, so it must be read only once
+        const Levels = 40;
+
+        #! An extraction that does not end fails its test case instead of the whole test
+        const Limit = 60s;
+
+        const App = {
+            "name": "HashdeclMessagesApp",
+            "display_name": "Hashdecl Messages App",
+            "short_desc": "An app",
+            "desc": "An app",
+        };
+    }
+
+    constructor() : Test("HashdeclTypeMessages", "1.0") {
+        addTestCase("hashdecls with many paths", \pathsTest());
+        addTestCase("each action has its messages", \actionsTest());
+        addTestCase("hashdecls with the same path in other Programs", \samePathTest());
+        addTestCase("a hashdecl that another option cuts", \otherOptionTest());
+        set_return_value(main());
+    }
+
+    #! Returns the type of the first of the given number of hashdecls, of which each refers to the next one twice
+    /** The Program of the hashdecls is added to \a programs, which the caller keeps
+    */
+    private static AbstractDataProviderType getLevels(int levels, reference<list<Program>> programs) {
+        string source = "";
+        for (int i = 0; i < levels; ++i) {
+            source += sprintf("hashdecl MsgLevel%d { *hash<MsgLevel%d> one; *hash<MsgLevel%d> two; }\n", i, i + 1,
+                i + 1);
+        }
+        source += sprintf("hashdecl MsgLevel%d { *string last; }\n", levels);
+        Program p(PO_NEW_STYLE);
+        programs += p;
+        p.parse(source, "levels");
+        return new HashDeclDataType(TypedHash::forName(p, "MsgLevel0"));
+    }
+
+    private static hash<auto> getAction(string name, hash<string, AbstractDataProviderType> types) {
+        return {
+            "app": App.name,
+            "action": name,
+            "display_name": name,
+            "short_desc": name,
+            "desc": name,
+            "options": map {$1.key: {
+                "display_name": $1.key,
+                "short_desc": $1.key,
+                "desc": $1.key,
+                "type": $1.value,
+            }}, types.pairIterator(),
+        };
+    }
+
+    #! Returns the catalogs of the actions, which must be made in the time limit
+    private static hash<string, hash<auto>> getCatalogs(list<hash<auto>> actions) {
+        Queue q();
+        int tid = background sub () {
+            try {
+                q.push({"value": DataProviderPresentation::buildSourceCatalogs(App, actions)});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        hash<auto> rv = {};
+        try {
+            rv = q.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            q.get();
+            throw "TEST-ERROR", sprintf("no result in %y", Limit);
+        }
+        if (rv.ex) {
+            throw rv.ex.err, rv.ex.desc;
+        }
+        return rv.value;
+    }
+
+    #! Returns how many messages have each source text
+    private static hash<string, int> countTexts(list<hash<auto>> actions) {
+        hash<string, int> rv = {};
+        hash<string, hash<auto>> catalogs = getCatalogs(actions);
+        foreach hash<auto> catalog in (catalogs.iterator()) {
+            foreach hash<auto> message in (catalog.locales.root.messages.iterator()) {
+                string text = message.source;
+                rv{text} = (rv{text} ?? 0) + 1;
+            }
+        }
+        return rv;
+    }
+
+    private static string getText(string type, string member) {
+        return sprintf("hashdecl \"%s\" member \"%s\"", type, member);
+    }
+
+    pathsTest() {
+        list<Program> programs = ();
+        hash<string, int> texts = countTexts((getAction("act", {"tree": getLevels(Levels, \programs)}),));
+        assertGt(0, texts{getText("hash<MsgLevel0>", "one")} ?? 0);
+        for (int i = 1; i < Levels; ++i) {
+            foreach string member in (("one", "two")) {
+                string text = getText(sprintf("*hash<MsgLevel%d>", i), member);
+                assertGt(0, texts{text} ?? 0, text);
+            }
+        }
+        assertGt(0, texts{getText(sprintf("*hash<MsgLevel%d>", Levels), "last")} ?? 0);
+    }
+
+    actionsTest() {
+        list<Program> programs = ();
+        AbstractDataProviderType t = getLevels(3, \programs);
+        hash<string, int> one = countTexts((getAction("first", {"tree": t}),));
+        hash<string, int> two = countTexts((getAction("first", {"tree": t}), getAction("second", {"tree": t})));
+        foreach string text in ((getText("*hash<MsgLevel1>", "one"), getText("*hash<MsgLevel2>", "two"),
+            getText("*hash<MsgLevel3>", "last"))) {
+            assertGt(0, one{text} ?? 0, text);
+            assertEq((one{text} ?? 0) * 2, two{text}, text);
+        }
+    }
+
+    samePathTest() {
+        # below the first level, where each type is read once
+        list<Program> programs = ();
+        hash<string, AbstractDataProviderType> types = {};
+        foreach string member in (("a", "b")) {
+            Program p(PO_NEW_STYLE);
+            programs += p;
+            p.parse(sprintf("hashdecl MsgSame { *int %s; }\nhashdecl MsgHolder { *hash<MsgSame> held; }", member),
+                member);
+            types{"option_" + member} = new HashDeclDataType(TypedHash::forName(p, "MsgHolder"));
+        }
+        hash<string, int> texts = countTexts((getAction("act", types),));
+        assertGt(0, texts{getText("*hash<MsgSame>", "a")} ?? 0);
+        assertGt(0, texts{getText("*hash<MsgSame>", "b")} ?? 0);
+    }
+
+    otherOptionTest() {
+        # the first option has MsgB above its first field layer, so the messages of the type MsgB come from the second
+        list<Program> programs = ();
+        Program p(PO_NEW_STYLE);
+        programs += p;
+        p.parse("hashdecl MsgB { *hash<MsgA> a; }\nhashdecl MsgA { hash<MsgB> b; }\nhashdecl MsgC { *hash<MsgA> a; }",
+            "options");
+        hash<string, AbstractDataProviderType> types = {
+            "option_1": new HashDeclDataType(TypedHash::forName(p, "MsgB")),
+            "option_2": new HashDeclDataType(TypedHash::forName(p, "MsgC")),
+        };
+        string text = getText("hash<MsgB>", "a");
+        int found = 0;
+        hash<string, hash<auto>> catalogs = getCatalogs((getAction("act", types),));
+        foreach hash<auto> catalog in (catalogs.iterator()) {
+            foreach hash<auto> message in (catalog.locales.root.messages.pairIterator()) {
+                if (message.value.source == text && message.key.find(".type.") >= 0) {
+                    ++found;
+                }
+            }
+        }
+        assertGt(0, found, text);
+    }
+}
