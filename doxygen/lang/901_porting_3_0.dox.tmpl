@@ -1877,10 +1877,10 @@
     (see @ref dataprovider_v3_33 "DataProvider v3.33"; issue 9695).
 
     @par Mapper Output Fields Made Optional With getOrNothingType() Are Optional
-    A string, binary, date, number, boolean or byte field of an output data provider whose type was made optional with
-    \c getOrNothingType() was mandatory for a @ref mapperintro "Mapper"; remove <tt>"mand": True</tt> from mappings to
-    such a field (see @ref dataprovider_v3_64 "DataProvider v3.64";
-    <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
+    A simple type made optional with \c getOrNothingType() was mandatory as a @ref mapperintro "Mapper" output field;
+    a mapping with <tt>"mand": True</tt> raises \c MAP-ERROR now (<tt>field "..." has the "mand" key set to True but the
+    output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
+    "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
 
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
