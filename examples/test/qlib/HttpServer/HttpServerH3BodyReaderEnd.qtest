@@ -100,6 +100,61 @@ class StepHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! The code of a handler that a sandbox governs, which does the same as @ref StepHandler with the queues it gets
+const RestrictedCode = "
+%requires HttpServerUtil
+
+class RestrictedHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue entered;
+        Queue steps;
+        Queue results;
+        int limit;
+    }
+
+    constructor(Queue entered, Queue steps, Queue results, int limit) {
+        self.entered = entered;
+        self.steps = steps;
+        self.results = results;
+        self.limit = limit;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int session_id = cx.'header-info'.session_id;
+        int stream_id = cx.'header-info'.stream_id;
+        entered.push({'session': session_id, 'stream': stream_id});
+        while (steps.get(limit)) {
+            try {
+                *binary chunk = s.readQuicStreamDataBlock(session_id, stream_id, limit);
+                results.push(exists chunk ? {'data': chunk.toString()} : {'end': True});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({'err': ex.err, 'desc': ex.desc, 'arg': ex.arg});
+            }
+        }
+        return makeResponse(200, 'done');
+    }
+}
+
+AbstractHttpRequestHandler sub get_handler(Queue entered, Queue steps, Queue results, int limit) {
+    return new RestrictedHandler(entered, steps, results, limit);
+}
+
+# tells whether a sandbox governs this code
+string sub open_file(string path) {
+    try {
+        new File().open2(path);
+        return 'opened';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
 #! Has its body read by the server
 class BufferedHandler inherits AbstractHttpRequestHandler {
     public {
@@ -236,6 +291,12 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         }
         foreach string how in (("reset", "close")) {
             addTestCase("a read of a CONNECT tunnel: " + how, \run(), (\tunnelTest(), how));
+        }
+        foreach string how in (("reset", "close")) {
+            foreach bool with_data in ((False, True)) {
+                addTestCase(sprintf("a read of a handler that a sandbox governs%s: %s", with_data ? ", after data" : "",
+                    how), \run(), (\restrictedTest(), how, with_data));
+            }
         }
         addTestCase("the other reads of the connection go on", \run(), \otherReadTest());
         addTestCase("the server stops", \run(), \serverStopTest());
@@ -424,6 +485,29 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
             result.desc, "the reason");
         assertRegex(how == "idle" ? "^connection$" : (how == "close" ? "^(connection|client)$" : "^client$"),
             result.arg.ended_by, "who ended the body");
+    }
+
+    #! The error of the read reaches restricted code with its argument
+    private restrictedTest(string how, bool with_data) {
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse(RestrictedCode, "restricted");
+        assertEq("FILESYSTEM-ACCESS-DENIED", tenant.callFunction("open_file", get_script_path()),
+            "a sandbox governs the code of the handler");
+        server.setHandler("restricted", "/restricted", NOTHING, tenant.callFunction("get_handler", handler.entered,
+            handler.steps, handler.results, HangGuard.durationMilliseconds()));
+
+        HttpClientStreamHandle s = startUpload("/restricted");
+        hash<auto> req = handler.entered.get(HangGuard);
+        if (with_data) {
+            s.sendData(binary("part"));
+            assertEq({"data": "part"}, read(), "the data");
+        }
+        startWaitingRead(req);
+        endRequest(s, req.session, how);
+        checkIncomplete(handler.results.get(HangGuard), how);
+        checkIncomplete(read(), how);
+        handler.steps.push(False);
     }
 
     private waitingReadTest(string how, bool with_data) {
