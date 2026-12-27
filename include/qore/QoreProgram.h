@@ -401,7 +401,9 @@ public:
         @param xsink if an error occurs, the Qore-language exception information will be added here
         @param warn_sink if a warning is raised, the warning information will be added here (0 = no warnings)
         @param warn_mask the warning mask to set (-1 sets all possible warnings)
-        @param only_first_except is flag to stop parsing exceptions printing after 1st exception
+        @param only_first_except if true, a parse error is not added if \a xsink has an exception already; errors
+        that are raised while constants, regular expressions and other values are evaluated during the parse are always
+        added
     */
     DLLEXPORT void parseFile(const char* filename, ExceptionSink* xsink, ExceptionSink* warn_sink = 0, int warn_mask = QP_WARN_ALL, bool only_first_except = false);
 

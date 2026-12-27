@@ -3432,6 +3432,11 @@ add_executable(qore-declaration-owner-test examples/test/qore/misc/declaration_o
 target_include_directories(qore-declaration-owner-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-declaration-owner-test PRIVATE libqore)
+# each parse with only_first_except reports its first error
+add_executable(qore-parse-first-exception-test examples/test/qore/classes/Program/parse_first_exception_only.cpp)
+target_include_directories(qore-parse-first-exception-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-parse-first-exception-test PRIVATE libqore)
 # A Program released with QoreProgram::deref() without being cleared stays allocated while its namespaces refer to it
 # (qore#8902); the test uses POSIX APIs (dlsym() with RTLD_DEFAULT from <dlfcn.h>)
 if (UNIX)
