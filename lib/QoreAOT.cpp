@@ -23834,6 +23834,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     == QoreIRValueRepresentation::NativeFloat
                                 || selected_facts->representation
                                     == QoreIRValueRepresentation::NativeBool);
+                        // no test reaches the last condition today: no call that this fold takes has another argument
+                        // that is an object temporary (qore#9978); it stays, as the fold must not move the call's
+                        // release of such an argument out of the callee's frame any more than the boxed fold below
                         if (safe_representation
                                 && qore_ir_values_proven_assigned_at(
                                     func, call, call->operands)
