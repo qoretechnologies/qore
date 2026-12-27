@@ -2592,11 +2592,33 @@ static void qore_accept_deserialized_element(const QoreTypeInfo* ti, const char*
     }
 }
 
+//! returns true if \a val is a hash<auto> or list<auto> and \a ti is a plain hash or list type
+/** An assignment converts such a value to a plain hash or list by copying it.  %Qore functions written in C++ could
+    store it without the conversion, as get_module_hash() did, so data written by %Qore has such elements (#10222).
+    Both types take every value, so the value can be kept as it is.
+
+    A hashdecl or a container with any other element type is refused.
+*/
+static bool qore_deserialized_auto_container(const QoreTypeInfo* ti, const QoreValue& val) {
+    switch (val.getType()) {
+        case NT_HASH:
+            return (ti == hashTypeInfo || ti == hashOrNothingTypeInfo) && val.getTypeInfo() == autoHashTypeInfo;
+        case NT_LIST:
+            return (ti == listTypeInfo || ti == listOrNothingTypeInfo || ti == softListTypeInfo
+                || ti == softListOrNothingTypeInfo) && val.getTypeInfo() == autoListTypeInfo;
+        default:
+            return false;
+    }
+}
+
 //! checks a value read for a typed list or hash against the element type, and converts it as an assignment does
 /** An object, list or hash that the index of the data holds is never converted, whether \a val is the value itself or a
     weak reference to it: the copy would not be the value that the data refers to, and would lose the elements that are
     read later.  Correct data never needs it, as the value was converted when it was stored.  The same applies to the
     target of a weak reference that the program put into the data.
+
+    A hash<auto> or list<auto> of the index for a plain hash or list type is kept as it is (see
+    qore_deserialized_auto_container()); a weak reference to one is refused like any other value of another type.
 
     @param key the key of the hash, or nullptr for a list
 */
@@ -2608,6 +2630,10 @@ static int qore_check_deserialized_element(const QoreTypeInfo* ti, const char* k
     }
     // held until the check has ended
     ValueHolder target(qore_deserialized_index_target(*val), xsink);
+    // val holds the target as well, unless it is a weak reference
+    if (*target && qore_deserialized_auto_container(ti, *val)) {
+        return 0;
+    }
     const QoreValue& checked = *target ? *target : *val;
     ExceptionSink tsink;
     bool refused = qore_deserialized_converts_index(ti, checked, tsink);

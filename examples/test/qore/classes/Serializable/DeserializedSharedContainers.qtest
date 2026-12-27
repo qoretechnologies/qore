@@ -49,8 +49,9 @@ class CountedIterator inherits AbstractIterator, Serializable {
 
 #! Lists and hashes that are in more than one place, as elements of the types hash and list
 /** A value of these types has no element types: a list or hash with one is converted by a copy when it is assigned.  A
-    list or hash that the index of the data holds is never converted (see DeserializedElementTypes.qtest); a value in
-    its place is, if it does not hold containers of the index
+    list or hash that the index of the data holds is never converted (see DeserializedElementTypes.qtest): a list<auto>
+    or hash<auto> is kept as it is (see DeserializedAutoElements.qtest), and any other one is refused.  A value in its
+    place is converted, if it does not hold containers of the index
 */
 class DeserializedSharedContainersTest inherits QUnit::Test {
     private {
@@ -83,6 +84,7 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
         addTestCase("values that hold an iterator", \iteratorTest());
         addTestCase("containers of the index in others of the index", \nestedTest());
         addTestCase("containers that hold themselves", \selfTest());
+        addTestCase("containers of the index that hold themselves are kept", \selfKeptTest());
         set_return_value(main());
     }
 
@@ -288,8 +290,13 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
                     ({"_index": "outer"},), index, True));
                 assertEq(i.value == "list" ? ({"k0": (1, 2)},) : {"k0": ({"k0": 1, "k1": 2},)},
                     outer == "list" ? copy[0] : copy.k0, what + ", all in the index");
-                # a container of the index is not converted
-                refused(data(outer, i.key, ({"_index": "outer"},), index, True), what + ", all in the index");
+                # a generic container of the index is kept as it is, and one with another element type is refused
+                copy = Serializable::deserialize(data(outer, i.key, ({"_index": "outer"},), index, True));
+                value = outer == "list" ? copy[0] : copy.k0;
+                assertEq(i.value == "list" ? ({"k0": (1, 2)},) : {"k0": ({"k0": 1, "k1": 2},)}, value,
+                    what + ", all in the index");
+                assertEq(i.value + "<auto>", value.fullType(), what + ", all in the index: type");
+                refused(data(outer, i.key, ({"_index": "inner"},), index, True), what + ", another element type");
                 # Qore does not write a value in its place that holds containers of the index
                 refused(data(outer, i.key, (container(i.value, "auto", ({"_index": "middle"},)),), index, False),
                     what + ", both forms");
@@ -582,7 +589,10 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
                     foreach bool indexed in (False, True) {
                         string what = sprintf("%s of %s, %d levels, %s", outer, i.key, levels,
                             indexed ? "index" : "in place");
-                        refused(data(outer, i.key, (ref,), index, indexed), what);
+                        auto kept = Serializable::deserialize(data(outer, i.key, (ref,), index, indexed));
+                        assertEq(1, kept.size(), what);
+                        assertEq(i.value + "<auto>", (outer == "list" ? kept[0] : kept.k0).fullType(),
+                            what + ": type");
                         refused(data(outer, i.key, (container(i.value, "auto", (ref,)),), index, indexed),
                             what + ", one level deeper");
                         # a type that converts nothing
@@ -595,6 +605,7 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
         }
     }
 
+    #! A value in its place that holds a list or hash of the index that holds itself is refused
     private selfTest() {
         foreach hash<auto> i in (Types.pairIterator()) {
             int n = 0;
@@ -610,9 +621,50 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
                 foreach string outer in ("list", "hash") {
                     foreach bool indexed in (False, True) {
                         string what = sprintf("%s of %s, data %d, %s", outer, i.key, n, indexed ? "index" : "in place");
-                        refused(data(outer, i.key, (self_ref,), index, indexed), what);
                         refused(data(outer, i.key, (container(i.value, "auto", (self_ref,)),), index, indexed),
-                            what + ", one level deeper");
+                            what);
+                    }
+                }
+            }
+        }
+    }
+
+    #! Returns the element k of a list, or the member "k<k>" of a hash, as container() makes them
+    private auto step(auto v, int k) {
+        return v.typeCode() == NT_LIST ? v[k] : v{"k" + k};
+    }
+
+    #! A list or hash of the index that holds itself is kept as an element of a plain list or hash
+    private selfKeptTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            hash<auto> self_ref = {"_index": "self"};
+            list<hash<auto>> indexes = (
+                {"self": container(i.value, "auto", (self_ref,))},
+                {"self": container(i.value, "auto", (1, container(i.value, "auto", (self_ref,))))},
+                {"other": container(i.value, "auto", (self_ref,)),
+                    "self": container(i.value, "auto", ({"_index": "other"},))},
+            );
+            list<list<int>> paths = ((0,), (1, 0), (0, 0));
+            int n = 0;
+            foreach hash<auto> index in (indexes) {
+                list<int> path = paths[n++];
+                foreach string outer in ("list", "hash") {
+                    foreach bool indexed in (False, True) {
+                        string what = sprintf("%s of %s, data %d, %s", outer, i.key, n, indexed ? "index" : "in place");
+                        auto kept = Serializable::deserialize(data(outer, i.key, (self_ref,), index, indexed));
+                        assertEq(1, kept.size(), what);
+                        auto v = outer == "list" ? kept[0] : kept.k0;
+                        int size = v.size();
+                        # three times around the cycle, the container has the same type and size
+                        for (int round = 0; round < 3; ++round) {
+                            foreach int k in (path) {
+                                v = step(v, k);
+                            }
+                            assertEq(i.value + "<auto>", v.fullType(), what + ": type, round " + round);
+                            assertEq(size, v.size(), what + ": size, round " + round);
+                        }
+                        assertEq({"list": (1, 2), "hash": {"a": 1}}, Serializable::deserialize(good),
+                            what + ": the next call");
                     }
                 }
             }

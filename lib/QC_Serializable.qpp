@@ -240,7 +240,11 @@ hashdecl ListSerializationInfo {
     also accepted.  An empty list keeps its declared element type.  Each element of a typed list and each value of a
     typed hash is checked and converted as in an ordinary assignment, so a value that the type does not accept raises
     \c RUNTIME-TYPE-ERROR; an object, list or hash that the data refers to in its index, also with a weak reference, is
-    never converted, so it must have a type that the element type takes as it is.  This also applies to the target of a
+    never converted, so it must have a type that the element type takes as it is.  The one exception is a
+    \c hash<auto> for the element type \c hash, or a \c list<auto> for \c list or \c softlist (also for the
+    corresponding \c * types), which data written by earlier versions of %Qore can have: it is kept as it is, with its
+    own type and shared with the other parts of the data that refer to it, where an assignment would make a plain copy;
+    a @ref hashdecl or a container with any other element type is refused there.  The rule also applies to the target of a
     weak reference that the program itself put into the data; if the target no longer exists, its type decides.  A list
     or hash in the place of a value that would have to be converted is refused as well if it refers to a list or hash of
     the index, or holds a weak reference to a list or hash or an iterator object; data written by %Qore needs no such
