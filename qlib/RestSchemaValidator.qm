@@ -2688,7 +2688,8 @@ public namespace RestSchemaValidator {
         */
         private *hash<auto> getRestDefaults(object rest) {
             auto def_body = rest.preprocessRequestBody();
-            if (def_body.typeCode() != NT_HASH || !properties) {
+            # Qore::type() calls no method of a value that is an object; "type" alone is a member here
+            if (Qore::type(def_body) != "hash" || !properties) {
                 return NOTHING;
             }
             hash<auto> rv;
@@ -3358,7 +3359,8 @@ public namespace RestSchemaValidator {
                 # MewsRestClient-family subclasses override it to return the default body
                 # with injected auth-token fields used as required field defaults here
                 def_body = rest.preprocessRequestBody();
-                if (exists def_body && def_body.typeCode() != NT_HASH) {
+                # Qore::type() calls no method of a value that is an object; "type" alone is a member here
+                if (exists def_body && Qore::type(def_body) != "hash") {
                     remove def_body;
                 }
                 # the values become the default values of the fields, which the schema does not build
@@ -3635,29 +3637,32 @@ public namespace RestSchemaValidator {
         /** Such a value cannot refer to a schema; see
             @ref RestSchemaValidator::AbstractRestSchemaValidator::stopOpaqueTypeCaches() "AbstractRestSchemaValidator::stopOpaqueTypeCaches()"
 
+            An object can have a method of its own with the name of the pseudo-method \c typeCode(): Qore::type()
+            calls no method of the value.
+
             @since RestSchemaValidator 2.5
         */
         private static bool isPlainData(auto v) {
-            switch (v.typeCode()) {
-                case NT_NOTHING:
-                case NT_NULL:
-                case NT_INT:
-                case NT_FLOAT:
-                case NT_NUMBER:
-                case NT_STRING:
-                case NT_CHAR:
-                case NT_DATE:
-                case NT_BOOLEAN:
-                case NT_BINARY:
+            switch (Qore::type(v)) {
+                case "nothing":
+                case "NULL":
+                case "integer":
+                case "float":
+                case "number":
+                case "string":
+                case "char":
+                case "date":
+                case "bool":
+                case "binary":
                     return True;
-                case NT_HASH:
+                case "hash":
                     foreach auto e in (v.iterator()) {
                         if (!AbstractRestSchemaObject::isPlainData(e)) {
                             return False;
                         }
                     }
                     return True;
-                case NT_LIST:
+                case "list":
                     foreach auto e in (v) {
                         if (!AbstractRestSchemaObject::isPlainData(e)) {
                             return False;
