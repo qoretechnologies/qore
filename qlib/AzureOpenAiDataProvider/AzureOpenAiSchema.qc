@@ -79,10 +79,10 @@ public class AzureOpenAiSchema {
     public {
         #! Where the vendored schema came from
         const Provenance = <AzureOpenAiSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/a6943a926f76b3a2f90371b3466157eddf760e25/specification/ai/data-plane/OpenAI.v1/azure-v1-preview-generated.json",
+            "source_url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/ai/data-plane/OpenAI.v1/azure-v1-preview-generated.json",
             "source_sha256": "8d7298e942f1bc5a6ce4c2462a762e2c548861425034dff71b38ded8447f2cde",
             "source_size": 1539952,
-            "imported": 2026-11-15,
+            "imported": 2026-12-27,
             "source_paths": 81,
             "source_operations": 118,
             "source_schemas": 862,
@@ -92,10 +92,10 @@ public class AzureOpenAiSchema {
 
         #! Provenance of the deployment-based audio API description
         const AudioProvenance = <AzureOpenAiSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/a6943a926f76b3a2f90371b3466157eddf760e25/specification/cognitiveservices/data-plane/AzureOpenAI/inference/preview/2025-04-01-preview/inference.json",
+            "source_url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/cognitiveservices/data-plane/OpenAIInference/preview/2025-04-01-preview/inference.json",
             "source_sha256": "431bd065fda5fcd73f0e08eec37b3790a1dd266dcac2ebe1c0e5141a9fad4190",
             "source_size": 620264,
-            "imported": 2026-11-15,
+            "imported": 2026-12-27,
             "source_paths": 36,
             "source_operations": 52,
             "source_schemas": 342,

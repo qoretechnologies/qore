@@ -1511,74 +1511,6 @@
           "source": "Repository",
           "message": "저장소"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Y3JlYXRlZF9vbg.display_name": {
-          "source": "Created on",
-          "message": "생성 날짜"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "설명"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.display_name": {
-          "source": "Fork policy",
-          "message": "포크 정책"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.desc": {
-          "source": "\nControls the rules for forking this repository.\n\n* **allow_forks**: unrestricted forking\n* **no_public_forks**: restrict forking to private forks (forks cannot\n  be made public later)\n* **no_forks**: deny all forking\n",
-          "message": "\n이 저장소의 포크 규칙을 제어합니다.\n\n* **allow_forks**: 제한 없는 포크 허용\n* **no_public_forks**: 비공개 포크로만 포크 제한(포크를 나중에 공개로 전환할 수 없음)\n* **no_forks**: 모든 포크 거부\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOmFsbG93X2Zvcmtz.display_name": {
-          "source": "allow_forks",
-          "message": "allow_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX3B1YmxpY19mb3Jrcw.display_name": {
-          "source": "no_public_forks",
-          "message": "no_public_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX2Zvcmtz.display_name": {
-          "source": "no_forks",
-          "message": "no_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.display_name": {
-          "source": "Full name",
-          "message": "전체 이름"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.short_desc": {
-          "source": "The concatenation of the repository owner's username and the slugified name,…",
-          "message": "저장소 소유자의 사용자 이름과 슬러그화된 이름의 연결,…"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.desc": {
-          "source": "The concatenation of the repository owner's username and the slugified name, e.g. \"evzijst/interruptingcow\". This is the same string used in Bitbucket URLs.",
-          "message": "저장소 소유자의 사용자 이름과 슬러그화된 이름의 연결, 예: \"evzijst/interruptingcow\". 이 문자열은 Bitbucket URL에서 사용되는 것과 동일합니다."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX2lzc3Vlcw.display_name": {
-          "source": "Has issues",
-          "message": "이슈 사용"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX2lzc3Vlcw.desc": {
-          "source": "\nThe issue tracker for this repository is enabled. Issue Tracker\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
-          "message": "\n이 저장소의 이슈 트래커가 활성화되어 있습니다. admin.atlassian.com을 통해 관리되는 워크스페이스의 저장소에는 이슈 트래커 기능이 지원되지 않습니다.\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX3dpa2k.display_name": {
-          "source": "Has wiki",
-          "message": "위키 사용"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX3dpa2k.desc": {
-          "source": "\nThe wiki for this repository is enabled. Wiki\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
-          "message": "\n이 저장소의 위키가 활성화되어 있습니다. admin.atlassian.com을 통해 관리되는 워크스페이스의 저장소에는 위키 기능이 지원되지 않습니다.\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is private",
-          "message": "비공개 여부"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bGFuZ3VhZ2U.display_name": {
-          "source": "Language",
-          "message": "언어"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bGlua3M.display_name": {
-          "source": "Links",
-          "message": "링크"
-        },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqbGlua3MjNDZmMjk5ODlhZDYxMmE0YWMzNzA5OWUxNDFlYThjNDE3NmMwNDc3YTU3ZGI5ZGVkZDg4NTQ3YWI4MDJiYjQ4MQ.field.Y2xvbmU.display_name": {
           "source": "Clone",
           "message": "복제"
@@ -1690,134 +1622,6 @@
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqd2F0Y2hlcnMjZDUwNGQ3MTNhMjNmNGNhYzBiYTA5ZjMzODAzZGU2MTZlZTg3MDAzMGIzZTEyZTEyNGJkMTdjNmEwNWFkYTVjYQ.field.bmFtZQ.display_name": {
           "source": "Name",
           "message": "이름"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bWFpbmJyYW5jaA.display_name": {
-          "source": "Mainbranch",
-          "message": "기본 브랜치"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bmFtZQ.display_name": {
-          "source": "Name",
-          "message": "이름"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.b3duZXI.display_name": {
-          "source": "Owner",
-          "message": "소유자"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.cGFyZW50.display_name": {
-          "source": "Parent",
-          "message": "부모"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.cHJvamVjdA.display_name": {
-          "source": "Project",
-          "message": "프로젝트"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.Y3JlYXRlZF9vbg.display_name": {
-          "source": "Created on",
-          "message": "생성 날짜"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "설명"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.display_name": {
-          "source": "Has publicly visible repos",
-          "message": "공개적으로 볼 수 있는 저장소 보유 여부"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.desc": {
-          "source": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories.",
-          "message": "\n프로젝트에 공개적으로 확인할 수 있는 저장소가 포함되어 있는지 여부를 나타냅니다.\n개인 프로젝트는 공개 저장소를 포함할 수 없습니다."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is private",
-          "message": "비공개 여부"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aXNfcHJpdmF0ZQ.desc": {
-          "source": "\nIndicates whether the project is publicly accessible, or whether it is\nprivate to the team and consequently only visible to team members.\nNote that private projects cannot contain public repositories.",
-          "message": "\n프로젝트가 공개적으로 접근 가능한지 여부, 또는 팀 내부에서만 사용 가능한 개인 프로젝트인지 여부를 나타냅니다.\n개인 프로젝트는 공개 저장소를 포함할 수 없습니다."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.display_name": {
-          "source": "Key",
-          "message": "키"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.short_desc": {
-          "source": "The project's key",
-          "message": "프로젝트의 키"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.desc": {
-          "source": "The project's key.",
-          "message": "프로젝트의 키."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bGlua3M.display_name": {
-          "source": "Links",
-          "message": "링크"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.display_name": {
-          "source": "Name",
-          "message": "이름"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.short_desc": {
-          "source": "The name of the project",
-          "message": "프로젝트 이름"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.desc": {
-          "source": "The name of the project.",
-          "message": "프로젝트의 이름"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.b3duZXI.display_name": {
-          "source": "Owner",
-          "message": "소유자"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dHlwZQ.display_name": {
-          "source": "Type",
-          "message": "유형"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXBkYXRlZF9vbg.display_name": {
-          "source": "Updated on",
-          "message": "최종 수정일"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.display_name": {
-          "source": "UUID",
-          "message": "UUID"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.short_desc": {
-          "source": "The project's immutable id",
-          "message": "프로젝트의 고유 식별자"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.desc": {
-          "source": "The project's immutable id.",
-          "message": "프로젝트의 고유 식별자."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2Nt.display_name": {
-          "source": "SCM",
-          "message": "SCM"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2Nt.allowed-value.c3RyaW5nOmdpdA.display_name": {
-          "source": "git",
-          "message": "git"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2l6ZQ.display_name": {
-          "source": "Size",
-          "message": "크기"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dHlwZQ.display_name": {
-          "source": "Type",
-          "message": "유형"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXBkYXRlZF9vbg.display_name": {
-          "source": "Updated on",
-          "message": "최종 수정일"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.display_name": {
-          "source": "UUID",
-          "message": "UUID"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.short_desc": {
-          "source": "The repository's immutable id",
-          "message": "저장소의 고유 식별자"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.desc": {
-          "source": "The repository's immutable id. This can be used as a substitute for the slug segment in URLs. Doing this guarantees your URLs will survive renaming of the repository by its owner, or even transfer of the repository to a different user.",
-          "message": "저장소의 고유 식별자. 이 식별자는 URL의 슬러그 세그먼트 대신 사용할 수 있습니다. 이를 통해 저장소 소유자의 이름 변경 또는 저장소의 다른 사용자로 이전에도 URL이 유지됩니다."
         },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqY29tbWl0I2ZiNmRmNTY5OTdiODQyYjk0NTU4N2YwZDA1YmVlZGU4YzdiNDVjZGZkNzc4NGU3N2FhYTIwNjA3N2E2MjYyMTM.field.c3VtbWFyeQ.display_name": {
           "source": "Summary",
@@ -3796,8 +3600,8 @@
           "message": "워크스페이스 저장소의 코드 검색"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.desc": {
-          "source": "Searches the code in every repository of a workspace.\n\n`search_query` takes Bitbucket's code search syntax, ex: `foo lang:python` or `\"exact phrase\" repo:my-repo`.",
-          "message": "워크스페이스의 모든 저장소에서 코드를 검색합니다.\n\n`search_query`은(는) Bitbucket의 코드 검색 구문(예: `foo lang:python` 또는 `\"exact phrase\" repo:my-repo`)을 사용합니다."
+          "source": "Set `query.search_term` to the text to find and `query.filters` to narrow the results. For the next page, repeat the query with the previous response's `id` as `request_id` and its `pagination.next_cursor`.",
+          "message": "`query.search_term`에 검색할 텍스트를 입력하고 `query.filters`로 결과를 좁히세요. 다음 페이지는 이전 응답의 `id`를 `request_id`로 지정하고 해당 응답의 `pagination.next_cursor`와 함께 쿼리를 반복하세요."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.d29ya3NwYWNl.display_name": {
           "source": "Workspace",
@@ -3810,162 +3614,6 @@
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.d29ya3NwYWNl.desc": {
           "source": "The workspace to work in, given as its slug or as its UUID in braces.\n\nEverything else scoped by a workspace - repositories, members - is listed from this workspace, so changing it re-reads them.",
           "message": "작업할 워크스페이스(슬러그 또는 중괄호로 묶인 UUID로 지정).\n\n워크스페이스 범위에 속하는 다른 모든 항목(리포지토리, 멤버)은 이 워크스페이스에서 나열되므로, 변경 시 다시 읽어옵니다."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "Bitbucket code search syntax, ex: \"foo lang:python\"",
-          "message": "Bitbucket 코드 검색 구문(예: \"foo lang:python\")"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "페이지"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "반환할 결과 페이지(1부터 시작)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "검색 결과 중 가져올 페이지"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "페이지 길이"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "반환할 레코드 수(최대 100개)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "한 번의 요청으로 반환할 레코드 수(Bitbucket 최대치인 `100`개까지).\n\n응답의 `next`은(는) 다음 페이지의 URL입니다. Bitbucket이 모든 컬렉션에 대해 보고하지 않는 `size` 대신 이 값의 유무를 기준으로 페이징하세요."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.display_name": {
-          "source": "Search code in a user's repositories",
-          "message": "사용자 저장소의 코드 검색"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.short_desc": {
-          "source": "Search the code in one user's repositories",
-          "message": "한 사용자의 저장소에 있는 코드 검색"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.desc": {
-          "source": "Searches the code in the repositories of one user account.",
-          "message": "한 사용자 계정의 저장소에 있는 코드를 검색합니다."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.display_name": {
-          "source": "User",
-          "message": "사용자"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.short_desc": {
-          "source": "The account UUID in braces, or the account ID",
-          "message": "중괄호로 묶인 계정 UUID 또는 계정 ID"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.desc": {
-          "source": "Either the UUID of the account surrounded by curly-braces, for example `{account UUID}`, OR an Atlassian Account ID.",
-          "message": "중괄호로 둘러싸인 계정의 UUID(예: `{account UUID}`) 또는 Atlassian 계정 ID입니다."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "The search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "페이지"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "반환할 결과 페이지(1부터 시작)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "검색 결과 중 가져올 페이지"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "페이지 길이"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "반환할 레코드 수(최대 100개)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "한 번의 요청으로 반환할 레코드 수(Bitbucket 최대치인 `100`개까지).\n\n응답의 `next`은(는) 다음 페이지의 URL입니다. Bitbucket이 모든 컬렉션에 대해 보고하지 않는 `size` 대신 이 값의 유무를 기준으로 페이징하세요."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a team's repositories",
-          "message": "팀 저장소의 코드 검색"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
-          "source": "Search the code in a team's repositories (deprecated by Bitbucket)",
-          "message": "팀 저장소의 코드 검색(Bitbucket에서 지원 중단됨)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.desc": {
-          "source": "Searches the code in a team's repositories.\n\n**Bitbucket has replaced teams with workspaces**, and this endpoint is deprecated; use **Search Code in a Workspace** instead. It is exported because the application this module replaces exported it, and removing an action silently breaks whatever still calls it.",
-          "message": "팀 저장소의 코드를 검색합니다.\n\n**Bitbucket에서 팀을 워크스페이스로 대체**했으므로 이 엔드포인트는 더 이상 사용되지 않습니다. 대신 **워크스페이스의 코드 검색**을 사용하세요. 이 모듈이 대체하는 애플리케이션에서 내보냈던 기능이며, 작업을 제거하면 해당 작업을 여전히 호출하는 항목이 예기치 않게 손상될 수 있으므로 내보내기 상태를 유지합니다."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.display_name": {
-          "source": "Team",
-          "message": "팀"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.short_desc": {
-          "source": "The team name; teams are Bitbucket's superseded name for workspaces",
-          "message": "팀 이름입니다. 팀은 Bitbucket에서 워크스페이스의 이전 명칭입니다"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.desc": {
-          "source": "The account to search in; either the username or the UUID in curly braces",
-          "message": "검색할 계정입니다. 사용자 이름 또는 중괄호로 묶인 UUID입니다"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "The search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "검색 쿼리"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "페이지"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "반환할 결과 페이지(1부터 시작)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "검색 결과 중 가져올 페이지"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "페이지 길이"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "반환할 레코드 수(최대 100개)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "한 번의 요청으로 반환할 레코드 수(Bitbucket 최대치인 `100`개까지).\n\n응답의 `next`은(는) 다음 페이지의 URL입니다. Bitbucket이 모든 컬렉션에 대해 보고하지 않는 `size` 대신 이 값의 유무를 기준으로 페이징하세요."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.display_name": {
           "source": "List workspaces",
@@ -4302,6 +3950,282 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "감시 중인 저장소에 새 풀 요청이 있을 때마다 트리거됩니다.\n\n`state`은(는) 감시할 풀 요청을 제한하며 기본값은 `OPEN`입니다. 이 이벤트는 소스 및 대상 브랜치, 작성자, 검토자를 포함하여 Bitbucket이 반환하는 풀 요청 레코드를 전달합니다."
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "서명된 커밋 강제 적용"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "프로젝트에서 서명된 커밋이 필요한지 여부"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "프로젝트에서 서명된 커밋이 필요한지 여부\n\n- true 작업 공간이 Premium 요금제이고 프로젝트 또는 작업 공간에서 서명을 강제하는 경우.\n- false 그 외의 경우."
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "서명된 커밋 강제 적용"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "프로젝트에서 서명된 커밋이 필요한지 여부"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "프로젝트에서 서명된 커밋이 필요한지 여부\n\n- true 작업 공간이 Premium 요금제이고 프로젝트 또는 작업 공간에서 서명을 강제하는 경우.\n- false 그 외의 경우."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Y3JlYXRlZF9vbg.display_name": {
+          "source": "Created on",
+          "message": "생성 날짜"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "서명된 커밋 강제 적용"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this repository:",
+          "message": "저장소에서 서명된 커밋이 필요한지 여부"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this repository:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the repository, project,\n  or workspace level;\n- otherwise false.",
+          "message": "저장소에서 서명된 커밋이 필요한지 여부\n\n- true 작업 공간이 Premium 요금제이고 저장소, 프로젝트 또는 작업 공간에서 서명을 강제하는 경우.\n- false 그 외의 경우."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.display_name": {
+          "source": "Fork policy",
+          "message": "포크 정책"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.desc": {
+          "source": "\nControls the rules for forking this repository.\n\n* **allow_forks**: unrestricted forking\n* **no_public_forks**: restrict forking to private forks (forks cannot\n  be made public later)\n* **no_forks**: deny all forking\n",
+          "message": "\n이 저장소의 포크 규칙을 제어합니다.\n\n* **allow_forks**: 제한 없는 포크 허용\n* **no_public_forks**: 비공개 포크로만 포크 제한(포크를 나중에 공개로 전환할 수 없음)\n* **no_forks**: 모든 포크 거부\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOmFsbG93X2Zvcmtz.display_name": {
+          "source": "allow_forks",
+          "message": "allow_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX3B1YmxpY19mb3Jrcw.display_name": {
+          "source": "no_public_forks",
+          "message": "no_public_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX2Zvcmtz.display_name": {
+          "source": "no_forks",
+          "message": "no_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.display_name": {
+          "source": "Full name",
+          "message": "전체 이름"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.short_desc": {
+          "source": "The concatenation of the repository owner's username and the slugified name,…",
+          "message": "저장소 소유자의 사용자 이름과 슬러그화된 이름의 연결,…"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.desc": {
+          "source": "The concatenation of the repository owner's username and the slugified name, e.g. \"evzijst/interruptingcow\". This is the same string used in Bitbucket URLs.",
+          "message": "저장소 소유자의 사용자 이름과 슬러그화된 이름의 연결, 예: \"evzijst/interruptingcow\". 이 문자열은 Bitbucket URL에서 사용되는 것과 동일합니다."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX2lzc3Vlcw.display_name": {
+          "source": "Has issues",
+          "message": "이슈 사용"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX2lzc3Vlcw.desc": {
+          "source": "\nThe issue tracker for this repository is enabled. Issue Tracker\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
+          "message": "\n이 저장소의 이슈 트래커가 활성화되어 있습니다. admin.atlassian.com을 통해 관리되는 워크스페이스의 저장소에는 이슈 트래커 기능이 지원되지 않습니다.\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX3dpa2k.display_name": {
+          "source": "Has wiki",
+          "message": "위키 사용"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX3dpa2k.desc": {
+          "source": "\nThe wiki for this repository is enabled. Wiki\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
+          "message": "\n이 저장소의 위키가 활성화되어 있습니다. admin.atlassian.com을 통해 관리되는 워크스페이스의 저장소에는 위키 기능이 지원되지 않습니다.\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aXNfcHJpdmF0ZQ.display_name": {
+          "source": "Is private",
+          "message": "비공개 여부"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bGFuZ3VhZ2U.display_name": {
+          "source": "Language",
+          "message": "언어"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bGlua3M.display_name": {
+          "source": "Links",
+          "message": "링크"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bWFpbmJyYW5jaA.display_name": {
+          "source": "Mainbranch",
+          "message": "기본 브랜치"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "이름"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.cGFyZW50.display_name": {
+          "source": "Parent",
+          "message": "부모"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "프로젝트"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.Y3JlYXRlZF9vbg.display_name": {
+          "source": "Created on",
+          "message": "생성 날짜"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "서명된 커밋 강제 적용"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "프로젝트에서 서명된 커밋이 필요한지 여부"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "프로젝트에서 서명된 커밋이 필요한지 여부\n\n- true 작업 공간이 Premium 요금제이고 프로젝트 또는 작업 공간에서 서명을 강제하는 경우.\n- false 그 외의 경우."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.display_name": {
+          "source": "Has publicly visible repos",
+          "message": "공개적으로 볼 수 있는 저장소 보유 여부"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.desc": {
+          "source": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories.",
+          "message": "\n프로젝트에 공개적으로 확인할 수 있는 저장소가 포함되어 있는지 여부를 나타냅니다.\n개인 프로젝트는 공개 저장소를 포함할 수 없습니다."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aXNfcHJpdmF0ZQ.display_name": {
+          "source": "Is private",
+          "message": "비공개 여부"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aXNfcHJpdmF0ZQ.desc": {
+          "source": "\nIndicates whether the project is publicly accessible, or whether it is\nprivate to the team and consequently only visible to team members.\nNote that private projects cannot contain public repositories.",
+          "message": "\n프로젝트가 공개적으로 접근 가능한지 여부, 또는 팀 내부에서만 사용 가능한 개인 프로젝트인지 여부를 나타냅니다.\n개인 프로젝트는 공개 저장소를 포함할 수 없습니다."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.display_name": {
+          "source": "Key",
+          "message": "키"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.short_desc": {
+          "source": "The project's key",
+          "message": "프로젝트의 키"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.desc": {
+          "source": "The project's key.",
+          "message": "프로젝트의 키."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bGlua3M.display_name": {
+          "source": "Links",
+          "message": "링크"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "이름"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.short_desc": {
+          "source": "The name of the project",
+          "message": "프로젝트 이름"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.desc": {
+          "source": "The name of the project.",
+          "message": "프로젝트의 이름"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "소유자"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXBkYXRlZF9vbg.display_name": {
+          "source": "Updated on",
+          "message": "최종 수정일"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.display_name": {
+          "source": "UUID",
+          "message": "UUID"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.short_desc": {
+          "source": "The project's immutable id",
+          "message": "프로젝트의 고유 식별자"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.desc": {
+          "source": "The project's immutable id.",
+          "message": "프로젝트의 고유 식별자."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2Nt.display_name": {
+          "source": "SCM",
+          "message": "SCM"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2Nt.allowed-value.c3RyaW5nOmdpdA.display_name": {
+          "source": "git",
+          "message": "git"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2l6ZQ.display_name": {
+          "source": "Size",
+          "message": "크기"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXBkYXRlZF9vbg.display_name": {
+          "source": "Updated on",
+          "message": "최종 수정일"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.display_name": {
+          "source": "UUID",
+          "message": "UUID"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.short_desc": {
+          "source": "The repository's immutable id",
+          "message": "저장소의 고유 식별자"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.desc": {
+          "source": "The repository's immutable id. This can be used as a substitute for the slug segment in URLs. Doing this guarantees your URLs will survive renaming of the repository by its owner, or even transfer of the repository to a different user.",
+          "message": "저장소의 고유 식별자. 이 식별자는 URL의 슬러그 세그먼트 대신 사용할 수 있습니다. 이를 통해 저장소 소유자의 이름 변경 또는 저장소의 다른 사용자로 이전에도 URL이 유지됩니다."
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "쿼리"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.field.ZmlsdGVycw.display_name": {
+          "source": "Filters",
+          "message": "필터"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.field.c2VhcmNoX3Rlcm0.display_name": {
+          "source": "Search term",
+          "message": "검색어"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.Y29uZmln.display_name": {
+          "source": "Config",
+          "message": "구성"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.Y29uZmln.field.bWF4X3Jlc3VsdHM.display_name": {
+          "source": "Max results",
+          "message": "최대 결과 수"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cmVxdWVzdF9pZA.display_name": {
+          "source": "Request ID",
+          "message": "요청 ID"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.display_name": {
+          "source": "Pagination",
+          "message": "페이지 매김"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.field.bmV4dF9jdXJzb3I.display_name": {
+          "source": "Next cursor",
+          "message": "다음 커서"
         }
       }
     }

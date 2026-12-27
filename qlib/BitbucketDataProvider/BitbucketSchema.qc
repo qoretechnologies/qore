@@ -84,12 +84,12 @@ public class BitbucketSchema {
         #! Where the vendored schema came from
         const Provenance = <BitbucketSchemaProvenanceInfo>{
             "source_url": "https://developer.atlassian.com/cloud/bitbucket/swagger.v3.json",
-            "source_sha256": "8c7911c0a9109be263a3528b0307f1f3418bf0fabac26bdd50d7f3841af94f89",
-            "source_size": 1485729,
-            "imported": 2026-08-11,
-            "source_paths": 193,
-            "source_operations": 331,
-            "source_schemas": 211,
+            "source_sha256": "20aee2fcbae632108bb77ec728db1fb8a15d2d8ea8ddda6ae7e9b56635930354",
+            "source_size": 1386086,
+            "imported": 2026-12-27,
+            "source_paths": 174,
+            "source_operations": 298,
+            "source_schemas": 206,
             "source_webhooks": 0,
         };
 

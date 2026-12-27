@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -138,7 +138,7 @@ sub set_masked_chain(*hash<auto> next) {
     @section bedrockdataproviderintro Introduction to the BedrockDataProvider Module
 
     The %BedrockDataProvider module provides a @ref dataproviderintro "data provider" API for AWS Bedrock.
-    It exports all 108 control-plane operations, all eight runtime operations that return completed values,
+    It exports 108 control-plane operations, all eight runtime operations that return completed values,
     the curated embedding action, and the generic API-call action. Requests and responses are recursively
     typed from pinned AWS botocore service descriptions.
 

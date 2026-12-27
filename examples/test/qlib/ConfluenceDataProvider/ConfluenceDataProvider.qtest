@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 /** ConfluenceDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../RestActionWire.qm
 %requires DataProvider
 %requires ConnectionProvider
 %requires ConfluenceDataProvider
@@ -353,6 +355,7 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
     constructor() : Test("ConfluenceDataProviderTest", "1.0") {
         aset = ConfluenceSchema::getActionSet();
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("drift agreement", \driftTest());
         addTestCase("action identity", \actionIdentityTest());
@@ -369,6 +372,13 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
         addTestCase("the dates of tasks", \taskDateTest());
         addTestCase("read-only record tables", \readOnlyTableTest());
         set_return_value(main());
+    }
+
+    private vendorWireTest() {
+        hash<auto> req = RestActionWire::record(aset, "getSpaces", {"status": "trashed"},
+            {"results": ({"id": "42", "status": "trashed"},)});
+        assertRegex("status=trashed", req.path);
+        assertEq("trashed", req.answer.results[0].status);
     }
 
     private provenanceTest() {

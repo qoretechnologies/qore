@@ -1,7 +1,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 documents:
 - name: AzureOpenAi
-  source: https://raw.githubusercontent.com/Azure/azure-rest-api-specs/a6943a926f76b3a2f90371b3466157eddf760e25/specification/ai/data-plane/OpenAI.v1/azure-v1-preview-generated.json
+  source: https://raw.githubusercontent.com/Azure/azure-rest-api-specs/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/ai/data-plane/OpenAI.v1/azure-v1-preview-generated.json
   output: azure-openai-v1.json
   manifest: AzureOpenAiDataProvider:AzureOpenAiManifest::Manifest
   provenance: AzureOpenAiSchema.qc
@@ -1509,7 +1509,7 @@ documents:
             is the non-empty `safety_identifier` from the request, or the deprecated `user` value when `safety_identifier`
             is omitted, null, or empty.
 - name: AzureOpenAiAudio
-  source: https://raw.githubusercontent.com/Azure/azure-rest-api-specs/a6943a926f76b3a2f90371b3466157eddf760e25/specification/cognitiveservices/data-plane/AzureOpenAI/inference/preview/2025-04-01-preview/inference.json
+  source: https://raw.githubusercontent.com/Azure/azure-rest-api-specs/699b1cecd72ba8c3fb61586603b1225b0abfcb20/specification/cognitiveservices/data-plane/OpenAIInference/preview/2025-04-01-preview/inference.json
   output: azure-openai-audio.json
   manifest: AzureOpenAiDataProvider:AzureOpenAiAudioManifest::Manifest
   provenance: AzureOpenAiSchema.qc

@@ -40,7 +40,7 @@
 module BitbucketDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Bitbucket Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -150,8 +150,8 @@ module BitbucketDataProvider {
     \c tools/rest-schema-import.qr from \c qlib/BitbucketDataProvider/bitbucket-import.yaml.
 
     <b>The committed document is repaired before it is pruned.</b>  Bitbucket documents \c page and
-    \c pagelen on a shared pagination page rather than per endpoint, and declares them on 3 of the 331
-    operations in its description - so without the repair a generated listing could not ask for the second
+    \c pagelen on a shared pagination page rather than per endpoint, and omits them from the
+    collections used here - so without the repair a generated listing could not ask for the second
     page of anything, and every dropdown would be stuck on Bitbucket's default page of ten records.  The
     repair is declared in the import spec with its reason, checked on every import, and recorded in the
     artifact under \c "x-qore-normalized"; see
@@ -159,14 +159,14 @@ module BitbucketDataProvider {
 
     @section bitbucketdataprovider_actions Actions
 
-    30 actions are exported, in these groups:
+    28 actions are exported, in these groups:
 
     |!Group|!What it covers
     |Commits|repository commits, their comments and their approvals
     |Deployments|what was deployed, where, and in what state
     |Pull Requests|pull requests and their comments
     |Repositories|repositories and branches
-    |Search|code search across a workspace, a user or a team
+    |Search|code search across a workspace
     |Workspaces|workspaces, their members and their projects
 
     Identifier options are dropdowns wherever the application exports an operation that can list the
@@ -287,6 +287,12 @@ printf("%d merged pull requests\n", all.size());
     @endcode
 
     @section bitbucketdataproviderrelnotes Release Notes
+
+    @subsection bitbucketdataproviderv1_3 BitbucketDataProvider v1.3
+    - Bitbucket <a href="https://developer.atlassian.com/cloud/bitbucket/changelog/">retired its three GET code
+      searches on 15 November 2026</a>. Use \c searchWorkspace in place of \c searchAccount or \c searchTeam.
+      Pass \c workspace and \c query.search_term to the new POST operation. Replace filters in \c search_query
+      with \c query.filters and page numbers with \c request_id and \c pagination.next_cursor.
 
     @subsection bitbucketdataproviderv1_2 BitbucketDataProvider v1.2
     - floating-point numbers are written in a filter with all the digits that they need and without an exponent;

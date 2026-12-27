@@ -1511,74 +1511,6 @@
           "source": "Repository",
           "message": "Repository"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Y3JlYXRlZF9vbg.display_name": {
-          "source": "Created on",
-          "message": "Data di creazione"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "Descrizione"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.display_name": {
-          "source": "Fork policy",
-          "message": "Criteri di fork"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.desc": {
-          "source": "\nControls the rules for forking this repository.\n\n* **allow_forks**: unrestricted forking\n* **no_public_forks**: restrict forking to private forks (forks cannot\n  be made public later)\n* **no_forks**: deny all forking\n",
-          "message": "\nControlla le regole per il forking di questo repository.\n\n* **allow_forks**: forking illimitato\n* **no_public_forks**: limita il forking a fork privati (i fork non possono\n  essere resi pubblici in seguito)\n* **no_forks**: nega qualsiasi operazione di forking\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOmFsbG93X2Zvcmtz.display_name": {
-          "source": "allow_forks",
-          "message": "allow_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX3B1YmxpY19mb3Jrcw.display_name": {
-          "source": "no_public_forks",
-          "message": "no_public_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX2Zvcmtz.display_name": {
-          "source": "no_forks",
-          "message": "no_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.display_name": {
-          "source": "Full name",
-          "message": "Nome completo"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.short_desc": {
-          "source": "The concatenation of the repository owner's username and the slugified name,…",
-          "message": "La concatenazione del nome utente del proprietario del repository e del nome slugificato,..."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.desc": {
-          "source": "The concatenation of the repository owner's username and the slugified name, e.g. \"evzijst/interruptingcow\". This is the same string used in Bitbucket URLs.",
-          "message": "La concatenazione del nome utente del proprietario del repository e del nome slugificato, ad esempio \"evzijst/interruptingcow\". Questa stringa è la stessa usata negli URL di Bitbucket."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX2lzc3Vlcw.display_name": {
-          "source": "Has issues",
-          "message": "Ha issue"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX2lzc3Vlcw.desc": {
-          "source": "\nThe issue tracker for this repository is enabled. Issue Tracker\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
-          "message": "\nIl tracker delle issue per questo repository è abilitato. Le funzionalità dell'Issue Tracker\nnon sono supportate per i repository negli spazi di lavoro\namministrati tramite admin.atlassian.com.\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX3dpa2k.display_name": {
-          "source": "Has wiki",
-          "message": "Ha wiki"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX3dpa2k.desc": {
-          "source": "\nThe wiki for this repository is enabled. Wiki\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
-          "message": "\nIl wiki per questo repository è abilitato. Le funzionalità\nwiki non sono supportate per i repository negli spazi di lavoro\namministrati tramite admin.atlassian.com.\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is private",
-          "message": "È privato"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bGFuZ3VhZ2U.display_name": {
-          "source": "Language",
-          "message": "Lingua"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bGlua3M.display_name": {
-          "source": "Links",
-          "message": "Link"
-        },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqbGlua3MjNDZmMjk5ODlhZDYxMmE0YWMzNzA5OWUxNDFlYThjNDE3NmMwNDc3YTU3ZGI5ZGVkZDg4NTQ3YWI4MDJiYjQ4MQ.field.Y2xvbmU.display_name": {
           "source": "Clone",
           "message": "Duplica"
@@ -1690,134 +1622,6 @@
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqd2F0Y2hlcnMjZDUwNGQ3MTNhMjNmNGNhYzBiYTA5ZjMzODAzZGU2MTZlZTg3MDAzMGIzZTEyZTEyNGJkMTdjNmEwNWFkYTVjYQ.field.bmFtZQ.display_name": {
           "source": "Name",
           "message": "Nome"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bWFpbmJyYW5jaA.display_name": {
-          "source": "Mainbranch",
-          "message": "Mainbranch"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bmFtZQ.display_name": {
-          "source": "Name",
-          "message": "Nome"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.b3duZXI.display_name": {
-          "source": "Owner",
-          "message": "Proprietario"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.cGFyZW50.display_name": {
-          "source": "Parent",
-          "message": "Genitore"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.cHJvamVjdA.display_name": {
-          "source": "Project",
-          "message": "Progetto"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.Y3JlYXRlZF9vbg.display_name": {
-          "source": "Created on",
-          "message": "Data di creazione"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "Descrizione"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.display_name": {
-          "source": "Has publicly visible repos",
-          "message": "Ha repository visibili pubblicamente"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.desc": {
-          "source": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories.",
-          "message": "\nIndica se il progetto contiene repository visibili al pubblico.\nNota che i progetti privati non possono contenere repository pubblici."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is private",
-          "message": "È privato"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aXNfcHJpdmF0ZQ.desc": {
-          "source": "\nIndicates whether the project is publicly accessible, or whether it is\nprivate to the team and consequently only visible to team members.\nNote that private projects cannot contain public repositories.",
-          "message": "\nIndica se il progetto è accessibile al pubblico o se è privato per il team e quindi visibile solo ai membri del team.\nNota che i progetti privati non possono contenere repository pubblici."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.display_name": {
-          "source": "Key",
-          "message": "Chiave"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.short_desc": {
-          "source": "The project's key",
-          "message": "La chiave del progetto"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.desc": {
-          "source": "The project's key.",
-          "message": "La chiave del progetto."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bGlua3M.display_name": {
-          "source": "Links",
-          "message": "Link"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.display_name": {
-          "source": "Name",
-          "message": "Nome"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.short_desc": {
-          "source": "The name of the project",
-          "message": "Il nome del progetto"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.desc": {
-          "source": "The name of the project.",
-          "message": "Il nome del progetto."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.b3duZXI.display_name": {
-          "source": "Owner",
-          "message": "Proprietario"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dHlwZQ.display_name": {
-          "source": "Type",
-          "message": "Tipo"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXBkYXRlZF9vbg.display_name": {
-          "source": "Updated on",
-          "message": "Aggiornato il"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.display_name": {
-          "source": "UUID",
-          "message": "UUID"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.short_desc": {
-          "source": "The project's immutable id",
-          "message": "L'ID immutabile del progetto"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.desc": {
-          "source": "The project's immutable id.",
-          "message": "L'ID immutabile del progetto."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2Nt.display_name": {
-          "source": "SCM",
-          "message": "SCM"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2Nt.allowed-value.c3RyaW5nOmdpdA.display_name": {
-          "source": "git",
-          "message": "git"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2l6ZQ.display_name": {
-          "source": "Size",
-          "message": "Dimensione"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dHlwZQ.display_name": {
-          "source": "Type",
-          "message": "Tipo"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXBkYXRlZF9vbg.display_name": {
-          "source": "Updated on",
-          "message": "Aggiornato il"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.display_name": {
-          "source": "UUID",
-          "message": "UUID"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.short_desc": {
-          "source": "The repository's immutable id",
-          "message": "L'ID immutabile del repository"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.desc": {
-          "source": "The repository's immutable id. This can be used as a substitute for the slug segment in URLs. Doing this guarantees your URLs will survive renaming of the repository by its owner, or even transfer of the repository to a different user.",
-          "message": "L'ID immutabile del repository. Può essere utilizzato al posto del segmento slug negli URL. Questo garantisce che gli URL sopravvivano a rinomini del repository da parte del proprietario o anche al trasferimento del repository a un altro utente."
         },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqY29tbWl0I2ZiNmRmNTY5OTdiODQyYjk0NTU4N2YwZDA1YmVlZGU4YzdiNDVjZGZkNzc4NGU3N2FhYTIwNjA3N2E2MjYyMTM.field.c3VtbWFyeQ.display_name": {
           "source": "Summary",
@@ -3796,8 +3600,8 @@
           "message": "Cerca il codice nei repository di un'area di lavoro"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.desc": {
-          "source": "Searches the code in every repository of a workspace.\n\n`search_query` takes Bitbucket's code search syntax, ex: `foo lang:python` or `\"exact phrase\" repo:my-repo`.",
-          "message": "Cerca il codice in ogni repository di un'area di lavoro.\n\n`search_query` accetta la sintassi di ricerca del codice di Bitbucket, ad es.: `foo lang:python` o `\"exact phrase\" repo:my-repo`."
+          "source": "Set `query.search_term` to the text to find and `query.filters` to narrow the results. For the next page, repeat the query with the previous response's `id` as `request_id` and its `pagination.next_cursor`.",
+          "message": "Impostare `query.search_term` sul testo da cercare e `query.filters` sui filtri desiderati. Per la pagina successiva ripetere la query con l’`id` della risposta precedente come `request_id` e il relativo `pagination.next_cursor`."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.d29ya3NwYWNl.display_name": {
           "source": "Workspace",
@@ -3810,162 +3614,6 @@
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.d29ya3NwYWNl.desc": {
           "source": "The workspace to work in, given as its slug or as its UUID in braces.\n\nEverything else scoped by a workspace - repositories, members - is listed from this workspace, so changing it re-reads them.",
           "message": "Il workspace in cui operare, specificato come slug o come UUID tra parentesi graffe.\n\nTutti gli altri elementi nell'ambito di un workspace (repository, membri) vengono elencati a partire da questo workspace, pertanto la sua modifica comporterà una nuova lettura degli stessi."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "Query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "Bitbucket code search syntax, ex: \"foo lang:python\"",
-          "message": "Sintassi di ricerca del codice di Bitbucket, ad es.: \"foo lang:python\""
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "La query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "Pagina"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "Quale pagina di risultati restituire, a partire da 1"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "Quale pagina dei risultati di ricerca recuperare"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "Lunghezza pagina"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "Quanti record restituire, fino a 100"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "Quanti record restituire in una singola richiesta, fino al valore massimo di Bitbucket pari a `100`.\n\n`next` nella risposta è l'URL della pagina successiva; impaginare in base alla sua presenza anziché a `size`, che Bitbucket non riporta per ogni raccolta."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.display_name": {
-          "source": "Search code in a user's repositories",
-          "message": "Cerca codice nei repository di un utente"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.short_desc": {
-          "source": "Search the code in one user's repositories",
-          "message": "Cerca il codice nei repository di un utente"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.desc": {
-          "source": "Searches the code in the repositories of one user account.",
-          "message": "Cerca il codice nei repository di un account utente."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.display_name": {
-          "source": "User",
-          "message": "Utente"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.short_desc": {
-          "source": "The account UUID in braces, or the account ID",
-          "message": "L'UUID dell'account tra parentesi graffe o l'ID account"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.desc": {
-          "source": "Either the UUID of the account surrounded by curly-braces, for example `{account UUID}`, OR an Atlassian Account ID.",
-          "message": "L'UUID dell'account racchiuso tra parentesi graffe, ad esempio `{account UUID}`, OPPURE un ID account Atlassian."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "Query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "The search query",
-          "message": "La query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "La query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "Pagina"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "Quale pagina di risultati restituire, a partire da 1"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "Quale pagina dei risultati di ricerca recuperare"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "Lunghezza pagina"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "Quanti record restituire, fino a 100"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "Quanti record restituire in una singola richiesta, fino al valore massimo di Bitbucket pari a `100`.\n\n`next` nella risposta è l'URL della pagina successiva; impaginare in base alla sua presenza anziché a `size`, che Bitbucket non riporta per ogni raccolta."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a team's repositories",
-          "message": "Cerca codice nei repository di un team"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
-          "source": "Search the code in a team's repositories (deprecated by Bitbucket)",
-          "message": "Cerca il codice nei repository di un team (deprecato da Bitbucket)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.desc": {
-          "source": "Searches the code in a team's repositories.\n\n**Bitbucket has replaced teams with workspaces**, and this endpoint is deprecated; use **Search Code in a Workspace** instead. It is exported because the application this module replaces exported it, and removing an action silently breaks whatever still calls it.",
-          "message": "Cerca il codice nei repository di un team.\n\n**Bitbucket ha sostituito i team con le aree di lavoro** e questo endpoint è deprecato; usa invece **Cerca codice in un'area di lavoro**. Viene esportato perché l'applicazione sostituita da questo modulo lo esportava e la rimozione di un'azione interromperebbe silenziosamente qualsiasi elemento che la chiama ancora."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.display_name": {
-          "source": "Team",
-          "message": "Team"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.short_desc": {
-          "source": "The team name; teams are Bitbucket's superseded name for workspaces",
-          "message": "Nome del team; i team sono il vecchio nome di Bitbucket per i workspace"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.desc": {
-          "source": "The account to search in; either the username or the UUID in curly braces",
-          "message": "L'account in cui eseguire la ricerca; il nome utente o l'UUID tra parentesi graffe"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "Query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "The search query",
-          "message": "La query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "La query di ricerca"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "Pagina"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "Quale pagina di risultati restituire, a partire da 1"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "Quale pagina dei risultati di ricerca recuperare"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "Lunghezza pagina"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "Quanti record restituire, fino a 100"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "Quanti record restituire in una singola richiesta, fino al valore massimo di Bitbucket pari a `100`.\n\n`next` nella risposta è l'URL della pagina successiva; impaginare in base alla sua presenza anziché a `size`, che Bitbucket non riporta per ogni raccolta."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.display_name": {
           "source": "List workspaces",
@@ -4302,6 +3950,282 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "Si attiva per ogni nuova pull request nel repository monitorato.\n\n`state` limita le pull request monitorate e il valore predefinito è `OPEN`. L'evento contiene il record della pull request restituito da Bitbucket, inclusi i rami di origine e destinazione, l'autore e i revisori."
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Firma obbligatoria dei commit"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "Sono richiesti commit firmati per questo progetto?"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "Sono richiesti commit firmati per questo progetto?\n\n- true se l’area di lavoro ha un piano Premium e la firma è obbligatoria per il progetto o l’area di lavoro.\n- false altrimenti."
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Firma obbligatoria dei commit"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "Sono richiesti commit firmati per questo progetto?"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "Sono richiesti commit firmati per questo progetto?\n\n- true se l’area di lavoro ha un piano Premium e la firma è obbligatoria per il progetto o l’area di lavoro.\n- false altrimenti."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Y3JlYXRlZF9vbg.display_name": {
+          "source": "Created on",
+          "message": "Data di creazione"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descrizione"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Firma obbligatoria dei commit"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this repository:",
+          "message": "Sono richiesti commit firmati per questo repository?"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this repository:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the repository, project,\n  or workspace level;\n- otherwise false.",
+          "message": "Sono richiesti commit firmati per questo repository?\n\n- true se l’area di lavoro ha un piano Premium e la firma è obbligatoria per il repository, il progetto o l’area di lavoro.\n- false altrimenti."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.display_name": {
+          "source": "Fork policy",
+          "message": "Criteri di fork"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.desc": {
+          "source": "\nControls the rules for forking this repository.\n\n* **allow_forks**: unrestricted forking\n* **no_public_forks**: restrict forking to private forks (forks cannot\n  be made public later)\n* **no_forks**: deny all forking\n",
+          "message": "\nControlla le regole per il forking di questo repository.\n\n* **allow_forks**: forking illimitato\n* **no_public_forks**: limita il forking a fork privati (i fork non possono\n  essere resi pubblici in seguito)\n* **no_forks**: nega qualsiasi operazione di forking\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOmFsbG93X2Zvcmtz.display_name": {
+          "source": "allow_forks",
+          "message": "allow_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX3B1YmxpY19mb3Jrcw.display_name": {
+          "source": "no_public_forks",
+          "message": "no_public_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX2Zvcmtz.display_name": {
+          "source": "no_forks",
+          "message": "no_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.display_name": {
+          "source": "Full name",
+          "message": "Nome completo"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.short_desc": {
+          "source": "The concatenation of the repository owner's username and the slugified name,…",
+          "message": "La concatenazione del nome utente del proprietario del repository e del nome slugificato,..."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.desc": {
+          "source": "The concatenation of the repository owner's username and the slugified name, e.g. \"evzijst/interruptingcow\". This is the same string used in Bitbucket URLs.",
+          "message": "La concatenazione del nome utente del proprietario del repository e del nome slugificato, ad esempio \"evzijst/interruptingcow\". Questa stringa è la stessa usata negli URL di Bitbucket."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX2lzc3Vlcw.display_name": {
+          "source": "Has issues",
+          "message": "Ha issue"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX2lzc3Vlcw.desc": {
+          "source": "\nThe issue tracker for this repository is enabled. Issue Tracker\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
+          "message": "\nIl tracker delle issue per questo repository è abilitato. Le funzionalità dell'Issue Tracker\nnon sono supportate per i repository negli spazi di lavoro\namministrati tramite admin.atlassian.com.\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX3dpa2k.display_name": {
+          "source": "Has wiki",
+          "message": "Ha wiki"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX3dpa2k.desc": {
+          "source": "\nThe wiki for this repository is enabled. Wiki\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
+          "message": "\nIl wiki per questo repository è abilitato. Le funzionalità\nwiki non sono supportate per i repository negli spazi di lavoro\namministrati tramite admin.atlassian.com.\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aXNfcHJpdmF0ZQ.display_name": {
+          "source": "Is private",
+          "message": "È privato"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bGFuZ3VhZ2U.display_name": {
+          "source": "Language",
+          "message": "Lingua"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bGlua3M.display_name": {
+          "source": "Links",
+          "message": "Link"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bWFpbmJyYW5jaA.display_name": {
+          "source": "Mainbranch",
+          "message": "Mainbranch"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nome"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.cGFyZW50.display_name": {
+          "source": "Parent",
+          "message": "Genitore"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Progetto"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.Y3JlYXRlZF9vbg.display_name": {
+          "source": "Created on",
+          "message": "Data di creazione"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Descrizione"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Firma obbligatoria dei commit"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "Sono richiesti commit firmati per questo progetto?"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "Sono richiesti commit firmati per questo progetto?\n\n- true se l’area di lavoro ha un piano Premium e la firma è obbligatoria per il progetto o l’area di lavoro.\n- false altrimenti."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.display_name": {
+          "source": "Has publicly visible repos",
+          "message": "Ha repository visibili pubblicamente"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.desc": {
+          "source": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories.",
+          "message": "\nIndica se il progetto contiene repository visibili al pubblico.\nNota che i progetti privati non possono contenere repository pubblici."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aXNfcHJpdmF0ZQ.display_name": {
+          "source": "Is private",
+          "message": "È privato"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aXNfcHJpdmF0ZQ.desc": {
+          "source": "\nIndicates whether the project is publicly accessible, or whether it is\nprivate to the team and consequently only visible to team members.\nNote that private projects cannot contain public repositories.",
+          "message": "\nIndica se il progetto è accessibile al pubblico o se è privato per il team e quindi visibile solo ai membri del team.\nNota che i progetti privati non possono contenere repository pubblici."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.display_name": {
+          "source": "Key",
+          "message": "Chiave"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.short_desc": {
+          "source": "The project's key",
+          "message": "La chiave del progetto"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.desc": {
+          "source": "The project's key.",
+          "message": "La chiave del progetto."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bGlua3M.display_name": {
+          "source": "Links",
+          "message": "Link"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nome"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.short_desc": {
+          "source": "The name of the project",
+          "message": "Il nome del progetto"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.desc": {
+          "source": "The name of the project.",
+          "message": "Il nome del progetto."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Proprietario"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Tipo"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXBkYXRlZF9vbg.display_name": {
+          "source": "Updated on",
+          "message": "Aggiornato il"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.display_name": {
+          "source": "UUID",
+          "message": "UUID"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.short_desc": {
+          "source": "The project's immutable id",
+          "message": "L'ID immutabile del progetto"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.desc": {
+          "source": "The project's immutable id.",
+          "message": "L'ID immutabile del progetto."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2Nt.display_name": {
+          "source": "SCM",
+          "message": "SCM"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2Nt.allowed-value.c3RyaW5nOmdpdA.display_name": {
+          "source": "git",
+          "message": "git"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2l6ZQ.display_name": {
+          "source": "Size",
+          "message": "Dimensione"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Tipo"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXBkYXRlZF9vbg.display_name": {
+          "source": "Updated on",
+          "message": "Aggiornato il"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.display_name": {
+          "source": "UUID",
+          "message": "UUID"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.short_desc": {
+          "source": "The repository's immutable id",
+          "message": "L'ID immutabile del repository"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.desc": {
+          "source": "The repository's immutable id. This can be used as a substitute for the slug segment in URLs. Doing this guarantees your URLs will survive renaming of the repository by its owner, or even transfer of the repository to a different user.",
+          "message": "L'ID immutabile del repository. Può essere utilizzato al posto del segmento slug negli URL. Questo garantisce che gli URL sopravvivano a rinomini del repository da parte del proprietario o anche al trasferimento del repository a un altro utente."
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Query"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.field.ZmlsdGVycw.display_name": {
+          "source": "Filters",
+          "message": "Filtri"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.field.c2VhcmNoX3Rlcm0.display_name": {
+          "source": "Search term",
+          "message": "Termine di ricerca"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.Y29uZmln.display_name": {
+          "source": "Config",
+          "message": "Configurazione"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.Y29uZmln.field.bWF4X3Jlc3VsdHM.display_name": {
+          "source": "Max results",
+          "message": "Numero massimo di risultati"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cmVxdWVzdF9pZA.display_name": {
+          "source": "Request ID",
+          "message": "ID richiesta"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.display_name": {
+          "source": "Pagination",
+          "message": "Paginazione"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.field.bmV4dF9jdXJzb3I.display_name": {
+          "source": "Next cursor",
+          "message": "Cursore successivo"
         }
       }
     }
