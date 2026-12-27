@@ -82,12 +82,12 @@ public class MistralSchema {
         #! Where the vendored schema came from
         const Provenance = <MistralSchemaProvenanceInfo>{
             "source_url": "https://docs.mistral.ai/openapi.yaml",
-            "source_sha256": "7652f1307b3bc6cb7a10526c28788a430246f641cb9785a9f1b7b0dd912cdfae",
-            "source_size": 1548910,
-            "imported": 2026-11-25,
-            "source_paths": 251,
-            "source_operations": 347,
-            "source_schemas": 1106,
+            "source_sha256": "f9927e4a9ea7b6de550c6650ecd0ece20dc1fbe2553cf8e360c54cbe20ce8bc4",
+            "source_size": 1749788,
+            "imported": 2026-12-27,
+            "source_paths": 273,
+            "source_operations": 376,
+            "source_schemas": 1182,
             "source_webhooks": 0,
             "api_version": "1.0.0",
         };
