@@ -1,0 +1,434 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# columns with a default value that the database computes, whose field the input does not have (issue #10278)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires SqlUtil
+%requires PgsqlSqlUtil
+%requires Sqlite3SqlUtil
+%requires Mapper
+%requires TableMapper
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class TableMapperComputedDefaultsTest
+
+public class TableMapperComputedDefaultsTest inherits QUnit::Test {
+    private {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        #! ways to map the columns, and the input for the values of the columns
+        const Mappings = {
+            "True": {
+                "map": {"id": True, "lit": True, "ex": True, "nn": True},
+                "input": {"lit": "lit", "ex": "ex", "nn": "nn"},
+            },
+            "own name": {
+                "map": {"id": {"name": "id"}, "lit": {"name": "lit"}, "ex": {"name": "ex"}, "nn": {"name": "nn"}},
+                "input": {"lit": "lit", "ex": "ex", "nn": "nn"},
+            },
+            "another name": {
+                "map": {"id": True, "lit": {"name": "a"}, "ex": {"name": "b"}, "nn": {"name": "c"}},
+                "input": {"lit": "a", "ex": "b", "nn": "c"},
+            },
+        };
+
+        #! the options and the way to give the rows
+        const Ways = {
+            "insertRow": {"insert_block": 1},
+            "insertRow, prepared": {"insert_block": 100},
+            "insertRow, unstable input": {"unstable_input": True},
+            "queued rows": {"insert_block": 100},
+            "queued rows, small blocks": {"insert_block": 2},
+            "queued rows, no blocks": {"insert_block": 1},
+            "list": {"insert_block": 100},
+            "batches": {"insert_block": 100},
+            "batches, no blocks": {"insert_block": 1},
+        };
+
+        hash<string, Datasource> connections;
+        *TmpDir tmp;
+    }
+
+    constructor() : Test("TableMapperComputedDefaults", "1.0", \ARGV, MyOpts) {
+        foreach string db in ("pgsql", "sqlite3") {
+            addTestCase(db + ": missing fields, no value, NULL and values", \valuesTest(), (db,));
+            addTestCase(db + ": lists of values in a batch", \batchTest(), (db,));
+            addTestCase(db + ": fields in a structure", \structureTest(), (db,));
+            addTestCase(db + ": values that the mapper gives", \mapperValuesTest(), (db,));
+            addTestCase(db + ": a row without any column", \emptyRowTest(), (db,));
+            addTestCase(db + ": upserts", \upsertTest(), (db,));
+            addTestCase(db + ": the key of an upsert", \upsertKeyTest(), (db,));
+            addTestCase(db + ": ignore_missing_input", \ignoreMissingTest(), (db,));
+            addTestCase(db + ": many kinds of rows", \manyKindsTest(), (db,));
+        }
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "the PostgreSQL connection string", OptionColumn);
+    }
+
+    globalSetUp() {
+        if (*string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(connstr, "TableMapperComputedDefaults");
+            connections.pgsql = new Datasource(connstr);
+        }
+        tmp = new TmpDir();
+        try {
+            Datasource ds("sqlite3:@" + tmp.path + "/defaults.db");
+            ds.open();
+            connections.sqlite3 = ds;
+        } catch (hash<ExceptionInfo> ex) {
+            if (m_options.verbose) {
+                printf("no SQLite connection: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+        foreach Datasource ds in (connections.iterator()) {
+            ds.exec("create table computed (id integer primary key, lit varchar(20) default 'literal', "
+                "ex varchar(20) default (upper('dflt')), nn varchar(20) default (upper('must')) not null)");
+            ds.exec("create table computed_key (id integer, k varchar(20) default (upper('key')) unique, "
+                "ex varchar(20) default (upper('dflt')))");
+            # the keys of an upsert: a unique index and a primary key
+            ds.exec("create table computed_index (id integer, k varchar(20) default (upper('key')))");
+            ds.exec("create unique index computed_index_k on computed_index (k)");
+            ds.exec("create table computed_pk (id integer, k varchar(20) default (upper('key')) primary key)");
+            ds.commit();
+        }
+    }
+
+    globalTearDown() {
+        map ($1.rollback(), $1.close()), connections.iterator();
+        delete connections;
+        PgsqlRunSchema::teardown();
+        delete tmp;
+    }
+
+    tearDown() {
+        map $1.rollback(), connections.iterator();
+    }
+
+    private AbstractTable getTable(string db, string name = "computed") {
+        *Datasource ds = connections{db};
+        if (!ds) {
+            testSkip("no connection to " + db);
+        }
+        AbstractTable t = (new Table(ds, name)).getTable();
+        t.del();
+        return t;
+    }
+
+    #! returns the rows of the table as "id: value/value..."; "-" is NULL
+    private list<string> getRows(AbstractTable t, list<string> cols = ("lit", "ex", "nn")) {
+        list<string> rv = ();
+        foreach hash<auto> row in (t.selectRows({"orderby": "id"})) {
+            rv += sprintf("%d: %s", row.id, (foldl $1 + "/" + $2, (map row{$1} === NULL ? "-" : row{$1}, cols)));
+        }
+        return rv;
+    }
+
+    #! writes the rows in one of the ways and returns the output rows by ID
+    private hash<string, hash<auto>> write(AbstractTable t, hash<auto> mapping, string way, list<hash<auto>> rows,
+            *hash<auto> opts) {
+        InboundTableMapper mapper(t, mapping, Ways{way} + opts);
+        on_error mapper.discard();
+        hash<string, hash<auto>> rv;
+        code add = sub (*hash<auto> output) {
+            if (output) {
+                foreach hash<auto> i in (output.pairIterator()) {
+                    if (i.value.typeCode() == NT_LIST) {
+                        assertEq(output.id.size(), i.value.size(), way + ": values of " + i.key);
+                    }
+                }
+                map rv{$1.id} = $1, output.contextIterator();
+            }
+        };
+        if (way =~ /^insertRow/) {
+            foreach hash<auto> row in (rows) {
+                hash<auto> h = mapper.insertRow(row);
+                rv{h.id} = h;
+            }
+        } else if (way =~ /^queued/) {
+            map add(mapper.queueData($1)), rows;
+        } else if (way == "list") {
+            add(mapper.queueData(rows));
+        } else {
+            foreach hash<auto> row in (rows) {
+                hash<auto!> batch = map {$1.key: ($1.value,)}, row.pairIterator();
+                add(mapper.queueData(batch));
+            }
+        }
+        add(mapper.flush());
+        assertEq(rows.size(), mapper.getCount(), way + ": count");
+        return rv;
+    }
+
+    valuesTest(string db) {
+        AbstractTable t = getTable(db);
+        foreach hash<auto> m in (Mappings.pairIterator()) {
+            hash<auto> f = m.value.input;
+            # kinds of rows that alternate, each one also after a row of another kind
+            list<hash<auto>> rows = ();
+            list<string> expected = ();
+            foreach int i in (xrange(0, 3)) {
+                int id = i * 10;
+                rows += {"id": id, f.lit: "l" + i, f.ex: "e" + i, f.nn: "n" + i};
+                expected += sprintf("%d: l%d/e%d/n%d", id, i, i, i);
+                # the fields are missing
+                rows += {"id": id + 1};
+                expected += sprintf("%d: literal/DFLT/MUST", id + 1);
+                rows += {"id": id + 2, f.ex: "e" + i};
+                expected += sprintf("%d: literal/e%d/MUST", id + 2, i);
+                # the input has the field
+                rows += {"id": id + 3, f.ex: NULL, f.nn: "n" + i};
+                expected += sprintf("%d: literal/-/n%d", id + 3, i);
+                rows += {"id": id + 4, f.ex: NOTHING};
+                expected += sprintf("%d: literal/-/MUST", id + 4);
+            }
+            foreach string way in (keys Ways) {
+                string label = m.key + ", " + way;
+                t.del();
+                hash<string, hash<auto>> output = write(t, m.value.map, way, rows);
+                assertEq(expected, getRows(t), label);
+                assertEq(rows.size(), output.size(), label + ": output rows");
+                assertEq("literal", output."1".lit, label + ": output of a literal");
+                assertNothing(output."1".ex, label + ": output of a computed value");
+                if (way =~ /^insertRow/) {
+                    assertEq(("id", "lit"), keys output."1", label + ": columns of the output");
+                    assertTrue(output."3".hasKey("ex"), label + ": the column is written with NULL");
+                }
+            }
+        }
+    }
+
+    batchTest(string db) {
+        AbstractTable t = getTable(db);
+        foreach hash<auto> m in (Mappings.pairIterator()) {
+            hash<auto> f = m.value.input;
+            foreach int block in (100, 1) {
+                string label = sprintf("%s, block %d", m.key, block);
+                t.del();
+                InboundTableMapper mapper(t, m.value.map, {"insert_block": block});
+                on_error mapper.discard();
+                mapper.queueData({"id": (1, 2)});
+                # one value for all rows, and lists
+                mapper.queueData({"id": (3, 4), f.ex: NULL});
+                mapper.queueData({"id": (5, 6, 7), f.ex: ("a", NULL, NOTHING), f.nn: "n"});
+                mapper.queueData({"id": (8, 9)});
+                # the second argument is part of the input
+                mapper.queueData({"id": (10, 11)}, {f.ex: "c"});
+                mapper.queueData({"id": 12}, {f.nn: "c"});
+                mapper.flush();
+                assertEq(("1: literal/DFLT/MUST", "2: literal/DFLT/MUST", "3: literal/-/MUST", "4: literal/-/MUST",
+                    "5: literal/a/n", "6: literal/-/n", "7: literal/-/n", "8: literal/DFLT/MUST",
+                    "9: literal/DFLT/MUST", "10: literal/c/MUST", "11: literal/c/MUST", "12: literal/DFLT/c"),
+                    getRows(t), label);
+                assertEq(12, mapper.getCount(), label);
+            }
+        }
+    }
+
+    structureTest(string db) {
+        AbstractTable t = getTable(db);
+        hash<auto> mapping = {"id": True, "ex": {"name": "s.t.ex"}, "nn": {"struct": ("s", "nn")}};
+        list<hash<auto>> rows = (
+            {"id": 1},
+            {"id": 2, "s": {"nn": "n"}},
+            {"id": 3, "s": {"t": {"other": 1}}},
+            {"id": 4, "s": {"t": {"ex": NULL}}},
+            {"id": 5, "s": {"t": {"ex": "e"}, "nn": "n"}},
+            {"id": 6, "s": NOTHING},
+        );
+        foreach string way in ("insertRow", "insertRow, prepared", "queued rows", "list") {
+            t.del();
+            write(t, mapping, way, rows);
+            assertEq(("1: literal/DFLT/MUST", "2: literal/DFLT/n", "3: literal/DFLT/MUST", "4: literal/-/MUST",
+                "5: literal/e/n", "6: literal/DFLT/MUST"), getRows(t), way);
+        }
+    }
+
+    mapperValuesTest(string db) {
+        AbstractTable t = getTable(db);
+        list<hash<auto>> rows = ({"id": 1}, {"id": 2, "ex": "e"}, {"id": 3});
+        hash<string, hash<auto>> cases = {
+            # the code gives the value, also if this is no value
+            "code": {
+                "spec": {"code": auto sub (auto v, hash<auto> rec) { return v; }},
+                "ex": ("-", "e", "-"),
+            },
+            "code for some rows": {
+                "spec": {"code": auto sub (auto v, hash<auto> rec) { return rec.id == 3 ? "c" : v; }},
+                "ex": ("-", "e", "c"),
+            },
+            "constant": {"spec": {"constant": "c"}, "ex": ("c", "c", "c")},
+            "default": {"spec": {"default": "d"}, "ex": ("d", "e", "d")},
+            "index": {"spec": {"index": 5}, "ex": ("5", "6", "7")},
+            "runtime": {"spec": {"runtime": "r"}, "ex": ("r1", "r1", "r1")},
+            # a key that the caller's code handles
+            "runtime key": {"spec": {"handled": "h"}, "ex": ("-", "h", "-")},
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach string way in ("insertRow", "insertRow, prepared", "queued rows", "batches") {
+                t.del();
+                write(t, {"id": True, "ex": i.value.spec, "nn": True}, way, rows, {
+                    "runtime": {"r": "r1"},
+                    "runtime_keys": {
+                        "handled": <MapperRuntimeKeyInfo>{
+                            "desc": "gives its value to the second row only",
+                            "value_type": "string",
+                            "handler": auto sub (auto arg, hash<auto> ctx, *reference<bool> missing) {
+                                return ctx.input.id == 2 ? arg : NOTHING;
+                            },
+                        },
+                    },
+                });
+                assertEq((map sprintf("%d: literal/%s/MUST", $# + 1, $1), i.value.ex), getRows(t),
+                    i.key + ", " + way);
+            }
+        }
+        # a mandatory field is still required
+        InboundTableMapper mapper(t, {"id": True, "ex": {"mand": True}, "nn": True}, {"insert_block": 100});
+        on_exit mapper.discard();
+        # the type of the column is known on PostgreSQL only
+        string err = db == "pgsql" ? "TYPE-VALUE-ERROR" : "MISSING-INPUT";
+        assertThrows(err, \mapper.insertRow(), ({"id": 4},));
+        assertThrows(err, \mapper.queueData(), ({"id": (4, 5)},));
+    }
+
+    #! an insert needs a column, so all of them are written if the input has no field for any
+    emptyRowTest(string db) {
+        AbstractTable t = getTable(db, "computed_key");
+        foreach string way in ("insertRow", "insertRow, prepared") {
+            t.del();
+            InboundTableMapper mapper(t, {"k": True}, Ways{way});
+            mapper.insertRow({"other": 1});
+            assertEq((NULL,), (map $1.k, t.selectRows()), way);
+            mapper.insertRow({"k": "e"});
+            assertEq(1, t.selectRows({"where": {"k": "e"}}).size(), way);
+            assertEq(2, t.rowCount(), way);
+        }
+    }
+
+    upsertTest(string db) {
+        AbstractTable t = getTable(db);
+        list<hash<auto>> first = ({"id": 1}, {"id": 2, "ex": "e", "nn": "n"}, {"id": 3, "ex": NULL});
+        list<hash<auto>> second = ({"id": 1, "ex": "f"}, {"id": 2}, {"id": 3, "nn": "n"}, {"id": 4});
+        foreach string way in (keys Ways) {
+            t.del();
+            hash<auto> mapping = {"id": True, "ex": True, "nn": True};
+            write(t, mapping, way, first, {"upsert": True});
+            assertEq(("1: literal/DFLT/MUST", "2: literal/e/n", "3: literal/-/MUST"), getRows(t), way);
+            # a column that is left out keeps its value in a row that is updated
+            write(t, mapping, way, second, {"upsert": True});
+            assertEq(("1: literal/f/MUST", "2: literal/e/n", "3: literal/-/n", "4: literal/DFLT/MUST"), getRows(t),
+                way + ": update");
+        }
+    }
+
+    #! the columns of a unique key are not left out of an upsert, which finds the row with them
+    upsertKeyTest(string db) {
+        AbstractTable t = getTable(db, "computed_key");
+        foreach string way in ("insertRow", "insertRow, prepared", "queued rows") {
+            t.del();
+            write(t, {"id": True, "k": True, "ex": True}, way, ({"id": 1}, {"id": 2, "k": "a"}), {"upsert": True});
+            assertEq(("1: -/DFLT", "2: a/DFLT"), getRows(t, ("k", "ex")), way);
+        }
+        t = getTable(db, "computed_index");
+        write(t, {"id": True, "k": True}, "insertRow", ({"id": 1}, {"id": 2, "k": "a"}), {"upsert": True});
+        assertEq(("1: -", "2: a"), getRows(t, ("k",)), "unique index");
+        t = getTable(db, "computed_pk");
+        InboundTableMapper mapper(t, {"id": True, "k": True}, {"upsert": True});
+        if (db == "pgsql") {
+            assertThrows("DBI:PGSQL:ERROR", "not-null constraint", \mapper.insertRow(), ({"id": 1},));
+        } else {
+            # SQLite takes NULL in such a primary key
+            mapper.insertRow({"id": 1});
+            assertEq(("1: -",), getRows(t, ("k",)), "primary key");
+        }
+        connections{db}.rollback();
+        t = getTable(db, "computed_key");
+        # an insert leaves them out
+        t.del();
+        write(t, {"id": True, "k": True, "ex": True}, "insertRow", ({"id": 1}, {"id": 2, "k": "a"}));
+        assertEq(("1: KEY/DFLT", "2: a/DFLT"), getRows(t, ("k", "ex")));
+    }
+
+    #! with this option, any column can be missing in a row
+    ignoreMissingTest(string db) {
+        AbstractTable t = getTable(db);
+        list<hash<auto>> rows = ({"id": 1, "lit": "l", "ex": "e", "nn": "n"}, {"id": 2, "ex": "e"},
+            {"id": 3, "nn": "n"}, {"id": 4, "lit": "l"}, {"id": 5, "ex": NULL});
+        foreach string way in ("insertRow", "insertRow, prepared", "queued rows", "queued rows, small blocks",
+                "list") {
+            foreach bool upsert in (False, True) {
+                t.del();
+                write(t, Mappings."True".map, way, rows, {"ignore_missing_input": True, "upsert": upsert});
+                assertEq(("1: l/e/n", "2: literal/e/MUST", "3: literal/DFLT/n", "4: l/DFLT/MUST", "5: literal/-/MUST"),
+                    getRows(t), sprintf("%s, upsert: %y", way, upsert));
+            }
+        }
+
+        # also in a table without a default value
+        Datasource ds = connections{db};
+        ds.exec("create table computed_none (id integer primary key, c0 varchar(20), c1 varchar(20))");
+        on_exit ds.exec("drop table computed_none");
+        t = (new Table(ds, "computed_none")).getTable();
+        rows = ({"id": 1, "c0": "a", "c1": "b"}, {"id": 2, "c1": "b"}, {"id": 3, "c0": "a"}, {"id": 4});
+        foreach string way in ("insertRow", "insertRow, prepared", "queued rows", "queued rows, small blocks",
+                "list") {
+            foreach bool upsert in (False, True) {
+                t.del();
+                write(t, {"id": True, "c0": True, "c1": True}, way, rows,
+                    {"ignore_missing_input": True, "upsert": upsert});
+                assertEq(("1: a/b", "2: -/b", "3: a/-", "4: -/-"), getRows(t, ("c0", "c1")),
+                    sprintf("no default value: %s, upsert: %y", way, upsert));
+            }
+        }
+    }
+
+    #! the statements of all kinds of rows are not kept
+    manyKindsTest(string db) {
+        getTable(db);
+        Datasource ds = connections{db};
+        hash<auto!> mapping = {"id": True};
+        string columns = "id integer primary key";
+        for (int i = 0; i < 5; ++i) {
+            columns += sprintf(", c%d varchar(20) default (upper('d'))", i);
+            mapping{"c" + i} = True;
+        }
+        ds.exec("create table computed_many (" + columns + ")");
+        on_exit ds.exec("drop table computed_many");
+        AbstractTable t = (new Table(ds, "computed_many")).getTable();
+        # each kind twice
+        list<hash<auto>> rows = ();
+        foreach int id in (xrange(0, 64)) {
+            hash<auto!> row = {"id": id};
+            map row{"c" + $1} = "v" + $1, xrange(0, 5), id & (1 << $1);
+            rows += row;
+        }
+        foreach string way in ("insertRow", "insertRow, prepared", "queued rows") {
+            foreach bool upsert in (False, True) {
+                t.del();
+                write(t, mapping, way, rows, {"upsert": upsert});
+                list<string> expected = ();
+                foreach int id in (xrange(0, 64)) {
+                    expected += sprintf("%d: %s", id,
+                        (foldl $1 + "/" + $2, (map (id & (1 << $1)) ? "v" + $1 : "D", xrange(0, 5))));
+                }
+                assertEq(expected, getRows(t, (map "c" + $1, xrange(0, 5))), sprintf("%s, upsert: %y", way, upsert));
+            }
+        }
+    }
+}

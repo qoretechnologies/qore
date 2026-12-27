@@ -179,11 +179,9 @@ while (*hash h = m.getData()) {
 
     @subsection tablemapper_bulk_insert_columns Rows With Different Columns
 
-    A column that is mapped from the input field with its own name (ex: <tt>{"x": {"name": "x"}}</tt>) and that a batch
-    does not have is not in the rows of the batch, so that the database gives it its default value; if that value is a
-    literal, the mapper gives it.  With any other mapping (ex: <tt>{"x": True}</tt>) such a column gets the literal
-    default value or no value.  Queued rows are written with one statement, which has the same columns for all of them;
-    therefore:
+    Rows that do not have the same input fields can be written with different columns (see
+    @ref tablemapper_missing_fields).  Queued rows are written with one statement, which has the same columns for all of
+    them; therefore:
     - when rows are queued that have other columns than the rows in the block, the rows in the block are written first,
       also if there are fewer than \c "insert_block"; the call returns their data as for any other write.  If this
       write fails, the error message says that it concerns the rows queued before, and the rows of the call are not
@@ -223,6 +221,31 @@ on_error table1.rollback();
 }
     @endcode
 
+    @section tablemapper_missing_fields Missing Fields and Default Values
+
+    A column that is mapped from an input field gets its value as follows; this is the same for single rows and for
+    batches, where a field is missing if the batch does not have it:
+
+    |!Input|!Default value of the column|!Value in the database
+    |the input does not have the field|a literal (ex: <tt>'new'</tt>)|the default value, given by the mapper
+    |the input does not have the field|an expression (ex: \c now(), \c gen_random_uuid())|the default value, computed by the database: the column is left out
+    |the input does not have the field|none|\c NULL
+    |the field has no value or \c NULL|a literal|the default value, given by the mapper
+    |the field has no value or \c NULL|an expression, or none|\c NULL
+
+    - a default value that is not a literal of a string, numeric or boolean column counts as an expression (ex: the
+      default value of a date or \c uuid column); see
+      @ref SqlUtil::AbstractColumn::getDefaultLiteral() "AbstractColumn::getDefaultLiteral()"
+    - the \c "default" key of the mapping is used before the default value of the column
+    - if the mapping computes the value (ex: with the \c "code" or \c "constant" key), the column is never left out: no
+      value from the code gives \c NULL, or the default value if it is a literal
+    - the output of the mapper does not have a column that was left out, as only the database knows the value
+    - when an upsert updates a row, a column that is left out keeps its value; the columns of the primary key and of
+      unique constraints and indexes are not left out of a row, as the upsert finds the row with them
+    - a batch does not write a column without a default value that is mapped by its own name (ex: <tt>{"x": {"name":
+      "x"}}</tt>) and that it does not have, so that an upsert does not change it either
+    - if the input has no field for any column of the mapping, all of them are written, as a statement needs a column
+
     @section tablemapperkeys TableMapper Specification Format
 
     The mapper hash is made up of target (ie output) column names as the key values assigned to field specifications as specified in @ref mapperkeys, plus the following hash options:
@@ -242,6 +265,11 @@ on_error table1.rollback();
 
 
     @section tablemapperv1_10 TableMapper v1.10
+    - a column whose default value is an expression (ex: \c now()) is left out of the statement if the input does not
+      have its field, so that the database computes the value; it got \c NULL before (see
+      @ref tablemapper_missing_fields; <a href="https://github.com/qoretechnologies/qore/issues/10278">issue 10278</a>)
+    - rows with different missing fields can be inserted and queued with the \c "ignore_missing_input" option without
+      setting \c "insert_block" to 1; an error was raised, as the statement had the columns of the first row
     - fixed the \c "mand" key of a column: a mapper with it raised \c HASHDECL-KEY-ERROR when it was created, or
       \c MAP-ERROR with the value @ref Qore::False "False" and a nullable column whose type has no equivalent in %Qore
 
@@ -432,11 +460,22 @@ public namespace TableMapper {
             # subclass that restricted code declares over a table that it was lent would read them (qore#8977)
             SqlUtil::AbstractDatabase db;
 
-            # statement for inserts/upserts, of the table's connection (see above)
-            Qore::SQL::AbstractSQLStatement stmt;
+            # the statements for inserts of single rows, of the table's connection (see above): one for each set of
+            # columns that the rows have (see getRowKind())
+            hash<string, AbstractSQLStatement> row_stmts;
+
+            # the upsert code for single rows, one for each set of columns
+            hash<string, code<int(hash<auto>)>> row_upserts;
+
+            # the columns whose default value the database computes and that are mapped from an input field, each with
+            # the path of the field: if the input does not have the field, the column is left out (qore#10278)
+            hash<string, list<string>> computed_defaults;
+
+            # True if rows can have other columns than the rows before them
+            bool varying_columns = False;
 
             # the statements for blocks of rows: one for each kind of block (see getBlockKind()), as the SQL depends on
-            # the columns of the block (qore#10261); as private:internal as "stmt"
+            # the columns of the block (qore#10261); as private:internal as "row_stmts"
             hash<string, AbstractSQLStatement> block_stmts;
 
             # the upsert code for blocks of rows, one for each kind of block
@@ -445,7 +484,12 @@ public namespace TableMapper {
             # the most kinds of blocks that statements or upsert code are kept for; the oldest is dropped then
             const MaxBlockKinds = 16;
 
-            # True if a single row is known to have the columns of the block: all single rows have the same ones
+            # the keys of a field whose value is not (only) the one of its input field
+            const ComputedValueKeys = ("code", "constant", "index", "runtime", "sequence", "sequence_currval",
+                "subclass", "submapper", "use_input_record");
+
+            # True if a single row is known to have the columns of the block: all single rows have the same ones, if
+            # varying_columns is not set
             bool hbuf_rows = False;
 
             # the target table object; private:internal, as the library prepares the SQL that the table's insert()
@@ -669,8 +713,59 @@ InboundTableMapper mapper(table, DbMapper);
             # check map for logical errors
             checkMap();
 
+            setComputedDefaults();
+
             if (upsert && ret_args)
                 throw "MAP-ERROR", sprintf("insert options used with %y cannot be used with the upsert option", ret_args);
+        }
+
+        # finds the columns that are left out of a row or a batch if the input does not have their field: those with a
+        # default value that the database computes; the mapper gives a default value that is a literal
+        private:internal nothing setComputedDefaults() {
+            foreach AbstractColumn column in (table.describe().iterator()) {
+                string cname = column.name.lwr();
+                *hash<auto> m = mapc{cname};
+                if (!m || !exists column.def_val || exists column.getDefaultLiteral() || m{ComputedValueKeys}
+                    || (runtime_keys_with_handler && m{keys runtime_keys_with_handler})) {
+                    continue;
+                }
+                computed_defaults{cname} = m.struct ? (map $1, m.struct) : (m.name ?? cname,);
+            }
+            # an upsert finds the row with the columns of a unique key, so they are never left out; the constraints
+            # include the primary key
+            if (upsert && computed_defaults) {
+                map computed_defaults -= $1.keys(), table.getUniqueConstraintIterator();
+                map computed_defaults -= $1.columns.keys(), table.getIndexes().iterator(), $1.unique;
+            }
+            varying_columns = computed_defaults || ignore_missing_input;
+        }
+
+        # removes the columns that the database computes from a mapped row or batch if the input does not have their
+        # fields; a field that the input has gives its value, also if it is NULL or no value
+        private:internal nothing removeMissingColumns(reference<hash<auto>> h, hash<auto> rec) {
+            list<string> missing = map $1.key, computed_defaults.pairIterator(),
+                h.hasKey($1.key) && !exists h{$1.key} && !InboundTableMapper::hasField(rec, $1.value);
+            # an insert needs a column
+            if (missing && missing.size() < h.size()) {
+                h -= missing;
+            }
+        }
+
+        # returns True if the input has the field with the given path
+        private:internal static bool hasField(hash<auto> rec, list<string> path) {
+            auto v = rec;
+            foreach string k in (path) {
+                if (v.typeCode() != NT_HASH || !v.hasKey(k)) {
+                    return False;
+                }
+                v = v{k};
+            }
+            return True;
+        }
+
+        # returns a string that is the same for single rows with the same columns
+        private:internal string getRowKind(hash<auto> row) {
+            return varying_columns ? (foldl $1 + $2, (map sprintf("%d:%s", $1.length(), $1), keys row)) ?? "" : "";
         }
 
         #! performs type handling
@@ -784,13 +879,23 @@ InboundTableMapper mapper(table, DbMapper);
         */
         hash<auto> insertRow(hash<auto> rec) {
             hash<auto> h = mapDataIntern(rec);
+            if (computed_defaults) {
+                removeMissingColumns(\h, rec);
+            }
 
             if (upsert) {
                 if (unstable_input)
                     table.upsert(h);
                 else {
-                    if (!upsert_code)
-                        upsert_code = table.getUpsertClosure(h);
+                    string kind = getRowKind(h);
+                    if (!row_upserts{kind}) {
+                        code<int(hash<auto>)> row_upsert = table.getUpsertClosure(h);
+                        if (row_upserts.size() >= MaxBlockKinds) {
+                            remove row_upserts{row_upserts.firstKey()};
+                        }
+                        row_upserts{kind} = row_upsert;
+                    }
+                    upsert_code = row_upserts{kind};
                     upsert_code(h);
                 }
             } else {
@@ -798,7 +903,10 @@ InboundTableMapper mapper(table, DbMapper);
                 if (unstable_input || (insert_block == 1))
                     rh = table.insert(h, ("returning": getReturning()));
                 else {
-                    # when executing for the first time on stable input data, get an AbstractSQLStatement for the SQL used to insert
+                    # when a row with these columns is inserted for the first time, get an AbstractSQLStatement for the
+                    # SQL used to insert
+                    string kind = getRowKind(h);
+                    *AbstractSQLStatement stmt = row_stmts{kind};
                     if (!stmt) {
                         string sql;
                         # the sequence columns are the same in every row; the table gives the values bound for them
@@ -809,6 +917,10 @@ InboundTableMapper mapper(table, DbMapper);
                         rh = t.insert(h, \sql, ("returning": getReturning()));
                         stmt = t.getDatasource().getSQLStatement();
                         stmt.prepare(sql);
+                        if (row_stmts.size() >= MaxBlockKinds) {
+                            remove row_stmts{row_stmts.firstKey()};
+                        }
+                        row_stmts{kind} = stmt;
                     } else {
                         # the values that the insert's SQL binds, in its order (a sequence's name where the database
                         # binds it, as PostgreSQL's nextval(%v) does, and nothing where it is in the SQL, as Oracle's
@@ -1002,6 +1114,9 @@ table_mapper.setRowCode(rowcode);
                 map dh{$1.key} = m_runtime{$1.value}, rconsth.pairIterator();
 
                 map mapFieldIntern(\dh, $1, rec, True, rec_list_size), keys mapd;
+                if (computed_defaults) {
+                    removeMissingColumns(\dh, rec);
+                }
                 count += rec_list_size;
 
                 # copy all constant mappings to the output hash
@@ -1149,6 +1264,9 @@ on_error table_mapper.rollback();
             }
 
             hash<auto> h = mapDataIntern(rec);
+            if (computed_defaults) {
+                removeMissingColumns(\h, rec);
+            }
 
             # map record data to get the keys for the buffer
             *hash<auto> rv = addToBlock(record2Batch(h), 1, True);
@@ -1161,7 +1279,7 @@ on_error table_mapper.rollback();
         # database, so rows with other columns need another statement
         private:internal *hash<auto> addToBlock(hash<auto> batch, int rows, bool single_row) {
             *hash<auto> rv;
-            if (hbuf && !(single_row && hbuf_rows) && !fitInBlock(\batch, rows)) {
+            if (hbuf && !(single_row && hbuf_rows && !varying_columns) && !fitInBlock(\batch, rows)) {
                 int queued = hbuf_size;
                 try {
                     rv = flushIntern(True);

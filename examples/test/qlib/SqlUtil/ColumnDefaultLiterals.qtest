@@ -167,7 +167,11 @@ public class ColumnDefaultLiteralsTest inherits QUnit::Test {
             # the same as in the row that the database completed
             assertEq((map rows[0].v, xrange(0, 4)), (map $1.v, rows), label + ": rows");
         } else {
-            assertEq((NULL, NULL, NULL), (map $1.v, rows[1..]), label + ": rows");
+            # the mapper leaves the column out of its inserts, so that the database computes the default (qore#10278)
+            assertEq((), (map $1.v, rows, $1.v === NULL), label + ": no row has NULL");
+            if (sql_default != "current_timestamp") {
+                assertEq((map rows[0].v, xrange(0, 4)), (map $1.v, rows), label + ": rows");
+            }
         }
     }
 
