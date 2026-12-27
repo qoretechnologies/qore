@@ -1355,10 +1355,16 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3, NOTHING, "POST",
             strmul("x", CollectedBodySize));
         assertGe(3 * CollectedBodySize, ctrl.getBodyBytes(), "the bodies are collected");
+        # from here on, only the end of its stream ends a request, and the target is told after its body is discarded:
+        # a request can leave before that, as several threads can learn of the end at a time
+        expect("ready", 3);
         cancel(waiting);
         expect("leave", 3);
+        for (int i = 0; i < 3; ++i) {
+            assertTrue(waiting.hasKey(gate.aborted.get(HangGuard)), "the target learns that the request has ended");
+        }
         checkPlaces(Limit, 0);
-        assertEq(0, ctrl.getBodyBytes(), "the bodies are gone at once");
+        assertEq(0, ctrl.getBodyBytes(), "the bodies are gone");
         waiting = startWaiting(1, NOTHING, "POST", strmul("x", 100000));
         finish(running + waiting);
     }
@@ -2034,7 +2040,7 @@ sub start(object producer, *code at_end) {
         assertEq(0, gate.entered.size(), "a request that was reset has no handler");
         assertEq(prepared + 1, gate.prepared, "the target is not asked about a request that was reset");
         checkPlaces(Limit - 2, 0);
-        assertEq(0, ctrl.getBodyBytes(), "the body does not count");
+        # run() checks after the stop that no body counts: another thread can still be discarding this one
         finish(h);
     }
 
