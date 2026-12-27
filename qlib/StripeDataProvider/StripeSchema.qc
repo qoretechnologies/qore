@@ -54,15 +54,21 @@ public hashdecl StripeSchemaProvenanceInfo {
     #! The number of paths the upstream document declares
     int source_paths;
 
+    #! The number of operations the upstream document declares
+    int source_operations;
+
     #! The number of component schemas the upstream document declares
     int source_schemas;
+
+    #! The number of webhooks the upstream document declares
+    int source_webhooks;
 }
 
 #! Loads and holds the vendored Stripe schema
 /** The schema is pruned to the exported operations and the transitive closure of everything they reference.
-    That is not only a size reduction: the full upstream document declares 416 paths and 1440 component
+    That is not only a size reduction: the full upstream document declares 431 paths and 1538 component
     schemas and takes around 45 seconds to parse, which is not a tolerable cost to pay for an application
-    exposing a few dozen operations.  1022 of the 1440 schemas survive pruning, because Stripe's types are
+    exposing a few dozen operations.  1079 of the 1538 schemas survive pruning, because Stripe's types are
     heavily interconnected.
 
     The schema is parsed once, when the module registers its actions as it loads, because the options of every
@@ -74,13 +80,15 @@ public class StripeSchema {
     public {
         #! Where the vendored schema came from
         const Provenance = <StripeSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
-            "source_sha256": "3653ad45bbec54fcbe461c541c908355b715018bdf455a0e11b27bedb2cbdee5",
-            "source_size": 7967776,
-            "api_version": "2026-07-29.dahlia",
-            "imported": 2026-08-08,
-            "source_paths": 416,
-            "source_schemas": 1440,
+            "source_url": "https://raw.githubusercontent.com/stripe/openapi/2b75040c793dde22a3382eed6054a4bdbcf6e028/openapi/spec3.json",
+            "source_sha256": "7cff4cc46d0654101a36a3302f7544640f5f73e4f3cad6f264f0e23c19fa1776",
+            "source_size": 8317513,
+            "api_version": "2026-09-30.endive",
+            "imported": 2026-12-27,
+            "source_paths": 431,
+            "source_operations": 612,
+            "source_schemas": 1538,
+            "source_webhooks": 0,
         };
 
         #! The name of the vendored schema file, which lives beside this module

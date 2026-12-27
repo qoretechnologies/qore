@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module StripeRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Stripe REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -111,6 +111,10 @@ printf("Customers: %Y\n", result.body);
 
     @section striperestclientrelnotes Release Notes
 
+    @subsection striperestclientv1_2 StripeRestClient v1.2
+    - the default API version is \c 2026-09-30.endive; a connection with a \c stripe_version of its own keeps it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+
     @subsection striperestclientv1_1 StripeRestClient v1.1
     - code that is lent a client now gets its default headers instead of \c PERMISSION-DENIED
       (see @ref sandbox_lent_ownership)
@@ -138,7 +142,7 @@ public class StripeRestClientBase {
             @ref stripedataproviderintro "StripeDataProvider" module generates its actions from; changing
             one without the other makes the declared response types wrong.
         */
-        const DefaultApiVersion = "2026-07-29.dahlia";
+        const DefaultApiVersion = "2026-09-30.endive";
 
         #! The HTTP header carrying the Stripe API version
         const ApiVersionHeader = "Stripe-Version";

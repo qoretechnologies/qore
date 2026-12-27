@@ -221,8 +221,8 @@
     },
     {
       "module": "StripeDataProvider",
-      "url": "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
-      "manifest": "StripeManifest::Manifest",
+      "url": "https://raw.githubusercontent.com/stripe/openapi/HEAD/openapi/spec3.json",
+      "spec": "stripe-import.yaml",
       "actions": "StripeSchema::getActionSet()"
     },
     {
@@ -508,18 +508,6 @@
       "recorded": "de555d09663b998350701196302f86d80119ba37e39de3eda889ee406d01dcc1",
       "date": "2026-12-27",
       "owner": "qore#10251 part 2",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "StripeDataProvider",
-      "url": "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
-      "sha256": "7cff4cc46d0654101a36a3302f7544640f5f73e4f3cad6f264f0e23c19fa1776",
-      "differences": [
-        "create-payment-intent: payment_method_types: option \"payment_method_types\" is no longer declared"
-      ],
-      "recorded": "3653ad45bbec54fcbe461c541c908355b715018bdf455a0e11b27bedb2cbdee5",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 1",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
