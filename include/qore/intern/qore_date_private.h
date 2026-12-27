@@ -631,11 +631,16 @@ protected:
     }
 
     //! returns an instant whose local time is \a local, given the instant \a e converted with the UTC offset \a off
-    //! (qore#8178)
+    //! (qore#8178), or for a local time in a gap the instant whose local time is later by the length of the gap
+    //! (qore#10348)
     /** \a e is returned if its UTC offset is \a off (its local time is \a local); otherwise each candidate is the
         local time with the UTC offset in effect at the previous candidate, and the number of candidates is bounded,
-        as a local time that a transition skipped has none; \a e is returned if no candidate has the local time (an
-        exhaustive comparison of the zoneinfo database found no local time that exists and is not found)
+        as a local time that a transition skipped has none (an exhaustive comparison of the zoneinfo database found no
+        local time that exists and is not found).
+
+        For a local time that a transition skipped, the candidates are by turns the instants converted with the UTC
+        offset after the transition, which is before the transition, and with the one before it, which is after the
+        transition: the second one is the later one, and its local time is the one given plus the length of the gap.
 
         Not inline, so that the common conversion in setLocalIntern(), which does not need it, stays small
     */
@@ -644,10 +649,11 @@ protected:
 
     // epoch is set to local time; needs to be converted to UTC
     /** The local time is read with the standard UTC offset of the zone and then with the UTC offset in effect at that
-        instant; a local time in a gap or an overlap of a transition is therefore resolved with the UTC offset on the
-        side of the transition that the standard UTC offset leads to.  If the local time of the result is not the one
-        given (the standard UTC offset was so far from the UTC offset at the time that it led to the other side of a
-        transition near it), the UTC offset in effect at the result is tried (qore#8178)
+        instant; a local time in an overlap of a transition is therefore resolved with the UTC offset on the side of the
+        transition that the standard UTC offset leads to.  If the local time of the result is not the one given (it is
+        in a gap, or the standard UTC offset was so far from the UTC offset at the time that it led to the other side of
+        a transition near it), checkLocal() gives the result: a local time in a gap is moved forward by the length of
+        the gap in every zone (qore#10348)
     */
     DLLLOCAL void setLocalIntern(int n_us) {
         // normalize units in case us > 1000000 or < 0
