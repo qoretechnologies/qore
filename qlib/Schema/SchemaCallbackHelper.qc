@@ -50,6 +50,31 @@ public namespace Schema {
             */
             bool created;
 
+            #! Set to True if the schema was created by this alignment (a first-time install)
+            /** Set by @ref Schema::AbstractSchema "AbstractSchema" before the alignment runs; distinct from
+                \c created, which is True whenever only additive actions were performed
+
+                @since Schema 1.20
+            */
+            bool schema_created = False;
+
+            #! The schema version stored in the database before this alignment, if any
+            /** Set by @ref Schema::AbstractSchema "AbstractSchema" when the schema already exists; @ref nothing on a
+                first-time install or when no version string was stored
+
+                @since Schema 1.20
+            */
+            *string from_version;
+
+            #! Set to True when this alignment actually updated an existing schema (not a creation or a no-op)
+            /** Set by @ref Schema::AbstractSchema "AbstractSchema" after it determines that an existing schema can be
+                updated (an upgrade, downgrade, forced re-check, or migration); left @ref False "False" for a
+                first-time install, a no-op re-alignment, and a refused downgrade
+
+                @since Schema 1.20
+            */
+            bool schema_updated = False;
+
             #! Map of create actions
             const CreateActionMap = {
                 AbstractDatabase::AC_Create: True,
@@ -74,7 +99,30 @@ public namespace Schema {
                 "num_changes": ((foldl $1 + $2, change_map.iterator()) + (foldl $1 + $2, data_change_map.iterator())) ?? 0,
                 "change_map": change_map,
                 "data_change_map": data_change_map,
+                # the corrected count excludes unchanged DDL objects (change_count already does) and reference data
+                # rows that were only verified or unchanged (qore#9427)
+                "changes_made": change_count + getDataChangeCount(),
+                "schema_created": schema_created,
+                "from_version": from_version,
+                "schema_updated": schema_updated,
             };
+        }
+
+        #! Returns the number of reference data rows actually changed (inserted, updated, or deleted)
+        /** Reference data rows reported as \c "verified" (an unconditional upsert that cannot tell whether the row
+            changed) or \c "unchanged" are not counted, so that an alignment that changes no data reports no data
+            changes (qore#9427)
+
+            @return the number of reference data rows inserted, updated, or deleted
+
+            @since Schema 1.20
+        */
+        private:internal int getDataChangeCount() {
+            int rv = 0;
+            map rv += $1.value, (data_change_map ?? {}).pairIterator(),
+                $1.key != AbstractTable::UpsertResultMap{AbstractTable::UR_Verified}
+                    && $1.key != AbstractTable::UpsertResultMap{AbstractTable::UR_Unchanged};
+            return rv;
         }
 
         #! Returns the exact table names whose metadata changed

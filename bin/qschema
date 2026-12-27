@@ -40,7 +40,7 @@
 
 %exec-class QSchemaMain
 
-const VERSION = "1.2";
+const VERSION = "1.3";
 
 #! Export object-type option -> GetOpt specification; keys match SchemaReverse data-schema top-level keys
 const ExportObjectTypes = {
@@ -312,14 +312,35 @@ class QSchemaMain {
 
         hash<Schema::SchemaAlignmentInfo> info = schema.alignWithInfo(opts.force ?? False, verbose);
 
-        if (info.num_changes) {
-            printf("\n%s: %s change%s made", color.info(schema.getName()),
-                color.number(sprintf("%d", info.num_changes)),
-                info.num_changes == 1 ? "" : "s");
-            if (info.created) {
-                printf(" %s", color.success("(schema created)"));
+        # report the result of the alignment; completion is driven by schema_created and schema_updated, not solely by
+        # the change count, so that a migration-only upgrade (which can make no counted change) is still reported as an
+        # upgrade instead of "schema is up to date" (qore#9427)
+        *string tag;         # the "(schema created)" / "(upgraded from X)" suffix for the change-count line, if any
+        *string completion;  # a clean completion line that replaces the change-count line, if any
+        if (info.schema_created) {
+            tag = color.success("(schema created)");
+        } else if (info.schema_updated && info.from_version.val() && info.from_version != schema.getVersion()) {
+            # an existing schema was actually upgraded or downgraded to a different version; a refused downgrade has
+            # schema_updated == False and so falls through to "schema is up to date", even though its from_version
+            # differs from the target version
+            string from = info.from_version;
+            string verb = compare_version(schema.getVersion(), from) < 0 ? "downgraded" : "upgraded";
+            if (info.changes_made) {
+                tag = color.success(sprintf("(%s from %s)", verb, from));
+            } else {
+                # a versioned upgrade or downgrade that made no counted change (for example a migration-only upgrade):
+                # report the completion without a misleading "0 changes made"
+                completion = color.success(sprintf("schema %s from %s to %s", verb, from, schema.getVersion()));
             }
-            printf("\n");
+        }
+
+        if (exists completion) {
+            printf("%s: %s\n", color.info(schema.getName()), completion);
+        } else if (info.changes_made || info.schema_created) {
+            printf("\n%s: %s change%s made%s\n", color.info(schema.getName()),
+                color.number(sprintf("%d", info.changes_made)),
+                info.changes_made == 1 ? "" : "s",
+                tag ? " " + tag : "");
             if (info.change_map) {
                 foreach hash<auto> pair in (info.change_map.pairIterator()) {
                     printf("  %s: %s\n", color.key(pair.key), color.number(sprintf("%d", pair.value)));
@@ -446,7 +467,10 @@ class QSchemaMain {
 
         int total_changes = create_count + alter_count + drop_count;
 
-        if (!total_changes) {
+        # the migrations that an upgrade would run against the current database state (qore#9427)
+        list<hash<auto>> migrations = schema.getPendingMigrations();
+
+        if (!total_changes && !migrations) {
             printf("\n%s\n", color.success("Schema is up to date — no changes needed"));
             if (unchanged_count) {
                 printf("  %s %d object%s unchanged\n", color.dim("="),
@@ -455,21 +479,31 @@ class QSchemaMain {
             return;
         }
 
-        printf("\n%s\n", color.bold("Changes detected:"));
-        if (create_count) {
-            printf("  %s %s addition%s\n", color.success("+"),
-                color.number(sprintf("%d", create_count)), create_count == 1 ? "" : "s");
+        if (total_changes) {
+            printf("\n%s\n", color.bold("Changes detected:"));
+            if (create_count) {
+                printf("  %s %s addition%s\n", color.success("+"),
+                    color.number(sprintf("%d", create_count)), create_count == 1 ? "" : "s");
+            }
+            if (alter_count) {
+                printf("  %s %s modification%s\n", color.warning("~"),
+                    color.number(sprintf("%d", alter_count)), alter_count == 1 ? "" : "s");
+            }
+            if (drop_count) {
+                printf("  %s %s removal%s\n", color.error("-"),
+                    color.number(sprintf("%d", drop_count)), drop_count == 1 ? "" : "s");
+            }
+            if (unchanged_count) {
+                printf("  %s %d unchanged\n", color.dim("="), unchanged_count);
+            }
         }
-        if (alter_count) {
-            printf("  %s %s modification%s\n", color.warning("~"),
-                color.number(sprintf("%d", alter_count)), alter_count == 1 ? "" : "s");
-        }
-        if (drop_count) {
-            printf("  %s %s removal%s\n", color.error("-"),
-                color.number(sprintf("%d", drop_count)), drop_count == 1 ? "" : "s");
-        }
-        if (unchanged_count) {
-            printf("  %s %d unchanged\n", color.dim("="), unchanged_count);
+
+        if (migrations) {
+            printf("\n%s\n", color.bold("Migrations to run:"));
+            foreach hash<auto> migration in (migrations) {
+                printf("  %s %s%s\n", color.key("→"), color.number(migration.version),
+                    migration.description.val() ? ": " + migration.description : "");
+            }
         }
 
         if ((opts.verbose ?? 0) > 0 && change_descriptions) {
@@ -486,8 +520,13 @@ class QSchemaMain {
             }
         }
 
-        printf("\n%s %d change%s needed\n", color.bold("Total:"),
+        printf("\n%s %d change%s needed", color.bold("Total:"),
             total_changes, total_changes == 1 ? "" : "s");
+        if (migrations) {
+            printf(", %s migration%s", color.number(sprintf("%d", migrations.size())),
+                migrations.size() == 1 ? "" : "s");
+        }
+        printf("\n");
     }
 
     private doValidate() {

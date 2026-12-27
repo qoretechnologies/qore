@@ -676,6 +676,31 @@ public class DataSchema inherits AbstractVersionedSchema {
         return schema_data.migrations;
     }
 
+    #! Returns the migrations that an alignment would run now, given the version stored in the database
+    /** Reads the schema version currently stored in the database and returns the migration definitions that an
+        upgrade from that version to the schema's target version would run, in declaration order, applying the same
+        version and source-version gating as the alignment
+        (@ref Schema::MigrationExecutor::migrationApplies() "MigrationExecutor::migrationApplies()").  Used by
+        \c qschema \c diff to preview the migrations of an upgrade (qore#9427).
+
+        @return the applicable migration definition hashes; an empty list if the schema does not exist in the
+        database (a first-time install runs no migration), if no version string is stored, if the schema is already
+        at or above its target version, or if the schema defines no applicable migration
+
+        @since Schema 1.20.0
+    */
+    list<hash<auto>> getPendingMigrations() {
+        *softstring current = getSchemaVersion();
+        if (!current.val() || !schema_data.migrations) {
+            return ();
+        }
+        string current_version = current ?? "";
+        string target = getVersion();
+        return cast<list<hash<auto>>>((
+            map $1, schema_data.migrations, MigrationExecutor::migrationApplies($1, current_version, target)
+        ));
+    }
+
     #! Overrides alignIntern to capture verbose level for use in checkUpgrade
     private SchemaCallbackHelper alignIntern(bool force = False, int verbose = 0, bool do_msgs = True,
             bool manage_transaction = True) {
