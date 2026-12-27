@@ -1905,6 +1905,12 @@
     restored as a cycle and a shared type as one type; code that walks the fields of restored types must recognize
     the types it has already visited.  See @ref dataprovider_v3_11 "DataProvider v3.11".
 
+    @par DataProvider Type Descriptions Have a Limit
+    @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" and \c getInputInfo()
+    raise \c DATA-TYPE-INFO-ERROR for a type that needs more than 10000 type descriptions, as records of a large REST
+    schema that refer to each other in many ways do; describe such types with
+    @ref DataProvider::AbstractDataProviderType::getInfoGraph() "getInfoGraph()".
+
     @par Data Provider Types Refuse Values With TYPE-VALUE-ERROR
     A value that a data provider type refuses raises \c TYPE-VALUE-ERROR, and a refused option value
     \c OPTION-VALUE-ERROR, instead of \c RUNTIME-TYPE-ERROR, which now means a type error in the code; soft types also

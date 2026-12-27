@@ -885,15 +885,24 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - \c fields
         - \c base_type
 
+        @throw DATA-TYPE-INFO-ERROR the types that the type refers to refer to each other in too many ways to be
+        described as a tree; see getInfo()
+
         @note A type whose example needs too many values is described without an example; see getExampleValue()
 
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.64 the number of type descriptions made for one description has a limit
     */
     hash<DataTypeInfo> getInputInfo(*bool simple) {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
             remove Priv::exmade;
+        }
+        # the types described for the description have one count
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -917,6 +926,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (!recursive) {
             remove rimap{uh};
         }
+        Priv::count_type_part();
         return <DataTypeInfo>{
             "name": getName(),
             "types_returned": keys getReturnTypeHash(simple),
@@ -939,16 +949,29 @@ public class AbstractDataProviderType inherits Qore::Serializable {
           stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
           \c hash<Node> and \c *hash<Node> are described once each if \c Node has a member of the type \c *hash<Node>
 
-        @see getInfoGraph() for a description in which each type is described once
+        - Types that refer to each other are described again on each path to them, so the number of type descriptions to
+          be made can grow exponentially with the number of such types, as in a large REST schema whose records refer
+          to each other.  At most 10000 are made for one description; a type that needs more, also one with that many
+          types that do not refer to each other, is described with getInfoGraph()
+
+        @throw DATA-TYPE-INFO-ERROR the description needs more than 10000 type descriptions
+
+        @see getInfoGraph() for a description in which each type is described once and that has no such limit
 
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
         @since DataProvider 3.63 a type of a hashdecl that refers to itself can be described
+        @since DataProvider 3.64 the number of type descriptions made for one description has a limit
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
             remove Priv::exmade;
+        }
+        # the types described for the description have one count
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -981,6 +1004,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (*hash<DataTypeInfo> cached = imap{ck}) {
             return cached;
         }
+        Priv::count_type_part();
 
         # a truncated description has the key of the description that it stands for, so that it is restored as that type
         *string unique_key = rimap{uh};
@@ -991,8 +1015,11 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (!recursive) {
             remove rimap{uh};
         }
-        on_error rethrow $1.err, sprintf("%s (while reading type %s %s recursive: %y rimap: %y)", $1.desc, getName(),
-            uh, recursive, rimap.size());
+        # the error of the limit names the type that is described and what to use for it, so nothing is added to it
+        on_error rethrow $1.err, $1.err == Priv::TypeInfoLimitError
+            ? $1.desc
+            : sprintf("%s (while reading type %s %s recursive: %y rimap: %y)", $1.desc, getName(), uh, recursive,
+                rimap.size());
 
         # info for a type truncated by a cycle depends on the path taken to reach it, so it cannot be memoized;
         # record truncations so that every type on the cycle's path is excluded from the cache as well
@@ -1141,7 +1168,13 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns information on fields supported
     *hash<string, hash<DataFieldInfo>> getFieldInfo() {
-        return cast<hash<string, hash<DataFieldInfo>>>(map {$1.key: $1.value.getInfo()}, getFields().pairIterator());
+        # an empty hash if the type has no fields
+        hash<string, hash<DataFieldInfo>> rv = {};
+        # a loop statement, so that a description in progress can be cancelled at each field
+        foreach hash<auto> i in (getFields().pairIterator()) {
+            rv{i.key} = i.value.getInfo();
+        }
+        return rv;
     }
 
     #! Returns True if this type can be assigned from values of the argument type
@@ -3087,6 +3120,48 @@ thread_local hash<string, hash<DataTypeInfo>> imap;
 
 #! Counts cycle truncations during a getInfo() traversal, so that path-dependent results are not memoized
 thread_local int itrunc;
+
+#! The type whose description is being made in this thread, if any; the types described for it have one count
+thread_local *AbstractDataProviderType iroot;
+
+#! The number of type descriptions made for it, without those taken from the memo
+thread_local int iwork;
+
+#! The greatest number of type descriptions made for one description, without those taken from the memo
+const int MaxTypeParts = 10000;
+
+#! The error of a type whose description has more
+const string TypeInfoLimitError = "DATA-TYPE-INFO-ERROR";
+
+#! Counts a type description that is made
+/** A type description taken from the memo costs nothing and is not counted.  A type graph describes each type once and
+    has no limit
+
+    @throw DATA-TYPE-INFO-ERROR the description needs too many type descriptions
+*/
+sub count_type_part() {
+    if (tgraph || ++iwork <= MaxTypeParts) {
+        return;
+    }
+    throw TypeInfoLimitError, sprintf("type %y needs more than %d type descriptions to be described as a tree, as "
+        "types that refer to each other are described again on each path to them; use getInfoGraph(), which describes "
+        "each type once", iroot.getName(), MaxTypeParts);
+}
+
+#! Starts the count of the type descriptions if there is none in this thread
+/** @param type the type that is described
+
+    @return @ref True if the caller must remove \c iroot when it ends, without a call, as a call can fail at the
+    stack limit
+*/
+bool sub open_type_parts(AbstractDataProviderType type) {
+    if (iroot) {
+        return False;
+    }
+    iwork = 0;
+    iroot = type;
+    return True;
+}
 
 #! The base type names of the base type codes, for a type whose name is not a Qore type name
 const BaseTypeCodeNames = {

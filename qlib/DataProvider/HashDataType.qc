@@ -999,6 +999,11 @@ response.setFieldList((id_field, name_field));
 
     #! returns a description of the type as a hash
     hash<DataTypeInfo> getInfo(*bool simple) {
+        # one count for the description, as the parts below are made after the base method has ended
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+        }
         hash<DataTypeInfo> rv = QoreDataType::getInfo(simple);
         # a reference in a type graph description describes nothing else
         if (rv.type_ref) {

@@ -2451,6 +2451,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       a date gave a value in seconds (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
     - the completion of expressions reads the texts of a field from the field, and no longer describes the whole type of
       the field for them
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" and
+      @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" make at
+      most 10000 type descriptions for one description, and raise \c DATA-TYPE-INFO-ERROR for a type that needs more,
+      such as a record of a large REST schema whose records refer to each other in many ways: before, such a call used
+      up the memory of the process;
+      @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" describes
+      each type once and has no such limit
 
     @section dataprovider_v3_63 DataProvider v3.63
     - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:

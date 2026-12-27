@@ -1,0 +1,200 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# getInfo() and getInputInfo() describe a type as a tree, in which a type is described again at each place that refers
+# to it.  The number of the type descriptions that are made for one description has a limit; getInfoGraph() describes
+# each type once and has none.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class TypeInfoLimitTest
+
+#! The most descriptions of types that are made for one description, as documented for getInfo()
+const MadeLimit = 10000;
+
+#! The most fields with types of their own that a record can have within the limit
+/** The record itself and the type of its values are described as well
+*/
+const MaxFields = MadeLimit - 2;
+
+#! The longest time to wait for a thread, in milliseconds
+const Guard = 120000;
+
+#! A type that ends its thread's description: the first description of it cancels the thread
+class CancellingType inherits HashDataType {
+    public {
+        #! The number of descriptions made of any type of this class
+        Counter described();
+    }
+
+    constructor(string name, Counter described) : HashDataType(name) {
+        self.described = described;
+    }
+
+    hash<DataTypeInfo> getInfo(*bool simple) {
+        hash<DataTypeInfo> rv = HashDataType::getInfo(simple);
+        described.inc();
+        if (described.getCount() == 1) {
+            int tid = gettid();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid);
+            }();
+            # the thread is cancelled when this returns
+            defer_thread_cancel(sub () { done.waitForZero(); });
+        }
+        return rv;
+    }
+}
+
+public class TypeInfoLimitTest inherits QUnit::Test {
+    constructor() : Test("TypeInfoLimitTest", "1.0") {
+        addTestCase("a description within the limit is complete", \withinTest());
+        addTestCase("too many descriptions of types are refused", \madeTest());
+        addTestCase("a type that is used at many places counts once", \sharedTest());
+        addTestCase("the error names the type that is described", \errorTest());
+        addTestCase("the alternatives of a union and the type of other fields count", \partsTest());
+        addTestCase("a type is described after a refused description", \countTest());
+        addTestCase("a type graph has no limit", \graphTest());
+        addTestCase("a description can be cancelled at each alternative", \cancelTest());
+
+        set_return_value(main());
+    }
+
+    #! A record with the given number of fields whose types are different objects
+    private static HashDataType getWide(string name, int size) {
+        HashDataType rv(name);
+        for (int i = 0; i < size; ++i) {
+            # a string type describes no other type
+            rv.addField(new QoreDataField("f" + i, "a field", new QoreDataType(StringType)));
+        }
+        return rv;
+    }
+
+    #! A record with the given number of fields of one type
+    private static HashDataType getShared(string name, int size, AbstractDataProviderType type) {
+        HashDataType rv(name);
+        for (int i = 0; i < size; ++i) {
+            rv.addField(new QoreDataField("f" + i, "a field", type));
+        }
+        return rv;
+    }
+
+    #! Checks that a call is refused and that the error names the type, the limit and the way out
+    private checkRefused(string name, int limit, code call, string text) {
+        try {
+            call();
+            fail(text + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATA-TYPE-INFO-ERROR", ex.err, text);
+            string start = sprintf("type %y ", name);
+            assertEq(start, ex.desc.substr(0, start.length()), text + ": the type");
+            assertRegex(sprintf(" %d ", limit), ex.desc, text + ": the limit");
+            assertRegex("getInfoGraph\\(\\)", ex.desc, text + ": the way out");
+            assertNRegex("while reading", ex.desc, text + ": nothing is added below the type");
+        }
+    }
+
+    withinTest() {
+        HashDataType wide = getWide("wide", MaxFields);
+        # each description has a count of its own
+        assertEq(MaxFields, wide.getInfo().fields.size(), "getInfo()");
+        assertEq(MaxFields, wide.getInputInfo().fields.size(), "getInputInfo()");
+    }
+
+    madeTest() {
+        # one more than fits
+        HashDataType wide = getWide("wide", MaxFields + 1);
+        checkRefused("wide", MadeLimit, sub () { wide.getInfo(); }, "getInfo()");
+        # an input description does not have the type of the values
+        wide.addField(new QoreDataField("last", "a field", new QoreDataType(StringType)));
+        checkRefused("wide", MadeLimit, sub () { wide.getInputInfo(); }, "getInputInfo()");
+    }
+
+    sharedTest() {
+        # three types are described; the record has 200 times 200 places
+        HashDataType shared = getShared("shared", 200, getShared("inner", 200,
+            AbstractDataProviderType::get("string")));
+        assertEq(200, shared.getInfo().fields.f199.type.fields.size(), "getInfo()");
+        assertEq(200, shared.getInputInfo().fields.f199.type.fields.size(), "getInputInfo()");
+    }
+
+    errorTest() {
+        # the limit is reached below the inner record, whose name is not that of the type described
+        HashDataType inner = getWide("inner", MadeLimit);
+        HashDataType outer("outer");
+        outer.addField(new QoreDataField("in", "a field", new ListDataType(inner)));
+        checkRefused("outer", MadeLimit, sub () { outer.getInfo(); }, "a record");
+        AbstractDataField field = new QoreDataField("in", "a field", outer);
+        checkRefused("outer", MadeLimit, sub () { field.getInfo(); }, "a field");
+        # any other error still says where it was raised
+        HashDataType bad("bad");
+        bad.addField(new BadField());
+        try {
+            bad.getInfo();
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("BAD-FIELD", ex.err);
+            assertRegex("while reading type bad", ex.desc);
+        }
+    }
+
+    partsTest() {
+        # each part alone is within the limit
+        int half = MadeLimit / 2 + 1;
+        QoreUnionDataType either((getWide("first", half), getWide("second", half)));
+        checkRefused(either.getName(), MadeLimit, sub () { either.getInfo(); }, "a union");
+        HashDataType other("other");
+        other.setDefaultOtherFieldType(getWide("rest", MadeLimit));
+        checkRefused("other", MadeLimit, sub () { other.getInfo(); }, "the type of other fields");
+    }
+
+    countTest() {
+        HashDataType half = getWide("half", MadeLimit / 2 + 1);
+        # a union describes its alternatives itself
+        QoreUnionDataType either((getWide("refused", MadeLimit), new QoreDataType(StringType)));
+        checkRefused(either.getName(), MadeLimit, sub () { either.getInfo(); }, "a refused union");
+        assertEq(MadeLimit / 2 + 1, half.getInfo().fields.size(), "after a refused description");
+    }
+
+    graphTest() {
+        HashDataType wide = getWide("wide", MadeLimit);
+        hash<DataTypeGraphInfo> graph = wide.getInfoGraph();
+        assertEq(MadeLimit, graph.types{graph.type.type_ref}.fields.size());
+    }
+
+    cancelTest() {
+        Counter described();
+        QoreUnionDataType either((new CancellingType("a", described), new CancellingType("b", described),
+            new CancellingType("c", described)));
+        Queue result();
+        background sub () {
+            try {
+                either.getInfo();
+                result.push("complete");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", result.get(Guard), "the description ends");
+        assertEq(1, described.getCount(), "no alternative is described after the cancellation");
+        assertEq(3, either.getInfo().union_types.size(), "the type can be described afterwards");
+    }
+}
+
+#! A field that cannot be described
+class BadField inherits QoreDataField {
+    constructor() : QoreDataField("bad", "a field", StringType) {
+    }
+
+    hash<DataFieldInfo> getLocalInfo() {
+        throw "BAD-FIELD", "this field cannot be described";
+    }
+}
