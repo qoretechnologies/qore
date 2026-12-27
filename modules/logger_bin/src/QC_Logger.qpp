@@ -45,7 +45,7 @@ static QoreHashNode* Logger_serializer(const QoreObject& self, const QoreLogger&
         QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
     (void)rc;
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    rv->setKeyValue("additivity", l.additivity, xsink);
+    rv->setKeyValue("additivity", l.getAdditivity(), xsink);
     ValueHolder val(const_cast<QoreObject&>(self).getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink), xsink);
     if (val) {
         rv->setKeyValue("currentLevel", context.serializeValue(*val, xsink), xsink);

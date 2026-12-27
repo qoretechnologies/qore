@@ -25,7 +25,7 @@
 #! contains all public definitions in the GitLabDataProvider module
 public namespace GitLabDataProvider {
 #! The operations the GitLab application exports, and how they are presented
-/** The manifest is deliberately explicit.  GitLab's schema declares 1284 paths and 1752 operations; this
+/** The manifest is deliberately explicit.  GitLab's schema declares 1458 paths and 1987 operations; this
     application exports a reviewed subset, and an endpoint appearing in a future schema does not become a
     public action until it is added here with a name, a description, a group and whatever presentation it
     needs.

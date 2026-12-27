@@ -136,12 +136,18 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
                 "attr": {"preselected": True},
             },
             "actions": {
-                "type": new ListDataType(new GitLabCommitActionDataType(), False),
+                "type": new ListDataType(new GitLabCommitActionDataType(), True),
                 "display_name": "File changes",
                 "short_desc": "The file changes making up the commit",
                 "desc": "The file changes this commit makes. Every change is applied in one commit, so "
                     "either all of them land or none of them do",
                 "attr": {"preselected": True},
+            },
+            "allow_empty": {
+                "type": BoolOrNothingType,
+                "display_name": "Allow empty commit",
+                "short_desc": "Allow a commit without file changes",
+                "desc": "When enabled the commit can omit the list of file changes",
             },
             "start_branch": {
                 "type": StringOrNothingType,
@@ -213,20 +219,8 @@ public class GitLabCreateCommitRequestDataType inherits HashDataType {
 }
 
 #! Creates a commit, as a hand-written action
-/** Every other action in this application is generated from GitLab's own OpenAPI 3 description.  This one
-    cannot be: the description declares \c "POST /api/v4/projects/{id}/repository/commits" with a
-    \c multipart/form-data body whose only property is \c file, which is neither what GitLab documents nor
-    what it accepts.  The real request is a JSON body carrying \c branch, \c commit_message and an
-    \c actions array.
-
-    Repairing that in the manifest's overlay was not an option - an overlay expresses presentation, and
-    inventing a request contract there would hide an upstream defect behind something that looks like a
-    display name.  Writing the one action by hand keeps the defect visible and keeps the action usable.
-
-    The action ID is unchanged from the application this module replaces, so nothing calling it can tell
-    that it is not schema-derived.
-
-    @see @ref GitLabDataProvider::GitLabSchema "GitLabSchema" for how the defect was measured
+/** GitLab 19.8 now describes the JSON body for creating a commit. Keep the existing action so callers
+    retain the typed list of changes and the project, branch and commit dropdowns.
 */
 public class GitLabCreateCommitDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -240,18 +234,17 @@ public class GitLabCreateCommitDataProvider inherits DataProvider::AbstractDataP
         const DisplayName = "Create commit";
 
         #! The action short description
-        const ShortDesc = "Commit one or more file changes";
+        const ShortDesc = "Create a commit in a project";
 
         #! The action description
-        const Desc = "Creates a commit with one or more file changes.\n\n"
+        const Desc = "Creates a commit in the selected branch.\n\n"
             "Every change in `actions` is applied in a single commit, so either all of them land or none "
             "of them do. Set `last_commit_id` on a change to make it conditional on the file not having "
             "moved on since that commit, which is how a concurrent change is detected rather than "
             "overwritten.\n\n"
             "Committing to a branch that does not exist yet creates it, provided `start_branch` or "
             "`start_sha` says where it starts from.\n\n"
-            "This action is hand-written rather than generated, because GitLab's own API description "
-            "declares this one operation with a placeholder request body.";
+            "Set `allow_empty` to create a commit without any file changes.";
 
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -319,6 +312,9 @@ public class GitLabCreateCommitDataProvider inherits DataProvider::AbstractDataP
         if (!id.val()) {
             throw "GITLAB-CREATE-COMMIT-ERROR", "the \"id\" option is required; it names the project to "
                 "commit to";
+        }
+        if (!args.allow_empty && !exists args.actions) {
+            throw "INVALID-REQUEST", "actions are required unless allow_empty is true";
         }
         # the project is escaped here, exactly as the generated actions escape their path variables: GitLab
         # identifies a project by a numeric ID or by its path, and the path has to survive as one path

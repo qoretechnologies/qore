@@ -1737,6 +1737,45 @@ void QoreDataWatchRegistry::frameExit(ThreadLocalProgramData* tlpd, int depth, s
     }
 }
 
+void QoreDataWatchRegistry::localEntryRemoved(ThreadLocalProgramData* tlpd, const void* block, int index) {
+    std::lock_guard<std::mutex> lg(m);
+    for (auto& i : watches) {
+        Watch& w = *i.second;
+        if (!w.isLocal() || w.tlpd != tlpd) {
+            continue;
+        }
+        if (w.block == block) {
+            if (w.index == index) {
+                w.block = nullptr;
+            } else if (w.index > index) {
+                --w.index;
+            }
+            continue;
+        }
+        // the entries in the blocks above move as well, the first one of a block to the end of the block below it
+        for (const dw_lv_block_t* b = tlpd->lvstack.curr; b && b != block; b = b->prev) {
+            if (b == w.block) {
+                if (w.index) {
+                    --w.index;
+                } else {
+                    w.block = b->prev;
+                    w.index = QORE_THREAD_STACK_BLOCK - 1;
+                }
+                break;
+            }
+        }
+    }
+}
+
+void qore_data_watch_local_entry_removed(const ThreadLocalVariableData& lvstack, const void* block, int index) {
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    assert(tlpd && &tlpd->lvstack == &lvstack);
+    // the watches of the local variables of the thread, enabled or not
+    if (tlpd->dbg_data_watches.load(std::memory_order_relaxed)) {
+        qore_program_private::get(*tlpd->pgm)->data_watches.localEntryRemoved(tlpd, block, index);
+    }
+}
+
 void QoreDataWatchRegistry::dropThread(ThreadLocalProgramData* tlpd) {
     // the snapshots of the thread's values of thread_local variables, released without the lock
     std::vector<QoreValue> released;

@@ -176,6 +176,7 @@ static QoreValue f_dbg_logger_values_busy(const QoreListNode* params, RuntimeCon
 static QoreValue f_dbg_logger_delete_statics(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreLoggerLevel::del();
     QoreLoggerEvent::del();
+    QoreLogger::del();
     QoreLoggerLayoutPattern::del();
     return QoreValue();
 }
@@ -337,6 +338,10 @@ static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     if (xsink) {
         return;
     }
+    QoreLogger::init(&xsink);
+    if (xsink) {
+        return;
+    }
 
     // set up Logger namespace
     QoreClass* cls = initLoggerPatternClass(LoggerNS);
@@ -444,5 +449,6 @@ static void logger_module_delete() {
     LoggerNS.clear(nullptr);
     QoreLoggerLevel::del();
     QoreLoggerEvent::del();
+    QoreLogger::del();
     QoreLoggerLayoutPattern::del();
 }

@@ -518,6 +518,9 @@ QoreValue Http3ServerPollOperationPriv::getOutput() const {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http3ServerPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // a call of continuePoll() on the object does not come from the shared entry of the steps, which has a scope: what
+    // the step ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     // Drain any staged cert/key swap before entering the op_lock / socket-lock
     // chain.  This is the safe boundary: we are on the I/O thread but not yet
     // holding any of the locks that setCertificateAndPrivateKey acquires, so
@@ -801,6 +804,8 @@ bool qore_http3_server_poll_op_end_with_error(SocketPollOperationBase* op) {
 }
 
 void Http3ServerPollOperationPriv::abort(ExceptionSink* xsink) {
+    // what the abort ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     // Break any handler thread blocked in Socket::readQuicStreamDataBlock()
     // BEFORE we tear down inner ops or transition to CLOSED — this is what
     // unblocks HttpServer.stop()'s handler_pool.stopWait() when an
@@ -2422,6 +2427,32 @@ nothing Http3ServerPollOperation::deregisterPersistentSessionQueue(int session_i
     AutoLocker ml(priv->stream_member_lock);
     h3_take_member_key(self, "persistent_session_queue_objs",
         std::to_string((int64_t)session_id).c_str(), removed, xsink);
+}
+
+//! Returns @ref True if the operation has any registered stream listeners or watched response callbacks to notify
+/** Allows the controller to skip spawning a background notification thread when there are no listeners or watched
+    response callbacks to notify when the operation ends (qore#10250).
+
+    @return @ref True if @ref notifyStreamListenersClosed() has listeners or watched response callbacks to notify
+
+    @since %Qore 3.0
+*/
+bool Http3ServerPollOperation::needsStreamCloseNotification() [flags=RET_VALUE_ONLY] {
+    ValueHolder listeners(xsink);
+    ValueHolder callbacks(xsink);
+    AutoLocker ml(priv->stream_member_lock);
+    listeners = self->getReferencedMemberNoMethod("stream_listeners", xsink);
+    if (*xsink) {
+        return false;
+    }
+    if (listeners->getType() == NT_HASH && !listeners->get<const QoreHashNode>()->empty()) {
+        return true;
+    }
+    callbacks = self->getReferencedMemberNoMethod("response_send_callbacks", xsink);
+    if (*xsink) {
+        return false;
+    }
+    return callbacks->getType() == NT_HASH && !callbacks->get<const QoreHashNode>()->empty();
 }
 
 //! Notifies all registered stream listeners that the connection is closed

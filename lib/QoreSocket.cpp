@@ -19226,6 +19226,8 @@ void qore_socket_poll_step_report_rejected(bool terminal) {
 
 QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected,
         bool* terminal) {
+    // declared first: what the step ends is released after the step
+    QuicReleaseScope release_scope;
     // a step nested in a wrapper's step reports a refusal, and whether it is terminal, to the wrapper's caller, unless
     // the wrapper asks for them itself
     QorePollStepRefusalReport report = qore_poll_step_refusal_report;
@@ -19264,6 +19266,8 @@ void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
 }
 
 void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink) {
+    // what the abort ends is released after it
+    QuicReleaseScope release_scope;
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
         qore_socket_poll_op_abort_intern(op, ops, xsink);

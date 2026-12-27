@@ -614,6 +614,8 @@ test-ubuntu-arm64:
   extends: .parallel-tests
   stage: test
   parallel: 2
+  # one part after the other: more than two ARM test jobs at once overload the host that also runs both macOS jobs
+  resource_group: "arm-ubuntu-tests-$CI_PIPELINE_IID"
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-arm64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
@@ -658,6 +660,8 @@ test-alpine-arm64:
   extends: .parallel-tests
   stage: test
   parallel: 2
+  # one part after the other: more than two ARM test jobs at once overload the host that also runs both macOS jobs
+  resource_group: "arm-alpine-tests-$CI_PIPELINE_IID"
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-alpine-arm64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_ALPINE_ARM64_IMAGE

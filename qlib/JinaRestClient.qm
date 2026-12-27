@@ -32,7 +32,7 @@
 %requires QoreRagTypes >= 1.4
 
 module JinaRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling Jina AI REST services for search and content processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -106,6 +106,10 @@ printf("%Y\n", ans.body);
 
     @section JinaRestClientRelnotes Release Notes
 
+    @subsection JinaRestClientv1_7 JinaRestClient v1.7
+    - added the embedding models \c jina-embeddings-v5.1-omni-small and \c jina-embeddings-v5.1-omni-nano
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+
     @subsection JinaRestClientv1_6 JinaRestClient v1.6
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
       json module returns; a deeper document is handled like other invalid JSON
@@ -159,6 +163,8 @@ public class JinaRestClientBase {
             <AllowedValueInfo>{"value": "jina-embeddings-v3", "display_name": "Jina Embeddings V3"},
             <AllowedValueInfo>{"value": "jina-embeddings-v5-text-nano", "display_name": "Jina Embeddings V5 Text Nano"},
             <AllowedValueInfo>{"value": "jina-embeddings-v5-text-small", "display_name": "Jina Embeddings V5 Text Small"},
+            <AllowedValueInfo>{"value": "jina-embeddings-v5.1-omni-small", "display_name": "Jina Embeddings V5.1 Omni Small"},
+            <AllowedValueInfo>{"value": "jina-embeddings-v5.1-omni-nano", "display_name": "Jina Embeddings V5.1 Omni Nano"},
             <AllowedValueInfo>{"value": "jina-embeddings-v5-omni-small", "display_name": "Jina Embeddings V5 Omni Small"},
             <AllowedValueInfo>{"value": "jina-embeddings-v5-omni-nano", "display_name": "Jina Embeddings V5 Omni Nano"},
             <AllowedValueInfo>{"value": "jina-embeddings-v4", "display_name": "Jina Embeddings V4"},

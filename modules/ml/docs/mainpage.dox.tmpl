@@ -15,6 +15,11 @@
     implementations of common ML algorithms. Optional ONNX Runtime support allows running
     pre-trained models from frameworks like PyTorch, scikit-learn, and TensorFlow.
 
+    @note On Ubuntu 26.04, the distribution's ONNX Runtime 1.23.2 and ONNX 1.20.0 packages register the same
+    operator schemas twice. When a process creates its first ONNX model session, these packages write 629 lines
+    beginning with <tt>Schema error: Trying to register schema</tt> to \c stderr. These messages do not prevent
+    the model from running.
+
     @section ml_onnx_sandbox ONNX Models in a Sandbox
 
     <img src="onnx-logo.svg" width="96" alt="ONNX logo"/>

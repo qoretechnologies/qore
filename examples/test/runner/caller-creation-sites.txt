@@ -103,7 +103,7 @@ no-receiver lib/QC_File.qpp File::getPipe 2
 scoped lib/QC_File.qpp File::getTerminalAttributes 1
 internal lib/QC_FtpControlPollOperation.qpp FtpControlPollOperation::constructor 1 # the control Socket member of the new operation (in a constructor, the new object is the receiver)
 internal lib/QC_FtpControlPollOperation.qpp FtpControlPollOperationPriv::handleRecvLine 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
-internal-shared lib/QC_FtpControlPollOperation.qpp FtpPortAcceptPollOperationPriv::handleAcceptComplete 1 # the accepted Socket of an active-mode FTP transfer, created in a step of the operation (often on another thread) and kept by it: FtpPortAcceptPollOperation::getOutput() returns it (documented)
+internal-shared lib/QC_FtpControlPollOperation.qpp FtpPortAcceptPollOperationPriv::handleAcceptComplete 2 # the operation of the TLS handshake, which it runs itself and releases when the handshake ends, and the accepted Socket of an active-mode FTP transfer, created in a step of the operation (often on another thread) and kept by it: FtpPortAcceptPollOperation::getOutput() returns it (documented)
 internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperation::constructor 2 # the data Socket member of the new operation
 internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperationPriv::handleReceiving 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
 helper lib/QC_FutureImpl.qpp qore_new_future_impl_object 1 # creates a Future object for the code that calls it
@@ -481,7 +481,7 @@ pending modules/krb5/src/QC_Krb5Credentials.qpp Krb5Credentials::getServerPrinci
 no-receiver modules/krb5/src/QC_Krb5Principal.qpp Krb5Principal::parseEnterprise 1
 internal modules/logger_bin/src/QC_LoggerAppenderQueue.qpp LoggerAppenderQueue::constructor 2 # the Queue members of the new appender queue
 pending modules/logger_bin/src/QC_LoggerEvent.qpp LoggerEvent::copyWithMessage 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
-pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::logIntern 2 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
+pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::logChain 1 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
 pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::newEventObject 1 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
 internal modules/logger_bin/src/QoreLoggerAppenderFile.cpp QoreLoggerAppenderFile::init 1 # the File that the appender keeps
 pending modules/logger_bin/src/QoreLoggerEvent.cpp QoreLoggerEvent::copyWithMessage 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646

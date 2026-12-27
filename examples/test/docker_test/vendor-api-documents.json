@@ -255,66 +255,6 @@
   ],
   "reviewed": [
     {
-      "module": "AssemblyAiDataProvider",
-      "url": "https://www.assemblyai.com/docs/api-reference/specs/llm-gateway.yaml",
-      "sha256": "d777240b0e70bfbe06b83d7d7a75c179eb08149689528bae67d52c4a9630176a",
-      "differences": [
-        "create-chat-completion: model: option \"model\" changed type from \"softstring\" to \"*softstring\""
-      ],
-      "recorded": "c4e63a8ade2d2635891051b9cd9928abaaab85b11f513a40a61632821fe774a0",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "AssemblyAiDataProvider",
-      "url": "https://www.assemblyai.com/docs/api-reference/specs/streaming-token.yaml",
-      "sha256": "6f684a04b82bf5362a0e94b0f045e8c893d21bd16484641d19c759f7781cbbcc",
-      "differences": [
-        "(import): REST-SCHEMA-IMPORT-ERROR: operation \"GET /v3/token\" was selected, but the document declares no such path"
-      ],
-      "recorded": "c770ff4800eb3a154af97ccfc179a6e0b353c501e4aa87e80c9eeb61d54c37bd",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "AssemblyAiDataProvider",
-      "url": "https://www.assemblyai.com/docs/api-reference/specs/sync-api.yaml",
-      "sha256": "f53105667fa757b28904906247ac7eed49495a972767510275d7e66552ee6d1e",
-      "differences": [
-        "transcribe-short-audio: \"POST /transcribe\" no longer resolves: path \"/transcribe\" is not declared in the schema"
-      ],
-      "recorded": "d30eefd9efecd3e9d086c96abdbf5e25793a0ad6c836161a16c1d8cbb6d711e6",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "AssemblyAiDataProvider",
-      "url": "https://www.assemblyai.com/docs/api-reference/specs/voice-agent-token.yaml",
-      "sha256": "35146068c5cab8a0f9c2285597a2b5cdf0b01848337c78dca4ed473e59fe7115",
-      "differences": [
-        "(import): REST-SCHEMA-IMPORT-ERROR: operation \"GET /v1/token\" was selected, but the document declares only [\"post\"] for \"/v1/token\""
-      ],
-      "recorded": "6d86ce378f569e822561aa2158962f7585424522659789b42cb61cfe046918cd",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "AssemblyAiDataProvider",
-      "url": "https://www.assemblyai.com/docs/openapi.json",
-      "sha256": "f5b90881ad1ca5fe1cfe80b503fde994644815a684e903911d19162dd811afa3",
-      "differences": [
-        "create-transcript: \"POST /v2/transcript\" no longer resolves: element_allowed_values offers \"universal-3-5-pro\", which the schema does not accept (TYPE-VALUE-ERROR: type \"softstring\" does not accept value \"universal-3-5-pro\"; accepted values: [\"assemblyai-stt-3-7\", \"universal-2\"]); an action may offer a narrower choice than the API, never a wider one (while applying the overlay for body value \"speech_models\") (while building action \"create-transcript\" from \"POST /v2/transcript\")"
-      ],
-      "recorded": "9c5f65722ea83c49c173608173ac8de5b79c13bbb65843b064b67fb33b6902bc",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
       "module": "CohereDataProvider",
       "url": "https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/HEAD/cohere-openapi.yaml",
       "sha256": "0f61b2775ea6233bcef93bd6e5ea8ed4262283d46a963b850c81478424e9e4fd",
@@ -354,115 +294,6 @@
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
-      "module": "FireworksDataProvider",
-      "url": "https://docs.fireworks.ai/gateway.openapi.yaml",
-      "sha256": "61db2e52c2763fd7a7d71b9b18bb73c7590c30da33982ed6b106a0891e04cdb4",
-      "differences": [
-        "create-batch-inference-job: \"POST /v1/accounts/{account_id}/batchInferenceJobs\" no longer resolves: allowed_values offers \"EU_ICELAND_1\", which the schema does not accept (TYPE-VALUE-ERROR: type \"*softstring\" does not accept value \"EU_ICELAND_1\"; accepted values: [\"REGION_UNSPECIFIED\", \"US_IOWA_1\", \"US_VIRGINIA_1\", \"US_VIRGINIA_2\", \"US_ILLINOIS_1\", \"AP_TOKYO_1\", \"US_ARIZONA_1\", \"US_TEXAS_1\", \"US_ILLINOIS_2\", \"EU_FRANKFURT_1\", \"US_TEXAS_2\", \"EU_ICELAND_2\", \"US_WASHINGTON_1\", \"US_WASHINGTON_2\", \"US_WASHINGTON_3\", \"AP_TOKYO_2\", \"US_CALIFORNIA_1\", \"US_UTAH_1\", \"US_ARIZONA_3\", \"US_GEORGIA_1\", \"US_G... [76cf08e05819d6b5]",
-        "create-dataset: filter: option \"filter\" is no longer declared",
-        "create-deployment: \"POST /v1/accounts/{account_id}/deployments\" no longer resolves: allowed_values offers \"EU_ICELAND_1\", which the schema does not accept (TYPE-VALUE-ERROR: type \"*softstring\" does not accept value \"EU_ICELAND_1\"; accepted values: [\"REGION_UNSPECIFIED\", \"US_IOWA_1\", \"US_VIRGINIA_1\", \"US_VIRGINIA_2\", \"US_ILLINOIS_1\", \"AP_TOKYO_1\", \"US_ARIZONA_1\", \"US_TEXAS_1\", \"US_ILLINOIS_2\", \"EU_FRANKFURT_1\", \"US_TEXAS_2\", \"EU_ICELAND_2\", \"US_WASHINGTON_1\", \"US_WASHINGTON_2\", \"US_WASHINGTON_3\", \"AP_TOKYO_2\", \"US_CALIFORNIA_1\", \"US_UTAH_1\", \"US_ARIZONA_3\", \"US_GEORGIA_1\", \"US_GEORGIA_2\", \"US_W... [bd18b6503c16e6d7]",
-        "create-model: the output fields changed; removed: [\"rlFullParameterTunable\", \"supervisedFullParameterTunable\", \"tunable\"], added: [\"createdBy\", \"enableVisionEncoderTuning\", \"rewardModelDetails\", \"supportsServerlessLora\", \"supportsServerlessTraining\", \"uploadValidation\"]",
-        "create-supervised-fine-tuning-job: nodes: option \"nodes\" is no longer declared",
-        "create-supervised-fine-tuning-job: the output fields changed; removed: [\"nodes\"], added: [\"generationEval\", \"generationEvalSignedUrl\", \"loraAlpha\", \"rendererHuggingFaceRepoId\", \"reservationTarget\", \"samplerCheckpointSaveIntervalSteps\", \"stateTimestamps\", \"thinkingTraceHistoryMode\", \"tuneVisionEncoder\", \"useReservation\"]",
-        "estimate-supervised-fine-tuning-job-cost: nodes: option \"nodes\" is no longer declared",
-        "get-deployment: the output fields changed; removed: [\"expireTime\"], added: [\"createdBy\", \"hideAcceleratorCount\", \"hideReplicaCount\", \"rateLimitLoadTargets\", \"reservationTarget\", \"supportsAutoscaling\", \"tenantId\"]",
-        "get-model: the output fields changed; removed: [\"rlFullParameterTunable\", \"supervisedFullParameterTunable\", \"tunable\"], added: [\"createdBy\", \"enableVisionEncoderTuning\", \"rewardModelDetails\", \"supportsServerlessLora\", \"supportsServerlessTraining\", \"uploadValidation\"]",
-        "get-supervised-fine-tuning-job: the output fields changed; removed: [\"nodes\"], added: [\"generationEval\", \"generationEvalSignedUrl\", \"loraAlpha\", \"rendererHuggingFaceRepoId\", \"reservationTarget\", \"samplerCheckpointSaveIntervalSteps\", \"stateTimestamps\", \"thinkingTraceHistoryMode\", \"tuneVisionEncoder\", \"useReservation\"]",
-        "query-usage-costs: endTime: option \"endTime\" changed type from \"*date\" to \"date\"",
-        "query-usage-costs: endTime: option \"endTime\" is now required",
-        "query-usage-costs: groupBy: option \"groupBy\" changed type from \"*softlist<softstring>\" to \"softlist<softstring>\"",
-        "query-usage-costs: groupBy: option \"groupBy\" is now required",
-        "query-usage-costs: scope: option \"scope\" changed type from \"*softstring\" to \"softstring\"",
-        "query-usage-costs: scope: option \"scope\" is now required",
-        "query-usage-costs: startTime: option \"startTime\" changed type from \"*date\" to \"date\"",
-        "query-usage-costs: startTime: option \"startTime\" is now required",
-        "resume-supervised-fine-tuning-job: the output fields changed; removed: [\"nodes\"], added: [\"generationEval\", \"generationEvalSignedUrl\", \"loraAlpha\", \"rendererHuggingFaceRepoId\", \"reservationTarget\", \"samplerCheckpointSaveIntervalSteps\", \"stateTimestamps\", \"thinkingTraceHistoryMode\", \"tuneVisionEncoder\", \"useReservation\"]",
-        "undelete-deployment: the output fields changed; removed: [\"expireTime\"], added: [\"createdBy\", \"hideAcceleratorCount\", \"hideReplicaCount\", \"rateLimitLoadTargets\", \"reservationTarget\", \"supportsAutoscaling\", \"tenantId\"]",
-        "update-deployment: \"PATCH /v1/accounts/{account_id}/deployments/{deployment_id}\" no longer resolves: allowed_values offers \"EU_ICELAND_1\", which the schema does not accept (TYPE-VALUE-ERROR: type \"*softstring\" does not accept value \"EU_ICELAND_1\"; accepted values: [\"REGION_UNSPECIFIED\", \"US_IOWA_1\", \"US_VIRGINIA_1\", \"US_VIRGINIA_2\", \"US_ILLINOIS_1\", \"AP_TOKYO_1\", \"US_ARIZONA_1\", \"US_TEXAS_1\", \"US_ILLINOIS_2\", \"EU_FRANKFURT_1\", \"US_TEXAS_2\", \"EU_ICELAND_2\", \"US_WASHINGTON_1\", \"US_WASHINGTON_2\", \"US_WASHINGTON_3\", \"AP_TOKYO_2\", \"US_CALIFORNIA_1\", \"US_UTAH_1\", \"US_ARIZONA_3\", \"US_GEORGIA_1\", \"US_... [10f3a4400a4bbaf5]",
-        "update-evaluator: source: option \"source\" changed type from \"*EvaluatorSource\" to \"*gatewayEvaluatorSource\"",
-        "update-model: the output fields changed; removed: [\"rlFullParameterTunable\", \"supervisedFullParameterTunable\", \"tunable\"], added: [\"createdBy\", \"enableVisionEncoderTuning\", \"rewardModelDetails\", \"supportsServerlessLora\", \"supportsServerlessTraining\", \"uploadValidation\"]"
-      ],
-      "recorded": "53dd9744f09db2b79834b8fe6e5d673ee28c65f4fc57d3e24cbe494f41b58427",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "GitLabDataProvider",
-      "url": "https://gitlab.com/gitlab-org/gitlab/-/raw/master/doc/api/openapi/openapi_v3.yaml",
-      "sha256": "223e01ded8f993e1e35f5429bd2db3b26a549bc0ca6e8ff92c7ec0de1afdd39b",
-      "differences": [
-        "deleteApiV4GroupsIdVariablesKey: the output fields changed; removed: [\"description\", \"environment_scope\", \"hidden\", \"key\", \"masked\", \"protected\", \"raw\", \"value\", \"variable_type\"], added: null",
-        "deleteApiV4GroupsIdVariablesKey: the response published as the output changed from \"200\" to null",
-        "deleteApiV4ProjectsIdVariablesKey: the output fields changed; removed: [\"description\", \"environment_scope\", \"hidden\", \"key\", \"masked\", \"protected\", \"raw\", \"value\", \"variable_type\"], added: null",
-        "deleteApiV4ProjectsIdVariablesKey: the response published as the output changed from \"200\" to null",
-        "getApiV4Groups: the output fields changed; removed: [\"allow_personal_snippets\", \"archived\", \"auto_devops_enabled\", \"auto_duo_code_review_enabled\", \"avatar_url\", \"built_in_project_templates_enabled\", \"created_at\", \"crm_enabled\", \"custom_attributes\", \"default_branch\", \"default_branch_protection\", \"default_branch_protection_defaults\", \"description\", \"duo_core_features_enabled\", \"duo_features_enabled\", \"duo_namespace_access_rules\", \"emails_disabled\", \"emails_enabled\", \"file_template_project_id\", \"full_name\", \"full_path\", \"id\", \"ldap_access\", \"ldap_cn\", \"ldap_group_links\", \"lfs_enabled\", \"lock_buil... [205e0cae98efd2d8]",
-        "getApiV4GroupsIdMembers: the output fields changed; removed: [\"access_level\", \"avatar_path\", \"avatar_url\", \"created_at\", \"created_by\", \"custom_attributes\", \"email\", \"expires_at\", \"group_saml_identity\", \"group_scim_identity\", \"id\", \"is_using_seat\", \"locked\", \"member_role\", \"membership_state\", \"name\", \"override\", \"public_email\", \"state\", \"username\", \"web_url\"], added: null",
-        "getApiV4GroupsIdVariables: the output fields changed; removed: [\"description\", \"environment_scope\", \"hidden\", \"key\", \"masked\", \"protected\", \"raw\", \"value\", \"variable_type\"], added: null",
-        "getApiV4Issues: the output fields changed; removed: [\"_links\", \"assignee\", \"assignees\", \"author\", \"blocking_issues_count\", \"closed_at\", \"closed_by\", \"confidential\", \"created_at\", \"description\", \"discussion_locked\", \"downvotes\", \"due_date\", \"epic\", \"epic_iid\", \"has_tasks\", \"health_status\", \"id\", \"iid\", \"imported\", \"imported_from\", \"issue_type\", \"iteration\", \"labels\", \"merge_requests_count\", \"milestone\", \"moved_to_id\", \"project_id\", \"references\", \"service_desk_reply_to\", \"severity\", \"start_date\", \"state\", \"subscribed\", \"task_completion_status\", \"task_status\", \"time_stats\", \"title\", \"type\", \"upda... [fea76617f44ac09a]",
-        "getApiV4Projects: the output fields changed; removed: [\"avatar_url\", \"created_at\", \"custom_attributes\", \"default_branch\", \"description\", \"forks_count\", \"http_url_to_repo\", \"id\", \"last_activity_at\", \"license\", \"license_url\", \"name\", \"name_with_namespace\", \"namespace\", \"path\", \"path_with_namespace\", \"readme_url\", \"repository_storage\", \"ssh_url_to_repo\", \"star_count\", \"tag_list\", \"topics\", \"visibility\", \"web_url\"], added: null",
-        "getApiV4ProjectsIdDeployKeys: the output fields changed; removed: [\"can_push\", \"created_at\", \"expires_at\", \"fingerprint\", \"fingerprint_sha256\", \"id\", \"key\", \"last_used_at\", \"projects_with_readonly_access\", \"projects_with_write_access\", \"title\", \"usage_type\"], added: null",
-        "getApiV4ProjectsIdIssues: the output fields changed; removed: [\"_links\", \"assignee\", \"assignees\", \"author\", \"blocking_issues_count\", \"closed_at\", \"closed_by\", \"confidential\", \"created_at\", \"description\", \"discussion_locked\", \"downvotes\", \"due_date\", \"epic\", \"epic_iid\", \"has_tasks\", \"health_status\", \"id\", \"iid\", \"imported\", \"imported_from\", \"issue_type\", \"iteration\", \"labels\", \"merge_requests_count\", \"milestone\", \"moved_to_id\", \"project_id\", \"references\", \"service_desk_reply_to\", \"severity\", \"start_date\", \"state\", \"subscribed\", \"task_completion_status\", \"task_status\", \"time_stats\", \"title\", \"ty... [d6399694cf97a671]",
-        "getApiV4ProjectsIdMembers: the output fields changed; removed: [\"access_level\", \"avatar_path\", \"avatar_url\", \"created_at\", \"created_by\", \"custom_attributes\", \"email\", \"expires_at\", \"group_saml_identity\", \"group_scim_identity\", \"id\", \"is_using_seat\", \"locked\", \"member_role\", \"membership_state\", \"name\", \"override\", \"public_email\", \"state\", \"username\", \"web_url\"], added: null",
-        "getApiV4ProjectsIdMergeRequests: deployed_after: option \"deployed_after\" changed type from \"*softstring\" to \"*softdate\"",
-        "getApiV4ProjectsIdMergeRequests: deployed_before: option \"deployed_before\" changed type from \"*softstring\" to \"*softdate\"",
-        "getApiV4ProjectsIdMergeRequests: the output fields changed; removed: [\"allow_collaboration\", \"allow_maintainer_to_push\", \"approvals_before_merge\", \"assignee\", \"assignees\", \"author\", \"blocking_discussions_resolved\", \"closed_at\", \"closed_by\", \"created_at\", \"description\", \"description_html\", \"detailed_merge_status\", \"discussion_locked\", \"downvotes\", \"draft\", \"force_remove_source_branch\", \"has_conflicts\", \"id\", \"iid\", \"imported\", \"imported_from\", \"labels\", \"merge_after\", \"merge_commit_sha\", \"merge_status\", \"merge_user\", \"merge_when_pipeline_succeeds\", \"merged_at\", \"merged_by\", \"milestone\", \"prepar... [fef20d364460e2a2]",
-        "getApiV4ProjectsIdMilestones: the output fields changed; removed: [\"created_at\", \"description\", \"due_date\", \"expired\", \"group_id\", \"id\", \"iid\", \"project_id\", \"start_date\", \"state\", \"title\", \"updated_at\", \"web_url\"], added: null",
-        "getApiV4ProjectsIdRepositoryBranches: the output fields changed; removed: [\"can_push\", \"commit\", \"default\", \"developers_can_merge\", \"developers_can_push\", \"merged\", \"name\", \"protected\", \"web_url\"], added: null",
-        "getApiV4ProjectsIdRepositoryCommits: the output fields changed; removed: [\"author_email\", \"author_name\", \"authored_date\", \"committed_date\", \"committer_email\", \"committer_name\", \"created_at\", \"extended_trailers\", \"id\", \"message\", \"parent_ids\", \"short_id\", \"title\", \"trailers\", \"web_url\"], added: null",
-        "getApiV4ProjectsIdRepositoryCommitsShaComments: the output fields changed; removed: [\"author\", \"created_at\", \"line\", \"line_type\", \"note\", \"path\"], added: null",
-        "getApiV4ProjectsIdUsers: the output fields changed; removed: [\"avatar_path\", \"avatar_url\", \"custom_attributes\", \"id\", \"locked\", \"name\", \"public_email\", \"state\", \"username\", \"web_url\"], added: null",
-        "getApiV4ProjectsIdVariables: the output fields changed; removed: [\"description\", \"environment_scope\", \"hidden\", \"key\", \"masked\", \"protected\", \"raw\", \"value\", \"variable_type\"], added: null",
-        "getApiV4ProjectsIdWikis: the output fields changed; removed: [\"format\", \"slug\", \"title\", \"wiki_page_meta_id\"], added: null",
-        "getApiV4Topics: the output fields changed; removed: [\"avatar_url\", \"description\", \"id\", \"name\", \"organization_id\", \"title\", \"total_projects_count\"], added: null",
-        "getApiV4Users: the output fields changed; removed: [\"avatar_path\", \"avatar_url\", \"custom_attributes\", \"id\", \"locked\", \"name\", \"public_email\", \"state\", \"username\", \"web_url\"], added: null",
-        "postApiV4Groups: request content types changed from [\"multipart/form-data\"] to [\"application/json\", \"multipart/form-data\"]",
-        "postApiV4Projects: request content types changed from [\"multipart/form-data\"] to [\"application/json\", \"multipart/form-data\"]",
-        "postApiV4ProjectsIdMergeRequests: approval_rules_attributes: option \"approval_rules_attributes\" is no longer declared",
-        "postApiV4ProjectsIdMergeRequests: merge_after: option \"merge_after\" changed type from \"*softstring\" to \"*softdate\"",
-        "postApiV4ProjectsIdRepositoryBranches: branch: option \"branch\" changed type from \"*softstring\" to \"softstring\"",
-        "postApiV4ProjectsIdRepositoryBranches: ref: option \"ref\" changed type from \"*softstring\" to \"softstring\"",
-        "postApiV4ProjectsIdRepositoryCommitsShaComments: line_type: option \"line_type\" changed type from \"softstring\" to \"*softstring\"",
-        "putApiV4GroupsId: request content types changed from [\"multipart/form-data\"] to [\"application/json\", \"multipart/form-data\"]",
-        "putApiV4ProjectsId: request content types changed from [\"multipart/form-data\"] to [\"application/json\", \"multipart/form-data\"]",
-        "putApiV4ProjectsId: reviewer_assignment_strategy: option \"reviewer_assignment_strategy\" allowed values changed from [\"disabled\", \"code_owners\", \"dap_powered\"] to [\"disabled\", \"code_owners\"]",
-        "putApiV4ProjectsIdMergeRequestsMergeRequestIid: approval_rules_attributes: option \"approval_rules_attributes\" is no longer declared",
-        "putApiV4ProjectsIdMergeRequestsMergeRequestIid: merge_after: option \"merge_after\" changed type from \"*softstring\" to \"*softdate\""
-      ],
-      "recorded": "1c16d4750bd37b52386a7ea58216398434152f2789e9405a3f60af3c41e63b1b",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 4",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "JinaDataProvider",
-      "url": "https://api.jina.ai/openapi.json",
-      "sha256": "b740eed1d068ee3459f465bed8acc6aa86c92db4164ed920ced15042f2f6c2c3",
-      "differences": [
-        "classify: \"POST /v1/classify\" no longer resolves: path \"/v1/classify\" is not declared in the schema",
-        "create-embeddings: \"POST /v1/embeddings\" no longer resolves: allowed_values offers \"elser-v2\", which the schema does not accept (TYPE-VALUE-ERROR: value of type \"string\" does not match union type \"softstring|softstring|softstring|softstring|softstring|softstring|softstring|softstring|softstring|softstring\"; last error: type \"softstring\" does not accept value \"elser-v2\"; accepted values: [\"jina-colbert-v2\"]); an action may offer a narrower choice than the API, never a wider one (while applying the overlay for body value \"model\") (while building action \"create-embeddings\" from \"POST /v1/embeddin... [7d334eeef598623d]",
-        "delete-classifier: \"DELETE /v1/classifiers/{classifier_id}\" no longer resolves: path \"/v1/classifiers/{classifier_id}\" is not declared in the schema",
-        "list-classifiers: \"GET /v1/classifiers\" no longer resolves: path \"/v1/classifiers\" is not declared in the schema",
-        "train-classifier: \"POST /v1/train\" no longer resolves: path \"/v1/train\" is not declared in the schema"
-      ],
-      "recorded": "87677e535552b380947607577f5c806fca1d1a90f528a2d5778bc5d725d8fc7f",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "MistralDataProvider",
-      "url": "https://docs.mistral.ai/openapi.yaml",
-      "sha256": "f9927e4a9ea7b6de550c6650ecd0ece20dc1fbe2553cf8e360c54cbe20ce8bc4",
-      "differences": [
-        "(import): REST-SCHEMA-IMPORT-ERROR: the repair \"The text/event-stream response of POST /v1/audio/speech declares its event types under a local $defs but refers to them as #/$defs/..., which in an OpenAPI 3.1 document without $id resolves against the document root, where no $defs exist, so the references dangle (qore#6190, document fetched 2026-11-17). The generate-speech action does not stream (its stream option is ignored) and returns the JSON response; drop the streaming response, keeping application/json. Source: https://docs.mistral.ai/openapi.yaml\" expects {application/json: {schema: {type: \"object... [740abbc90cf33771]"
-      ],
-      "recorded": "7652f1307b3bc6cb7a10526c28788a430246f641cb9785a9f1b7b0dd912cdfae",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
       "module": "PineconeDataProvider",
       "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/db_data_2026-07.oas.yaml",
       "sha256": "6f3d0a87e4b4ec1629eddee8653fd3cea9b598ac036e9909a43771efafbd750a",
@@ -473,18 +304,6 @@
       "recorded": "de555d09663b998350701196302f86d80119ba37e39de3eda889ee406d01dcc1",
       "date": "2026-12-27",
       "owner": "qore#10251 part 2",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "TogetherDataProvider",
-      "url": "https://docs.together.ai/openapi.yaml",
-      "sha256": "77613d5006fa1606c17c10a01a536cdbde263e799fda4a48d204dbc030be2a02",
-      "differences": [
-        "(import): REST-SCHEMA-IMPORT-ERROR: the repair \"Together publishes string defaults for numeric and boolean fields, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Preserve the declared numeric values and oneOf alternatives; omit invalid null string defaults. Source: https://docs.together.ai/openapi.yaml\" expects {oneOf: [{type: \"boolean\"}, {type: \"string\", enum: [\"auto\"]}], type: \"boolean\", default: \"auto\", description: \"Whether to mask user messages in conversational data or prompts in instruction data.\", deprecated: True} at \"#/paths/~1fine-tunes/post/requestBo... [6d162345a5573ce7]"
-      ],
-      "recorded": "b74f4746f29ad6c18d210c53c321c30d2d9aa934fbe5d3c8334dd1947e3a7c16",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {

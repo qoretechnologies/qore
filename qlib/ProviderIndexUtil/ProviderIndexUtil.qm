@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,10 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_12 ProviderIndexUtil v1.12
+    - @ref ProviderIndexUtil::ProviderIndexUtil::getIndexedActionInfo() "ProviderIndexUtil::getIndexedActionInfo()" can
+      describe each type once, in a type table, which makes the descriptions of types that refer to each other smaller
 
     @section providerindexutil_v1_11 ProviderIndexUtil v1.11
     - what the process keeps of the index does not depend on the code that needed it first: metadata that was first

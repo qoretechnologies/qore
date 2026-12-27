@@ -72,6 +72,7 @@ constants such as `File::readTextFile(get_script_dir() + "/app-logo.svg")` to be
 The exception has strict boundaries:
 
 - only `QSEC_READ` access is permitted;
+- the module's file or directory must exist: without it, no directory is taken for the module's;
 - both the module directory and target are canonicalized, so `..` traversal and symlinks cannot escape the module directory;
 - write, create, delete, execute, and network operations remain governed by the importing program's sandbox;
 - the capability ends when module initialization ends; ordinary module functions and methods always inherit the caller's
@@ -719,13 +720,27 @@ judges the C++ operation, not the class, as a `SocketPollOperation` object holds
   check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating such a
   check does not help while the connection has one
 
-Three gaps remain:
+The visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues' values and their arguments,
+and the values in the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
+`registerQuicConnectStreamFrameState()` give to a QUIC session of the socket (qore#9742;
+`qore_socket_private::getQuicValuesForCheck()`):
 
-- the visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues and their arguments, but not
-  the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
-  `registerQuicConnectStreamFrameState()` give to a QUIC session of the socket, nor the streams that a session sends: a
-  value in them is not judged (qore#9742).  The datagram queue that an HTTP/3 stream handle of `HttpClientIo` gives to
-  the session of its client connection is one of them; the handle makes it, and it gets only binary data
+- the sessions are read with the lock of the socket's sessions held and without a reference to one, as the last
+  reference would destroy the session, with the values in its queues, in the checking thread.  The locks of a session's
+  queues are taken after it; the session's own lock is not taken, and no thread waits for it with the lock of the
+  socket's sessions held, as code can run under it.  A check that must not wait tries each lock and reports a
+  held one as busy: a publication that reaches the socket of a busy HTTP/3 server can get
+  `SANDBOX-REGISTRATION-BUSY` and be repeated
+- a session releases a queue or a frame state that is replaced or ended after its own lock and that of its queues
+  (`EndedQuicConsumer`, `QuicSessionMutex::releaseUnlocked()`), as the destructor of a value in it can run any code
+- the streams that an HTTP/2 or QUIC session sends are not given: a session accepts only streams that an I/O thread can
+  read, and those of the library hold no Qore values (`qore_input_stream_holds_no_values()`, which has the list;
+  `PipeInputStream` is not in it, as a session does not accept it).  A socket is refused while a session of it sends a
+  stream of any other class, which only a binary module can have.  **A new stream class of the library whose
+  `isIoThreadSafe()` returns true must be added to that list, and may be only if it holds no values**
+
+Two gaps remain:
+
 - an operation that keeps a socket without its object (the listening socket of `HttpAcceptPollOperationBase` once the
   inner accept operation is gone, for example) gives the values of the socket, but the `Socket` object itself is not
   judged, so code that kept that object can still change the socket

@@ -74,7 +74,8 @@ class HttpClientStreamOneEventTest inherits QUnit::Test {
                 addTestCase(sprintf("%s %s: status, data and end arrive together", protocol, method), \oneEventTest(),
                     (protocol, method));
             }
-            addTestCase(protocol + ": status and end without data arrive together", \emptyBodyTest(), protocol);
+            addTestCase(sprintf("%s: status and end without data %s", protocol,
+                protocol == "h2" ? "in one read pass" : "arrive together"), \emptyBodyTest(), protocol);
             addTestCase(protocol + ": data and end arrive together after the status", \laterEventTest(), protocol);
             addTestCase(protocol + ": an SSE parser gets the data and the end that were not read", \sseTest(),
                 protocol);
@@ -84,6 +85,7 @@ class HttpClientStreamOneEventTest inherits QUnit::Test {
             addTestCase(sprintf("h3 %s: a cancel after the status", method), \noWaitTest(), (method, True));
         }
         addTestCase("h3: a refused WebSocket decoder leaves the data and the end that were not read", \frameTest());
+        addTestCase("h2: a cancel before the status and the end without data are read", \cancelTest());
         addTestCase("h2: the whole response in one write", \h2OneWriteTest());
         set_return_value(main());
     }
@@ -238,7 +240,25 @@ class HttpClientStreamOneEventTest inherits QUnit::Test {
         assertEq(binary(), getPayload(items), "no data");
         # the end can be in the item with the status, as no data comes between them
         assertEq(200, items[0].status_code, sprintf("the status is in the first item: %y", items));
+        if (protocol == "h2") {
+            # the headers and the end came apart: the status is not returned again with the end
+            assertEq({"end_stream": True}, items[1]);
+        }
         assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), 0, "a read after the end");
+    }
+
+    #! the status and the end have arrived apart and are read after a cancel: the status is returned once
+    cancelTest() {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager("h2");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, "GET", "empty");
+        receiveTogether(mgr, "h2", True, 1);
+        stream.cancel();
+        list<auto> items = readItems(stream);
+        assertEq(200, items[0].status_code, sprintf("the status is in the first item: %y", items));
+        assertEq((200,), (map $1.status_code, items, exists $1.status_code), "the status is returned once");
+        assertEq(200, stream.getResponse().status_code);
     }
 
     #! the status was read already: the data is returned as it is, and no second item with a status

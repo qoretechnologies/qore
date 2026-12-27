@@ -67,7 +67,7 @@ auto sub run(string op, string path) {
             \descriptorDirTest());
         addTestCase("a descriptor of a removed file is not reported as the file that has its name now",
             \removedDescriptorTest());
-        addTestCase("a link whose text is longer than a path is not reported as a shorter one", \longLinkTest());
+        addTestCase("a link with a long text is reported with its whole text, never with a part of it", \longLinkTest());
         set_return_value(main());
     }
 
@@ -327,8 +327,8 @@ auto sub run(string op, string path) {
     }
 
     longLinkTest() {
-        # link texts of QORE_PATH_MAX (1024) + 1 bytes, whose first QORE_PATH_MAX bytes name an entry that exists;
-        # a text cut short there is not taken for the link's text (macOS holds at most 1023 bytes)
+        # link texts of QORE_PATH_MAX (1024) + 1 bytes, whose first QORE_PATH_MAX bytes name an entry that exists:
+        # the whole text is the link's text (macOS holds at most 1023 bytes)
         string sub_dir = allowed + DirSep + "sub";
         mkdir(sub_dir);
         on_exit rmdir(sub_dir);
@@ -340,12 +340,14 @@ auto sub run(string op, string path) {
         makeLongLink(text, long_link);
         {
             on_exit unlink(long_link);
-            assertFalse(sandbox.callFunction("run", "list full", allowed).hasKey("long"), "list full: the link to the "
-                "directory is left out");
-            assertFalse(sandbox.callFunction("run", "listInfo", allowed).hasKey("long"), "listInfo: the link to the "
-                "directory is left out");
-            assertFalse(sandbox.callFunction("run", "listDirs", allowed).contains("long"), "listDirs: the link to the "
-                "directory is left out");
+            foreach string op in ("list full", "listInfo") {
+                hash<auto> l = sandbox.callFunction("run", op, allowed);
+                assertTrue(l.hasKey("long"), op + ": the link to the directory is reported");
+                assertEq(text, l."long".link, op + ": with its whole text");
+                assertEq("DIRECTORY", l."long".type, op + ": and the type of its target");
+            }
+            assertTrue(sandbox.callFunction("run", "listDirs", allowed).contains("long"), "listDirs: the link to the "
+                "directory is reported");
         }
 
         # the text names a file that does not exist; the text cut short names one that does

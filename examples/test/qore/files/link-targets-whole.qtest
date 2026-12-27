@@ -1,0 +1,425 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The target of a symbolic link is given whole, whatever its length: by readlink(), in the listings of Dir, and to the
+# checks of a sandbox file-system policy, which judge the path that the operating system follows.  A Dir object
+# without a path has the current directory, whatever the length of its path.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class LinkTargetsWholeTest
+
+class LinkTargetsWholeTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+        #! the directory that the sandbox allows
+        string allowed;
+        #! a directory next to it, which the sandbox does not allow
+        string outside;
+        #! the sandbox
+        Program sandbox;
+        #! the longest target of a link that the system stores
+        int max = PlatformOS == "Linux" ? 4095 : 1023;
+    }
+
+    #! the program of a child process: it checks the link of descriptor 7 to a removed file whose name in procfs is also the
+    #! name of a file in the allowed directory, with and without free descriptors
+    const ChildCode = '%new-style
+%strict-args
+string allowed = ARGV[0];
+SandboxManager manager();
+manager.setFilesystemDefaultPolicy(False);
+manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE);
+Program p(PO_NEW_STYLE);
+p.setSandboxManager(manager);
+p.parse("string sub check(string path) { try { return SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ) ? "
+    "\"allowed\" : \"denied\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", "sandbox");
+string name = "/dev/fd/7";
+string free = p.callFunction("check", name);
+string file = p.callFunction("check", allowed + "/removed (deleted)");
+list<File> files = ();
+try {
+    while (True) {
+        File f();
+        f.open2("/dev/null");
+        files += f;
+    }
+} catch (hash<ExceptionInfo> ex) {
+}
+string full = p.callFunction("check", name);
+string missing = p.callFunction("check", allowed + "/missing");
+delete files;
+printf("%s %s %s %s\n", free, file, full, missing);
+';
+
+    #! the code of the sandbox
+    const SandboxCode = '
+string sub read_link(string path) { return readlink(path); }
+bool sub may_create(string path) {
+    return SandboxManager::isFilesystemAccessAllowed(path, QSEC_CREATE | QSEC_WRITE);
+}
+sub create_file(string path) {
+    File f();
+    f.open2(path, O_CREAT | O_WRONLY);
+    f.write("new");
+}
+list<hash<DirStatInfo>> sub list_info(string path) {
+    Dir d();
+    d.chdir(path);
+    return d.listInfo();
+}
+';
+
+    constructor() : QUnit::Test("whole targets of links", "1.0", \ARGV) {
+        addTestCase("readlink() gives the whole target", \readlinkTest());
+        addTestCase("the errors of readlink()", \readlinkErrorTest());
+        addTestCase("the listings of Dir give the whole target", \dirTest());
+        addTestCase("a policy judges the whole target of a link to nothing", \policyTest());
+        addTestCase("a file created through a link is at its whole target", \createTest());
+        addTestCase("a policy follows a relative target that is long with its directory", \longRelativeTargetTest());
+        addTestCase("a policy follows a link with a long relative name", \longRelativeNameTest());
+        addTestCase("a policy follows a link after a missing directory and ..", \foldedLinkTest());
+        addTestCase("a check without free descriptors", \noDescriptorTest());
+        addTestCase("a Dir object without a path has the current directory", \currentDirTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = realpath(make_tmp_dir("qore-link-targets-"));
+        allowed = dir + DirSep + "allowed";
+        outside = dir + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        sandbox = new Program(PO_MODERN);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! Returns the lengths of the targets to test: at and around each size of a buffer that a reader could have
+    private list<int> getLengths() {
+        return select (1, 2, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 2047, 2048, 2049, 3011, 4094, 4095),
+            $1 <= max;
+    }
+
+    #! Returns a path in a directory with the given length; what it reaches is the last component in the directory
+    private string pad(string base, string last, int len) {
+        int n = len - base.size() - 1 - last.size();
+        assertTrue(n >= 0, "the test directory has a short enough path");
+        # "./" is dropped when a path is resolved; an additional "/" makes an odd length
+        return base + "/" + strmul("./", n / 2) + (n % 2 ? "/" : "") + last;
+    }
+
+    private assertWhole(string expected, *string actual, string what) {
+        assertEq(expected.size(), actual ? actual.size() : 0, what + ": length");
+        assertTrue(expected === actual, what + ": text");
+    }
+
+    private requireLongTargets() {
+        if (max < 2048) {
+            testSkip("the system has no links with such a target");
+        }
+    }
+
+    readlinkTest() {
+        string link = allowed + DirSep + "text";
+        foreach int len in (getLengths()) {
+            # no component is longer than the system allows; the last character shows a cut
+            string target = substr(strmul(strmul("a", 99) + "/", 42), 0, len - 1) + "z";
+            symlink(target, link);
+            on_exit unlink(link);
+            assertWhole(target, readlink(link), sprintf("%d bytes", len));
+            assertWhole(target, sandbox.callFunction("read_link", link), sprintf("%d bytes, in a sandbox", len));
+        }
+    }
+
+    readlinkErrorTest() {
+        string file = allowed + DirSep + "no-link";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY);
+        f.close();
+        on_exit unlink(file);
+        foreach string path in (file, allowed + DirSep + "none") {
+            assertThrows("READLINK-ERROR", path, \readlink(), path);
+            assertThrows("READLINK-ERROR", basename(path), sandbox.getCallReference("read_link"), path);
+        }
+    }
+
+    dirTest() {
+        string list_dir = allowed + DirSep + "list";
+        mkdir(list_dir);
+        on_exit remove_tree(list_dir);
+        string file = allowed + DirSep + "listed-file";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY);
+        f.write("12345");
+        f.close();
+        on_exit unlink(file);
+
+        hash<string, string> targets;
+        foreach int len in (getLengths()) {
+            if (len > file.size() + 1) {
+                targets{"l" + len} = pad(allowed, "listed-file", len);
+                symlink(targets{"l" + len}, list_dir + DirSep + "l" + len);
+            }
+        }
+        assertGt(3, targets.size());
+        Dir d();
+        d.chdir(list_dir);
+        foreach hash<auto> i in ({
+            "the host": d.listInfo(),
+            "a sandbox": sandbox.callFunction("list_info", list_dir),
+        }.pairIterator()) {
+            hash<auto> found = map {$1.name: $1}, i.value;
+            assertEq(sort(keys targets), sort(keys found), i.key + ": no entry is left out");
+            foreach hash<auto> t in (targets.pairIterator()) {
+                assertWhole(t.value, found{t.key}.link, i.key + ", " + t.key);
+                assertEq(5, found{t.key}.size, i.key + ", " + t.key);
+            }
+        }
+    }
+
+    policyTest() {
+        requireLongTargets();
+        string link = allowed + DirSep + "to-nothing";
+        foreach int len in (select getLengths(), $1 > allowed.size() + 32) {
+            # each beginning of the target is in the allowed directory; the whole target is not
+            symlink(pad(allowed, "../outside/new", len), link);
+            {
+                on_exit unlink(link);
+                assertFalse(sandbox.callFunction("may_create", link), sprintf("%d bytes, not allowed", len));
+                assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), link);
+                assertFalse(is_file(outside + DirSep + "new"), sprintf("%d bytes: no file is created", len));
+            }
+            symlink(pad(allowed, "new", len), link);
+            {
+                on_exit unlink(link);
+                assertTrue(sandbox.callFunction("may_create", link), sprintf("%d bytes, allowed", len));
+            }
+        }
+        # a refusal names the link as it is given, and nothing of its target
+        symlink(pad(allowed, "../outside/new", 3011), link);
+        on_exit unlink(link);
+        try {
+            sandbox.callFunction("create_file", link);
+            fail("not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+            assertRegex("to-nothing", ex.desc);
+            assertNRegex("outside", ex.desc);
+        }
+    }
+
+    createTest() {
+        requireLongTargets();
+        string link = allowed + DirSep + "to-new";
+        string file = allowed + DirSep + "new";
+        foreach int len in (select getLengths(), $1 > file.size() + 1) {
+            symlink(pad(allowed, "new", len), link);
+            on_exit unlink(link);
+            list<string> before = listAllowed();
+            sandbox.callFunction("create_file", link);
+            on_exit unlink(file);
+            assertEq("new", File::readTextFile(file), sprintf("%d bytes", len));
+            assertEq(sort(before + "new"), listAllowed(), sprintf("%d bytes: no other file is created", len));
+        }
+    }
+
+    private list<string> listAllowed() {
+        Dir d();
+        d.chdir(allowed);
+        return sort(d.list());
+    }
+
+    #! Checks a name that leads to the link "second", which leads to nothing in or outside the allowed directory
+    /** @param name the name to check
+        @param len the length of the longest name that is made while the name is resolved
+    */
+    private checkSecondLink(string name, int len) {
+        string second = allowed + DirSep + "second";
+        string file = allowed + DirSep + "new";
+        string what = sprintf("%d bytes", len);
+
+        symlink(outside + DirSep + "new", second);
+        {
+            on_exit unlink(second);
+            assertFalse(sandbox.callFunction("may_create", name), what + ", not allowed");
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), name);
+            assertFalse(is_file(outside + DirSep + "new"), what + ": no file is created");
+        }
+
+        symlink(file, second);
+        on_exit unlink(second);
+        assertTrue(sandbox.callFunction("may_create", name), what + ", allowed");
+        sandbox.callFunction("create_file", name);
+        on_exit unlink(file);
+        assertEq("new", File::readTextFile(file), what);
+    }
+
+    longRelativeTargetTest() {
+        requireLongTargets();
+        # the system takes the target alone; with the directory of the link it is longer than a name can be
+        string link = allowed + DirSep + "first";
+        foreach int len in (4000, 4094, 4095, 4096, 4097, allowed.size() + 1 + max) {
+            symlink(pad(allowed, "second", len).substr(allowed.size() + 1), link);
+            on_exit unlink(link);
+            checkSecondLink(link, len);
+        }
+    }
+
+    longRelativeNameTest() {
+        requireLongTargets();
+        # the system takes the name alone; with the current directory it is longer than a name can be
+        string old = getcwd2();
+        on_exit chdir(old);
+        chdir(allowed);
+        foreach int len in (4000, 4094, 4095, 4096, 4097, allowed.size() + 1 + max) {
+            checkSecondLink(pad(allowed, "second", len).substr(allowed.size() + 1), len);
+        }
+        # nothing in the path exists, so there is no link
+        string name = pad(allowed, "missing/new", 4097).substr(allowed.size() + 1);
+        assertTrue(sandbox.callFunction("may_create", name), "a missing directory");
+    }
+
+    foldedLinkTest() {
+        # the name leads to the link as soon as the missing directory is made
+        string link = allowed + DirSep + "folded";
+        foreach string name in ("missing/../folded", "missing/more/../../folded", "missing/../../allowed/folded",
+                "missing/../list/../folded") {
+            string path = allowed + DirSep + name;
+            symlink(outside + DirSep + "new", link);
+            {
+                on_exit unlink(link);
+                assertFalse(sandbox.callFunction("may_create", path), name + ", not allowed");
+                assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), path);
+            }
+            symlink("missing/../new", link);
+            on_exit unlink(link);
+            assertTrue(sandbox.callFunction("may_create", path), name + ", allowed");
+        }
+        assertTrue(sandbox.callFunction("may_create", allowed + "/missing/../new"), "no link");
+        assertFalse(sandbox.callFunction("may_create", allowed + "/missing/../../new"), "no link, outside");
+        assertEq((), listAllowed(), "nothing is created");
+
+        # a link before ".." is followed first: the name leads to the parent of the link's target
+        mkdir(outside + DirSep + "sub");
+        mkdir(allowed + DirSep + "sub");
+        mkdir(allowed + DirSep + "sub" + DirSep + "deep");
+        on_exit {
+            rmdir(outside + DirSep + "sub");
+            remove_tree(allowed + DirSep + "sub");
+        }
+        foreach string name in ("folded/../new", "missing/../folded/../new", "missing/more/../../folded/../new",
+                "missing/../missing/../folded/../new", "missing/../folded/none/../../new",
+                "missing/../sub/../folded/../new") {
+            string path = allowed + DirSep + name;
+            # to a directory, and to nothing
+            foreach string target in ("sub", "none") {
+                string what = sprintf("%s, link to %s", name, target);
+                symlink(outside + DirSep + target, link);
+                {
+                    on_exit unlink(link);
+                    assertFalse(sandbox.callFunction("may_create", path), what + ", not allowed");
+                    assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), path);
+                }
+                symlink(allowed + DirSep + target, link);
+                on_exit unlink(link);
+                assertTrue(sandbox.callFunction("may_create", path), what + ", allowed");
+            }
+        }
+        # by its name alone, the path would be outside the allowed directory
+        symlink(allowed + DirSep + "sub" + DirSep + "deep", link);
+        assertTrue(sandbox.callFunction("may_create", allowed + "/missing/../folded/../../new"), "the link leads down");
+        unlink(link);
+        # the target of a link has this form itself
+        string first = allowed + DirSep + "first";
+        foreach string target in ("missing/../folded/../new", "missing/../folded/..") {
+            symlink(target, first);
+            on_exit unlink(first);
+            symlink(outside + DirSep + "sub", link);
+            {
+                on_exit unlink(link);
+                assertFalse(sandbox.callFunction("may_create", first), target + ", not allowed");
+                assertFalse(sandbox.callFunction("may_create", first + "/other"), target + "/other, not allowed");
+            }
+            symlink(allowed + DirSep + "sub", link);
+            on_exit unlink(link);
+            assertTrue(sandbox.callFunction("may_create", first), target + ", allowed");
+        }
+        # links that lead to each other end with an error
+        symlink("missing/../first/../folded", link);
+        symlink("missing/../folded/../first", first);
+        on_exit {
+            unlink(link);
+            unlink(first);
+        }
+        assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), link);
+        # names that the system does not take are refused with its error, however many components they have
+        foreach string part in ("m/../", "m/", "./") {
+            foreach int count in (3000, 200000) {
+                assertThrows("SANDBOX-PATH-ERROR", "too long", sandbox.getCallReference("may_create"),
+                    allowed + "/" + strmul(part, count) + "new", sprintf("%d times %s", count, part));
+            }
+        }
+        assertThrows("SANDBOX-PATH-ERROR", "too long", sandbox.getCallReference("may_create"),
+            allowed + "/" + strmul("n", 300));
+        # many of them, in a name that the system takes
+        assertTrue(sandbox.callFunction("may_create", allowed + "/" + strmul("m/../", 700) + "new"), "700 times");
+    }
+
+    noDescriptorTest() {
+        if (PlatformOS != "Linux" || !is_dir("/proc/self/fd")) {
+            testSkip("the links of descriptors are in procfs");
+        }
+        string child_dir = dir + DirSep + "child";
+        mkdir(child_dir);
+        string script = dir + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY);
+        f.write(ChildCode);
+        f.close();
+        string out = trim(backquote(sprintf("ulimit -n 64; cd '%s' && exec 7<>removed && rm removed && "
+            ": > 'removed (deleted)' && exec '%s' -b '%s' '%s' 2>&1", child_dir, TestInterpreter::qore_interpreter(),
+            script, child_dir)));
+        # an object that cannot be looked at is not taken for the file that has the name
+        assertEq("denied allowed SANDBOX-PATH-ERROR SANDBOX-PATH-ERROR", out);
+    }
+
+    currentDirTest() {
+        string old = getcwd2();
+        on_exit chdir(old);
+        chdir(outside);
+        assertEq(outside, new Dir().path());
+        if (PlatformOS != "Linux") {
+            testSkip("the system may not take a path of more than 1023 bytes");
+        }
+        # a path longer than the system takes at once can still be the current directory
+        string name = strmul("d", 100);
+        for (int i = 0; i < 12; ++i) {
+            assertEq(0, mkdir(name));
+            assertEq(0, chdir(name));
+        }
+        string cwd = getcwd2();
+        assertGt(1024, cwd.size());
+        assertEq(cwd, new Dir().path());
+    }
+}

@@ -676,6 +676,22 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "inferenceEndpoint": <RestSchemaFieldOverlayInfo>{
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "INFERENCE_ENDPOINT_UNSPECIFIED",
+                                "display_name": "Unspecified",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "CHAT_COMPLETIONS",
+                                "display_name": "Chat completions",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "EMBEDDINGS",
+                                "display_name": "Embeddings",
+                            },
+                        ),
+                    },
                     "batchInferenceJobId": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Batch inference job ID",
                     },
@@ -926,6 +942,18 @@ public class FireworksManifest {
                                         "value": "AP_TAIWAN_1",
                                         "display_name": "Asia Pacific: Taiwan 1",
                                     },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_INDIA_1",
+                                        "display_name": "Asia Pacific: India 1",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_MALAYSIA_3",
+                                        "display_name": "Asia Pacific: Malaysia 3",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_INDIA_3",
+                                        "display_name": "Asia Pacific: India 3",
+                                    },
                                 ),
                             },
                             "multiRegion": <RestSchemaFieldOverlayInfo>{
@@ -949,6 +977,18 @@ public class FireworksManifest {
                                     <AllowedValueInfo>{
                                         "value": "APAC",
                                         "display_name": "Apac",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "CANADA",
+                                        "display_name": "Canada",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "NOT_US",
+                                        "display_name": "Outside the US",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "NA",
+                                        "display_name": "North America",
                                     },
                                 ),
                             },
@@ -1108,6 +1148,71 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "product": <RestSchemaFieldOverlayInfo>{
+                        "desc": "The product to query the usage of: serverless inference (the default), or training, with managed jobs, dedicated training and serverless training sessions.",
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "PRODUCT_UNSPECIFIED",
+                                "display_name": "Unspecified",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "SERVERLESS_INFERENCE",
+                                "display_name": "Serverless inference",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "TRAINING",
+                                "display_name": "Training",
+                            },
+                        ),
+                    },
+                    "groupBy": <RestSchemaFieldOverlayInfo>{
+                        "element_allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "HOUR",
+                                "display_name": "Hour",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "DAY",
+                                "display_name": "Day",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "MODEL",
+                                "display_name": "Model",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "MODEL_TIER",
+                                "display_name": "Model tier",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "USER",
+                                "display_name": "User",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "API_KEY",
+                                "display_name": "API key",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "SERVICE_TIER",
+                                "display_name": "Service tier",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "JOB_ID",
+                                "display_name": "Job ID",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "JOB_TYPE",
+                                "display_name": "Job type",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "OFFERING",
+                                "display_name": "Offering",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "TRAINING_SESSION",
+                                "display_name": "Training session",
+                            },
+                        ),
+                    },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
                         "preselected": True,
@@ -2259,6 +2364,12 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "hideAcceleratorCount": <RestSchemaFieldOverlayInfo>{
+                        "ignore": True,
+                    },
+                    "hideReplicaCount": <RestSchemaFieldOverlayInfo>{
+                        "ignore": True,
+                    },
                     "disableAutoDeploy": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Disable auto deploy",
                     },
@@ -2289,9 +2400,6 @@ public class FireworksManifest {
                             "refetch",
                         ),
                         "desc": "Select an account or enter its ID or full `accounts/<id>` resource name.",
-                    },
-                    "expireTime": <RestSchemaFieldOverlayInfo>{
-                        "codec": "iso-8601-utc",
                     },
                     "state": <RestSchemaFieldOverlayInfo>{
                         "ignore": True,
@@ -2360,6 +2468,18 @@ public class FireworksManifest {
                             <AllowedValueInfo>{
                                 "value": "NVIDIA_GB300",
                                 "display_name": "NVIDIA GB300",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "NVIDIA_VR200",
+                                "display_name": "NVIDIA VR200",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "AMD_MI355X",
+                                "display_name": "AMD MI355X",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "AMD_MI455X",
+                                "display_name": "AMD MI455X",
                             },
                         ),
                     },
@@ -2610,6 +2730,18 @@ public class FireworksManifest {
                                         "value": "AP_TAIWAN_1",
                                         "display_name": "Asia Pacific: Taiwan 1",
                                     },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_INDIA_1",
+                                        "display_name": "Asia Pacific: India 1",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_MALAYSIA_3",
+                                        "display_name": "Asia Pacific: Malaysia 3",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_INDIA_3",
+                                        "display_name": "Asia Pacific: India 3",
+                                    },
                                 ),
                             },
                             "multiRegion": <RestSchemaFieldOverlayInfo>{
@@ -2633,6 +2765,18 @@ public class FireworksManifest {
                                     <AllowedValueInfo>{
                                         "value": "APAC",
                                         "display_name": "Apac",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "CANADA",
+                                        "display_name": "Canada",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "NOT_US",
+                                        "display_name": "Outside the US",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "NA",
+                                        "display_name": "North America",
                                     },
                                 ),
                             },
@@ -2752,6 +2896,12 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "hideAcceleratorCount": <RestSchemaFieldOverlayInfo>{
+                        "ignore": True,
+                    },
+                    "hideReplicaCount": <RestSchemaFieldOverlayInfo>{
+                        "ignore": True,
+                    },
                     "skipShapeValidation": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Skip shape validation",
                     },
@@ -2779,9 +2929,6 @@ public class FireworksManifest {
                             "account_id",
                         ),
                         "desc": "Select a resource or enter its ID or full resource name.",
-                    },
-                    "expireTime": <RestSchemaFieldOverlayInfo>{
-                        "codec": "iso-8601-utc",
                     },
                     "state": <RestSchemaFieldOverlayInfo>{
                         "ignore": True,
@@ -2850,6 +2997,18 @@ public class FireworksManifest {
                             <AllowedValueInfo>{
                                 "value": "NVIDIA_GB300",
                                 "display_name": "NVIDIA GB300",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "NVIDIA_VR200",
+                                "display_name": "NVIDIA VR200",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "AMD_MI355X",
+                                "display_name": "AMD MI355X",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "AMD_MI455X",
+                                "display_name": "AMD MI455X",
                             },
                         ),
                     },
@@ -3100,6 +3259,18 @@ public class FireworksManifest {
                                         "value": "AP_TAIWAN_1",
                                         "display_name": "Asia Pacific: Taiwan 1",
                                     },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_INDIA_1",
+                                        "display_name": "Asia Pacific: India 1",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_MALAYSIA_3",
+                                        "display_name": "Asia Pacific: Malaysia 3",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "AP_INDIA_3",
+                                        "display_name": "Asia Pacific: India 3",
+                                    },
                                 ),
                             },
                             "multiRegion": <RestSchemaFieldOverlayInfo>{
@@ -3123,6 +3294,18 @@ public class FireworksManifest {
                                     <AllowedValueInfo>{
                                         "value": "APAC",
                                         "display_name": "Apac",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "CANADA",
+                                        "display_name": "Canada",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "NOT_US",
+                                        "display_name": "Outside the US",
+                                    },
+                                    <AllowedValueInfo>{
+                                        "value": "NA",
+                                        "display_name": "North America",
                                     },
                                 ),
                             },
@@ -3604,6 +3787,29 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "evaluationDataset": <RestSchemaFieldOverlayInfo>{
+                        "ref_data": "datasets",
+                        "supports_custom_values": True,
+                        "depends_on": (
+                            "account_id",
+                        ),
+                    },
+                    "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_UNSPECIFIED",
+                                "display_name": "Unspecified",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_INTERLEAVED",
+                                "display_name": "Current turn only",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_PRESERVED",
+                                "display_name": "All turns",
+                            },
+                        ),
+                    },
                     "dpoJobId": <RestSchemaFieldOverlayInfo>{
                         "display_name": "DPO job ID",
                     },
@@ -5477,6 +5683,12 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "rewardModelDetails": <RestSchemaFieldOverlayInfo>{
+                        "ignore": True,
+                    },
+                    "uploadValidation": <RestSchemaFieldOverlayInfo>{
+                        "ignore": True,
+                    },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
                         "preselected": True,
@@ -7251,6 +7463,22 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_UNSPECIFIED",
+                                "display_name": "Unspecified",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_INTERLEAVED",
+                                "display_name": "Current turn only",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_PRESERVED",
+                                "display_name": "All turns",
+                            },
+                        ),
+                    },
                     "supervisedFineTuningJobId": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Supervised fine tuning job ID",
                     },
@@ -7515,6 +7743,22 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_UNSPECIFIED",
+                                "display_name": "Unspecified",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_INTERLEAVED",
+                                "display_name": "Current turn only",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "THINKING_TRACE_HISTORY_MODE_PRESERVED",
+                                "display_name": "All turns",
+                            },
+                        ),
+                    },
                     "account_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Account ID",
                         "preselected": True,
@@ -8007,6 +8251,10 @@ public class FireworksManifest {
                                 "display_name": "Flex",
                             },
                             <AllowedValueInfo>{
+                                "value": "spot",
+                                "display_name": "Spot",
+                            },
+                            <AllowedValueInfo>{
                                 "value": "priority",
                                 "display_name": "Priority",
                             },
@@ -8086,6 +8334,10 @@ public class FireworksManifest {
                             <AllowedValueInfo>{
                                 "value": "flex",
                                 "display_name": "Flex",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "spot",
+                                "display_name": "Spot",
                             },
                             <AllowedValueInfo>{
                                 "value": "priority",
@@ -8261,6 +8513,26 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    "service_tier": <RestSchemaFieldOverlayInfo>{
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "auto",
+                                "display_name": "Automatic",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "standard_only",
+                                "display_name": "Standard only",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "priority",
+                                "display_name": "Priority",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "spot",
+                                "display_name": "Spot",
+                            },
+                        ),
+                    },
                     "model": <RestSchemaFieldOverlayInfo>{
                         "ref_data": "inference-models",
                         "supports_custom_values": True,

@@ -54,6 +54,11 @@ public class MistralManifest {
             "#/components/schemas/RegistrySharingScope": {
                 "sharing_scope_unspecified": "Default", "private": "Private", "workspace": "Workspace",
             },
+            "#/components/schemas/RequestedServiceTier": {
+                "auto": "Priority with standard fallback", "priority": "Priority only", "fast": "Fast only",
+                "standard_only": "Standard only",
+            },
+            "#/components/schemas/ServiceAccountKind": {"service": "Service", "agent": "Agent"},
             # the type of a tool call, in every message of a conversation
             "#/components/schemas/ToolTypes": {
                 "function": "Function",
@@ -2555,6 +2560,7 @@ public class MistralManifest {
                                 "display_name": "Required",
                             },
                         ),
+                        "allowed_values_creatable": True,
                         "supports_custom_values": True,
                     },
                     "presence_penalty": <RestSchemaFieldOverlayInfo>{
@@ -2647,6 +2653,10 @@ public class MistralManifest {
                         "display_name": "Safe prompt",
                         "short_desc": "Whether to inject a safety prompt before all conversations.",
                     },
+                    "watermarking": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Watermarking",
+                        "short_desc": "Watermark the generated text",
+                    },
                 },
                 "response_fields": {
                     "created": <RestSchemaFieldOverlayInfo>{
@@ -2731,7 +2741,7 @@ public class MistralManifest {
                 "operation_id": "embeddings_v1_embeddings_post",
                 "display_name": "Create embeddings",
                 "short_desc": "Create Embeddings",
-                "desc": "Convert text into embedding vectors for semantic search, clustering and retrieval. Choose an embedding model from the models available to your account.",
+                "desc": "Convert text, images or audio into embedding vectors for semantic search, clustering and retrieval. Choose an embedding model from the models available to your account.",
                 "groups": ("Embeddings",),
                 "fields": {
                     "model": <RestSchemaFieldOverlayInfo>{
@@ -2749,7 +2759,8 @@ public class MistralManifest {
                     },
                     "input": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Input",
-                        "short_desc": "Text to embed.",
+                        "short_desc": "Text, or a list of texts, images and audio, to embed.",
+                        "desc": "The text to embed, or a list of texts, images and audio. Only some models take images or audio.",
                         "example_value": ("The customer needs an updated invoice.",),
                     },
                     "output_dimension": <RestSchemaFieldOverlayInfo>{
@@ -2824,6 +2835,11 @@ public class MistralManifest {
                     "input": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Input",
                         "short_desc": "Text to classify.",
+                    },
+                    "queries": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Queries",
+                        "short_desc": "Named moderation queries to evaluate",
+                        "desc": "Moderation queries to evaluate, by name: each key is the name of a query and each value its text.",
                     },
                 },
             },
@@ -3212,6 +3228,19 @@ public class MistralManifest {
                                 "display_name": "Opus",
                             },
                         ),
+                    },
+                    "watermarking": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Watermarking",
+                        "short_desc": "Mark the audio as generated",
+                    },
+                    "voice_locale": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Voice locale",
+                        "short_desc": "Language or accent of a custom professional voice",
+                    },
+                    "language": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Language",
+                        "short_desc": "Code of the language to speak",
+                        "example_value": "en",
                     },
                 },
             },
@@ -3959,6 +3988,10 @@ public class MistralManifest {
                         "short_desc": "Description",
                         "desc": "The `description` value for this operation.",
                     },
+                    "metadata": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Metadata",
+                        "short_desc": "Your own keys and values for the new dataset",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -4056,6 +4089,10 @@ public class MistralManifest {
                         "ref_data": "datasets",
                         "supports_custom_values": True,
                     },
+                    "metadata": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Metadata",
+                        "short_desc": "Your own keys and values for the dataset",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -4086,6 +4123,14 @@ public class MistralManifest {
                         "short_desc": "Page",
                         "desc": "The `page` value for this operation.",
                         "preselected": True,
+                    },
+                    "split": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Split",
+                        "short_desc": "Label of the split whose records are returned",
+                    },
+                    "split_path": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Split path",
+                        "short_desc": "Where each record has its split label",
                     },
                 },
             },
@@ -4465,6 +4510,11 @@ public class MistralManifest {
                         "ref_data": "workflow-runs",
                         "supports_custom_values": True,
                     },
+                    "call_context": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Call context",
+                        "short_desc": "Technical values for the code that this call runs",
+                        "desc": "Up to 16 technical values (IDs and flags) that the code of the workflow reads with `get_call_context()`. A key starts with a lowercase letter and has lowercase letters, digits and underscores; a value is a boolean, an integer or a short identifier. They are sent and stored as clear text and are not covered by payload encryption: do not put customer content here.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -4667,6 +4717,11 @@ public class MistralManifest {
                         "ref_data": "workflow-runs",
                         "supports_custom_values": True,
                     },
+                    "call_context": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Call context",
+                        "short_desc": "Technical values for the code that this call runs",
+                        "desc": "Up to 16 technical values (IDs and flags) that the code of the workflow reads with `get_call_context()`. A key starts with a lowercase letter and has lowercase letters, digits and underscores; a value is a boolean, an integer or a short identifier. They are sent and stored as clear text and are not covered by payload encryption: do not put customer content here.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -4822,6 +4877,7 @@ public class MistralManifest {
                                 "display_name": "Retrying after error",
                             },
                         ),
+                        "allowed_values_creatable": True,
                         "supports_custom_values": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
@@ -5179,6 +5235,11 @@ public class MistralManifest {
                         "ref_data": "workflows",
                         "supports_custom_values": True,
                     },
+                    "call_context": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Call context",
+                        "short_desc": "Technical values for the code that this call runs",
+                        "desc": "Up to 16 technical values (IDs and flags) that the code of the workflow reads with `get_call_context()`. A key starts with a lowercase letter and has lowercase letters, digits and underscores; a value is a boolean, an integer or a short identifier. They are sent and stored as clear text and are not covered by payload encryption: do not put customer content here.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -5228,6 +5289,11 @@ public class MistralManifest {
                         "desc": "The `workflow_registration_id` value for this operation.",
                         "ref_data": "workflow-registrations",
                         "supports_custom_values": True,
+                    },
+                    "call_context": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Call context",
+                        "short_desc": "Technical values for the code that this call runs",
+                        "desc": "Up to 16 technical values (IDs and flags) that the code of the workflow reads with `get_call_context()`. A key starts with a lowercase letter and has lowercase letters, digits and underscores; a value is a boolean, an integer or a short identifier. They are sent and stored as clear text and are not covered by payload encryption: do not put customer content here.",
                     },
                 },
             },
@@ -6869,6 +6935,10 @@ public class MistralManifest {
                     "sort.direction": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Sort direction",
                     },
+                    "search": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Search",
+                        "short_desc": "Text to find in name, title, description or content",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -7282,6 +7352,37 @@ public class MistralManifest {
                         "ref_data": "project-evaluations",
                         "supports_custom_values": True,
                     },
+                    "statuses": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Statuses",
+                        "short_desc": "Statuses of the runs to return",
+                        "element_allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "pending",
+                                "display_name": "Pending",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "running",
+                                "display_name": "Running",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "completed",
+                                "display_name": "Completed",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "failed",
+                                "display_name": "Failed",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "cancelled",
+                                "display_name": "Cancelled",
+                            },
+                        ),
+                    },
+                    "updated_since": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Updated since",
+                        "short_desc": "Only runs updated at or after this time",
+                        "desc": "Only runs updated at or after this time. A run counts as updated when its status changes, records are uploaded, or it is edited or rescored, but not on a heartbeat. With the statuses `completed` and `failed`, this finds the runs that ended since then. A time without a time zone is read as UTC.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -7294,6 +7395,39 @@ public class MistralManifest {
                 "desc": "Search runs across evaluations.",
                 "groups": ("Observability",),
                 "mutates_state": False,
+                "fields": {
+                    "statuses": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Statuses",
+                        "short_desc": "Statuses of the runs to return",
+                        "element_allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "pending",
+                                "display_name": "Pending",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "running",
+                                "display_name": "Running",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "completed",
+                                "display_name": "Completed",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "failed",
+                                "display_name": "Failed",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "cancelled",
+                                "display_name": "Cancelled",
+                            },
+                        ),
+                    },
+                    "updated_since": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Updated since",
+                        "short_desc": "Only runs updated at or after this time",
+                        "desc": "Only runs updated at or after this time. A run counts as updated when its status changes, records are uploaded, or it is edited or rescored, but not on a heartbeat. With the statuses `completed` and `failed`, this finds the runs that ended since then. A time without a time zone is read as UTC.",
+                    },
+                },
             },
             <RestSchemaActionInfo>{
                 "action": "get-evaluation-run",
@@ -7510,6 +7644,11 @@ public class MistralManifest {
                         "ref_data": "audio-agent-versions",
                         "supports_custom_values": True,
                     },
+                    "worker_name": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Worker name",
+                        "short_desc": "Custom worker that runs the session",
+                        "desc": "Custom worker that runs the session: without a value, the managed worker; an empty string, the default custom worker of the workspace; otherwise the name that a worker registered with. Custom workers must be enabled for the workspace.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -7531,6 +7670,13 @@ public class MistralManifest {
                 "short_desc": "Update Audio Session",
                 "desc": "Update the instructions, tools or turn settings of a live audio session.",
                 "groups": ("Audio",),
+                "fields": {
+                    "stt": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Speech to text",
+                        "short_desc": "Speech recognition settings to change",
+                        "desc": "Settings of the speech recognition to change in the live session: the detection of the end of a turn.",
+                    },
+                },
             },
             <RestSchemaActionInfo>{
                 "action": "stop-audio-session",
@@ -8378,6 +8524,14 @@ public class MistralManifest {
                     "title": <RestSchemaFieldOverlayInfo>{
                         "preselected": True,
                     },
+                    "description": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Description",
+                        "short_desc": "What this trigger is for",
+                    },
+                    "metadata": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Metadata",
+                        "short_desc": "Your own keys and values, at most 16 KiB as JSON",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -8563,6 +8717,10 @@ public class MistralManifest {
                         "short_desc": "Limit",
                         "desc": "The `limit` value for this operation.",
                     },
+                    "kind": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Kind",
+                        "short_desc": "Kind of the service accounts to return",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -8624,6 +8782,10 @@ public class MistralManifest {
                         "display_name": "Description",
                         "short_desc": "Description",
                         "desc": "The `description` value for this operation.",
+                    },
+                    "role_ids": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Role IDs",
+                        "short_desc": "Workspace roles that replace the current ones",
                     },
                 },
             },
@@ -9333,6 +9495,15 @@ public class MistralManifest {
                         "display_name": "Event ID pattern",
                         "short_desc": "Pattern for a unique event identifier used to deduplicate deliveries, with {body.<path>} and {headers.<Header-Name>} placeholders, eg {body.id} or {body.event_id}.{headers.X-Delivery-Id}. Defaults to a hash of the request body",
                     },
+                    "description": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Description",
+                        "short_desc": "What this webhook is used for",
+                    },
+                    "timestamp_pattern": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Timestamp pattern",
+                        "short_desc": "Pattern of the timestamp that is part of the signature",
+                        "desc": "Pattern of the timestamp that the signature payload uses as `{timestamp}`, with placeholders for values of the request, for example `{headers.X-Slack-Request-Timestamp}` or `{body.webhookTimestamp}`. The default is the signature header if `timestamp_extractor_regex` is set.",
+                    },
                 },
                 "response_fields": {
                     "url_verification_token": <RestSchemaFieldOverlayInfo>{
@@ -9667,6 +9838,10 @@ public class MistralManifest {
                     "include_inactive": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Include inactive",
                         "short_desc": "Also return deactivated and blocked members.",
+                    },
+                    "cursor": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Cursor",
+                        "short_desc": "Continuation token of the previous response",
                     },
                 },
             },
@@ -10310,6 +10485,14 @@ public class MistralManifest {
                         "display_name": "Limit",
                         "short_desc": "Maximum number of results to return.",
                     },
+                    "actor_service_account_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Actor service account ID",
+                        "short_desc": "Service account that performed the action",
+                    },
+                    "actor_api_key_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Actor API key ID",
+                        "short_desc": "API key that the action was performed with",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -10345,32 +10528,16 @@ public class MistralManifest {
                         "short_desc": "Filter groups to those holding this role on a Workspace. When combined with workspace_uuid, the role must be held on that Workspace. Assignments to archived Workspaces never match.",
                         "allowed_values": (
                             <AllowedValueInfo>{
-                                "value": "billing",
-                                "display_name": "Billing",
-                            },
-                            <AllowedValueInfo>{
                                 "value": "user",
                                 "display_name": "User",
-                            },
-                            <AllowedValueInfo>{
-                                "value": "contributor",
-                                "display_name": "Contributor",
                             },
                             <AllowedValueInfo>{
                                 "value": "dev",
                                 "display_name": "Dev",
                             },
                             <AllowedValueInfo>{
-                                "value": "dev_contributor",
-                                "display_name": "Dev contributor",
-                            },
-                            <AllowedValueInfo>{
                                 "value": "mistral_code_user",
                                 "display_name": "Mistral Code user",
-                            },
-                            <AllowedValueInfo>{
-                                "value": "vibe_code_cli_user",
-                                "display_name": "Vibe Code CLI user",
                             },
                             <AllowedValueInfo>{
                                 "value": "cloud_user",
@@ -10383,18 +10550,6 @@ public class MistralManifest {
                             <AllowedValueInfo>{
                                 "value": "workspace_admin",
                                 "display_name": "Workspace admin",
-                            },
-                            <AllowedValueInfo>{
-                                "value": "observability_viewer",
-                                "display_name": "Observability viewer",
-                            },
-                            <AllowedValueInfo>{
-                                "value": "workflow_executor",
-                                "display_name": "Workflow executor",
-                            },
-                            <AllowedValueInfo>{
-                                "value": "member",
-                                "display_name": "Member",
                             },
                         ),
                     },
@@ -10655,6 +10810,22 @@ public class MistralManifest {
                     "role": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Role",
                         "short_desc": "Deprecated single role value. Use 'role_names' instead.",
+                    },
+                    "add_roles": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Add roles",
+                        "short_desc": "Role values to add to the current ones",
+                    },
+                    "add_role_names": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Add role names",
+                        "short_desc": "Role names to add to the current ones",
+                    },
+                    "remove_roles": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Remove roles",
+                        "short_desc": "Role values to remove from the current ones",
+                    },
+                    "remove_role_names": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Remove role names",
+                        "short_desc": "Role names to remove from the current ones",
                     },
                 },
             },

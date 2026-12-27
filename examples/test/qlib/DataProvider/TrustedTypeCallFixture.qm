@@ -15,8 +15,8 @@ module TrustedTypeCallFixture {
 }
 
 #! Library code that makes a trusted call for the code that calls it
-/** The sandbox of the calling code does not govern the code of the call, but a call that is resolved at run time there
-    is still checked with the restrictions of the calling code.
+/** Neither the sandbox nor the restrictions of the calling code govern the code of the call: it runs with the parse
+    options of this library.
 */
 public namespace TrustedTypeCallFixture {
 #! Holds the trusted calls

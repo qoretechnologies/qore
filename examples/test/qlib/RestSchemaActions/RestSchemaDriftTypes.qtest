@@ -48,6 +48,16 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
         addTestCase("allowed values of list elements in an overlay", \elementOverlayTest());
         addTestCase("a new required member of a nested object", \nestedRequiredTest());
         addTestCase("nested changes that no request notices", \nestedCompatibleTest());
+        addTestCase("a member that is removed", \removedMemberTest());
+        addTestCase("the type of a member", \memberTypeTest());
+        addTestCase("the allowed values of a member", \memberValuesTest());
+        addTestCase("elements and map values without null", \elementNullTest());
+        addTestCase("the allowed values of an option with alternatives", \unionValuesTest());
+        addTestCase("the type of allowed values", \typedValuesTest());
+        addTestCase("the allowed values of the output", \outputValuesTest());
+        addTestCase("the values of maps", \mapTest());
+        addTestCase("alternatives that differ in one value", \constantTest());
+        addTestCase("the pairs of alternatives", \pairingTest());
         addTestCase("alternatives of a request", \requestAlternativesTest());
         addTestCase("types of output fields", \outputTypesTest());
         addTestCase("values of output fields", \outputValueTest());
@@ -55,6 +65,7 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
         addTestCase("alternatives of an output field", \outputAlternativesTest());
         addTestCase("the output itself", \outputRootTest());
         addTestCase("types that refer to themselves", \recursionTest());
+        addTestCase("an output that refers to itself", \recursiveOutputTest());
         addTestCase("equal documents", \equalTest());
         addTestCase("several actions", \actionsTest());
         addTestCase("types that share members", \sharedMembersTest());
@@ -137,9 +148,10 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
     }
 
     #! returns the differences of a mandatory output field "f"
-    private static list<string> getFieldDrift(hash<auto> old_field, hash<auto> new_field) {
+    private static list<string> getFieldDrift(hash<auto> old_field, hash<auto> new_field,
+            *hash<auto> old_schemas, *hash<auto> new_schemas) {
         return RestSchemaDriftTypesTest::getOutputDrift(RestSchemaDriftTypesTest::objectOf({"f": old_field}, "f"),
-            RestSchemaDriftTypesTest::objectOf({"f": new_field}, "f"));
+            RestSchemaDriftTypesTest::objectOf({"f": new_field}, "f"), old_schemas, new_schemas);
     }
 
     private static list<string> getTexts(list<hash<RestSchemaDriftInfo>> drift) {
@@ -181,8 +193,7 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
             "a string or a list");
         assertEq(expected, getOptionDrift(listOf(refTo("Event")), listOf(refTo("Event")), {"Event": old_values},
             {"Event": new_values}), "a type with a name");
-        # values are compared as text
-        assertEq((getValuesText(False, ("1", "2"), ("1",)),),
+        assertEq((getValuesText(False, (1, 2), (1,)),),
             getOptionDrift(listOf(valuesOf((1, 2))), listOf(valuesOf(1))), "integers");
 
         # the values of all alternatives of the elements count
@@ -253,6 +264,509 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
         assertEq((), getOptionDrift(old_option, objectOf({"a": Str})), "a member that became optional");
     }
 
+    #! returns the expected text for changed values of a member of an option
+    private static string getMemberText(bool compatible, string path, *list<auto> old_values,
+            *list<auto> new_values) {
+        return sprintf("%s the member %y allowed values changed from %y to %y", compatible ? "ok" : "BREAKING", path,
+            old_values, new_values);
+    }
+
+    #! returns the expected text for changed values of the output
+    private static string getOutputText(bool compatible, string place, *list<auto> old_values,
+            *list<auto> new_values) {
+        return sprintf("%s %s allowed values changed from %y to %y", compatible ? "ok" : "BREAKING", place, old_values,
+            new_values);
+    }
+
+    #! puts a type at each kind of place in an option or output, such as a list of objects and a recursive type
+    /** @param type the type of the member \c m
+        @param path the path of the place for the text
+
+        @return a hash with the type of the option or output, and the schemas that it refers to
+    */
+    private static list<hash<auto>> getPlaces(hash<auto> type) {
+        hash<auto> inner = objectOf({"id": Str, "m": type});
+        return (
+            {"path": "m", "type": inner},
+            {"path": "o.m", "type": objectOf({"o": inner})},
+            {"path": "o.deep.m", "type": objectOf({"o": objectOf({"deep": inner})})},
+            {"path": "list[].m", "type": objectOf({"list": listOf(inner)})},
+            {"path": "node.m", "type": objectOf({"node": refTo("Node")}), "schemas": {
+                "Node": objectOf({"id": Str, "m": type, "next": refTo("Node"), "nodes": listOf(refTo("Node"))}),
+            }},
+        );
+    }
+
+    #! checks the only difference between two types at each kind of place, and that equal ones have none
+    /** @param old_type the old type of a member
+        @param new_type the new type of the member
+        @param option_text returns the expected text for the path in the option, or \c nothing for no difference
+        @param output_text returns the expected text for the path in the output, or \c nothing for no difference
+        @param label the label of the assertions
+    */
+    private checkPlaces(hash<auto> old_type, hash<auto> new_type, *code option_text, *code output_text,
+            string label) {
+        list<hash<auto>> new_places = getPlaces(new_type);
+        foreach hash<auto> i in (getPlaces(old_type)) {
+            hash<auto> n = new_places[$#];
+            string l = label + " at " + i.path;
+            assertEq(option_text ? (option_text("opt." + i.path),) : (),
+                getOptionDrift(i.type, n.type, i.schemas, n.schemas), "option: " + l);
+            assertEq(output_text ? (output_text("the output field \"" + i.path + "\""),) : (),
+                getOutputDrift(i.type, n.type, i.schemas, n.schemas), "output: " + l);
+        }
+    }
+
+    private removedMemberTest() {
+        code get_type = hash<auto> sub (bool all) {
+            return objectOf(all ? {"a": Str, "b": Int} : {"a": Str});
+        };
+        checkPlaces(get_type(True), get_type(False),
+            string sub (string path) { return sprintf("BREAKING the member %y is no longer declared", path + ".b"); },
+            string sub (string place) {
+                return sprintf("BREAKING %s is no longer declared", regex_subst(place, "\"$", ".b\""));
+            }, "a removed member");
+        checkPlaces(get_type(False), get_type(True), NOTHING, NOTHING, "a new optional member");
+
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(get_type(True)), getSchema(get_type(False)));
+        assertEq(1, drift.size());
+        assertEq({"kind": RSD_OPTION_MEMBER_REMOVED, "option": "opt", "old_value": "*softint", "compatible": False},
+            drift[0]{"kind", "option", "old_value", "compatible"});
+        # an object that declares nothing accepts every member
+        assertEq((), getOptionDrift(get_type(True), Free));
+        # but not if it can have no members, or only those of another type
+        assertEq(("BREAKING the member \"opt.a\" is no longer declared",),
+            getOptionDrift(objectOf({"a": Str}), Free + {"additionalProperties": False}));
+        assertEq(("BREAKING the member \"opt.a\" is no longer declared",),
+            getOptionDrift(objectOf({"a": Str}), Free + {"additionalProperties": Int}));
+    }
+
+    private memberTypeTest() {
+        hash<auto> obj = objectOf({"x": Str});
+        # each change is breaking for an option, as for the type of the option itself; a reader can read an integer as a
+        # number and every type where any was declared
+        foreach hash<auto> i in ((
+            {"old": Str, "new": Int, "types": ("*softstring", "*softint"), "compatible": False},
+            {"old": Str, "new": obj, "types": ("*softstring", "*m"), "compatible": False},
+            {"old": obj, "new": Str, "types": ("*m", "*softstring"), "compatible": False},
+            {"old": Str, "new": listOf(Str), "types": ("*softstring", "*softlist<softstring>"), "compatible": False},
+            {"old": Num, "new": Int, "types": ("*softnumber", "*softint"), "compatible": True},
+            {"old": Int, "new": Num, "types": ("*softint", "*softnumber"), "compatible": False},
+            {"old": Str, "new": {}, "types": ("*softstring", "any"), "compatible": False},
+            {"old": {}, "new": Str, "types": ("any", "*softstring"), "compatible": True},
+        )) {
+            string types = sprintf("changed type from %y to %y", i.types[0], i.types[1]);
+            checkPlaces(i.old, i."new",
+                string sub (string path) { return sprintf("BREAKING the member %y %s", path, types); },
+                string sub (string place) {
+                    return (i.compatible ? "ok " : "BREAKING ") + place + " " + types;
+                }, types);
+        }
+        checkPlaces(listOf(Str), listOf(Int),
+            string sub (string path) {
+                return sprintf("BREAKING the member %y changed type from \"softstring\" to \"softint\"", path + "[]");
+            }, string sub (string place) {
+                return sprintf("BREAKING %s changed type from \"softstring\" to \"softint\"",
+                    regex_subst(place, "\"$", "[]\""));
+            }, "the elements of a list");
+
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(objectOf({"a": Str})),
+            getSchema(objectOf({"a": Int})));
+        assertEq({"kind": RSD_OPTION_MEMBER_TYPE_CHANGED, "option": "opt", "old_value": "*softstring",
+            "new_value": "*softint", "compatible": False},
+            drift[0]{"kind", "option", "old_value", "new_value", "compatible"});
+
+        # another name for the same contents, and a member that is only required or optional now, have the same type
+        assertEq((), getOptionDrift(objectOf({"a": refTo("Old")}), objectOf({"a": refTo("New")}),
+            {"Old": obj}, {"New": obj}));
+        assertEq(("BREAKING the member \"opt.a\" is now required",),
+            getOptionDrift(objectOf({"a": Str}), objectOf({"a": Str}, "a")));
+        assertEq((), getOptionDrift(objectOf({"a": Str}, "a"), objectOf({"a": Str})));
+
+        # alternatives
+        assertEq(1, getOptionDrift(objectOf({"a": oneOf((Str, Int))}), objectOf({"a": Str})).size(), "one less");
+        assertRegex("^BREAKING the member \"opt.a\" changed type",
+            getOptionDrift(objectOf({"a": oneOf((Str, Int))}), objectOf({"a": Str}))[0]);
+        assertRegex("^BREAKING the member \"opt.a\" changed type",
+            getOptionDrift(objectOf({"a": oneOf((obj, Str))}),
+                objectOf({"a": oneOf((obj, objectOf({"y": Int}), Str))}))[0], "one object more");
+        assertEq((), getOptionDrift(objectOf({"a": oneOf((Str, Int))}), objectOf({"a": oneOf((Int, Str))})),
+            "another order");
+    }
+
+    #! the four rules for the allowed values of an option count for its members too
+    private memberValuesTest() {
+        foreach hash<auto> i in ((
+            {"old": NOTHING, "new": ("a", "b"), "compatible": False, "label": "a new list"},
+            {"old": ("a", "b"), "new": NOTHING, "compatible": True, "label": "a dropped list"},
+            {"old": ("a", "b"), "new": ("a",), "compatible": False, "label": "a value less"},
+            {"old": ("a", "b"), "new": ("a", "b", "c"), "compatible": True, "label": "a value more"},
+            {"old": ("a", "b"), "new": ("b", "a"), "compatible": True, "label": "another order"},
+        )) {
+            hash<auto> old_type = i.old ? valuesOf(i.old) : Str;
+            hash<auto> new_type = i."new" ? valuesOf(i."new") : Str;
+            foreach hash<auto> place in (getPlaces(old_type)) {
+                hash<auto> n = getPlaces(new_type)[$#];
+                assertEq((getMemberText(i.compatible, "opt." + place.path, i.old, i."new"),),
+                    getOptionDrift(place.type, n.type, place.schemas, n.schemas), i.label + " at " + place.path);
+            }
+        }
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(objectOf({"l": listOf(valuesOf(("a", "b")))})),
+            getSchema(objectOf({"l": listOf(valuesOf("a"))})));
+        assertEq(1, drift.size());
+        assertEq({"kind": RSD_OPTION_VALUES_CHANGED, "option": "opt", "desc": "the member \"opt.l[]\" allowed values "
+            "changed from [\"a\", \"b\"] to [\"a\"]", "old_value": ("a", "b"), "new_value": ("a",),
+            "compatible": False},
+            drift[0]{"kind", "option", "desc", "old_value", "new_value", "compatible"}, "the elements of a list");
+        # another type says enough
+        assertEq(("BREAKING the member \"opt.a\" changed type from \"*softstring\" to \"*softint\"",),
+            getOptionDrift(objectOf({"a": valuesOf(("a", "b"))}), objectOf({"a": Int})));
+        # an object beside the values does not hide them
+        hash<auto> obj = objectOf({"x": Str});
+        assertEq((getMemberText(False, "opt.a", ("a", "b"), ("a",)),),
+            getOptionDrift(objectOf({"a": oneOf((valuesOf(("a", "b")), obj))}),
+                objectOf({"a": oneOf((valuesOf("a"), obj))})));
+    }
+
+    #! returns a type that also accepts null
+    private static hash<auto> nullable(hash<auto> type) {
+        return type + {"nullable": True};
+    }
+
+    #! an element or a value of a map has no field, so its type says whether it can be without a value
+    private elementNullTest() {
+        code map_of = hash<auto> sub (hash<auto> values) { return Free + {"additionalProperties": values}; };
+        hash<auto> obj = objectOf({"x": Str});
+        foreach hash<auto> i in ((
+            {"type": Str, "name": "softstring"},
+            {"type": Int, "name": "softint"},
+            {"type": listOf(Str), "name": "softlist<softstring>"},
+        )) {
+            foreach hash<auto> kind in (({"of": \listOf(), "path": "[]"}, {"of": map_of, "path": "{}"})) {
+                hash<auto> with_null = kind.of(nullable(i.type));
+                hash<auto> without = kind.of(i.type);
+                string types = sprintf("changed type from \"*%s\" to %y", i.name, i.name);
+                checkPlaces(with_null, without,
+                    string sub (string path) {
+                        return sprintf("BREAKING the member %y %s", path + kind.path, types);
+                    },
+                    string sub (string place) {
+                        return sprintf("ok %s now always has a value", regex_subst(place, "\"$", kind.path + "\""));
+                    }, types + kind.path);
+                # what accepts more is no difference for a request
+                checkPlaces(without, with_null, NOTHING,
+                    string sub (string place) {
+                        return sprintf("BREAKING %s can now be without a value",
+                            regex_subst(place, "\"$", kind.path + "\""));
+                    }, "null is new: " + types + kind.path);
+                checkPlaces(with_null, with_null, NOTHING, NOTHING, "null as before: " + types + kind.path);
+            }
+        }
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(objectOf({"m": listOf(nullable(Str))})),
+            getSchema(objectOf({"m": listOf(Str)})));
+        assertEq(1, drift.size());
+        assertEq({"kind": RSD_OPTION_MEMBER_TYPE_CHANGED, "option": "opt", "old_value": "*softstring",
+            "new_value": "softstring", "compatible": False},
+            drift[0]{"kind", "option", "old_value", "new_value", "compatible"});
+
+        # an option that is a map itself, lists of lists, and objects
+        string types = "changed type from \"*softstring\" to \"softstring\"";
+        assertEq(("BREAKING the member \"opt{}\" " + types,),
+            getOptionDrift(map_of(nullable(Str)), map_of(Str)), "the option is a map");
+        assertEq(("BREAKING the member \"opt.m[][]\" " + types,),
+            getOptionDrift(objectOf({"m": listOf(listOf(nullable(Str)))}), objectOf({"m": listOf(listOf(Str))})));
+        assertEq(("BREAKING the member \"opt.m{}[]\" " + types,),
+            getOptionDrift(objectOf({"m": map_of(listOf(nullable(Str)))}), objectOf({"m": map_of(listOf(Str))})));
+        assertEq(("BREAKING the member \"opt.m[]\" changed type from \"*items\" to \"items\"",),
+            getOptionDrift(objectOf({"m": listOf(nullable(obj))}), objectOf({"m": listOf(obj)})), "objects");
+        # what is in the elements is compared as well
+        assertEq(("BREAKING the member \"opt.m[]\" changed type from \"*items\" to \"items\"",
+            "BREAKING the member \"opt.m[].x\" changed type from \"*softstring\" to \"*softint\""),
+            getOptionDrift(objectOf({"m": listOf(nullable(obj))}), objectOf({"m": listOf(objectOf({"x": Int}))})));
+        assertEq(("BREAKING the member \"opt.m[]\" " + types,
+            getMemberText(False, "opt.m[]", ("a", "b"), ("a",))),
+            getOptionDrift(objectOf({"m": listOf(nullable(valuesOf(("a", "b"))))}),
+                objectOf({"m": listOf(valuesOf("a"))})), "values");
+        # another type is reported once
+        assertEq(("BREAKING the member \"opt.m[]\" changed type from \"*softstring\" to \"softint\"",),
+            getOptionDrift(objectOf({"m": listOf(nullable(Str))}), objectOf({"m": listOf(Int)})));
+        # alternatives
+        list<string> texts = getOptionDrift(objectOf({"m": listOf(nullable(oneOf((Str, obj))))}),
+            objectOf({"m": listOf(oneOf((Str, obj)))}));
+        assertEq(1, texts.size(), sprintf("%y", texts));
+        assertRegex("^BREAKING the member \"opt.m\\[\\]\" changed type from ", texts[0]);
+
+        # the list of the option itself is a part of its type, and a member has a difference of its own
+        assertEq(("BREAKING option \"opt\" changed type from \"*softlist<*softstring>\" to "
+            "\"*softlist<softstring>\"",), getOptionDrift(listOf(nullable(Str)), listOf(Str)));
+        assertEq((), getOptionDrift(objectOf({"m": nullable(listOf(Str))}), objectOf({"m": listOf(Str)})),
+            "an optional member");
+        assertEq(("BREAKING the member \"opt.m\" is now required",),
+            getOptionDrift(objectOf({"m": nullable(Str)}, "m"), objectOf({"m": Str}, "m")), "a required member");
+    }
+
+    #! the rules for an option are the same whether its values are those of an alternative or of the option
+    private unionValuesTest() {
+        hash<auto> obj = objectOf({"x": Str});
+        code get_text = string sub (bool compatible, *list<auto> old_values, *list<auto> new_values) {
+            return sprintf("%s option \"opt\" allowed values changed from %y to %y", compatible ? "ok" : "BREAKING",
+                old_values, new_values);
+        };
+        foreach hash<auto> i in ((
+            {"old": ("a", "b"), "new": ("a",), "compatible": False, "label": "a value less"},
+            {"old": ("a", "b"), "new": ("a", "c"), "compatible": False, "label": "a value replaced"},
+            {"old": ("a", "b"), "new": ("a", "b", "c"), "compatible": True, "label": "a value more"},
+            {"old": (1, 2), "new": (1,), "compatible": False, "label": "an integer less"},
+        )) {
+            foreach hash<auto> other in ((obj, listOf(Str))) {
+                hash<auto> old_type = oneOf((valuesOf(i.old), other));
+                hash<auto> new_type = oneOf((valuesOf(i."new"), other));
+                string label = i.label + " beside " + other.type;
+                assertEq((get_text(i.compatible, i.old, i."new"),), getOptionDrift(old_type, new_type), label);
+                assertEq((getMemberText(i.compatible, "opt.m", i.old, i."new"),),
+                    getOptionDrift(objectOf({"m": old_type}), objectOf({"m": new_type})), label + " in a member");
+                assertEq((), getOptionDrift(old_type, old_type), label + ": equal");
+            }
+        }
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(oneOf((valuesOf(("a", "b")), obj))),
+            getSchema(oneOf((valuesOf("a"), obj))));
+        assertEq({"kind": RSD_OPTION_VALUES_CHANGED, "option": "opt", "old_value": ("a", "b"), "new_value": ("a",),
+            "compatible": False}, drift[0]{"kind", "option", "old_value", "new_value", "compatible"});
+
+        # a list that is new or dropped, where the type keeps its name
+        assertEq((get_text(False, NOTHING, ("a",)),), getOptionDrift(oneOf((Str, obj)), oneOf((valuesOf("a"), obj))));
+        assertEq((get_text(True, ("a",), NOTHING),), getOptionDrift(oneOf((valuesOf("a"), obj)), oneOf((Str, obj))));
+        # the values of all alternatives count
+        assertEq((get_text(False, ("a", "b", "x"), ("a", "x")),),
+            getOptionDrift(oneOf((valuesOf(("a", "b")), valuesOf("x"))), oneOf((valuesOf("a"), valuesOf("x")))));
+        # one that accepts every string leaves no list
+        assertEq((), getOptionDrift({"anyOf": (Str, valuesOf(("a", "b")))}, {"anyOf": (Str, valuesOf("a"))}));
+        # a difference in the object as well
+        assertEq((get_text(False, ("a", "b"), ("a",)),
+            "BREAKING the member \"opt.x\" changed type from \"*softstring\" to \"*softint\""),
+            getOptionDrift(oneOf((valuesOf(("a", "b")), obj)), oneOf((valuesOf("a"), objectOf({"x": Int})))));
+        # an option that gets an alternative, but still loses a value
+        list<string> texts = getOptionDrift(valuesOf(("a", "b")), oneOf((valuesOf("a"), obj)));
+        assertEq(2, texts.size());
+        assertRegex("^BREAKING option \"opt\" changed type", texts[0]);
+        assertEq(get_text(False, ("a", "b"), ("a",)), texts[1]);
+
+        # the values that the manifest offers are the ones that count
+        foreach bool open in ((True, False)) {
+            hash<string, hash<RestSchemaFieldOverlayInfo>> fields = {
+                "opt": <RestSchemaFieldOverlayInfo>{"allowed_values": ("a",), "allowed_values_creatable": open},
+            };
+            # with an open list other values can be in use
+            assertEq(open ? (get_text(False, ("a", "b"), ("a",)),) : (),
+                getTexts(getDrift(getSchema(oneOf((valuesOf(("a", "b")), listOf(Str)))),
+                    getSchema(oneOf((valuesOf("a"), listOf(Str)))), fields)), "open: " + open);
+        }
+    }
+
+    #! values are shown in their type, wherever they are
+    private typedValuesTest() {
+        foreach hash<auto> i in ((
+            {"type": "integer", "old": (1, 2), "new": (1,)},
+            {"type": "integer", "old": (-1, 0, 10), "new": (0, 10)},
+            {"type": "number", "old": (1.5, 2.5), "new": (1.5,)},
+            {"type": "boolean", "old": (True, False), "new": (False,)},
+            {"type": "string", "old": ("1", "2"), "new": ("1",)},
+        )) {
+            hash<auto> old_type = {"type": i.type, "enum": i.old};
+            hash<auto> new_type = {"type": i.type, "enum": i."new"};
+            string label = i.type + sprintf(" %y", i.old);
+            assertEq((sprintf("BREAKING option \"opt\" allowed values changed from %y to %y", i.old, i."new"),),
+                getOptionDrift(old_type, new_type), label + " option");
+            assertEq((getValuesText(False, i.old, i."new"),),
+                getOptionDrift(listOf(old_type), listOf(new_type)), label + " elements");
+            assertEq((getMemberText(False, "opt.m", i.old, i."new"),),
+                getOptionDrift(objectOf({"m": old_type}), objectOf({"m": new_type})), label + " member");
+            assertEq((getOutputText(True, "the output field \"m\"", i.old, i."new"),),
+                getOutputDrift(objectOf({"m": old_type}), objectOf({"m": new_type})), label + " output");
+        }
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(objectOf({"m": valuesOf((1, 2))})),
+            getSchema(objectOf({"m": valuesOf(1)})));
+        assertEq((NT_INT, NT_INT), (map $1.typeCode(), drift[0].old_value));
+        # each alternative has values of its own type
+        assertEq((getMemberText(False, "opt.m", (1, 2, "a"), (1, "a")),),
+            getOptionDrift(objectOf({"m": oneOf((valuesOf((1, 2)), valuesOf("a")))}),
+                objectOf({"m": oneOf((valuesOf(1), valuesOf("a")))})));
+    }
+
+    #! a reader of the old list expects no other values, so the rules are the other way round
+    private outputValuesTest() {
+        foreach hash<auto> i in ((
+            {"old": NOTHING, "new": ("a", "b"), "compatible": True, "label": "a new list"},
+            {"old": ("a", "b"), "new": NOTHING, "compatible": False, "label": "a dropped list"},
+            {"old": ("a", "b"), "new": ("a",), "compatible": True, "label": "a value less"},
+            {"old": ("a", "b"), "new": ("a", "b", "c"), "compatible": False, "label": "a value more"},
+            {"old": ("a", "b"), "new": ("a", "c"), "compatible": False, "label": "a value replaced"},
+            {"old": ("a", "b"), "new": ("b", "a"), "compatible": True, "label": "another order"},
+        )) {
+            hash<auto> old_type = i.old ? valuesOf(i.old) : Str;
+            hash<auto> new_type = i."new" ? valuesOf(i."new") : Str;
+            foreach hash<auto> place in (getPlaces(old_type)) {
+                hash<auto> n = getPlaces(new_type)[$#];
+                assertEq((getOutputText(i.compatible, "the output field \"" + place.path + "\"", i.old, i."new"),),
+                    getOutputDrift(place.type, n.type, place.schemas, n.schemas), i.label + " at " + place.path);
+            }
+            assertEq((getOutputText(i.compatible, "the output", i.old, i."new"),),
+                getOutputDrift(old_type, new_type), i.label + " of the output itself");
+            assertEq((getOutputText(i.compatible, "the output field \"[]\"", i.old, i."new"),),
+                getOutputDrift(listOf(old_type), listOf(new_type)), i.label + " of the elements");
+        }
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(NOTHING, valuesOf("a")),
+            getSchema(NOTHING, valuesOf(("a", "b"))));
+        assertEq({"kind": RSD_RESPONSE_CHANGED, "old_value": ("a",), "new_value": ("a", "b"), "compatible": False},
+            drift[0]{"kind", "old_value", "new_value", "compatible"});
+        # a compatible change of the type does not hide a breaking one of the values, and a breaking one says enough
+        list<string> texts = getFieldDrift(oneOf((valuesOf("a"), Free)), valuesOf(("a", "b")));
+        assertEq(2, texts.size());
+        assertRegex("^ok the output field \"f\" changed type", texts[0]);
+        assertEq(getOutputText(False, "the output field \"f\"", ("a",), ("a", "b")), texts[1]);
+        assertEq(1, getFieldDrift(valuesOf("a"), Int).size());
+        # values without a type
+        hash<auto> untyped = {"enum": ("a",)};
+        assertEq((getOutputText(False, "the output field \"f\"", ("a",), ("a", "b")),),
+            getFieldDrift(untyped, {"enum": ("a", "b")}));
+        assertEq(getOutputText(False, "the output field \"f\"", ("a",), NOTHING), getFieldDrift(untyped, Str)[1]);
+    }
+
+    #! \c {} in a path stands for the values of a map
+    private mapTest() {
+        code map_of = hash<auto> sub (auto values, *hash<auto> properties) {
+            return Free + {"additionalProperties": values} + (properties ? {"properties": properties} : {});
+        };
+        string types = "changed type from \"softstring\" to \"softint\"";
+        checkPlaces(map_of(Str), map_of(Int),
+            string sub (string path) { return sprintf("BREAKING the member %y %s", path + "{}", types); },
+            string sub (string place) { return "BREAKING " + regex_subst(place, "\"$", "{}\" ") + types; },
+            "a map");
+        checkPlaces(map_of(Str, {"a": Str}), map_of(Int, {"a": Str}),
+            string sub (string path) { return sprintf("BREAKING the member %y %s", path + "{}", types); },
+            string sub (string place) { return "BREAKING " + regex_subst(place, "\"$", "{}\" ") + types; },
+            "a map with a declared member");
+        checkPlaces(map_of(Str), map_of(Str), NOTHING, NOTHING, "equal maps");
+        assertEq(("BREAKING the member \"opt{}\" " + types,), getOptionDrift(map_of(Str), map_of(Int)),
+            "the option itself");
+        assertEq(("BREAKING the output field \"{}\" " + types,), getOutputDrift(map_of(Str), map_of(Int)),
+            "the output itself");
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getSchema(map_of(Str)), getSchema(map_of(Int)));
+        assertEq({"kind": RSD_OPTION_MEMBER_TYPE_CHANGED, "option": "opt", "compatible": False},
+            drift[0]{"kind", "option", "compatible"});
+
+        # values of any type
+        assertRegex("^BREAKING the member \"opt{}\" changed type", getOptionDrift(map_of(True), map_of(Str))[0]);
+        assertRegex("^ok the output field \"{}\" changed type", getOutputDrift(map_of(True), map_of(Str))[0]);
+        assertRegex("^BREAKING the output field \"{}\" changed type", getOutputDrift(map_of(Str), map_of(True))[0]);
+        # a map that is dropped, and a new one
+        checkPlaces(map_of(Str, {"a": Str}), objectOf({"a": Str}),
+            string sub (string path) { return sprintf("BREAKING the member %y is no longer declared", path + "{}"); },
+            string sub (string place) {
+                return sprintf("BREAKING %s is no longer declared", regex_subst(place, "\"$", "{}\""));
+            }, "a dropped map");
+        checkPlaces(objectOf({"a": Str}), map_of(Str, {"a": Str}), NOTHING, NOTHING, "a new map");
+        # an object that only becomes open or closed is no map
+        hash<auto> closed = objectOf({"a": Str}) + {"additionalProperties": False};
+        hash<auto> open = objectOf({"a": Str}) + {"additionalProperties": True};
+        assertEq((), getOptionDrift(closed, open));
+        assertEq((), getOptionDrift(open, closed));
+        assertEq((), getOutputDrift(closed, open));
+
+        # two types with the same members and other maps are different types
+        code get_schemas = hash<auto> sub (hash<auto> values) {
+            return {
+                "Base": objectOf({"id": Str}, "id"),
+                "X": {"allOf": (refTo("Base"),), "additionalProperties": Str},
+                "Y": {"allOf": (refTo("Base"),), "additionalProperties": values},
+            };
+        };
+        hash<string, hash<auto>> actions = {"/x": {"opt": refTo("X")}, "/y": {"opt": refTo("Y")}};
+        assertEq({"act1": ("BREAKING the member \"opt{}\" " + types,)},
+            getActionDrift(actions, actions, get_schemas(Str), get_schemas(Int)));
+
+        # lists in a map, also in two types with the same members and the same names of the types
+        hash<auto> old_list = listOf(valuesOf(("a", "b")));
+        hash<auto> new_list = listOf(valuesOf("a"));
+        assertEq((getMemberText(False, "opt{}[]", ("a", "b"), ("a",)),),
+            getOptionDrift(map_of(old_list), map_of(new_list)));
+        assertEq((getOutputText(False, "the output field \"{}[]\"", ("a",), ("a", "b")),),
+            getOutputDrift(map_of(new_list), map_of(old_list)));
+        assertEq(("BREAKING the member \"opt{}[].b\" is no longer declared",),
+            getOptionDrift(map_of(listOf(objectOf({"a": Str, "b": Str}))), map_of(listOf(objectOf({"a": Str})))));
+        hash<auto> old_schemas = get_schemas(old_list);
+        old_schemas.X.additionalProperties = old_list;
+        hash<auto> new_schemas = get_schemas(new_list);
+        new_schemas.X.additionalProperties = old_list;
+        assertEq({"act1": (getMemberText(False, "opt{}[]", ("a", "b"), ("a",)),)},
+            getActionDrift(actions, actions, old_schemas, new_schemas));
+    }
+
+    #! alternatives with the same members, of which one tells the alternatives apart, are no difference in another order
+    private constantTest() {
+        code get_type = hash<auto> sub (softlist<string> names, *string changed) {
+            return oneOf((map objectOf({"type": valuesOf($1), "x": Str, "y": $1 == changed ? Int : Str}, "type"),
+                names));
+        };
+        assertEq((), getOptionDrift(get_type(("a", "b", "c")), get_type(("c", "a", "b"))));
+        assertEq((), getFieldDrift(get_type(("a", "b", "c")), get_type(("c", "a", "b"))));
+        string types = "changed type from \"*softstring\" to \"*softint\"";
+        assertEq(("BREAKING the member \"opt<optOneOf>.y\" " + types,),
+            getOptionDrift(get_type(("a", "b", "c")), get_type(("c", "a", "b"), "b")), "one changed as well");
+        assertEq(("BREAKING the output field \"f<fOneOf>.y\" " + types,),
+            getFieldDrift(get_type(("a", "b", "c")), get_type(("c", "a", "b"), "b")));
+        # a new alternative before the others
+        list<string> drift = getFieldDrift(get_type(("a", "b")), get_type(("new", "a", "b")));
+        assertEq(1, drift.size());
+        assertRegex("^BREAKING the output field \"f\" changed type", drift[0]);
+        # one that was replaced
+        assertEq((getMemberText(False, "opt<optOneOf>.type", ("b",), ("z",)),),
+            getOptionDrift(get_type(("a", "b")), get_type(("z", "a"))));
+    }
+
+    #! each alternative is compared with the one that it became, whatever the order and the names are
+    private pairingTest() {
+        # the order of the alternatives and of their members
+        assertEq((), getFieldDrift(oneOf((objectOf({"a": Str, "b": Str}), objectOf({"a": Str, "b": Str, "c": Str}))),
+            oneOf((objectOf({"c": Str, "b": Str, "a": Str}), objectOf({"b": Str, "a": Str})))));
+        # lists with more than one value tell alternatives apart as well, also if a member is new
+        code get_type = hash<auto> sub (list<string> values, bool more = False) {
+            return objectOf({"k": valuesOf(values), "x": Str} + (more ? {"y": Str} : {}));
+        };
+        hash<auto> old_type = oneOf((get_type(("a", "b")), get_type(("c", "d"))));
+        assertEq((), getFieldDrift(old_type, oneOf((get_type(("c", "d")), get_type(("a", "b"))))));
+        assertEq((), getFieldDrift(old_type, oneOf((get_type(("c", "d"), True), get_type(("a", "b"), True)))));
+        # one that is unchanged is not taken for the changed one
+        assertEq((getOutputText(False, "the output field \"f<fOneOf>.k\"", ("a", "b"), ("a", "b", "e")),),
+            getFieldDrift(old_type, oneOf((get_type(("c", "d")), get_type(("a", "b", "e"))))));
+
+        # one of two alternatives is dropped, and a member of the other one has another type
+        code get_constant = hash<auto> sub (string value, hash<auto> type) {
+            return objectOf({"type": valuesOf(value), "x": Str, "y": type});
+        };
+        string types = "changed type from \"*softstring\" to \"*softint\"";
+        list<string> texts = getFieldDrift(oneOf((get_constant("a", Str), get_constant("b", Str))),
+            get_constant("b", Int));
+        assertEq(2, texts.size(), "the same name");
+        assertRegex("^ok the output field \"f\" changed type", texts[0]);
+        assertEq("BREAKING the output field \"f<fOneOf>.y\" " + types, texts[1]);
+        hash<auto> old_union = oneOf((refTo("A"), refTo("B")));
+        hash<auto> old_schemas = {"A": get_constant("a", Str), "B": get_constant("b", Str)};
+        texts = getFieldDrift(old_union, refTo("C"), old_schemas, {"C": get_constant("b", Int)});
+        assertEq(2, texts.size(), "other names");
+        assertRegex("^ok the output field \"f\" changed type", texts[0]);
+        assertEq("BREAKING the output field \"f<B>.y\" " + types, texts[1]);
+        # a unique name counts more than the value
+        texts = getFieldDrift(old_union, refTo("A"), old_schemas, {"A": get_constant("z", Str)});
+        assertEq(2, texts.size(), "a unique name");
+        assertEq(getOutputText(False, "the output field \"f<A>.type\"", ("a",), ("z",)), texts[1]);
+        # an alternative that has only some members of an old one is a new one
+        texts = getFieldDrift(old_union, refTo("C"), {"A": objectOf({"a": Str, "b": Str}), "B": objectOf({"c": Str})},
+            {"C": objectOf({"a": Str, "z": Str})});
+        assertEq(1, texts.size(), "some members");
+        assertRegex("^BREAKING the output field \"f\" changed type", texts[0]);
+    }
+
     private requestAlternativesTest() {
         hash<auto> a = objectOf({"a": Str}, "a");
         hash<auto> b = objectOf({"b": Str}, "b");
@@ -268,10 +782,13 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
             (select getOptionDrift(oneOf((a, b)), oneOf((objectOf({"z": Str}, "z"), a, bc))), $1 =~ /member/));
         # other alternatives with the same names, so the type of the option has the same name
         hash<auto> z = objectOf({"z": Str}, "z");
-        assertEq(("BREAKING the member \"opt<optOneOf>.z\" is new and required",
+        assertEq(("BREAKING the member \"opt<optOneOf>.a\" is no longer declared",
+            "BREAKING the member \"opt<optOneOf>.z\" is new and required",
+            "BREAKING the member \"opt<optOneOf>.b\" is no longer declared",
             "BREAKING the member \"opt<optOneOf>.y\" is new and required"),
             getOptionDrift(oneOf((a, b)), oneOf((z, objectOf({"y": Str}, "y")))), "all replaced");
-        assertEq(("BREAKING the member \"opt<optOneOf>.c\" is new and required",
+        assertEq(("BREAKING the member \"opt<optOneOf>.a\" is no longer declared",
+            "BREAKING the member \"opt<optOneOf>.c\" is new and required",
             "BREAKING the member \"opt<optOneOf>.z\" is new and required"),
             sort(getOptionDrift(oneOf((a, b)), oneOf((bc, z)))), "one changed and one replaced, in another order");
         # only one object on both sides
@@ -425,6 +942,59 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
         assertTrue(drift.size() <= 2, sprintf("%y", drift));
     }
 
+    #! a difference in an output that refers to itself is one of the output, not one more of the member with its type
+    private recursiveOutputTest() {
+        code get_schemas = hash<auto> sub (hash<auto> properties, *softlist<string> required) {
+            return {
+                "Node": objectOf(properties + {"next": refTo("Node"), "nodes": listOf(refTo("Node"))}, required),
+                "Group": objectOf({"owner": refTo("Node"), "name": Str}),
+            };
+        };
+        hash<auto> old_schemas = get_schemas({"id": Str, "k": Str}, "id");
+        hash<auto> node = refTo("Node");
+        foreach hash<auto> i in ((
+            {"new": get_schemas({"id": Str, "k": Int}, "id"),
+                "text": "BREAKING the output field \"%sk\" changed type from \"*softstring\" to \"*softint\""},
+            {"new": get_schemas({"id": Str, "k": Str}), "text": "BREAKING the output field \"%sid\" can now be without "
+                "a value"},
+            {"new": get_schemas({"id": Str, "k": valuesOf("a")}, "id"),
+                "text": "ok the output field \"%sk\" allowed values changed from null to [\"a\"]"},
+        )) {
+            assertEq((sprintf(i.text, ""),), getOutputDrift(node, node, old_schemas, i."new"), "the output itself");
+            assertEq((sprintf(i.text, "[]."),), getOutputDrift(listOf(node), listOf(node), old_schemas, i."new"),
+                "a list");
+            assertEq((sprintf(i.text, "n."),), getOutputDrift(objectOf({"n": node}), objectOf({"n": node}),
+                old_schemas, i."new"), "a member");
+        }
+
+        # a member that is removed is in the line with the names of the output
+        hash<auto> new_schemas = get_schemas({"id": Str}, "id");
+        string names = "BREAKING the output fields changed; removed: [\"k\"], added: []";
+        assertEq((names,), getOutputDrift(node, node, old_schemas, new_schemas));
+        # which says nothing about the outputs of other actions, whatever the order is
+        hash<auto> in_object = objectOf({"g": refTo("Group")});
+        hash<string, hash<auto>> types = {
+            "/a": {"output": node},
+            "/b": {"output": objectOf({"n": node})},
+            "/c": {"output": in_object},
+        };
+        assertEq({
+            "act0": (names,),
+            "act1": ("BREAKING the output field \"n.k\" is no longer declared",),
+            "act2": ("BREAKING the output field \"g.owner.k\" is no longer declared",),
+        }, getActionDrift(types, types, old_schemas, new_schemas));
+        # nor about another type that refers to the one of the output
+        old_schemas.Node.properties.group = new_schemas.Node.properties.group = refTo("Group");
+        assertEq({
+            "act0": (names,),
+            "act1": ("BREAKING the output field \"g.owner.k\" is no longer declared",),
+        }, getActionDrift(types{"/a", "/c"}, types{"/a", "/c"}, old_schemas, new_schemas));
+        # a type at another place that is not the one of the output is still compared
+        assertEq(("BREAKING the output field \"owner.k\" is no longer declared",),
+            getOutputDrift(refTo("Group"), refTo("Group"), old_schemas, new_schemas));
+        assertEq((), getOutputDrift(node, node, old_schemas), "equal types");
+    }
+
     #! a document compared with itself gives no difference
     private equalTest() {
         hash<auto> all = objectOf({
@@ -432,6 +1002,9 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
             "null": Str + {"nullable": True}, "node": refTo("Node"), "nodes": listOf(refTo("Group")),
             "events": listOf(valuesOf(("a", "b"))), "lists": listOf(listOf(valuesOf((1, 2)))),
             "map": Free + {"additionalProperties": refTo("Node")},
+            "names": objectOf({"a": Str}) + {"additionalProperties": Str},
+            "choice": oneOf((valuesOf(("a", "b")), objectOf({"type": valuesOf("x"), "v": Str}),
+                objectOf({"type": valuesOf("y"), "v": Str}))),
             "union": oneOf((Str, listOf(Str), refTo("Node"), refTo("Group"), objectOf({"a": Str}, "a"),
                 objectOf({"b": Str}, "b"))),
             "all": {"allOf": (refTo("Node"), objectOf({"extra": Str}, "extra"))},
@@ -514,17 +1087,20 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
             "/x": {"opt": refTo("X"), "output": objectOf({"n": refTo("X")})},
             "/y": {"opt": refTo("Y"), "output": objectOf({"n": refTo("Y")})},
         };
-        assertEq({"act1": ("BREAKING the member \"opt.p.z\" is new and required",
+        assertEq({"act1": ("BREAKING the member \"opt.p.x\" is no longer declared",
+            "BREAKING the member \"opt.p.z\" is new and required",
             "BREAKING the output field \"n.p.x\" is no longer declared")},
             getActionDrift(types, types, old_schemas, new_schemas), "two actions");
 
         # nor in another member of the same option or output
         hash<auto> both = objectOf({"a": refTo("X"), "b": refTo("Y")});
         types = {"/x": {"opt": both, "output": both}};
-        assertEq({"act0": ("BREAKING the member \"opt.b.p.z\" is new and required",
+        assertEq({"act0": ("BREAKING the member \"opt.b.p.x\" is no longer declared",
+            "BREAKING the member \"opt.b.p.z\" is new and required",
             "BREAKING the output field \"b.p.x\" is no longer declared")},
             getActionDrift(types, types, old_schemas, new_schemas), "one action");
-        assertEq({"act0": ("BREAKING the output field \"b.p\" changed type from \"*softstring\" to \"*softint\"",)},
+        assertEq({"act0": ("BREAKING the member \"opt.b.p\" changed type from \"*softstring\" to \"*softint\"",
+            "BREAKING the output field \"b.p\" changed type from \"*softstring\" to \"*softint\"")},
             getActionDrift(types, types, get_schemas(Str), get_schemas(Int)), "a plain type");
         assertEq({}, getActionDrift(types, types, old_schemas, old_schemas), "equal types");
     }
@@ -558,12 +1134,13 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
             "act2": ("BREAKING the output field \"[].x\" is no longer declared",),
         }, getActionDrift(types, types, {"Item": old_object}, {"Item": new_object}));
 
-        # the values of elements count for the list of an option, but not for a list in an object
+        # the elements of the list of an option belong to the option, and those of a list in an object to a member
         types = {
             "/a": {"opt": objectOf({"l": refTo("Events")})},
             "/b": {"opt": refTo("Events")},
         };
-        assertEq({"act1": (getValuesText(False, ("a", "b"), ("a",)),)}, getActionDrift(types, types,
+        assertEq({"act0": (getMemberText(False, "opt.l[]", ("a", "b"), ("a",)),),
+            "act1": (getValuesText(False, ("a", "b"), ("a",)),)}, getActionDrift(types, types,
             {"Events": listOf(valuesOf(("a", "b")))}, {"Events": listOf(valuesOf("a"))}));
     }
 

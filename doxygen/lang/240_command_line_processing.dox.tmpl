@@ -94,7 +94,7 @@
 
     |!Long Param|!Short|!Description
     |<tt>--exec-mode=</tt><em>arg</em>|n/a|Sets the @ref execution_modes "execution mode": \c ast (AST interpreter), \c ir (IR bytecode interpreter), \c jit (LLVM JIT compilation), or \c tiered (adaptive compilation). The default is \c tiered for @ref modern "%modern" code and \c ast otherwise. The mode is the default of every Program of the process that does not set its own (@ref Qore::Program::setExecMode() "Program::setExecMode()"): a child Program and the Program of a module inherit it, as do a Program created without a parent and the Program of a module loaded without a requesting Program (see @ref execution_modes); the code of AOT-compiled modules is native code in every mode
-    |<tt>--jit-ir-threshold=</tt><em>N</em>|n/a|In @ref exec_mode_tiered "tiered" mode, number of calls before promoting an AST-tier function variant to IR (default: 100)
+    |<tt>--jit-ir-threshold=</tt><em>N</em>|n/a|In the @ref exec_mode_ir "ir", @ref exec_mode_jit "jit" and @ref exec_mode_tiered "tiered" modes, the number of the call on which code that starts on the AST tier is promoted to IR (default: 100); this applies to @ref exec_mode_closures "closures", as functions and methods run as IR from their first call
     |<tt>--jit-jit-threshold=</tt><em>N</em>|n/a|In @ref exec_mode_tiered "tiered" mode, number of calls before promoting a function to JIT (default: 1000)
 
     <b>AOT Compilation Command-Line Parameters for \c qore</b>

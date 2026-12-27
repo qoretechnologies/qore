@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.31
-%requires(reexport) JinaRestClient
+%requires(reexport) JinaRestClient >= 1.7
 %requires RestClientIo
 %requires(reexport) RestSchemaActions
 %requires json
@@ -34,7 +34,7 @@
 module JinaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing Jina AI search and content processing actions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -289,8 +289,15 @@ hash<auto> vectors = provider.getChildProvider("create-embeddings").doRequest({
     the drift and action tests before committing. The provenance records the original download's SHA-256,
     byte size, operation counts, and version. Jina alternates the listing operation ID between GET and
     POST spellings, so this one action is pinned by method and path; the other operation IDs are checked.
+    The classifier operations and the model \c elser-v2 are not in the vendor's document of 2026-12-27; the import keeps
+    them until the vendor says that they are gone (see \c jina-import.yaml).
 
     @section JinaDataProviderRelnotes Release Notes
+
+    @subsection JinaDataProviderv1_4 JinaDataProvider v1.4
+    - updated to the vendor's API description of 2026-12-27, which adds the embedding models
+      \c jina-embeddings-v5.1-omni-small and \c jina-embeddings-v5.1-omni-nano; requires JinaRestClient 1.7
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
 
     @subsection JinaDataProviderv1_3 JinaDataProvider v1.3
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

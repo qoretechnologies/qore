@@ -291,6 +291,8 @@ private:
     //! the object of the accept operation given to the Qore constructor (ref'd), whose "sock" member the accept
     //! operation's steps read: the object is kept as long as this state, which is released off the I/O threads (#6525)
     QoreObject* accept_obj = nullptr;
+    //! the object of the TLS handshake with the accepted socket as its "sock" member (ref'd), kept with current_op
+    QoreObject* ssl_obj = nullptr;
     QoreSocketObject* listener = nullptr;          //!< listener socket (ref'd)
     //! the object of the "sock" member of the operation's object (ref'd), kept with the state (#6505)
     QoreObject* sock_obj = nullptr;

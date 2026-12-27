@@ -763,7 +763,7 @@ public class AbstractFileLocationHandler {
         const LocalFileOptions = ("ssl_cert_path", "ssl_key_path", "ssh2_private_key", "ssh2_public_key");
 
         #! the location options of the built-in handlers that give a location that the handler reads for the caller
-        const LocationOptions = ("swagger",);
+        const LocationOptions = ("ssl_ca_file", "swagger");
 
         #! the location options of the built-in handlers that name a host that the handler connects to for the caller
         const NetworkOptions = ("proxy",);
@@ -1574,11 +1574,32 @@ public class FileLocationHandler {
         #! The location handler lock to ensure atomic operations
         static Mutex handler_lock();
 
-        #! Flag for dynamic initialization
+        #! Set when every module of @ref env_handlers has been loaded or has failed with an error of its own
         static bool dynamic_init;
 
-        #! The handler modules of the environment whose load error has been reported; see checkDynamicInit()
-        static hash<string, bool> load_error_reported = {};
+        #! The modules of @ref env_handlers: module -> the text of its error, an empty string if it is loaded, or nothing
+        #! if it is not library code
+        /** Each module is loaded once, as trusted code whichever caller needs it first; a load for which that caller has
+            too little stack stores nothing, and the next caller loads the module again.  Other callers wait for a load;
+            the lock of the handlers is not held, as the module takes it to register its handlers (qore#7002)
+        */
+        static LazySharedMap handler_modules(\FileLocationHandler::loadHandlerModule());
+
+        #! The modules of @ref env_handlers that are not library code: module -> as in @ref handler_modules
+        /** Only code that no sandbox governs loads them, with its own rights; protected by @ref handler_lock
+        */
+        static hash<string, string> other_modules = {};
+
+        #! The modules of @ref other_modules that are being loaded: module -> the TIDs of the threads that load it
+        /** Protected by @ref handler_lock
+        */
+        static hash<string, hash<string, bool>> other_loads = {};
+
+        #! The modules whose errors have been reported; protected by @ref handler_lock
+        static hash<string, bool> reported_modules = {};
+
+        #! The modules reported as not loaded for restricted code; protected by @ref handler_lock
+        static hash<string, bool> reported_refusals = {};
 
         #! The connection filter, if any; see setConnectionFilter()
         static *code<bool(string, bool)> connection_filter;
@@ -2626,57 +2647,171 @@ hash<FileResourceResult> res = op.getOutput();
             denied.size() > 1 ? "s" : "");
     }
 
-    #! Checks for dynamic initialization
+    #! Loads the modules of the \c QORE_FILE_LOCATION_HANDLERS environment variable, if not yet done
+    /** @throw PROGRAM-INTERRUPTED, THREAD-CANCELLED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
+        PARSE-STACK-LIMIT-EXCEEDED the caller was stopped or reached a limit; the next caller goes on with the modules
+        that are not loaded
+    */
     private static checkDynamicInit() {
         if (dynamic_init) {
             return;
         }
 
-        AutoLock al(handler_lock);
-
-        # must check again inside the lock
-        if (dynamic_init) {
-            return;
-        }
-
-        # set first: the initialization of a handler module can use this class
-        dynamic_init = True;
-
-        # try to register handlers from the environment
-        bool failed;
-        try {
-            if (*string handlers = env_handlers) {
-                foreach string handler in (handlers.split(PathSep)) {
-                    try {
-                        load_module(handler);
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (LocationOptionStopErrors{ex.err}) {
-                            rethrow;
-                        }
-                        failed = True;
-                        # code that is not restricted loads the modules once for the process: its error can differ from
-                        # the refusal of a sandbox that was reported before
-                        if ((!load_error_reported{handler} || SandboxManager::isProcessWideRegistrationAllowed())
-                                && SandboxManager::isTerminalIoAllowed()) {
-                            load_error_reported{handler} = True;
-                            stderr.printf("error loading FileLocationHandler module %y: %s\n", handler,
-                                get_exception_string(ex));
-                        }
-                    }
+        bool done = True;
+        if (*string handlers = env_handlers) {
+            foreach string mod in (handlers.split(PathSep)) {
+                if (!FileLocationHandler::checkHandlerModule(mod)) {
+                    done = False;
                 }
             }
-            # a module that is not library code, as one found through a module path that the application added, is read
-            # and initialized with the access of the calling code: what a sandbox refused is tried again by the next
-            # caller
-            if (failed && !SandboxManager::isProcessWideRegistrationAllowed()) {
-                dynamic_init = False;
-            }
+        }
+        if (done) {
+            dynamic_init = True;
+        }
+    }
+
+    #! Loads one handler module if necessary, and reports its error once
+    /** @return @ref False if the module is not loaded yet: it is being loaded by this thread, or by one that waits for
+        this thread, as the initialization of a handler module can use this class, or it has an error that is still to
+        be reported to a caller that may know it, or it is not library code and this caller cannot load it
+    */
+    private:internal static bool checkHandlerModule(string mod) {
+        *string error;
+        try {
+            error = handler_modules.get(mod);
         } catch (hash<ExceptionInfo> ex) {
-            # the handlers are for the whole process: if the caller was stopped or reached a limit of its sandbox, the
-            # next caller loads the modules that are still missing (qore#10220)
-            dynamic_init = False;
+            if (ex.err == "SHARED-INIT-ERROR" || ModuleLoadCycleErrors{ex.err}) {
+                return False;
+            }
             rethrow;
         }
+        if (!exists error) {
+            error = FileLocationHandler::loadOtherModule(mod);
+            if (!exists error) {
+                return False;
+            }
+        }
+        if (error.val()) {
+            if (FileLocationHandler::isRestrictedCaller()) {
+                # the error can name paths of the host: it waits for a caller that may know them
+                FileLocationHandler::reportNotLoaded(mod, "the module cannot be loaded; its error is reported to the "
+                    "first caller that is not restricted");
+                return False;
+            }
+            FileLocationHandler::reportLoadError(\reported_modules, mod, mod, error);
+        }
+        return True;
+    }
+
+    #! Reports once on \c stderr why a handler module is not loaded, if the calling code has terminal I/O
+    /** @param reported the modules for which it has been done, @ref reported_modules or @ref reported_refusals
+        @param mod the module
+        @param name the module's name in the report
+        @param error the text
+    */
+    private:internal static reportLoadError(reference<hash<string, bool>> reported, string mod, string name,
+            string error) {
+        # decided for the caller, whose restrictions the load does not see
+        if (!SandboxManager::isTerminalIoAllowed()) {
+            return;
+        }
+        {
+            AutoLock al(handler_lock);
+            if (reported{mod}) {
+                return;
+            }
+            reported{mod} = True;
+        }
+        stderr.printf("error loading FileLocationHandler module %y: %s\n", name, error);
+    }
+
+    #! Reports once for restricted code that a handler module is not loaded, without a path of the host
+    /** @param mod the module, of whose path only the last part is given
+        @param reason the text, which must not name a path
+    */
+    private:internal static reportNotLoaded(string mod, string reason) {
+        FileLocationHandler::reportLoadError(\reported_refusals, mod, basename(mod), reason);
+    }
+
+    #! Returns @ref True if a sandbox governs the calling code or it is restricted from any functional domain
+    private:internal static bool isRestrictedCaller() {
+        return SandboxManager::isCallerRestricted(-1) || !SandboxManager::isProcessWideRegistrationAllowed();
+    }
+
+    #! Loads a handler module that is not library code, such as one given by a path outside of the module path
+    /** Code that a sandbox governs or that is restricted from any functional domain does not load it: the module would
+        keep these restrictions, and the module loader does not let other code use a module that such code chose by its
+        path
+
+        @return an empty string if the module is loaded, the text of its error, or nothing if it cannot be loaded by
+        this caller, or is being loaded by this thread, or by one that waits for this thread
+    */
+    private:internal static *string loadOtherModule(string mod) {
+        string tid = gettid().toString();
+        bool refused = FileLocationHandler::isRestrictedCaller();
+        {
+            AutoLock al(handler_lock);
+            if (exists other_modules{mod}) {
+                return other_modules{mod};
+            }
+            if (other_loads{mod}{tid}) {
+                return;
+            }
+            if (!refused) {
+                other_loads{mod}{tid} = True;
+            }
+        }
+        if (refused) {
+            FileLocationHandler::reportNotLoaded(mod, "the module cannot be loaded from the module path of the "
+                "process; it is loaded for the first caller that is not restricted");
+            return;
+        }
+        *string error;
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(handler_lock);
+            remove other_loads{mod}{tid};
+            if (exists error && !exists other_modules{mod}) {
+                other_modules{mod} = error;
+            }
+        });
+        # a load of the same module in another thread is waited for here
+        try {
+            load_module(mod);
+            error = "";
+        } catch (hash<ExceptionInfo> ex) {
+            # not loaded yet, as for a module of the module path (see checkHandlerModule())
+            if (ModuleLoadCycleErrors{ex.err}) {
+                return;
+            }
+            if (LocationOptionStopErrors{ex.err}) {
+                rethrow;
+            }
+            error = get_exception_string(ex);
+        }
+        return error;
+    }
+
+    #! Loads a handler module; called only by @ref handler_modules
+    /** @param mod a module of \c QORE_FILE_LOCATION_HANDLERS in the environment that the process started with
+
+        @return an empty string, the text of the module's own error, which every load would give, or nothing if the
+        module is not library code (see loadOtherModule())
+    */
+    private:internal static *string loadHandlerModule(string mod) {
+        try {
+            load_module(mod);
+        } catch (hash<ExceptionInfo> ex) {
+            if (LocationOptionStopErrors{ex.err} || ModuleLoadCycleErrors{ex.err}) {
+                rethrow;
+            }
+            # a trusted build loads only library code
+            if (ex.err == "MODULE-LOAD-ERROR") {
+                return;
+            }
+            return get_exception_string(ex);
+        }
+        return "";
     }
 }
 
@@ -2818,6 +2953,15 @@ const LocationOptionStopErrors = {
     "PARSE-STACK-LIMIT-EXCEEDED": True,
     "OUT-OF-MEMORY": True,
     "MEMORY-ALLOCATION-ERROR": True,
+    "THREAD-CREATION-FAILURE": True,
+};
+
+#! The errors of a module load that would wait for a thread that waits for the loading thread
+/** Another order of the threads avoids them, so they are not the module's own errors: a later call loads the module
+*/
+const ModuleLoadCycleErrors = {
+    "CIRCULAR-MODULE-DEPENDENCY": True,
+    "SHARED-INIT-CYCLE": True,
 };
 
 #! Reads the options of a location, without the location

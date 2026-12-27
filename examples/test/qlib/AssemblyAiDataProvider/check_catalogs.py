@@ -14,7 +14,7 @@ REPO = pathlib.Path(__file__).resolve().parents[4]
 CATALOG = REPO / 'qlib/AssemblyAiDataProvider/i18n/data-provider.QXNzZW1ibHlBSQ'
 LOCALES = ('cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'sk', 'uk', 'zh-Hant', 'zh-TW')
 PROTECTED = re.compile(r'`[^`]*`|https?://[^\s)>]+|\{[A-Za-z0-9_.-]+\}|\$[A-Za-z_][A-Za-z0-9_]*')
-PRODUCTS = ('AssemblyAI', 'Universal-3.5 Pro', 'Universal-2', 'universal-3-5-pro',
+PRODUCTS = ('AssemblyAI', 'Universal-2', 'universal-3-5-pro', 'universal-3-6-pro',
             'json-repair', 'json_schema', 'medical-v1', 'mp3', 'wav', 'WebVTT', 'SubRip (SRT)')
 SIGNING = ('Tajný podpisový klíč', 'Signaturschlüssel', 'Secreto de firma', 'Secret de signature',
            'Segreto di firma', '署名シークレット', '서명 시크릿', 'Klucz tajny podpisywania',

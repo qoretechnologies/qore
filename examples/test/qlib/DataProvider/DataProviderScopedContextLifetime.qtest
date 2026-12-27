@@ -1818,10 +1818,9 @@ printf(\"ROW3_OK\\n\");
             assertRegex("ROW3_OK", r.stdout, "row3: first load of library DataProvider by sandboxed Program succeeded");
         }
 
-        # Row 4: a sandboxed or parse-option-restricted Program loading its own non-library module is refused:
-        # ModuleManager marks that module's Program sandboxed/restricted, so qore_program_code_is_untrusted() refuses
-        # scoped thread-value slot registration with SANDBOX-ACCESS-ERROR (while a trusted host loading the exact same
-        # non-library module succeeds)
+        # Row 4: a sandboxed Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR,
+        # whereas a Program restricted by parse options alone (without a SandboxManager) succeeds (while ordinary
+        # non-module code is still refused with SANDBOX-ACCESS-ERROR)
         {
             string tenant_mods = tmp.path + "/tenant-mods";
             mkdir_ex(tenant_mods, 0700, True);
@@ -1845,7 +1844,7 @@ public namespace TenantScopedMod {
             writeFile(tenant_mods + "/RestrictedScopedMod.qm", "%modern
 module RestrictedScopedMod {
     version = \"1.0\";
-    desc = \"test module for restricted scoped thread values\";
+    desc = \"test module for parse-option-only scoped thread values\";
     author = \"test\";
     url = \"http://qore.org\";
     license = \"MIT\";
@@ -1854,8 +1853,15 @@ module RestrictedScopedMod {
     };
 }
 public namespace RestrictedScopedMod {
+    our int Slot;
     public sub initSlot() {
-        SandboxManager::registerScopedThreadValueSlot(\"restricted_slot\");
+        Slot = SandboxManager::registerScopedThreadValueSlot(\"restricted_slot\");
+    }
+    public class Helper {
+        private { int tok; }
+        constructor(auto v) { tok = SandboxManager::enterScopedThreadValue(self, Slot, v); }
+        destructor() { SandboxManager::leaveScopedThreadValue(self, Slot, tok); }
+        static auto get() { return SandboxManager::getScopedThreadValue(Slot); }
     }
 }
 ");
@@ -1867,7 +1873,7 @@ string mdir = %y;
 SandboxManager sm();
 sm.setIsolationDomain(\"tenant-own-copy\");
 sm.addFilesystemAllowedPath(mdir, QSEC_READ);
-Program sb(PO_NEW_STYLE);
+Program sb(PO_MODERN);
 sb.setSandboxManager(sm);
 try {
     sb.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%requires TenantScopedMod\\n\", mdir), \"sb-own-copy\");
@@ -1876,22 +1882,135 @@ try {
     printf(\"ROW4A_ERR=%%s: %%s\\n\", ex.err, ex.desc);
 }
 
-# 4b: parse-option-restricted Program (without SandboxManager) loading its own non-library module must also fail
-Program rp(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+# 4c: ordinary non-module code (both unrestricted and parse-option-only) is refused with SANDBOX-ACCESS-ERROR
 try {
-    rp.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%requires RestrictedScopedMod\\n\", mdir), \"rp-own-copy\");
-    printf(\"ROW4B_UNEXPECTED_OK\\n\");
+    SandboxManager::registerScopedThreadValueSlot(\"ordinary_host_slot\");
+    printf(\"ROW4C_HOST_UNEXPECTED_OK\\n\");
 } catch (hash<ExceptionInfo> ex) {
-    printf(\"ROW4B_ERR=%%s: %%s\\n\", ex.err, ex.desc);
+    printf(\"ROW4C_HOST_ERR=%%s: %%s\\n\", ex.err, ex.desc);
 }
+Program ord_po(PO_MODERN | PO_NO_NETWORK);
+ord_po.parse(\"%%modern\\nstring sub try_reg() { try { SandboxManager::registerScopedThreadValueSlot('ord_po_slot'); return 'OK'; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\", \"ord-po\");
+printf(\"ROW4C_PO_ERR=%%s\\n\", ord_po.callFunction(\"try_reg\"));
 ", realpath(tenant_mods)));
             hash<auto> r = runChildScript(qore_bin, child_opts, bin_mods, script,
                 tmp.path + "/row4.out", tmp.path + "/row4.err");
             assertEq(0, r.rc, sprintf("row4 (%s) rc=0; stderr=%s", script, r.stderr));
             assertRegex("ROW4A_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
                 "row4a: sandboxed Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
-            assertRegex("ROW4B_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
-                "row4b: restricted Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
+            assertRegex("ROW4C_HOST_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
+                "row4c: ordinary host non-module code refused with SANDBOX-ACCESS-ERROR");
+            assertRegex("ROW4C_PO_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
+                "row4c: ordinary PO-only non-module code refused with SANDBOX-ACCESS-ERROR");
+
+            # 4b: parse-option-only Program (without SandboxManager) under PO_NO_NETWORK, PO_NO_FILESYSTEM, and
+            # PO_NO_PROCESS_CONTROL loading its own non-library module registers, enters, gets, and leaves scoped values
+            foreach hash<auto> po_mod_case in ((
+                {"name": "no-network", "po": "PO_NO_NETWORK"},
+                {"name": "no-filesystem", "po": "PO_NO_FILESYSTEM"},
+                {"name": "no-process-control", "po": "PO_NO_PROCESS_CONTROL"},
+            )) {
+                string mscript = sprintf("%s/row4b-%s.q", tmp.path, po_mod_case.name);
+                writeFile(mscript, sprintf("%%modern
+%%prepend-module-path %y
+Program rp(PO_MODERN | %s | PO_NO_CHILD_PO_RESTRICTIONS);
+rp.loadModule(\"RestrictedScopedMod\");
+rp.parse(\"%%modern
+{
+    RestrictedScopedMod::Helper h({'po': '%s'});
+    if (RestrictedScopedMod::Helper::get() != {'po': '%s'}) { throw 'FAIL', 'get'; }
+}
+if (exists RestrictedScopedMod::Helper::get()) { throw 'FAIL', 'leak'; }
+\", \"rp-own-copy\");
+rp.run();
+printf(\"ROW4B_OK_%s\\n\");
+", realpath(tenant_mods), po_mod_case.po, po_mod_case.name, po_mod_case.name, po_mod_case.name));
+                hash<auto> rm = runChildScript(qore_bin, child_opts, bin_mods, mscript,
+                    sprintf("%s/row4b-%s.out", tmp.path, po_mod_case.name),
+                    sprintf("%s/row4b-%s.err", tmp.path, po_mod_case.name));
+                assertEq(0, rm.rc, sprintf("row4b/%s (%s) rc=0; stderr=%s", po_mod_case.name, mscript, rm.stderr));
+                assertRegex("ROW4B_OK_" + po_mod_case.name, rm.stdout,
+                    sprintf("row4b/%s: PO-only non-library module registered and used scoped thread values",
+                        po_mod_case.name));
+            }
+        }
+
+        # Row 4d: loading qlib/DataProvider directly by path when no DataProvider is in QORE_MODULE_DIR:
+        # - under PO_NO_NETWORK, PO_NO_EXTERNAL_PROCESS, PO_NO_GUI, and PO_NO_TERMINAL_IO with
+        #   PO_NO_CHILD_PO_RESTRICTIONS and no SandboxManager: loads cleanly and all 4 context helpers work
+        #   (note: DataProvider itself uses FILESYSTEM in QoreApp.qc and PROCESS_CONTROL in ExpressionTypes.qc, so
+        #   non-library path loads under PO_NO_FILESYSTEM / PO_NO_PROCESS_CONTROL fail at parse time before init;
+        #   those two options are exercised on non-library scoped-value modules in row4b above)
+        # - with a SandboxManager: refused as in HV
+        {
+            string dp_deps = tmp.path + "/qlib-no-dp";
+            mkdir_ex(dp_deps, 0700, True);
+            Dir qd();
+            qd.chdir(qlib_dir);
+            foreach string entry in (qd.list()) {
+                if (entry !~ /^DataProvider(\.|$)/) {
+                    symlink(qlib_dir + "/" + entry, dp_deps + "/" + entry);
+                }
+            }
+            string no_dp_mods = bin_mods.val() ? (bin_mods + ":" + dp_deps) : dp_deps;
+            string dp_by_path = realpath(src_mods + "/DataProvider");
+
+            foreach hash<auto> po_case in ((
+                {"name": "no-network", "po": "PO_NO_NETWORK"},
+                {"name": "no-external-process", "po": "PO_NO_EXTERNAL_PROCESS"},
+                {"name": "no-gui", "po": "PO_NO_GUI"},
+                {"name": "no-terminal-io", "po": "PO_NO_TERMINAL_IO"},
+            )) {
+                string script = sprintf("%s/row4d-bypath-%s.q", tmp.path, po_case.name);
+                writeFile(script, sprintf("%%modern
+string dp_path = %y;
+if (get_module_hash().DataProvider) {
+    throw \"PRELOADED\", \"DataProvider must not be loaded before path load\";
+}
+
+# Without SandboxManager: path load under %s | PO_NO_CHILD_PO_RESTRICTIONS succeeds and all 4 helpers work
+Program p(PO_MODERN | %s | PO_NO_CHILD_PO_RESTRICTIONS);
+p.loadModule(dp_path);
+p.parse(%y, \"bypath-helpers\");
+p.run();
+printf(\"ROW4D_PO_OK\\n\");
+", dp_by_path, po_case.po, po_case.po,
+                    "%modern\n" + helper_exercise));
+                hash<auto> r = runChildScript(qore_bin, child_opts, no_dp_mods, script,
+                    sprintf("%s/row4d-%s.out", tmp.path, po_case.name),
+                    sprintf("%s/row4d-%s.err", tmp.path, po_case.name));
+                assertEq(0, r.rc, sprintf("row4d/%s (%s) rc=0; stderr=%s", po_case.name, script, r.stderr));
+                assertRegex("ROW4D_PO_OK", r.stdout,
+                    sprintf("row4d/%s: DataProvider loaded by path without sandbox and all 4 helpers worked",
+                        po_case.name));
+
+                # With SandboxManager: path load when no DataProvider is in QORE_MODULE_DIR is refused (sandboxed
+                # own-module slot registration refusal with SANDBOX-ACCESS-ERROR is verified in row4a above)
+                string sb_script = sprintf("%s/row4d-bypath-sb-%s.q", tmp.path, po_case.name);
+                writeFile(sb_script, sprintf("%%modern
+string dp_path = %y;
+SandboxManager sm();
+sm.setIsolationDomain(\"bypath-sb-%s\");
+sm.addFilesystemAllowedPath(%y, QSEC_READ);
+sm.addFilesystemAllowedPath(%y, QSEC_READ);
+Program sb(PO_MODERN | %s | PO_NO_CHILD_PO_RESTRICTIONS);
+sb.setSandboxManager(sm);
+try {
+    sb.loadModule(dp_path);
+    printf(\"ROW4D_SB_UNEXPECTED_OK\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"ROW4D_SB_ERR=%%s: %%s\\n\", ex.err, ex.desc);
+}
+", dp_by_path, po_case.name, realpath(src_mods), realpath(qlib_dir), po_case.po));
+                hash<auto> rs = runChildScript(qore_bin, child_opts, no_dp_mods, sb_script,
+                    sprintf("%s/row4d-sb-%s.out", tmp.path, po_case.name),
+                    sprintf("%s/row4d-sb-%s.err", tmp.path, po_case.name));
+                assertEq(0, rs.rc, sprintf("row4d-sb/%s (%s) rc=0; stderr=%s", po_case.name, sb_script, rs.stderr));
+                assertNRegex("ROW4D_SB_UNEXPECTED_OK", rs.stdout,
+                    sprintf("row4d-sb/%s: sandboxed DataProvider path load must not succeed", po_case.name));
+                assertRegex("ROW4D_SB_ERR=(PARSE-EXCEPTION|SANDBOX-ACCESS-ERROR):", rs.stdout,
+                    sprintf("row4d-sb/%s: sandboxed DataProvider path load refused", po_case.name));
+            }
         }
 
         # Rows 5a, 5b, 5c: library DataProvider tightened by host parse-option masks (PO_NO_GUI / PO_NO_EXTERNAL_PROCESS)

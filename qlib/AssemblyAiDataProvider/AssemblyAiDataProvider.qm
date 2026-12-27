@@ -26,14 +26,14 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.31
-%requires(reexport) AssemblyAiRestClient
+%requires(reexport) AssemblyAiRestClient >= 1.7
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
 
 module AssemblyAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "typed AssemblyAI transcription, language model, and voice agent actions";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -114,9 +114,9 @@ module AssemblyAiDataProvider {
     Voice Agents currently has a global endpoint. List transcripts is the authenticated connection ping.
 
     @par Models and value handling
-    The recorded transcription API routes through \c speech_models, currently Universal-3.5 Pro and
-    Universal-2. The deprecated \c speech_model option remains schema-described for compatibility with
-    supported wire values; retired aliases such as \c nano are rejected. LLM models come from the
+    The recorded transcription API routes through \c speech_models, currently AssemblyAI-STT-3.7
+    and Universal-2. Universal-3.5 Pro is still accepted there, but the vendor plans to retire it. The deprecated
+    \c speech_model option remains for compatibility. LLM models come from the
     service's model listing. Omitted, null, empty, false, and zero values retain their distinct API meanings.
 
     @par Streaming
@@ -127,6 +127,13 @@ module AssemblyAiDataProvider {
     prewarming optimization rather than a workflow action. Retired LeMUR endpoints are not exported.
 
     @section AssemblyAiDataProviderRelnotes Release Notes
+    @subsection AssemblyAiDataProviderv1_4 AssemblyAiDataProvider v1.4
+    - updated to the vendor's API descriptions of 2026-12-27: temporary tokens are created with \c POST requests at the
+      vendor's token endpoints, short audio is sent to \c /v1/transcribe, and the current speech models are offered;
+      chat completions accept saved prompts (\c aai_prompt), \c prompt_replacements, \c reasoning_effort and
+      \c service_tier; requires AssemblyAiRestClient 1.7
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+
     @subsection AssemblyAiDataProviderv1_3 AssemblyAiDataProvider v1.3
     - the fields of the transcription request and response types are built for the whole process when they are first
       used, so that the types work for every caller also after code in a sandbox created one of them first; the

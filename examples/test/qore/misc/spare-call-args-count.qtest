@@ -77,15 +77,28 @@ class SpareCallArgsCountTest inherits QUnit::Test {
 
     #! runs \a c in a new thread and returns its result; this thread makes no calls meanwhile
     private auto inThread(code c) {
-        Queue q();
-        background sub () {
-            try {
-                q.push({"result": c()});
-            } catch (hash<ExceptionInfo> ex) {
-                q.push({"error": ex});
+        # the thread starts when this thread waits in Condition::wait(), which releases the lock: this thread makes no
+        # lists while the other one counts them
+        Mutex m();
+        Condition cond();
+        *hash<auto> h;
+        m.lock();
+        {
+            on_exit m.unlock();
+            background sub () {
+                m.lock();
+                on_exit m.unlock();
+                try {
+                    h = {"result": c()};
+                } catch (hash<ExceptionInfo> ex) {
+                    h = {"error": ex};
+                }
+                cond.signal();
+            }();
+            while (!h) {
+                cond.wait(m);
             }
-        }();
-        hash<auto> h = q.get();
+        }
         # the thread's data, with its spare lists, is released before it is joined: the next count is exact
         call_function("dbg_wait_thread_counter_at_most", 0, 30000);
         if (h.error) {

@@ -40,6 +40,8 @@ public class PendingRequest {
     public {
         Http3ServerPollOperation op;
         int session_id;
+        #! the stream of the request
+        int stream_id;
         int port;
     }
 
@@ -49,8 +51,14 @@ public class PendingRequest {
         Counter clients();
     }
 
-    constructor() {
+    #! starts the operation and reads the request of the first client
+    /** @param tunnels True if the server accepts extended CONNECT requests (@ref openTunnel())
+    */
+    constructor(bool tunnels = False) {
         udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        if (tunnels) {
+            udp.setHttp3ConnectProtocolEnabled();
+        }
         udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
         udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         port = udp.getSocketInfo(False).port;
@@ -58,7 +66,37 @@ public class PendingRequest {
         startClient();
         run(bool sub () { return op.goalReached(); });
         # the operation reads the next request then
-        session_id = op.getOutput().session_id;
+        hash<auto> req = op.getOutput();
+        session_id = req.session_id;
+        stream_id = req.stream_id;
+    }
+
+    #! returns True if the requests of all clients have ended
+    bool requestsDone() {
+        return !clients.getCount();
+    }
+
+    #! sends another request on the connection of the first client and reads it
+    /** @return the stream of the request
+    */
+    int addRequest() {
+        clients.inc();
+        HttpClientIo::HttpClientConnectionManager mgr = mgrs[0];
+        background sub () {
+            on_exit clients.dec();
+            try {
+                mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                # the request ends with the connection
+            }
+        }();
+        run(bool sub () { return op.goalReached(); });
+        return op.getOutput().stream_id;
+    }
+
+    #! returns the number of requests that have not ended
+    int requestCount() {
+        return clients.getCount();
     }
 
     #! starts a client on a connection of its own; its request gets no response
@@ -82,6 +120,35 @@ public class PendingRequest {
         }();
     }
 
+    #! opens a tunnel on the connection of the first client and reads its request
+    /** @return the client's stream, and the ID of the stream
+    */
+    hash<auto> openTunnel() {
+        HttpClientIo::HttpClientStreamHandle stream = mgrs[0].acquireStream("https://127.0.0.1:" + port);
+        # the client waits for the settings of the server, which this thread sends
+        Queue started();
+        background sub () {
+            try {
+                stream.startStreaming("CONNECT", "/tunnel", {":protocol": "test-protocol"}, True);
+                started.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                started.push(ex);
+            }
+        }();
+        run(bool sub () { return op.goalReached() || started.size(); });
+        if (*hash<ExceptionInfo> ex = started.get(60s)) {
+            throw ex.err, ex.desc;
+        }
+        run(bool sub () { return op.goalReached(); });
+        return {"stream": stream, "id": op.getOutput().stream_id};
+    }
+
+    #! returns the connection of the first client, whose request is on the stream \ref stream_id
+    HttpClientIo::Http3ClientConnection getClientConnection() {
+        return cast<HttpClientIo::Http3ClientConnection>(
+            mgrs[0].acquireStream("https://127.0.0.1:" + port).getConnection());
+    }
+
     #! closes the connection of the first client
     closeFirstClient() {
         mgrs[0].closeAll();
@@ -90,6 +157,19 @@ public class PendingRequest {
     #! closes the server's socket: the next step of the operation fails
     closeSocket() {
         udp.close();
+    }
+
+    #! runs the steps of the operation until neither side has anything to send or to acknowledge
+    /** Needs a debug build of the library
+    */
+    settle() {
+        Counter waiting(1);
+        background sub () {
+            on_exit waiting.dec();
+            # debug-builtin-guard: the callers skip without HAVE_LIBRARY_DEBUGGING
+            call_function("dbg_quic_wait_all_idle", 60s);
+        }();
+        run(bool sub () { return !waiting.getCount(); });
     }
 
     #! runs the steps of the operation until \a stop returns True

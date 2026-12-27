@@ -21,6 +21,6 @@ class TogetherSandboxOrdersTest inherits SandboxFirstAppTest {
             "together", {
         "url": "https://together.example.com",
         "apikey": "key",
-    }, 198, ("two-first", "host-first")) {
+    }, 190, ("two-first", "host-first")) {
     }
 }

@@ -56,6 +56,11 @@ public:
         return "TransformInputStream";
     }
 
+    //! Returns the stream that is read
+    DLLLOCAL const InputStream* getInputStream() const {
+        return *is;
+    }
+
     DLLLOCAL bool isIoThreadSafe() const override {
         return is->isIoThreadSafe() && !is->supportsNonBlockingIo();
     }

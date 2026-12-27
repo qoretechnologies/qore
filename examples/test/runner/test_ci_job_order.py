@@ -99,6 +99,22 @@ class CiJobOrderTest(unittest.TestCase):
                     self.assertEqual(common | {build}, set(inputs))
                     self.assertEqual({"optional": False, "artifacts": True}, inputs[build])
 
+    def test_parts_of_arm_tests_run_one_after_the_other(self):
+        # the ARM nodes share their host with both macOS jobs: at most one part of each ARM test job runs at a time
+        groups = {}
+        for job in ("test-ubuntu-arm64", "test-alpine-arm64"):
+            with self.subTest(job=job):
+                match = re.search(r'(?m)^  resource_group:\s*"([^"]+)"$', self.blocks[job])
+                self.assertIsNotNone(match, f"{job} has no resource group")
+                # the group belongs to one pipeline, and no other job is in it
+                self.assertTrue(match.group(1).endswith("-$CI_PIPELINE_IID"), match.group(1))
+                groups[job] = match.group(1)
+        for name, body in self.blocks.items():
+            match = re.search(r'(?m)^  resource_group:\s*"([^"]+)"$', body)
+            if match and name not in groups:
+                self.assertNotIn(match.group(1), groups.values(), name)
+        self.assertEqual(2, len(set(groups.values())))
+
     def test_cmake_matrix_puts_runner_suite_first(self):
         for job in ("test-cmake-alpine-amd64", "test-cmake-ubuntu-amd64"):
             with self.subTest(job=job):

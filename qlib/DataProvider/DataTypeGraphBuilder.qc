@@ -63,6 +63,9 @@ public class DataTypeGraphBuilder {
         #! The descriptions of the types with fields and the union types, by key
         hash<string, hash<DataTypeInfo>> types = {};
 
+        #! The keys of the types that the description of each type refers to, by key; see getDescription()
+        hash<string, hash<string, bool>> type_refs = {};
+
         #! If simplified type names are returned
         *bool simple;
     }
@@ -132,6 +135,88 @@ public class DataTypeGraphBuilder {
             "type": type,
             "types": types,
         };
+    }
+
+    #! Returns a description returned by add() with the part of the type table that it needs
+    /** The description can be restored alone, with
+        @ref DataProvider::AbstractDataProviderType::get(hash<DataTypeInfo>) "AbstractDataProviderType::get()", or be
+        serialized by itself: \c type_graph gives the types that it refers to, directly or through other types.  The
+        descriptions of the types are shared in memory with those of the table; in serialized form each description
+        has its own copy.
+
+        A type that is already in the table keeps its first description: a change made to a type after it was added is
+        not in the descriptions that this object gives.
+
+        @param type a description returned by add() of the same object; the keys of the types are only valid in one
+        object, so with a description from another object the types can be wrong if this object has the same keys
+
+        @return the description with \c type_graph, or the description as it is if it refers to no type
+
+        @par Example:
+        @code{.py}
+DataTypeGraphBuilder builder();
+hash<string, hash<DataTypeInfo>> info = map {$1.key: builder.getDescription(builder.add($1.value))},
+    types.pairIterator();
+AbstractDataProviderType type = AbstractDataProviderType::get(info.order);
+        @endcode
+
+        @throw DATA-TYPE-GRAPH-ERROR the description refers to a type that is not in the type table of this object
+
+        @since DataProvider 3.60
+    */
+    hash<DataTypeInfo> getDescription(hash<DataTypeInfo> type) {
+        hash<string, bool> found = {};
+        DataTypeGraphBuilder::addRefs(type, \found);
+        if (!found) {
+            return type;
+        }
+        hash<string, hash<DataTypeInfo>> graph = {};
+        list<string> todo = keys found;
+        while (todo) {
+            string key = shift todo;
+            *hash<DataTypeInfo> info = types{key};
+            if (!info) {
+                throw "DATA-TYPE-GRAPH-ERROR", sprintf("the description of type %y refers to type %y, which is not in "
+                    "the type table", type.name, key);
+            }
+            graph{key} = info;
+            if (!exists type_refs{key}) {
+                hash<string, bool> refs = {};
+                DataTypeGraphBuilder::addRefs(info, \refs);
+                type_refs{key} = refs;
+            }
+            foreach string ref in (keys type_refs{key}) {
+                if (!found{ref}) {
+                    found{ref} = True;
+                    push todo, ref;
+                }
+            }
+        }
+        type.type_graph = graph;
+        return type;
+    }
+
+    #! Adds the keys of the types that a description refers to, except through the types it refers to
+    /** @param info the description
+        @param refs the keys found, with the value @ref True
+    */
+    private:internal static addRefs(hash<DataTypeInfo> info, reference<hash<string, bool>> refs) {
+        if (info.type_ref) {
+            refs{info.type_ref} = True;
+            return;
+        }
+        foreach hash<DataFieldInfo> field in (info.fields.iterator()) {
+            DataTypeGraphBuilder::addRefs(field.type, \refs);
+        }
+        if (info.element_type) {
+            DataTypeGraphBuilder::addRefs(info.element_type, \refs);
+        }
+        if (info.default_field_type_info) {
+            DataTypeGraphBuilder::addRefs(info.default_field_type_info, \refs);
+        }
+        foreach hash<DataTypeInfo> union_type in (info.union_types) {
+            DataTypeGraphBuilder::addRefs(union_type, \refs);
+        }
     }
 }
 }

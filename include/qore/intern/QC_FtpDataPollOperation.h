@@ -53,6 +53,7 @@ enum class FtpDataState : int {
     SSL_UPGRADE,        //!< TLS handshake on data socket
     RECEIVING,          //!< Reading data until server closes connection (RETR/LIST)
     SENDING,            //!< Sending data (STOR)
+    FINISHING,          //!< All data sent over TLS; waiting for the server to close its side (STOR)
     DONE,               //!< Transfer complete
     CLOSED              //!< Aborted / error
 };
@@ -206,11 +207,16 @@ private:
     DLLLOCAL QoreHashNode* handleSslUpgrade(ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* handleReceiving(ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* handleSending(ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* handleFinishing(ExceptionSink* xsink);
 
     //! Start receiving data (creates a SocketRecvDataPollOperation)
     DLLLOCAL int startRecvData(ExceptionSink* xsink);
     //! Start sending data (creates a SocketSendPollOperation)
     DLLLOCAL int startSendData(ExceptionSink* xsink);
+    //! Ends the data connection after all data was sent: closes it, or with TLS starts a lingering close
+    /** @return 0 for OK, -1 for an exception raised
+    */
+    DLLLOCAL int startFinish(ExceptionSink* xsink);
 };
 
 DLLLOCAL extern qore_classid_t CID_FTPDATAPOLLOPERATION;

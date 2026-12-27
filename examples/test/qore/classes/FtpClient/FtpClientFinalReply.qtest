@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the final reply of an FTP transfer in passive and in active mode: an error is reported, the data that was received is
+# released (run with valgrind), and the connection stays usable; a reply that comes after the client's timeout is not
+# taken for the reply to the next command (qore#10276)
+#
+# test-platform: macos - FTP control and EPSV/PORT data connections over loopback
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class FtpClientFinalReplyTest
+
+#! an FTP server for any number of control connections, whose PWD reply names the connection
+class FinalReplyServer {
+    private {
+        Socket listener();
+        int port;
+        #! the reply to send after a transfer
+        string final_reply;
+        #! the command ("PWD") or "FINAL", the final reply, whose first reply is held until release() is called
+        *string held;
+        Queue released();
+        int connections = 0;
+        Mutex m();
+        #! the accepting thread and the threads of the connections
+        Counter threads(1);
+        bool stopped = False;
+    }
+
+    constructor(string final_reply, *string held) {
+        self.final_reply = final_reply;
+        self.held = held;
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        port = listener.getPort();
+        background accept();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    int getConnections() {
+        AutoLock al(m);
+        return connections;
+    }
+
+    #! lets the server send the reply that it holds
+    release() {
+        released.push(True);
+    }
+
+    #! ends the server; the client must be disconnected
+    stop() {
+        # end a wait for a release that did not come
+        released.push(True);
+        {
+            AutoLock al(m);
+            stopped = True;
+        }
+        # wakes the accepting thread
+        Socket s();
+        s.connectINET("127.0.0.1", port);
+        s.close();
+        threads.waitForZero();
+        listener.close();
+    }
+
+    private accept() {
+        on_exit threads.dec();
+        while (True) {
+            Socket s = listener.accept();
+            int n;
+            {
+                AutoLock al(m);
+                if (stopped) {
+                    return;
+                }
+                n = ++connections;
+            }
+            threads.inc();
+            background serve(s, n);
+        }
+    }
+
+    #! waits for release() if this is the first reply of the kind that is held
+    private hold(string what) {
+        {
+            AutoLock al(m);
+            if (held != what) {
+                return;
+            }
+            remove held;
+        }
+        released.get();
+    }
+
+    private *string readCommand(Socket s) {
+        string line = "";
+        while (True) {
+            string c = s.recv(1);
+            if (!c.size()) {
+                return NOTHING;
+            }
+            if (c == "\n") {
+                return trim(line);
+            }
+            line += c;
+        }
+    }
+
+    private serve(Socket s, int n) {
+        on_exit threads.dec();
+        try {
+            s.send("220 ready\r\n");
+            Socket data_listener();
+            # the client's data port in active mode
+            *int client_port;
+            while (*string cmd = readCommand(s)) {
+                string verb = (cmd =~ x/^(\S+)/)[0].upr();
+                switch (verb) {
+                    case "USER":
+                        s.send("331 password required\r\n");
+                        break;
+                    case "PASS":
+                        s.send("230 logged in\r\n");
+                        break;
+                    case "EPSV":
+                        data_listener = new Socket();
+                        data_listener.bindINET("127.0.0.1", 0, True, AF_INET);
+                        data_listener.listen();
+                        s.send(sprintf("229 passive (|||%d|)\r\n", data_listener.getPort()));
+                        break;
+                    case "PORT": {
+                        *list<*string> p = (cmd =~ x/(\d+),(\d+)$/);
+                        client_port = p[0].toInt() * 256 + p[1].toInt();
+                        s.send("200 OK\r\n");
+                        break;
+                    }
+                    case "RETR":
+                    case "LIST":
+                    case "STOR":
+                        s.send("150 opening\r\n");
+                        transfer(verb, data_listener, client_port);
+                        hold("FINAL");
+                        s.send(final_reply + "\r\n");
+                        break;
+                    case "PWD":
+                        hold("PWD");
+                        s.send(sprintf("257 \"/%d\"\r\n", n));
+                        break;
+                    case "QUIT":
+                        s.send("221 bye\r\n");
+                        return;
+                    default:
+                        s.send("200 OK\r\n");
+                        break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+
+    private transfer(string verb, Socket data_listener, *int client_port) {
+        Socket data;
+        if (client_port) {
+            data = new Socket();
+            data.connectINET("127.0.0.1", client_port);
+        } else {
+            data = data_listener.accept();
+        }
+        on_exit data.close();
+        if (verb != "STOR") {
+            data.send(FtpClientFinalReplyTest::Data);
+            return;
+        }
+        try {
+            while (data.recv(-1).size()) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+}
+
+class FtpClientFinalReplyTest inherits QUnit::Test {
+    public {
+        #! the data of each download
+        const Data = strmul("data", 5000);
+
+        #! the transfers
+        const Transfers = {
+            "getAsBinary()": auto sub (FtpClient ftp) { return ftp.getAsBinary("a").toString(); },
+            "get(OutputStream)": auto sub (FtpClient ftp) {
+                BinaryOutputStream os();
+                ftp.get("a", os);
+                return os.getData().toString();
+            },
+            "list()": auto sub (FtpClient ftp) { return ftp.list(); },
+            "putData()": auto sub (FtpClient ftp) { ftp.putData(binary("x"), "a"); return NOTHING; },
+            "put(InputStream)": auto sub (FtpClient ftp) {
+                ftp.put(new BinaryInputStream(binary("x")), "a");
+                return NOTHING;
+            },
+        };
+    }
+
+    constructor() : Test("FtpClientFinalReplyTest", "1.0") {
+        addTestCase("a successful final reply", \successTest());
+        addTestCase("an error as the final reply", \errorTest());
+        addTestCase("a reply after the timeout", \lateTest());
+        set_return_value(main());
+    }
+
+    #! calls \a c with a client for each data mode
+    private withClient(string final_reply, *string held, timeout to,
+            code<nothing(FtpClient, FinalReplyServer, string)> c) {
+        foreach bool active in ((False, True)) {
+            FinalReplyServer server(final_reply, held);
+            FtpClient ftp(sprintf("ftp://user:pass@127.0.0.1:%d", server.getPort()));
+            on_exit {
+                ftp.disconnect();
+                server.stop();
+            }
+            ftp.setTimeout(20s);
+            if (active) {
+                ftp.setModePORT();
+            } else {
+                ftp.setModeEPSV();
+            }
+            ftp.connect();
+            ftp.setTimeout(to);
+            c(ftp, server, active ? "active" : "passive");
+        }
+    }
+
+    successTest() {
+        foreach hash<auto> i in (Transfers.pairIterator()) {
+            withClient("226 done", NOTHING, 20s, sub (FtpClient ftp, FinalReplyServer server, string mode) {
+                auto rv = i.value(ftp);
+                assertEq(i.key =~ /^put/ ? NOTHING : Data, rv, i.key + ", " + mode);
+                assertEq("/1", ftp.pwd(), i.key + ", " + mode + ": the same connection");
+            });
+        }
+    }
+
+    #! the error of a transfer whose final reply is an error
+    private static string errorCode(string call, string mode) {
+        if (mode == "active") {
+            return "FTP-DATA-ERROR";
+        }
+        return call =~ /^get/ ? "FTP-GET-ERROR" : (call =~ /^put/ ? "FTP-PUT-ERROR" : "FTP-LIST-ERROR");
+    }
+
+    errorTest() {
+        foreach hash<auto> i in (Transfers.pairIterator()) {
+            withClient("451 failed", NOTHING, 20s, sub (FtpClient ftp, FinalReplyServer server, string mode) {
+                string label = i.key + ", " + mode;
+                assertThrows(errorCode(i.key, mode), "^transfer completion failed: 451 failed", i.value, ftp, label);
+                assertEq("/1", ftp.pwd(), label + ": the same connection is usable");
+                assertEq(1, server.getConnections(), label);
+            });
+        }
+    }
+
+    lateTest() {
+        hash<auto> calls = Transfers + {"pwd()": auto sub (FtpClient ftp) { return ftp.pwd(); }};
+        foreach hash<auto> i in (calls.pairIterator()) {
+            withClient("226 done", i.key == "pwd()" ? "PWD" : "FINAL", 500ms,
+                sub (FtpClient ftp, FinalReplyServer server, string mode) {
+                    string label = i.key + ", " + mode;
+                    assertThrows("SOCKET-TIMEOUT", i.value, ftp, label);
+                    # the reply is sent now
+                    server.release();
+                    ftp.setTimeout(20s);
+                    assertEq("/2", ftp.pwd(), label + ": the reply of a new connection");
+                    assertEq("/2", ftp.pwd(), label + ": the same connection");
+                    assertEq(2, server.getConnections(), label);
+                });
+        }
+    }
+}

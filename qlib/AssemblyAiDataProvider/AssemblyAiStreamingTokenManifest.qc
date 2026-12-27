@@ -35,13 +35,18 @@ public class AssemblyAiStreamingTokenManifest {
         const list<hash<RestSchemaActionInfo>> Manifest = (
             <RestSchemaActionInfo>{
                 "action": "create-streaming-token",
-                "method": "GET",
-                "path": "/v3/token",
+                "method": "POST",
+                "path": "/v1/token",
                 "operation_id": "generateStreamingToken",
                 "display_name": "Create streaming token",
                 "short_desc": "Issue a temporary credential for real-time transcription",
                 "desc": "Create a temporary token for a real-time transcription WebSocket session. Limit token validity and session duration before sharing the token with a client application.",
                 "groups": ("Real-Time Speech",),
+                "fields": {
+                    "product": <RestSchemaFieldOverlayInfo>{"display_name": "Product", "short_desc": "The product that the token is for",
+                        "desc": "The product that the token is for; this action creates tokens for real-time speech only.",
+                        "default_value": "streaming", "allowed_values": (<AllowedValueInfo>{"value": "streaming", "display_name": "Real-time speech"},)},
+                },
             },
         );
     }

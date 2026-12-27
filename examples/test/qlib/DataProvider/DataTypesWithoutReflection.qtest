@@ -301,7 +301,7 @@ auto sub x_code_int() { return num().acceptsValue(int sub () { return 1; }); }
 auto sub convert(object t, auto v) { return t.acceptsValue(v); }
 auto sub convertWith(code c, object t, auto v) { return c(t, v); }
 
-# a trusted call that library code makes for this one: no sandbox governs it, but the restrictions stay in force
+# a trusted call that library code makes for this one: neither the sandbox nor the restrictions of this code govern it
 auto sub trusted() {
     return map plain(TrustedTypeCalls::convert($1[0], $1[1])), ((num(), 1), (str(), "a"), (AbstractDataProviderType::get(AutoType), Color::Red),
         (rec(), {"a": "x", "n": 2}), (AbstractDataProviderType::get("auto"), (1, "a")),
@@ -473,7 +473,8 @@ hash<auto> sub own_types() {
         assertEq((1, "a", ("enum<Color>", 1), {"a": "x", "n": 2}, (1, "a"), ("a",)), expected);
         foreach hash<auto> i in (Restrictions.pairIterator()) {
             Program p = makeProgram(i.value);
-            assertEq((False, i.key != "sandbox only"), p.callFunction("trusted_state"), i.key);
+            # neither the sandbox nor the parse options of the calling code govern the code of the call
+            assertEq((False, False), p.callFunction("trusted_state"), i.key);
             assertEq(expected, p.callFunction("trusted"), i.key);
             assertEq((1, 12, "a", ("enum<Color>", 1), {"a": 1}, (1, "a")), p.callFunction("trusted_library_types"),
                 i.key);

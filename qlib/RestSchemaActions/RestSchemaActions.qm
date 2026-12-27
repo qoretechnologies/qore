@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -434,12 +434,15 @@ module RestSchemaActions {
         values, or loses one of them
     |a new operation on an exported path|an operation removed or its \c operationId renamed
     |a new optional member of an object in an option (not reported)|a new required member of an object in an option, or \
-        a member that becomes required
+        a member that is removed, becomes required, or changes its type
     |a new output field|an output field removed, or an output field that can now have a value that the old schema does \
         not describe
     |a documentation change|the request content type or the response code of the output changing
 
-    The rules for allowed values are the same for the values of an option and for the elements of its list.
+    The rules for allowed values are the same for the values of an option, the elements of its list, and the members of
+    the objects in it, also if one of several alternative types has the allowed values.
+
+    An element of a list or a value of a map in an object that can no longer be \c null has another type.
 
     What a caller gives and what a reader gets are judged in opposite directions.  The new schema has to accept every
     request that the old one accepted, and the old schema has to describe every value that the new one can return.  The
@@ -451,21 +454,35 @@ module RestSchemaActions {
         list, a string that becomes a date, or an integer that becomes a number
     |a field of any type that gets a type|a field with a type that can now have any type
     |one of several alternative types dropped|a new alternative type
+    |a value that gets a list of allowed values, or loses one of them|a value that gets more allowed values, or whose \
+        list of them is dropped
     |a new member (reported only for the output itself)|a member removed
 
-    Another name for a type with the same contents is no difference for a reader, and is not reported.
+    Another name for a type with the same contents is no difference for a reader or for a member of an object in an
+    option, and is not reported.
 
     A difference inside an object or a list is reported once for each option or output, with its shortest path: in
     <tt>filter.items[].id</tt>, \c [] stands for the elements of a list, and a name such as <tt>\<Page\></tt> after a
-    field tells which of several alternative objects is meant.  Types can refer to themselves.
+    field tells which of several alternative objects is meant.  Types can refer to themselves; a difference of an output
+    that does is reported for the output only.
 
-    Inside the objects of an option, only required members are compared: a member that is removed, changes its type, or
-    gets other allowed values is not reported.  Changed allowed values of the output are not reported either.
+    The values of a map, an object whose schema gives a type for the members that it does not declare
+    (\c additionalProperties), are compared like a member; their path ends with <tt>{}</tt>, as in
+    <tt>metadata{}</tt>.  Lists in a map are compared with their elements.  For an object or a union the type
+    of a map says only that, and for a plain value only its type, so other members, alternatives or allowed values of
+    them are not reported.  An object that only starts or stops accepting undeclared members of any type is not
+    reported either.
 
     An update is then: import a named revision, run the report, adopt it or stop.
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_11 RestSchemaActions v1.11
+    - @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift" also reports members of the objects in an option that
+      are removed, or change their type or allowed values, changed allowed values of an option with several alternative
+      types, and changed allowed values and map values of the output (see @ref restschemaactions_drift)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10285">issue 10285</a>)
 
     @section restschemaactionsv1_10 RestSchemaActions v1.10
     - an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before it changes anything if the

@@ -2562,6 +2562,14 @@ public:
     //! Returns true if a sandbox governed the thread that captured the object
     DLLEXPORT bool isSandboxed() const;
 
+    //! Returns the remaining time in microseconds of the tightest captured wall-time or CPU-time limit, or -1 if none
+    /** Returns 0 if any captured time limit has expired, is used up, or could not be enforced.
+        Memory-only and stack-only limits are not time limits and do not contribute.
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int64 timeLimitRemainingUs() const;
+
     //! Returns true if both objects captured the same sandbox (or both captured none) for code with the same
     //! functional-domain restrictions
     /** Work captured under the same sandbox can be combined, for example into one batch, and run under either

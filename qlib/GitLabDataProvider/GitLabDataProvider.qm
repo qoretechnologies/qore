@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -168,6 +168,12 @@ module GitLabDataProvider {
 /** @page gitlabdataproviderrelnotes Release Notes
 
 
+    @section gitlabdataproviderv1_4 GitLabDataProvider v1.4
+    - the @ref gitlabdataprovider_pinned "GitLab 19.8 schema" updates the action options and output types,
+      including list results, date-time values for merge requests and empty responses to variable deletions
+    - @ref GitLabDataProvider::GitLabCreateCommitDataProvider "Create a commit" accepts \c allow_empty to
+      create a commit without file changes
+
     @section gitlabdataproviderv1_3 GitLabDataProvider v1.3
     - searches of projects with \c ">=" and \c "<=" on the last activity include projects with exactly the given time
     - with a text that is no date in a condition on the last activity, a search finds no project, and an update or a
@@ -205,8 +211,8 @@ module GitLabDataProvider {
 
     <b>Two actions are hand-written</b>, for two different reasons:
 
-    |!Action|!Why a schema cannot generate it
-    |\c postApiV4ProjectsIdRepositoryCommits|GitLab's description declares that one operation with a placeholder request body.  See @ref GitLabDataProvider::GitLabCreateCommitDataProvider "GitLabCreateCommitDataProvider"
+    |!Action|!Why it has its own provider
+    |\c postApiV4ProjectsIdRepositoryCommits|The provider keeps its typed list of file changes and its branch and commit dropdowns.  See @ref GitLabDataProvider::GitLabCreateCommitDataProvider "GitLabCreateCommitDataProvider"
     |\c get_project_id_by_url|No GitLab endpoint takes a URL; recovering a project path from one is the action itself.  See @ref GitLabDataProvider::GitLabProjectIdByUrlDataProvider "GitLabProjectIdByUrlDataProvider"
 
     @section gitlabdataprovider_pinned The Pinned Schema
@@ -216,12 +222,12 @@ module GitLabDataProvider {
 
     |!Property|!Value
     |Source|https://gitlab.com/gitlab-org/gitlab <tt>doc/api/openapi/openapi_v3.yaml</tt>
-    |SHA-256|\c 1c16d4750bd37b52386a7ea58216398434152f2789e9405a3f60af3c41e63b1b
-    |GitLab version|19.3.0-pre
-    |Imported|2026-08-10
+    |SHA-256|\c 223e01ded8f993e1e35f5429bd2db3b26a549bc0ca6e8ff92c7ec0de1afdd39b
+    |GitLab version|19.8
+    |Imported|2026-12-27
 
-    The committed copy is pruned to the exported operations and everything they reference - 35 of 1284
-    paths and 70 of 865 component schemas.  That is not only a size reduction: the full 3.3 MB document
+    The committed copy is pruned to the exported operations and everything they reference - 35 of 1458
+    paths and 80 of 1279 component schemas.  That is not only a size reduction: the full 5.6 MiB document
     takes several seconds to parse, which is not a reasonable cost to pay on every data provider
     construction.
 
@@ -406,7 +412,7 @@ cast<DelayedObservable>(event).observersReady();
 
     @section gitlabdataprovider_ex_call Calling an Endpoint the Manifest Does Not Export
 
-    The application exports a reviewed subset of GitLab's API - 70 actions covering 69 of 1752 operations,
+    The application exports a reviewed subset of GitLab's API - 70 actions covering 69 of 1987 operations,
     the two counts differing because \c get_project_id_by_url reads a project through the same endpoint
     the generated \c getApiV4ProjectsId already exports.  For
     anything else, the generic API call action reaches the rest of it with the same connection and

@@ -42,7 +42,9 @@
     Callers can give any key, so a key whose build fails leaves no entry in the map, and the builder raises an
     exception for a key that it does not know: it must look the key up only in trusted metadata, and never use it as
     code, a module name or a path that it does not check.  The threads that waited for the key build it again, or
-    fail, on their own.  The creator can also limit the number of entries.
+    fail, on their own.  Code that a sandbox governs gets the error of a key whose build failed again for a short time
+    without another build, as for a @ref Qore::Thread::LazySharedValue "LazySharedValue".  The creator can also limit
+    the number of entries.
 
     @note see @ref Qore::Thread::LazySharedValue "LazySharedValue" for the two modes of the object (process-shared and
     private), the rules of the builder, the value (also the limits of its check: each value of a process-shared map is

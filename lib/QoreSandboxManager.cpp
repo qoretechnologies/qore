@@ -592,39 +592,83 @@ struct DLLLOCAL qore_fs_security_private {
         parent = pos ? path.substr(0, pos) : "/";
     }
 
-    //! Returns true if the directory holding the given path is on a procfs file system, wherever it is mounted
-    static bool is_in_proc(const std::string& path) {
+    //! Checks if the directory holding the given path is on a procfs file system, wherever it is mounted
+    /** @return 1 if it is, 0 if not, a negative error number if it cannot be determined
+    */
+    static int is_in_proc(const std::string& path) {
 #ifdef __linux__
         std::string parent, leaf;
         splitPath(path, parent, leaf);
         struct statfs sfs;
-        return !statfs(parent.c_str(), &sfs) && static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC;
+        if (statfs(parent.c_str(), &sfs)) {
+            return -errno;
+        }
+        return static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC ? 1 : 0;
 #else
-        return false;
+        return 0;
 #endif
+    }
+
+    //! Returns the path of components below a canonical directory
+    static std::string joinPath(const std::string& base, const std::vector<std::string>& comps) {
+        std::string result = base == "/" ? std::string() : base;
+        for (const std::string& c : comps) {
+            result += '/';
+            result += c;
+        }
+        return result.empty() ? "/" : result;
+    }
+
+    //! Adds the components of a path to those that are still to be resolved, which are kept in reverse order
+    /** Empty components (from "//" or a trailing separator) and "." are dropped
+    */
+    static void pushComponents(std::vector<std::string>& rest, const std::string& path) {
+        size_t end = path.size();
+        while (true) {
+            size_t sep = end ? path.rfind('/', end - 1) : std::string::npos;
+            size_t begin = sep == std::string::npos ? 0 : sep + 1;
+            if (end > begin && path.compare(begin, end - begin, ".")) {
+                rest.push_back(path.substr(begin, end - begin));
+            }
+            if (sep == std::string::npos) {
+                break;
+            }
+            end = sep;
+        }
+    }
+
+    //! Raises the exception for a path that cannot be resolved because of an error of the operating system
+    static std::string canonError(const char* path, int err, ExceptionSink* xsink, QoreCanonFailure* failure) {
+        if (failure) {
+            failure->os_err = err;
+        }
+        // the message names the path as given only, never a link target or a directory reached while resolving it
+        // (qore#7498)
+        xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s", qore_msg_path(path).c_str(),
+            strerror(err));
+        return "";
     }
 
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
     /** realpath() requires every component of the path to exist, but a path naming a file that
-        has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc,
-        so the deepest existing ancestor is resolved with realpath() and the remaining components
-        are appended.
+        has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc.
+        Such a path is resolved one component after the other, as the OS does it, from the
+        deepest directory known: each one that exists is resolved by the OS, with realpath().
 
-        Components below the deepest existing ancestor do not exist, so they cannot be symbolic
-        links; "." and ".." in that unresolved tail are therefore folded lexically, which is
-        exactly what the OS would do with them.  A ".." that pops past the resolved ancestor is
-        applied to the ancestor with realpath() instead, so symbolic links in the existing prefix
-        are always resolved by the OS.
+        A component that is missing cannot be a symbolic link, and neither can those after it: they
+        are appended, and ".." removes the one before it.  What follows a ".." that removed the last
+        missing component is looked up again, as it can exist, and be a link: the OS follows it as
+        soon as the missing component is made ("missing/../link/../name").
 
         A dangling symbolic link - one that exists but whose target does not - makes realpath()
         fail with ENOENT, so it is resolved here with readlink(); otherwise the link path rather
         than the link target would be subjected to the containment checks, and a link inside the
         sandbox root pointing outside it could be used to create files outside the root.
 
-        Only a missing component (ENOENT, ENOTDIR) is resolved this way; any other realpath()
-        error means that the path cannot be resolved safely, and guessing at a canonical form
-        that the containment checks would then trust could place a path outside the sandbox
-        inside it.
+        Only ENOENT and ENOTDIR mean that a component is missing; any other error means that the
+        path cannot be resolved safely, and guessing at a canonical form that the containment
+        checks would then trust could place a path outside the sandbox inside it.  A name can be
+        too long only as a whole: the components are looked up below their resolved directory.
 
         Errors name the path as given, in the form for the code that the messages are built for: without its
         directories in a scope of messages for code restricted from external information (qore_msg_path(), a module
@@ -658,63 +702,101 @@ struct DLLLOCAL qore_fs_security_private {
             probe += path;
         }
 
-        // the components below the deepest existing ancestor, in path order
-        std::vector<std::string> tail;
-        // the deepest existing ancestor of the path
-        std::string base;
+        std::unique_ptr<char, decltype(&free)> real(realpath(probe.c_str(), nullptr), &free);
+        if (real) {
+            return real.get();
+        }
+        int err = errno;
+        if (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG) {
+            return canonError(path, err, xsink, failure);
+        }
+
+        // the canonical path of what exists of the path
+        std::string base = "/";
+        // the components after it that do not exist, in path order; ".." is not one of them
+        std::vector<std::string> missing;
+        // the components that are still to be resolved, in reverse order
+        std::vector<std::string> rest;
+        // most often only the last component is missing
+        std::string parent, leaf;
+        splitPath(probe, parent, leaf);
+        if (!leaf.empty() && leaf != "." && leaf != ".." && (real.reset(realpath(parent.c_str(), nullptr)), real)) {
+            base = real.get();
+            rest.push_back(leaf);
+        } else {
+            pushComponents(rest, probe);
+        }
+
         // the number of symbolic links resolved manually, to break symbolic link loops
         unsigned links = 0;
+        // each round takes one component, and only the target of a link, which is counted, adds any
+        size_t rounds = 0;
+        while (!rest.empty()) {
+            if (!(++rounds % 1000) && qore_check_cancel(xsink, "path resolution")) {
+                return "";
+            }
+            std::string comp = std::move(rest.back());
+            rest.pop_back();
 
-        while (true) {
-            std::unique_ptr<char, decltype(&free)> real(realpath(probe.c_str(), nullptr), &free);
+            if (!missing.empty()) {
+                if (comp == "..") {
+                    missing.pop_back();
+                } else {
+                    missing.push_back(std::move(comp));
+                }
+                continue;
+            }
+            // ".." at the root is the root
+            if (comp == ".." && base == "/") {
+                continue;
+            }
+
+            std::string next = base == "/" ? base + comp : base + "/" + comp;
+            real.reset(realpath(next.c_str(), nullptr));
             if (real) {
                 base = real.get();
-                break;
+                continue;
             }
-            // save errno before any other system call can overwrite it
-            int err = errno;
-            if (err != ENOENT && err != ENOTDIR) {
-                // the message names the path as given only, never a link target or a directory reached while
-                // resolving it (qore#7498)
-                if (failure) {
-                    failure->os_err = err;
-                }
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                    qore_msg_path(path).c_str(), strerror(err));
-                return "";
+            err = errno;
+            // the parent of what exists is never missing
+            if (comp == ".." || (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG)) {
+                return canonError(path, err, xsink, failure);
             }
 
 #if defined(HAVE_LSTAT) && defined(HAVE_READLINK)
-            // a dangling symbolic link exists but cannot be resolved by realpath(); resolve it
-            // here so that its target is subject to the containment checks
             struct stat sb;
-            if (!lstat(probe.c_str(), &sb) && S_ISLNK(sb.st_mode)) {
+            if (!lstat(next.c_str(), &sb)) {
+                if (!S_ISLNK(sb.st_mode)) {
+                    // it was made meanwhile, or realpath() cannot give it for its length
+                    if (err == ENAMETOOLONG) {
+                        return canonError(path, err, xsink, failure);
+                    }
+                    base = std::move(next);
+                    continue;
+                }
+                // a dangling symbolic link exists but cannot be resolved by realpath(); resolve it here so that its
+                // target is subject to the containment checks
                 if (++links > qore_sandbox_max_symlinks) {
-                    if (failure) {
-                        failure->os_err = ELOOP;
-                    }
-                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                        qore_msg_path(path).c_str(), strerror(ELOOP));
-                    return "";
+                    return canonError(path, ELOOP, xsink, failure);
                 }
-                char buf[QORE_PATH_MAX + 1];
-                ssize_t len = readlink(probe.c_str(), buf, QORE_PATH_MAX);
-                if (len < 0) {
-                    int link_err = errno;
-                    if (failure) {
-                        failure->os_err = link_err;
-                    }
-                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a link cannot be "
-                        "read: %s", qore_msg_path(path).c_str(), strerror(link_err));
-                    return "";
+                // the whole target: the checks must judge the path that the operating system follows
+                std::string target;
+                if (q_readlink(AT_FDCWD, next.c_str(), target)) {
+                    return canonError(path, errno, xsink, failure);
                 }
-                assert(len <= QORE_PATH_MAX);
-                buf[len] = '\0';
+                // no system call takes such a target as it is (only an unusual file system can have one)
+                if (target.empty() || target.find('\0') != std::string::npos) {
+                    return canonError(path, EINVAL, xsink, failure);
+                }
                 // a link in procfs that does not resolve is a link to an object without a path (ex: /proc/self/fd/N,
                 // also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed file ("/path
                 // (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and it is not
                 // resolved as a link, which would name another file (qore#7498)
-                if (is_in_proc(probe)) {
+                int in_proc = is_in_proc(next);
+                if (in_proc < 0) {
+                    return canonError(path, -in_proc, xsink, failure);
+                }
+                if (in_proc) {
                     if (failure) {
                         failure->descriptor = true;
                     }
@@ -723,75 +805,27 @@ struct DLLLOCAL qore_fs_security_private {
                         "applied to it", qore_msg_path(path).c_str());
                     return "";
                 }
-                if (*buf == '/') {
-                    probe = buf;
-                } else {
-                    // a relative link target is resolved against the directory holding the link
-                    std::string parent, leaf;
-                    splitPath(probe, parent, leaf);
-                    probe = parent == "/" ? parent + buf : parent + "/" + buf;
+                // a relative link target is resolved against the directory holding the link
+                if (target[0] == '/') {
+                    base = "/";
                 }
+                pushComponents(rest, target);
                 continue;
+            }
+            err = errno;
+            if (err != ENOENT && err != ENOTDIR) {
+                // it is not known if this is a link
+                return canonError(path, err, xsink, failure);
+            }
+#else
+            if (err == ENAMETOOLONG) {
+                return canonError(path, err, xsink, failure);
             }
 #endif
-
-            // realpath() cannot fail on the root, so the loop always terminates before the root
-            // is consumed; this is defensive only
-            if (probe == "/") {
-                if (failure) {
-                    failure->os_err = err;
-                }
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                    qore_msg_path(path).c_str(), strerror(err));
-                return "";
-            }
-
-            std::string parent, leaf;
-            splitPath(probe, parent, leaf);
-            // empty components (from "//" or a trailing separator) and "." are dropped
-            if (!leaf.empty() && leaf != ".") {
-                tail.insert(tail.begin(), leaf);
-            }
-            probe = parent;
+            missing.push_back(std::move(comp));
         }
 
-        // fold the unresolved components onto the resolved ancestor
-        std::vector<std::string> comps;
-        for (const std::string& c : tail) {
-            if (c != "..") {
-                comps.push_back(c);
-                continue;
-            }
-            if (!comps.empty()) {
-                comps.pop_back();
-                continue;
-            }
-            // ".." at the root is the root
-            if (base == "/") {
-                continue;
-            }
-            // the tail has popped back into the existing prefix; let the OS resolve the parent so
-            // that symbolic links in the prefix are followed
-            std::string up = base + "/..";
-            std::unique_ptr<char, decltype(&free)> real(realpath(up.c_str(), nullptr), &free);
-            if (!real) {
-                int err = errno;
-                if (failure) {
-                    failure->os_err = err;
-                }
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a parent "
-                    "directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
-                return "";
-            }
-            base = real.get();
-        }
-
-        std::string result = base == "/" ? std::string() : base;
-        for (const std::string& c : comps) {
-            result += '/';
-            result += c;
-        }
-        return result.empty() ? "/" : result;
+        return joinPath(base, missing);
     }
 };
 
@@ -1007,12 +1041,19 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
     // the object that the name reaches must be the one at its canonical path: a name through a procfs link (ex:
     // /proc/self/fd/N) reaches the object of the link, whatever a file at the path that the link shows is (ex: a file
     // named "/x (deleted)" made for the link of a removed file "/x"); O_PATH opens the object without opening the file
-    // (no side effect), and a name that reaches nothing is not checked here (qore#7498)
+    // (no side effect), and a name that reaches nothing is not checked here (qore#7498); with any other error, it is
+    // not known what the name reaches
     {
         int pfd;
         do {
             pfd = qore_move_internal_descriptor(open(path, O_PATH | O_CLOEXEC));
         } while (pfd < 0 && errno == EINTR);
+        if (pfd < 0 && errno != ENOENT && errno != ENOTDIR) {
+            int err = errno;
+            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+                strerror(err));
+            return false;
+        }
         if (pfd >= 0) {
             ON_BLOCK_EXIT(close, pfd);
             struct stat obuf, cbuf;
@@ -3884,7 +3925,12 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
 
         module_root = module_path;
         struct stat sb;
-        if (stat(module_path, &sb) || !S_ISDIR(sb.st_mode)) {
+        // the module's file or directory must be there: a path that cannot be looked at (a directory that was removed,
+        // the source path that a module in a compiled program keeps) does not tell which directory is the module's
+        if (stat(module_path, &sb) || (!S_ISDIR(sb.st_mode) && !S_ISREG(sb.st_mode))) {
+            return false;
+        }
+        if (!S_ISDIR(sb.st_mode)) {
             size_t sep = module_root.find_last_of("/\\");
             if (sep == std::string::npos) {
                 // A module name alone does not establish a safe resource directory.
@@ -6019,6 +6065,10 @@ static QoreListNode* qore_call_private_data_visitor(Visitor visitor, Holder* pd,
     return values;
 }
 
+//! the walks of the thread that its cancellation or an interrupt or a limit of its code stopped
+/** see qore_value_check_stops() */
+static thread_local constinit unsigned qore_value_check_stop_count = 0;
+
 #ifdef DEBUG
 //! the try-lock of the next publication walk of the thread that reports busy (1 for the first), 0 for none (tests,
 //! qore#6945)
@@ -6501,6 +6551,12 @@ public:
         return !unmarkable;
     }
 
+    //! the state of the calling code stopped the walk
+    void setStopped() {
+        stopped_by_limit = true;
+        ++qore_value_check_stop_count;
+    }
+
     //! Counts a step of the walk, a value visited or a hop of a chain of references, and applies the checkpoint every
     //! 4096 steps; returns false if the walk is refused (bound or stop)
     bool countStep() {
@@ -6514,7 +6570,7 @@ public:
             }
             if (shared_count) {
                 if (qore_check_cancel(nullptr, "registered object check")) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check the limits of the sandbox of the calling code stopped");
                 }
             } else {
@@ -6524,13 +6580,13 @@ public:
 #ifdef DEBUG
                 // a test stops the check here, as a limit of the sandbox would
                 if (qore_dbg_registered_change_check_stop_take()) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check was stopped at a checkpoint (debug test)");
                 }
 #endif
                 if (publication && !pub_governed ? qore_check_cancel_no_limits("publication check")
                         : qore_check_cancel(nullptr, publication ? "publication check" : "registration check")) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check the cancellation or an interrupt of the thread, or a limit of "
                         "the sandbox of the calling code, stopped");
                 }
@@ -8537,6 +8593,7 @@ private:
         }
         if (governed ? qore_check_cancel(nullptr, "registered object marking")
                 : qore_check_cancel_no_limits("registered object marking")) {
+            ++qore_value_check_stop_count;
             setFailure(QRMR_CANCELLED, nullptr);
             return true;
         }
@@ -9745,6 +9802,10 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 
 bool qore_provenance_refuses_host_publication(const QoreSandboxContext& ctx) {
     return qore_provenance_names_sandbox(ctx) && !qore_provenance_is_trusted_sandbox(ctx);
+}
+
+unsigned qore_value_check_stops() {
+    return qore_value_check_stop_count;
 }
 
 bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool governed,

@@ -44,8 +44,7 @@ public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetD
         const TablesChildName = "tables";
 
         #! The action ID of the hand-written commit-creation action
-        /** Hand-written because GitLab's own description declares this operation with a placeholder
-            request body; see @ref GitLabDataProvider::GitLabSchema "GitLabSchema".
+        /** See @ref GitLabDataProvider::GitLabCreateCommitDataProvider "GitLabCreateCommitDataProvider".
         */
         const CreateCommitAction = "postApiV4ProjectsIdRepositoryCommits";
 

@@ -2105,6 +2105,17 @@ public:
         return !static_cast<bool>(*this);
     }
 
+    //! Returns the result of a test of the session, false without one
+    /** For a caller that must not hold a reference, as the last one destroys the session: \a test runs with the lock
+        held, and must not lock anything.  A registration check that must not wait calls this too: the lock is held only
+        while the pointer is copied or replaced and by such a test, never while anything is waited for or released
+    */
+    template <typename F>
+    DLLLOCAL bool test(F test) const {
+        std::lock_guard<std::mutex> lck(m);
+        return p && test(*p);
+    }
+
     DLLLOCAL H2SessionHolder& operator=(Http2SessionPtr n) {
         // the previous session and records are released after the lock
         Http2SessionPtr old;
@@ -3253,7 +3264,13 @@ public:
         is a single-threaded working copy used only from the I/O thread.
     */
     std::unordered_map<int64_t, std::shared_ptr<QuicSession>> quic_sessions;
-    //! Lock ordering: QoreSocketObject::priv->m → quic_sessions_lock → QuicSession::mtx_ (never reverse)
+    //! Protects @ref quic_sessions; taken after QoreSocketObject::priv->m, never before it
+    /** No thread waits for the lock of a session (QuicSession::mtx_) while it holds this lock: code can run with the
+        lock of a session held that waits for this lock, such as a registration check of the socket
+        (getQuicValuesForCheck(); qore#9742): the session reads the input stream of a module with its lock held.
+        Take the sessions out of the map, or references to them, with the lock held, and use them after it.  Only the
+        locks of a session's queues are taken with this lock held, under which no code runs.
+    */
     mutable QoreThreadLock quic_sessions_lock;
 
     //! Add a QUIC session to the session map
@@ -3281,8 +3298,7 @@ public:
     }
 
     //! Get a QUIC session by session ID
-    /** Acquires quic_sessions_lock internally; caller may hold priv->m (safe per
-        lock ordering: priv->m → quic_sessions_lock → QuicSession::mtx_).
+    /** Acquires quic_sessions_lock internally; caller may hold priv->m (see @ref quic_sessions_lock)
     */
     DLLLOCAL std::shared_ptr<QuicSession> getQuicSession(int64_t session_id) {
         AutoLocker al(quic_sessions_lock);
@@ -3353,14 +3369,7 @@ public:
     }
 
     DLLLOCAL ~qore_socket_private() {
-        // Clear dispatcher references in all QUIC sessions before destroying the dispatcher
-        {
-            AutoLocker al(quic_sessions_lock);
-            for (auto& [id, session] : quic_sessions) {
-                session->clearDispatcher();
-            }
-        }
-
+        // also clears the references of the QUIC sessions to the dispatcher, which is destroyed after them
         close_internal();
 
         // Free the shared server SSL_CTX after all sessions are destroyed
@@ -4004,15 +4013,16 @@ public:
         // closes this socket again.
 
         // QUIC sessions and HTTP/2 stream callbacks are released before the descriptor is closed; clear dispatcher
-        // references before the sessions go away to avoid dangling pointers
+        // references before the sessions go away to avoid dangling pointers, but after quic_sessions_lock, as this
+        // waits for the lock of a session (see there); the dispatcher lives as long as this object
         {
             std::unordered_map<int64_t, std::shared_ptr<QuicSession>> old_quic_sessions;
             {
                 AutoLocker al(quic_sessions_lock);
-                for (auto& [id, session] : quic_sessions) {
-                    session->clearDispatcher();
-                }
                 old_quic_sessions.swap(quic_sessions);
+            }
+            for (auto& [id, session] : old_quic_sessions) {
+                session->clearDispatcher();
             }
             // a thread waiting for the peer's SETTINGS (Socket::waitForQuicSettings()) is woken by the close;
             // release half-read body InputStream thread assignments immediately so a foreign shared_ptr
@@ -7242,9 +7252,17 @@ public:
 
     DLLLOCAL static QoreListNode* poll(const QoreListNode* poll_list, int timeout_ms, ExceptionSink* xsink);
 
-    //! returns the Qore values held by the socket (event queue/arg, warning queue/arg) for the sandbox trusted-value
-    //! check, or nullptr if a lock is contended or allocation fails
+    //! returns the Qore values held by the socket (event queue/arg, warning queue/arg, and the values in the queues of
+    //! its QUIC sessions) for the sandbox trusted-value check, or nullptr if a lock is contended, allocation fails, or
+    //! a stream that an HTTP/2 or QUIC session sends can hold values that are not known (qore#9742)
     DLLLOCAL QoreListNode* getValuesForCheck() const;
+
+    //! adds the values in the queues of the socket's QUIC sessions to \a values (qore#9742)
+    /** @return 0 if all values were given, -1 if they cannot be read; see getValuesForCheck()
+
+        @throw std::bad_alloc is handled by the caller
+    */
+    DLLLOCAL int getQuicValuesForCheck(QoreListNode& values) const;
 };
 
 DLLLOCAL QoreListNode* qore_socket_check_values(AbstractPrivateData* pd);

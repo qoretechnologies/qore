@@ -196,6 +196,18 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
         }
     }
 
+    // a context with a sandbox, restrictions or an application cannot be applied directly while a module
+    // initialization or trusted build barrier is active on the thread: the barrier hides the thread's inherited
+    // sandbox context from visit_thread_sandbox_stack() and runtime_module_call_inherits_caller_restrictions(), so
+    // applying such a context directly inside the barrier would run work without its sandbox; hand the context to a
+    // worker thread or task (which has no barrier) instead
+    if (qore_runtime_under_library_init_barrier()
+            && (c.restricted() || c.runtime_po.override.app_pgm_id)) {
+        xsink->raiseException("PERMISSION-DENIED", "cannot apply a call context with a sandbox, restrictions or an "
+            "application while a module initialization or trusted build barrier is active on the thread");
+        return -1;
+    }
+
     // code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
     // context that adds to them: the same sandbox and application, with all of its restrictions; a context never
     // removes a restriction or replaces a sandbox or an application of the running code (code without them, a trusted
@@ -342,6 +354,11 @@ qore_program_id_t QoreCallContext::getApplicationId() const {
     return priv ? priv->getApplicationId() : 0;
 }
 
+int64 QoreCallContext::timeLimitRemainingUs() const {
+    // an empty context fails closed so it is never mistaken for an untimed call
+    return priv ? priv->timeLimitRemainingUs() : 0;
+}
+
 // returns 0 if a context can be applied on the current thread, -1 if not: with CALL-CONTEXT-ERROR if it is empty;
 // on a thread that is not known to Qore, where no exception can be raised (it needs the thread's data), without one
 static int call_context_check_apply(const qore_call_context_private* priv, ExceptionSink* xsink) {
@@ -447,4 +464,22 @@ bool CallContext::restricted() [flags=CONSTANT] {
 *int CallContext::applicationId() [flags=CONSTANT] {
     qore_program_id_t id = ctx->getApplicationId();
     return id ? QoreValue((int64)id) : QoreValue();
+}
+
+//! Returns the remaining time in microseconds of the tightest wall-time or CPU-time limit captured by this context, or @ref nothing if the context has no time limit
+/** Returns @c 0 if any captured time limit has expired, is used up, or could not be enforced.
+    Memory-only and stack-only limits are not time limits and do not contribute.
+
+    @par Example:
+    @code{.py}
+*int rem_us = ctx.timeLimitRemainingUs();
+    @endcode
+
+    @return remaining microseconds (@c >= 0), or @ref nothing if no wall-time or CPU-time limit applies
+
+    @since %Qore 3.0
+ */
+*int CallContext::timeLimitRemainingUs() {
+    int64 rem = ctx->timeLimitRemainingUs();
+    return rem >= 0 ? QoreValue(rem) : QoreValue();
 }

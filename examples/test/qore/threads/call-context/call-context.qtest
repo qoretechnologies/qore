@@ -96,6 +96,8 @@ auto sub in_worker_code(bool use_ctx) {
         addTestCase("the code of a restricted submitter is checked", \codeCheckTest());
         addTestCase("a background worker of a sandboxed app accepts only its starter app (qore#9827)",
             \backgroundWorkerOwnerAppTest());
+        addTestCase("timeLimitRemainingUs() reflects wall/CPU limits and ignores memory/stack limits",
+            \timeLimitRemainingUsTest());
         CallCtxLib::Lib::startWorker();
         on_exit CallCtxLib::Lib::stopWorker();
         set_return_value(main());
@@ -270,5 +272,101 @@ auto sub in_worker_code(bool use_ctx) {
         hash<auto> rdel = w.runWithCtx(actx);
         assertEq("CALL-CONTEXT-ERROR", rdel.error, "deleted starter application is refused with CALL-CONTEXT-ERROR");
         assertNothing(rdel.after_app);
+    }
+
+    timeLimitRemainingUsTest() {
+        # Unsandboxed host context has no time limit
+        CallContext host_ctx = get_call_context();
+        assertNothing(host_ctx.timeLimitRemainingUs(), "unsandboxed host has no time limit");
+
+        # Sandboxed without time limit -> NOTHING
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            p.parse("CallContext sub cap() { return get_call_context(); }", "ctx-untimed");
+            CallContext ctx = p.callFunction("cap");
+            assertTrue(ctx.restricted(), "untimed sandbox context is restricted");
+            assertNothing(ctx.timeLimitRemainingUs(), "untimed sandbox has no time limit");
+        }
+
+        # Sandboxed with memory-only limit -> NOTHING (not a time limit)
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            sm.setMemoryLimit(64 * 1024 * 1024);
+            p.setSandboxManager(sm);
+            p.parse("CallContext sub cap() { return get_call_context(); }", "ctx-memonly");
+            CallContext ctx = p.callFunction("cap");
+            assertNothing(ctx.timeLimitRemainingUs(), "memory-only sandbox has no time limit");
+        }
+
+        # Sandboxed with stack-only limit -> NOTHING (not a time limit)
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            sm.setMaxStackSize(4 * 1024 * 1024);
+            p.setSandboxManager(sm);
+            p.parse("CallContext sub cap() { return get_call_context(); }", "ctx-stackonly");
+            CallContext ctx = p.callFunction("cap");
+            assertNothing(ctx.timeLimitRemainingUs(), "stack-only sandbox has no time limit");
+        }
+
+        # Sandboxed with wall-time limit -> > 0, decreases over time, 0 after expiry, shared by child thread
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            sm.setWallTimeLimit(400);
+            p.setSandboxManager(sm);
+            p.parse("
+hash<auto> sub cap_wall() {
+    CallContext c1 = get_call_context();
+    int r1 = c1.timeLimitRemainingUs();
+    Queue q();
+    background sub () {
+        q.push(get_call_context());
+    }();
+    CallContext child = q.get(10s);
+    int rc = child.timeLimitRemainingUs();
+    usleep(60ms);
+    int r2 = c1.timeLimitRemainingUs();
+    return {\"c1\": c1, \"child\": child, \"r1\": r1, \"rc\": rc, \"r2\": r2};
+}", "ctx-wall");
+            hash<auto> res = p.callFunction("cap_wall");
+            assertGt(0, res.r1, "wall limit initial remaining > 0");
+            assertLe(400000, res.r1, "wall limit initial remaining <= 400ms");
+            assertGt(0, res.rc, "child thread shares timed wall budget");
+            assertLe(res.r1, res.rc, "child thread remaining <= parent initial");
+            assertLt(res.r1, res.r2, "wall limit remaining decreases over time");
+            usleep(450ms);
+            assertEq(0, res.c1.timeLimitRemainingUs(), "expired wall limit reports 0");
+            assertEq(0, res.child.timeLimitRemainingUs(), "child context sharing expired wall limit reports 0");
+        }
+
+        # Sandboxed with CPU-time limit -> > 0 and <= limit, drops to 0 when expired
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            sm.setCPUTimeLimit(150);
+            p.setSandboxManager(sm);
+            p.parse("
+CallContext sub cap_cpu(Queue out) {
+    CallContext c = get_call_context();
+    out.push(c);
+    out.push(c.timeLimitRemainingUs());
+    int x = 0;
+    while (True) {
+        ++x;
+    }
+    return c;
+}", "ctx-cpu");
+            Queue out();
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("cap_cpu", out));
+            CallContext c = out.get(10s);
+            *int rem0 = out.get(10s);
+            assertGt(0, rem0, "CPU limit initial remaining > 0");
+            assertLe(150000, rem0, "CPU limit initial remaining <= 150ms");
+            assertEq(0, c.timeLimitRemainingUs(), "expired CPU limit reports 0");
+        }
     }
 }

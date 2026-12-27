@@ -1413,6 +1413,36 @@ void qore_file_ops::makeOwnedSpecialImpl(QoreFile* b, int fd) {
     b->priv->owned_special = true;
 }
 
+#ifdef HAVE_READLINK
+int q_readlink(int dirfd, const char* path, std::string& target) {
+    // far above the longest target that an operating system stores (PATH_MAX): a file system that gives more is not
+    // read without a limit
+    static constexpr size_t max_size = 1024 * 1024;
+    target.clear();
+    // a result that fills the buffer can be cut, also if the target had this length when its status was read, as the
+    // link can be replaced meanwhile: only a result that is shorter than the buffer is whole
+    std::string buf;
+    for (size_t size = 512; size <= max_size; size *= 2) {
+        buf.resize(size);
+#ifdef _Q_WINDOWS
+        ssize_t len = readlink(path, &buf[0], size);
+#else
+        ssize_t len = readlinkat(dirfd, path, &buf[0], size);
+#endif
+        if (len < 0) {
+            return -1;
+        }
+        if (static_cast<size_t>(len) < size) {
+            buf.resize(static_cast<size_t>(len));
+            target.swap(buf);
+            return 0;
+        }
+    }
+    errno = ENAMETOOLONG;
+    return -1;
+}
+#endif
+
 int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_path, std::string& canon) {
     canon.clear();
 #ifdef _Q_WINDOWS

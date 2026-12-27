@@ -37,7 +37,7 @@
 %requires Logger >= 1.8
 
 module AssemblyAiRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling AssemblyAI speech-to-text REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -83,7 +83,7 @@ sub set_masked_chain(*hash<auto> next) {
     The %AssemblyAiRestClient module provides an API for calling
     <a href="https://www.assemblyai.com">AssemblyAI</a> speech-to-text REST services.
 
-    AssemblyAI provides transcription with Universal-3.5 Pro and Universal-2, plus optional analytics
+    AssemblyAI provides transcription with its Universal speech models, plus optional analytics
     (sentiment, summarization, entity detection, content safety, topic
     detection).  The transcription API is asynchronous: callers submit an
     audio URL and poll a job until completion.
@@ -151,6 +151,14 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     origin (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()").
 
     @section AssemblyAiRestClientRelnotes Release Notes
+
+    @subsection AssemblyAiRestClientv1_7 AssemblyAiRestClient v1.7
+    - LLM Gateway requests go to the hosts that the vendor documents now (\c llmgw.us.assemblyai.com and
+      \c llmgw.eu.assemblyai.com), and short-audio uploads name the model \c universal-3-6-pro, which replaces the
+      retired \c universal-3-5-pro
+    - added the services \c token and \c agents-token to \c AssemblyAiRestClientIo::getServiceClient() for the hosts
+      that create temporary tokens
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
 
     @subsection AssemblyAiRestClientv1_6 AssemblyAiRestClient v1.6
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -322,13 +330,14 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
     }
 
     #! Returns an authenticated client for a companion AssemblyAI service
-    /** @param service one of llm-gateway, streaming, agents, sync, or dictation
+    /** @param service one of llm-gateway, streaming, agents, sync, dictation, token (temporary tokens for real-time
+        speech), or agents-token (temporary tokens for Voice Agents)
         @return a client sharing the connection manager and its lifetime owner
         @throw ASSEMBLYAI-CONFIG-ERROR an unknown service is requested, or the connection's URL names a host that is not
         an AssemblyAI host (a gateway): the key is never sent to a host that the owner did not name
 
         Regional services follow the transcript endpoint. Voice Agents currently publishes
-        only its global endpoint. Copies retain all transport options and authentication.
+        only its global endpoint, so its tokens are created at the global token endpoint. Copies retain all transport options and authentication.
     */
     AssemblyAiRestClientIo getServiceClient(string service) {
         # the companion services are hosts of AssemblyAI: a connection whose URL names a host of its own (a gateway) has
@@ -340,9 +349,12 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
         }
         bool eu = eu_region;
         hash<string, string> urls = {
-            "llm-gateway": eu ? "https://llm-gateway.eu.assemblyai.com" : "https://llm-gateway.assemblyai.com",
+            "llm-gateway": eu ? "https://llmgw.eu.assemblyai.com" : "https://llmgw.us.assemblyai.com",
             "streaming": eu ? "https://streaming.eu.assemblyai.com" : "https://streaming.us.assemblyai.com",
             "agents": "https://agents.assemblyai.com",
+            # a token is created in the data zone of the service that it is for
+            "token": eu ? "https://token.eu.assemblyai.com" : "https://token.us.assemblyai.com",
+            "agents-token": "https://token.assemblyai.com",
             "sync": eu ? "https://sync.eu.assemblyai.com" : "https://sync.us.assemblyai.com",
             "dictation": eu ? "https://dictation.eu.assemblyai.com" : "https://dictation.us.assemblyai.com",
         };
@@ -360,7 +372,7 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
     */
     RestClient::AbstractRestClient copyWithUrl(string new_url) {
         AssemblyAiRestClientIo copy = cast<AssemblyAiRestClientIo>(RestClientIo::copyWithUrl(new_url));
-        if (parse_url(new_url).host == "agents.assemblyai.com") {
+        if (inlist(parse_url(new_url).host, ("agents.assemblyai.com", "token.assemblyai.com"))) {
             copy.eu_region = eu_region;
         }
         return copy;
@@ -562,7 +574,7 @@ public class AssemblyAiAudioUpload {
             "Content-Type": "multipart/form-data; boundary=" + boundary, "Accept": MimeTypeJson,
         };
         if (sync) {
-            headers."X-AAI-Model" = "universal-3-5-pro";
+            headers."X-AAI-Model" = "universal-3-6-pro";
         }
         stream = client.getConnectionManager().acquireStream(client.getUrl());
         on_error stream.cancel();

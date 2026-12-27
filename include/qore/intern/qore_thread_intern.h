@@ -3720,6 +3720,10 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
 DLLLOCAL void qore_dbg_hold_next_reaper_release(int ms);
 //! Waits until the reaper is held by qore_dbg_hold_next_reaper_release(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_reaper_release_held(int timeout_ms);
+//! Holds ThreadPoolThread::worker() right after signaling stopCond->signal(), before end_thread_data() runs (qore#10250)
+DLLLOCAL void qore_dbg_hold_thread_pool_worker_exit(bool hold);
+//! Waits until at least one ThreadPoolThread::worker() is held by qore_dbg_hold_thread_pool_worker_exit()
+DLLLOCAL bool qore_dbg_wait_thread_pool_worker_exit_held(int timeout_ms);
 //! Releases the reaper that qore_dbg_hold_next_reaper_release() holds, if it is held, and returns when it continued
 DLLLOCAL void qore_dbg_release_reaper_release_hold();
 //! Waits until the background thread count (thread_counter) is at most \a count; returns false on timeout
@@ -4201,7 +4205,8 @@ static inline bool qore_compiled_code_strict_args() {
     constant is first read: qore#6189, and those of source code, evaluated when the declaring code is committed or
     when a constant is first read: qore#6205), never around the evaluation of code on behalf of a caller: a variant resolved
     when code is evaluated is checked against the options in effect for that evaluation, including the restrictions
-    of the Program it runs in.
+    of the Program it runs in.  Trusted build calls (SandboxManager::createTrustedBuildCall()) use the separate
+    QoreTrustedBuildParseOptionsHelper below instead.
 */
 class LoadTimeParseOptionsHelper {
 public:
@@ -4212,6 +4217,51 @@ public:
 
     DLLLOCAL LoadTimeParseOptionsHelper(const LoadTimeParseOptionsHelper&) = delete;
     DLLLOCAL LoadTimeParseOptionsHelper& operator=(const LoadTimeParseOptionsHelper&) = delete;
+
+private:
+    QoreParseOptions old_po;
+    QoreParseOptions old_mask;
+    QoreParseOptions old_value;
+    bool old_replace;
+    QoreParseOptions old_caller_restrictions;
+    uint64_t old_caller_restrictions_gen;
+    const QoreProgram* old_module_pgm;
+    qore_program_id_t old_app_pgm_id;
+    bool old_sandboxed;
+    bool old_reflection_app;
+    const QoreProgram* old_override_pgm;
+    const QoreProgram* old_code_pgm;
+};
+
+//! Suspends an outer caller's runtime parse options override for the duration of a trusted build
+/** Used only in SandboxBoundCallReference::callElevated() when entering a trusted build capability
+    (SandboxManager::createTrustedBuildCall(), paired with QoreModuleInitSandboxBarrierHelper(QoreTrustedBuildTag)).
+    Unlike LoadTimeParseOptionsHelper (which is restricted to AOT loading and module initialization), this helper
+    explicitly governs the body of a trusted build:
+    - A trusted build runs for the Program that registered the capability (@p trusted_program), not for the outer
+      caller's sandbox, application or module-call parse options override; its arguments and parameter conversions
+      run before callElevated() under the caller's own sandbox and parse options.
+    - Sandboxed code cannot reach this helper by its own choice: SandboxManager::createTrustedBuildCall() refuses
+      creation whenever a restricting sandbox governs the creator, the creator is restricted, or the callback has
+      restricted provenance or belongs to a restricted Program.
+    - Caller code invoked by the trusted build restores its own restrictions on entry: caller closures and user-class
+      methods enter the caller's Program (setting td->runtime_po_state.po and RuntimeConfig::po to the caller Program's
+      parse options with override_mask clear, setting current_pgm to the caller Program for its application ID, and
+      re-enabling runtime_module_call_inherits_caller_restrictions() for sandboxed caller code calling modules);
+      sandboxed closures and objects push QoreSandboxProvenanceHelper above the build barrier; builtin call references
+      created by restricted code check their captured creator parse options; and tasks or threads started with a
+      caller closure re-enter the caller's Program and push its provenance when invoking that closure.
+    - The destructor restores every saved field of td->runtime_po_state on both normal return and exception unwind.
+*/
+class QoreTrustedBuildParseOptionsHelper {
+public:
+    //! sets td->runtime_po_state.po to the parse options of @p trusted_program and suspends any caller override
+    DLLLOCAL explicit QoreTrustedBuildParseOptionsHelper(const QoreProgram& trusted_program);
+    //! restores the outer caller's runtime parse options and override
+    DLLLOCAL ~QoreTrustedBuildParseOptionsHelper();
+
+    DLLLOCAL QoreTrustedBuildParseOptionsHelper(const QoreTrustedBuildParseOptionsHelper&) = delete;
+    DLLLOCAL QoreTrustedBuildParseOptionsHelper& operator=(const QoreTrustedBuildParseOptionsHelper&) = delete;
 
 private:
     QoreParseOptions old_po;
@@ -6550,6 +6600,14 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
 */
 DLLLOCAL void clear_all_program_thread_local_data();
 
+//! Frees all program thread-local data hashes of the calling worker thread before it signals its stop (qore#10250)
+/** Like clear_all_program_thread_local_data(), except that it also frees the empty QoreHashNode entries in
+    ThreadProgramData::tld_map and unregisters the thread from each Program family root, so that a caller waiting for
+    ThreadPool::stop() / ThreadPool::stopWait() sees no worker thread-local hashes left behind before end_thread_data()
+    runs.
+*/
+DLLLOCAL void free_all_program_thread_local_data();
+
 //! Releases the values stored after clear_all_program_thread_local_data(), if there are any
 /** For a worker that can run %Qore code once more before its next task: a thread exit handler, the destructors of a
     Program that is released, or a logger.  The next task then does not find the values that this code stored.
@@ -7378,6 +7436,8 @@ DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* 
 */
 DLLLOCAL void thread_discard_unbound_value(QoreValue& nval) noexcept;
 DLLLOCAL void thread_uninstantiate_lvar(ExceptionSink* xsink);
+//! uninstantiates \a local; see ThreadLocalVariableData::uninstantiate(const LocalVar*, ExceptionSink*)
+DLLLOCAL bool thread_uninstantiate_lvar(const LocalVar* local, ExceptionSink* xsink);
 DLLLOCAL void thread_uninstantiate_self();
 
 DLLLOCAL void thread_set_closure_parse_env(ClosureParseEnvironment* cenv);
@@ -7390,6 +7450,8 @@ DLLLOCAL ClosureVarValue* thread_instantiate_closure_var(const LocalVar* local, 
     QoreValue& nval, bool assign);
 DLLLOCAL void thread_instantiate_closure_var(ClosureVarValue* cvar);
 DLLLOCAL void thread_uninstantiate_closure_var(ExceptionSink* xsink);
+//! uninstantiates the variable \a id; see ThreadClosureVariableStack::uninstantiate(const char*, ExceptionSink*)
+DLLLOCAL void thread_uninstantiate_closure_var(const char* id, ExceptionSink* xsink);
 DLLLOCAL ClosureVarValue* thread_find_closure_var(const char* id);
 //! Returns true if the given ClosureVarValue is already present on the current thread's cvstack
 /** Used by CVecInstantiator to avoid re-pushing CVVs that are already in scope, which would

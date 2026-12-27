@@ -56,6 +56,14 @@ public hashdecl PipelineInfo {
     #! Number of input records submitted
     int record_count;
 
+    #! Number of records whose processing ended because an interrupt or a limit of their submitter's sandbox stopped it
+    /** Only records of a submitter whose sandbox does not own the pipeline are counted here: the pipeline goes on
+        without them; see @ref dataprovider_pipeline_threads
+
+        @since DataProvider 3.61
+    */
+    int stopped_record_count = 0;
+
     #! Number of pipeline queues
     int num_queues;
 
@@ -266,6 +274,9 @@ public hashdecl PipelineOptionInfo {
         pipeline starts processing data, and end when the run ends (see
         @ref DataProvider::DataProviderPipeline "DataProviderPipeline")
 
+        The threads run under the sandbox that governed the creation of the pipeline, if there was one, and not under
+        the sandbox of the code that starts the run (see @ref dataprovider_pipeline_threads)
+
         An exception that it raises is raised by the call that starts the run (such as
         @ref DataProvider::DataProviderPipeline::submit() "DataProviderPipeline::submit()"), and the run does not
         start
@@ -331,6 +342,9 @@ class PipelineSharedState {
 
         #! the errors of the queue threads
         list<hash<ExceptionInfo>> error_list;
+
+        #! The number of records that their submitter's sandbox stopped (PipelineInfo::stopped_record_count)
+        int stopped_record_count = 0;
 
         #! True if the pipeline is aborting
         *bool abort_flag;
@@ -427,6 +441,50 @@ class PipelineSharedState {
     }
 }
 
+#! The data of a submission that a sandbox governs, in a queue whose thread does not run under this sandbox
+/** See PipelineQueue::submit()
+*/
+class PipelineBoundData {
+    public {
+        #! The submitted data
+        auto data;
+
+        #! Runs a call for the submitter, under the sandbox that governed the submission
+        code caller;
+    }
+
+    constructor(auto data, code caller) {
+        self.data = data;
+        self.caller = caller;
+    }
+}
+
+#! The start of a queue thread, shared by the thread that starts it and the new thread
+/** Each start has its own object: a new thread whose starter stopped waiting for it still has it when the queue starts
+    the next one (see PipelineQueue::startThreadIfNeeded())
+*/
+class PipelineThreadStart {
+    public {
+        #! Released when the new thread has set the members below, or has failed
+        WaitGroup cnt();
+
+        #! The TID of the new thread
+        int tid = 0;
+
+        #! The exception that ended the start: raised by the pipeline's thread callback, or by the start itself
+        *hash<ExceptionInfo> error;
+
+        #! True if the starter does not wait any more: the thread then ends without processing data
+        /** Set with the pipeline's lock held, and read by the new thread once it has the lock
+        */
+        bool abandoned = False;
+    }
+
+    constructor() {
+        cnt.add();
+    }
+}
+
 class PipelineQueue {
     public {
         #! Queue ID
@@ -475,8 +533,8 @@ class PipelineQueue {
         #! Number of threads waiting on thread_cond
         int thread_waiting = 0;
 
-        #! The exception raised by the pipeline's thread callback in a new thread (see startThreadIfNeeded())
-        *hash<ExceptionInfo> thread_start_error;
+        #! The number of threads that the queue has started; tells them apart, as a TID is used again
+        int thread_gen = 0;
 
         #! The generation of the pipeline's run, incremented when a run ends (see endRun())
         /** A thread that waits for the queue (waitDone(), awaitFlush()) returns when the run that it waits for has
@@ -600,6 +658,33 @@ class PipelineQueue {
             which need the lock to end (qore#7509)
         */
         *DataProviderPipeline thread_hold;
+
+        #! Starts the queue's thread under the sandbox that governed the creation of the queue, if there was one
+        /** The thread belongs to the creator of the pipeline and not to the caller whose submission starts it: it
+            processes the data of every caller (qore#7002)
+        */
+        *code governed_start;
+
+        #! Makes a call under the sandbox of the submission whose record the queue's thread processes, if there was one
+        /** Used only by the queue's thread; not set for data that is flushed, nor when the thread has ended
+        */
+        *code record_caller;
+
+        #! Capability that starts a queue thread that no sandbox governs, for a caller that a sandbox governs
+        /** If a sandbox governed the creation of the queue, that thread starts the queue's thread with
+            @ref governed_start.  @ref nothing if the module was loaded by code that cannot create it; the thread then
+            runs also under the sandbox of the caller that starts it
+        */
+        static *code host_start = PipelineQueue::initHostStart();
+
+        #! Protects the jobs of the threads that @ref host_start starts
+        static Mutex host_lck();
+
+        #! The queues whose threads @ref host_start starts, each with its start, in the order of the starts
+        static list<hash<auto>> host_jobs = ();
+
+        #! The process that the jobs belong to, as its fork generation
+        static int host_fork_gen = get_fork_generation();
     }
 
     #! Creates the object
@@ -614,6 +699,179 @@ class PipelineQueue {
 
         self.id = id;
         self.id_str = id.toString();
+
+        if (SandboxManager::isSandboxed()) {
+            governed_start = SandboxManager::bindCall(\PipelineQueue::startThread());
+        }
+    }
+
+    #! Creates the capability that starts queue threads that no sandbox governs; called when the module is loaded
+    /** The method is called by name, so that the module can be loaded by any Program (see
+        DataProviderActionCatalog::initLazyWorker())
+    */
+    private:internal static *code initHostStart() {
+        try {
+            return call_static_method("SandboxManager", "createSystemThreadCall", \PipelineQueue::hostThreadMain());
+        } catch (hash<ExceptionInfo> ex) {
+            # the module was loaded by code that cannot create it; any other error is raised
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs one queue in a thread that no sandbox governs, or starts its thread under the sandbox of its creator
+    private:internal static hostThreadMain() {
+        *hash<auto> job;
+        {
+            AutoLock al(host_lck);
+            job = shift host_jobs;
+        }
+        # there is none if the start failed after the thread was created
+        if (job) {
+            PipelineQueue q = job.queue;
+            if (q.governed_start) {
+                q.startGovernedThread(job.thread_start);
+            } else {
+                q.run(job.thread_start);
+            }
+        }
+    }
+
+    #! Starts the queue's thread from a thread that no sandbox governs, so that only the creator's sandbox governs it
+    /** An error, such as a thread limit of that sandbox, is raised by the thread that waits for the start
+    */
+    private:internal startGovernedThread(PipelineThreadStart thread_start) {
+        try {
+            code start = governed_start;
+            start(self, thread_start);
+        } catch (hash<ExceptionInfo> ex) {
+            thread_start.error = ex;
+            thread_start.cnt.done();
+        }
+    }
+
+    #! Starts the thread of a queue for a caller that a sandbox governs which did not create the queue
+    /** The job is listed and its thread started with the lock held, so that each job in the list has a thread, and a
+        start that fails removes its own job, which is still the last one
+    */
+    private:internal static startHostThread(PipelineQueue q, PipelineThreadStart thread_start) {
+        code start = host_start;
+        AutoLock al(host_lck);
+        int fork_gen = get_fork_generation();
+        if (host_fork_gen != fork_gen) {
+            # the jobs of the parent process have no threads here
+            host_jobs = ();
+            host_fork_gen = fork_gen;
+        }
+        push host_jobs, {"queue": q, "thread_start": thread_start};
+        on_error pop host_jobs;
+        start();
+    }
+
+    #! Starts the thread of a queue under the sandbox of the calling code
+    private:internal static startThread(PipelineQueue q, PipelineThreadStart thread_start) {
+        background q.run(thread_start);
+    }
+
+    #! Makes a call; bound to the sandbox of a submission (see submit())
+    private:internal static auto runCall(code c, *softlist<auto> args) {
+        return call_function_args(c, args);
+    }
+
+    #! Returns the data to put in the queue for a submission that a sandbox governs (see submit())
+    private:internal auto bindSubmission(auto qdata) {
+        return isOtherSubmitter()
+            ? new PipelineBoundData(qdata, SandboxManager::bindCall(\PipelineQueue::runCall()))
+            : qdata;
+    }
+
+    #! Returns the data of a submission, whose processing runs under its sandbox until @ref record_caller is removed
+    private:internal auto takeSubmission(PipelineBoundData bound) {
+        record_caller = bound.caller;
+        return bound.data;
+    }
+
+    #! Makes a call that processes the current record under the sandbox of its submission
+    /** The method that is called can be the one that calls this method: @ref record_caller is not set meanwhile
+    */
+    private:internal auto callForSubmitter(code c, list<auto> args) {
+        code caller = remove record_caller;
+        on_exit record_caller = caller;
+        return caller(c, args);
+    }
+
+    #! Submits the results for a record to the child queues, under the sandbox of its submission if there was one
+    private:internal submitToChildren(list<auto> children, softlist<auto> data_recs) {
+        foreach auto data_elem in (data_recs) {
+            if (record_caller) {
+                foreach PipelineQueue child in (children) {
+                    callForSubmitter(\child.submit(), (data_elem,));
+                }
+            } else {
+                map $1.submit(data_elem), children;
+            }
+        }
+    }
+
+    #! Reports the error of a record that the queue's thread processed
+    /** An interrupt or a limit of a submitter that does not own the pipeline ends only its own record
+    */
+    private:internal reportRecordError(auto qdata, hash<ExceptionInfo> ex) {
+        if (record_caller && isSandboxStop(ex)) {
+            reportStoppedRecord(qdata, ex);
+        } else {
+            reportErrorToPipeline(ex);
+        }
+    }
+
+    #! Returns the starter for the queue's thread; see @ref governed_start
+    private:internal code getThreadStart() {
+        # a thread that a sandbox starts is also governed by that sandbox: the thread of another creator's queue is
+        # started by a thread that no sandbox governs
+        if (host_start && isOtherSubmitter()) {
+            return \PipelineQueue::startHostThread();
+        }
+        return governed_start ?? \PipelineQueue::startThread();
+    }
+
+    #! Returns True if a sandbox governs the calling code that did not create the queue
+    private:internal bool isOtherSubmitter() {
+        return SandboxManager::isSandboxed()
+            && !(governed_start && SandboxManager::isObjectOwnedByCaller(self));
+    }
+
+    #! Returns True if an interrupt or a limit of a sandbox raised the exception
+    private:internal static bool isSandboxStop(hash<ExceptionInfo> ex) {
+        switch (ex.err) {
+            case "PROGRAM-INTERRUPTED":
+            case "SANDBOX-TIMEOUT":
+            case "SANDBOX-MEMORY-LIMIT":
+                return True;
+            case "STACK-LIMIT-EXCEEDED":
+                # the limit of the thread itself has no argument
+                return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("max_stack_size");
+            case "THREAD-CREATION-FAILURE":
+                # also raised if the process or the system has no thread left
+                return ex.desc =~ /sandbox/;
+        }
+        return False;
+    }
+
+    #! Counts and logs a record that an interrupt or a limit of its submitter's sandbox stopped
+    /** The submitter does not own the pipeline, which goes on with the records of its owner and of other submitters
+        (qore#7002)
+    */
+    private:internal reportStoppedRecord(auto qdata, hash<ExceptionInfo> ex) {
+        int count = 1;
+        try {
+            count = countShapedRecords(qdata);
+        } catch (hash<ExceptionInfo> ex1) {
+            # the calling thread can be the submitter's (see processSynchronously()), whose calls end at once
+        }
+        shared.stopped_record_count += count;
+        logErrorToPipeline(sprintf("queue %d: %d record%s not processed: the sandbox of the submitter stopped the "
+            "processing: %s", id, count, count == 1 ? "" : "s", log_get_masked_exception_summary(ex)));
     }
 
     #! Starts the worker thread if it has not already been started
@@ -627,20 +885,27 @@ class PipelineQueue {
         if (tid) {
             return;
         }
-        WaitGroup run_cnt();
-        run_cnt.add();
+        PipelineThreadStart thread_start();
         # cnt is added/decremented inside run() so its scope coincides exactly with the
         # background thread's lifetime; the constructor only returns after run() has
         # done cnt.add() and called registerThread() under the safety of this strong
         # `parent` ref (see run() below).
-        tid = background run(run_cnt);
-        # do not return until the background thread is running
-        run_cnt.wait();
-        if (*hash<ExceptionInfo> ex = remove thread_start_error) {
+        {
+            # an interrupt or a limit of the sandbox of this thread can end the start or the wait when the new thread
+            # runs already: that thread ends when it gets the lock, and the next run starts one of its own (qore#7002)
+            on_error thread_start.abandoned = True;
+            code start = getThreadStart();
+            start(self, thread_start);
+            # do not return until the background thread is running
+            thread_start.cnt.wait();
+        }
+        if (*hash<ExceptionInfo> ex = thread_start.error) {
             # the thread has ended its work without taking the lock
-            tid = 0;
             throw ex.err, ex.desc, ex.arg;
         }
+        # the thread waits for the lock
+        tid = thread_start.tid;
+        ++thread_gen;
     }
 
     #! Ends the queue's part of the pipeline's run; called with the pipeline lock held
@@ -663,7 +928,9 @@ class PipelineQueue {
     /** @note Called with the pipeline lock held
     */
     waitThreadExit() {
-        while (tid) {
+        # another thread can start the next run, with a new queue thread, before this one gets the lock again
+        int gen = thread_gen;
+        while (tid && gen == thread_gen) {
             ++thread_waiting;
             thread_cond.wait(lck);
             --thread_waiting;
@@ -723,7 +990,11 @@ class PipelineQueue {
                 ++elem_index;
             }
         } catch (hash<ExceptionInfo> ex) {
-            reportErrorToPipeline(ex);
+            if (isSandboxStop(ex) && isOtherSubmitter()) {
+                reportStoppedRecord(qdata, ex);
+            } else {
+                reportErrorToPipeline(ex);
+            }
         }
     }
 
@@ -740,7 +1011,11 @@ class PipelineQueue {
     }
 
     #! Submits data for processing
-    /** @param qdata the data to process
+    /** The queue's thread belongs to the creator of the pipeline (see @ref governed_start); if another sandbox governs
+        the submission, the data is processed under it as well: also the data that the processors make of it, which
+        the thread submits to the child queues under the same sandbox (qore#7002)
+
+        @param qdata the data to process
 
         @return @ref True if the data was accepted, @ref False if the queue accepts no data because the pipeline's run
         is ending, or has ended while the submission waited for the full queue (see submit_closed)
@@ -795,6 +1070,11 @@ class PipelineQueue {
                 "down", shared.name);
         }
 
+        # code without a sandbox is no other submitter: no method call for each of its records
+        if (SandboxManager::isSandboxed()) {
+            qdata = bindSubmission(qdata);
+        }
+
         # Enqueue data; when metrics are enabled, wrap in a hash with the enqueue timestamp
         # so dequeue can compute queue wait time from the same entry (no parallel list to desync)
         if (has_metrics) {
@@ -828,13 +1108,17 @@ class PipelineQueue {
         # the error is recorded, and the pipeline aborted, first: logging it runs code that can raise an error, which
         # is logged here and does not end the error path
         shared.recordError(ex);
-        string exstr = log_get_masked_exception_string(ex);
-        string msg = sprintf("pipeline %d: %s", id, exstr);
+        logErrorToPipeline(sprintf("pipeline %d: %s", id, log_get_masked_exception_string(ex)));
+    }
+
+    #! Logs an error with the pipeline's DataProviderPipeline::logError(), or with the shared state if the pipeline is
+    #! being destroyed (see reportErrorToPipeline()); raises no exception
+    private logErrorToPipeline(string msg) {
         try {
             *DataProviderPipeline p = getPipeline();
             if (p) {
                 try {
-                    p.logError("pipeline %d: %s", id, exstr);
+                    p.logError("%s", msg);
                     return;
                 } catch (hash<ExceptionInfo> ex1) {
                     if (!PipelineQueue::refusedCall(ex1, "logError")) {
@@ -966,12 +1250,15 @@ class PipelineQueue {
     }
 
     #! Processing thread
-    run(WaitGroup run_cnt) {
+    run(PipelineThreadStart thread_start) {
         # Add to cnt before any weak `parent` dereference so cnt's non-zero window
         # covers the entire lifetime of this thread.  Paired with on_exit cnt.done()
         # so it always fires (even if registerThread or runIntern throws), preventing
         # the pipeline destructor from blocking forever in cnt.wait().
         cnt.add();
+        # the starting thread holds the lock and waits; the TID that it gets from the start can be that of another
+        # queue's thread, as any new thread can take any of the jobs in host_jobs
+        thread_start.tid = gettid();
         # the thread's count is released here, unless the pipeline's destructor runs in this thread: it releases it
         # itself, as it does not wait for this thread (see DataProviderPipeline::destructor())
         DataProviderPipelinePriv::running_queue_cnt = cnt;
@@ -983,21 +1270,19 @@ class PipelineQueue {
         DataProviderPipelinePriv::running_queue = self;
         on_exit remove DataProviderPipelinePriv::running_queue;
 
-        # Call registerThread() while the constructor still blocks on run_cnt.wait(),
-        # which guarantees the user thread holds a strong ref to the parent pipeline
-        # via the constructor's `parent` parameter.  If registerThread (which evaluates
-        # the weak `parent` member) ran after run_cnt.done(), the temp strong ref taken
-        # by the weak deref could be the last one — its drop would fire the pipeline
-        # destructor on this thread, which calls cnt.wait() and self-deadlocks because
-        # this thread holds the outstanding cnt entry.
+        # Call registerThread() while the starting thread still blocks on thread_start.cnt.wait(),
+        # which guarantees that it holds a strong ref to the parent pipeline.  If the starter has stopped waiting,
+        # the temp strong ref taken by the weak deref of `parent` can be the last one: its drop then fires the
+        # pipeline destructor on this thread, which releases the thread's cnt entry (running_queue_cnt) instead of
+        # waiting for it; a pipeline that is gone already raises an exception here
         {
-            on_exit run_cnt.done();
+            on_exit thread_start.cnt.done();
             # an error of the thread callback is raised by the thread that starts this one, which holds the pipeline's
             # lock while it waits for this thread, so this thread cannot report it to the pipeline (qore#7777)
             try {
                 parent.registerThread(self);
             } catch (hash<ExceptionInfo> ex) {
-                thread_start_error = ex;
+                thread_start.error = ex;
                 return;
             }
         }
@@ -1005,6 +1290,10 @@ class PipelineQueue {
         # also in a cancelled thread, which gets no lock: a thread that ends the run waits for this one
         defer_thread_cancel(sub () { lck.lock(); });
         on_exit lck.unlock();
+        # the starter does not know this thread, as its wait ended early (see startThreadIfNeeded())
+        if (thread_start.abandoned) {
+            return;
+        }
         # the thread ends its processing with the lock held (see waitThreadExit()), after it has released its
         # reference to the pipeline (the handlers run in the reverse order): the thread that ends the run and waits
         # for this one holds the pipeline, so the release does not destroy it
@@ -1018,6 +1307,9 @@ class PipelineQueue {
         on_exit releasePipeline();
 
         try {
+            # an exception that ends the thread while it processes a record leaves the caller of the record set: the
+            # queue's next thread must start without it (not in runIntern(): code there costs time for every record)
+            on_exit remove record_caller;
             runIntern();
         } catch (hash<ExceptionInfo> ex) {
             # the thread has been cancelled; the run fails, as with an error of a processor
@@ -1163,6 +1455,9 @@ class PipelineQueue {
 
     #! Processes one shaped input value through a processor
     private softlist<auto> processShapedData(AbstractDataProcessor processor, auto data) {
+        if (record_caller) {
+            return callForSubmitter(\processShapedData(), (processor, data));
+        }
         softlist<auto> results;
         DataProviderShape current_shape = AbstractDataProcessor::detectShape(data);
         DataProviderShape processor_shape = chooseProcessorShape(processor, current_shape);
@@ -1224,6 +1519,10 @@ class PipelineQueue {
 
     #! Emits terminal output callback records from a list of shaped values
     private emitOutputRecords(softlist<auto> values) {
+        if (record_caller) {
+            callForSubmitter(\emitOutputRecords(), (values,));
+            return;
+        }
         foreach auto value in (values) {
             emitOutputValue(value);
         }
@@ -1325,6 +1624,12 @@ class PipelineQueue {
                 continue;
             }
 
+            # the calls below that process the data run under the sandbox of its submission; the code for it is in methods
+            # of its own, as code in this loop costs time for every record, also where it does not run
+            if (qdata instanceof PipelineBoundData) {
+                qdata = takeSubmission(qdata);
+            }
+
             softlist<auto> data_recs;
             push data_recs, qdata;
 
@@ -1413,9 +1718,7 @@ class PipelineQueue {
                     if (!queue_stop && !queue_abort) {
                         list<auto> children = elems[proc_count];
                         fan_out = True;
-                        foreach auto data_elem in (data_recs) {
-                            map $1.submit(data_elem), children;
-                        }
+                        submitToChildren(children, data_recs);
                         fan_out = False;
                     }
                 }
@@ -1453,6 +1756,7 @@ class PipelineQueue {
                 # them without the lock (to interrupt iterators that submit data), the pipeline's before any queue's,
                 # so a child queue can refuse the record before the flag of this queue is set
                 if (fan_out && ex.err == "PIPELINE-SUBMISSION-ABORTED" && (queue_abort || shared.abort_flag)) {
+                    remove record_caller;
                     processing = False;
                     if (queue_waiting) {
                         cond.broadcast();
@@ -1462,7 +1766,11 @@ class PipelineQueue {
                 if (mc_cache) {
                     mc_cache.recordError(error_elem >= 0 ? elem_ids[error_elem] : id_str);
                 }
-                reportErrorToPipeline(ex);
+                reportRecordError(qdata, ex);
+            }
+
+            if (record_caller) {
+                remove record_caller;
             }
 
             # Mark processing complete and wake waitDone() if waiting
@@ -3081,6 +3389,7 @@ public class DataProviderPipeline {
             "stop_time": stop_time,
             "status": status,
             "record_count": record_count,
+            "stopped_record_count": shared.stopped_record_count,
             "num_queues": pmap.size(),
             "bulk": do_bulk,
             "duration": duration,
@@ -3338,6 +3647,7 @@ public class DataProviderPipeline {
         if (record_count) {
             record_count = 0;
         }
+        shared.stopped_record_count = 0;
 
         if (start_time) {
             remove start_time;
@@ -3383,6 +3693,10 @@ public class DataProviderPipeline {
     /** Must be called with the lock held
     */
     private:internal checkSubmitIntern() {
+        # tested here first, as the method does nothing then: this runs for each record
+        if (!locked) {
+            finishRunEndIntern();
+        }
         if (!locked) {
             if (!pmap."0".elems) {
                 throw "PIPELINE-ERROR", sprintf("pipeline %y has no elements", name);
@@ -3424,8 +3738,9 @@ public class DataProviderPipeline {
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # a thread callback raised an error: the run does not start, and the error is raised to the
-                    # caller (qore#7777); the run is ended before the error is logged, as the log can raise an error
-                    endRunIntern();
+                    # caller (qore#7777); the run is ended before the error is logged, as the log can raise an error;
+                    # also in an interrupted thread: the threads that run have no data, and end at once (qore#7002)
+                    defer_thread_cancel(\endRunIntern());
                     logError("pipeline %y: cannot start a queue thread: %s", name, log_get_masked_exception_string(ex));
                     rethrow;
                 }
@@ -3475,16 +3790,8 @@ public class DataProviderPipeline {
         (qore#7771); they are started again when data is submitted (see checkSubmitIntern())
     */
     private:internal stopThreadsIntern() {
-        bool stop;
-        foreach PipelineQueue q in (pmap.iterator()) {
-            # the threads that wait for the run return (see PipelineQueue::waitDone())
-            q.endRun();
-            if (q.tid) {
-                q.queue_stop = True;
-                q.cond.broadcast();
-                stop = True;
-            }
-        }
+        # also in an interrupted thread; only the wait for the threads below can end early (see finishRunEndIntern())
+        bool stop = defer_thread_cancel(\stopQueuesIntern());
 %ifdef QoreDebug
         if (stop && (*code hook = stop_test_hook)) {
             try {
@@ -3505,6 +3812,21 @@ public class DataProviderPipeline {
             q.do_flush = False;
             remove q.data_flushed;
         }
+    }
+
+    #! Stops the queues at the end of a run; returns True if at least one has a thread; the lock must be held
+    private:internal bool stopQueuesIntern() {
+        bool stop = False;
+        foreach PipelineQueue q in (pmap.iterator()) {
+            # the threads that wait for the run return (see PipelineQueue::waitDone())
+            q.endRun();
+            if (q.tid) {
+                q.queue_stop = True;
+                q.cond.broadcast();
+                stop = True;
+            }
+        }
+        return stop;
     }
 
     #! Starts ending the current run; the lock must be held
@@ -3537,6 +3859,33 @@ public class DataProviderPipeline {
             }
         }
         stopThreadsIntern();
+    }
+
+    #! Completes the end of a run whose thread was stopped while it waited for the queue threads; the lock must be held
+    /** An interrupt or a limit of the sandbox of the thread that ends a run can end its wait for the queue threads
+        (see stopThreadsIntern()); the queues would then refuse the data of every following run.  The lock is released
+        while the queue threads end, and another thread can start the next run meanwhile
+    */
+    private:internal finishRunEndIntern() {
+        while (!locked && !stop_flag) {
+            *PipelineQueue stopped;
+            foreach PipelineQueue q in (pmap.iterator()) {
+                if (q.queue_stop) {
+                    stopped = q;
+                    break;
+                }
+            }
+            if (!stopped) {
+                break;
+            }
+            if (stopped.tid) {
+                stopped.waitThreadExit();
+                continue;
+            }
+            stopped.queue_stop = False;
+            stopped.do_flush = False;
+            remove stopped.data_flushed;
+        }
     }
 
     #! Waits until a run that another thread is ending has ended; the lock must be held

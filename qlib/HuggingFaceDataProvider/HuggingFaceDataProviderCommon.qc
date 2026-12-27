@@ -168,11 +168,13 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
     }
 
     #! Returns available datasets for reference data dropdowns
-    private *list<hash<AllowedValueInfo>> getReferenceDatasets() {
+    /** @param client the client for the request, if not the data provider's own
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceDatasets(*RestClientIo::RestClientIo client) {
         list<hash<AllowedValueInfo>> rv;
         try {
             foreach hash<auto> dataset in (doRestCommand("GET",
-                    "datasets?limit=50&sort=downloads&direction=-1").body) {
+                    "datasets?limit=50&sort=downloads&direction=-1", NOTHING, NOTHING, client).body) {
                 string display = dataset.id;
                 rv += <AllowedValueInfo>{
                     "display_name": display,
@@ -188,11 +190,13 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
     }
 
     #! Returns available spaces for reference data dropdowns
-    private *list<hash<AllowedValueInfo>> getReferenceSpaces() {
+    /** @param client the client for the request, if not the data provider's own
+    */
+    private *list<hash<AllowedValueInfo>> getReferenceSpaces(*RestClientIo::RestClientIo client) {
         list<hash<AllowedValueInfo>> rv;
         try {
             foreach hash<auto> space in (doRestCommand("GET",
-                    "spaces?limit=50&sort=likes&direction=-1").body) {
+                    "spaces?limit=50&sort=likes&direction=-1", NOTHING, NOTHING, client).body) {
                 string display = space.id;
                 if (space.sdk) {
                     display = sprintf("%s (%s)", space.id, space.sdk);
@@ -224,7 +228,17 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
     }
 
     #! Makes a REST call and returns the response; handles redirects, rate limits, and I/O errors
-    private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
+    /** @param method the HTTP method
+        @param path the request path
+        @param body the request body
+        @param hdr additional request headers
+        @param client the client for the request and its retries, if not the data provider's own
+    */
+    private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr,
+            *RestClientIo::RestClientIo client) {
+        if (!client) {
+            client = rest;
+        }
         int retries = 0;
         while (True) {
             try {
@@ -233,17 +247,17 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 }
                 switch (method.upr()) {
                     case "GET":
-                        return rest.restGet(path, hdr);
+                        return client.restGet(path, hdr);
                     case "POST":
-                        return rest.restPost(path, body, hdr);
+                        return client.restPost(path, body, hdr);
                     case "PUT":
-                        return rest.restPut(path, body, hdr);
+                        return client.restPut(path, body, hdr);
                     case "PATCH":
-                        return rest.restPatch(path, body, hdr);
+                        return client.restPatch(path, body, hdr);
                     case "DELETE":
-                        return rest.restDel(path, body, hdr);
+                        return client.restDel(path, body, hdr);
                     default:
-                        return rest.restDoRequest(method, path, body, hdr);
+                        return client.restDoRequest(method, path, body, hdr);
                 }
             } catch (hash<ExceptionInfo> ex) {
                 *string redirect_path;

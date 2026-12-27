@@ -1,0 +1,79 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# registers the scheme "envcycle" after another module that another thread loads, for
+# FileLocationHandlerEnvModules.qtest (qore#7002)
+
+%modern
+
+%requires FileLocationHandler
+
+module EnvCycleModule {
+    version = "1.0";
+    desc = "registers the scheme \"envcycle\" (tests of the handler modules of the environment)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "THREAD_CONTROL,EXTERNAL_PROCESS";
+    init = sub () { EnvCycleModule::EnvCycleHandler::init(); };
+}
+
+public namespace EnvCycleModule {
+#! The handler of the scheme "envcycle"
+public class EnvCycleHandler inherits FileLocationHandler::AbstractFileLocationHandler {
+    #! Loads the other module while another thread loads it
+    static init() {
+        string partner = get_script_dir() + "/EnvCyclePartner.qm";
+        background EnvCycleHandler::loadPartner(partner);
+        # the other thread runs the initialization of the module
+        date end = now_us() + 30s;
+        while (!getenv("ENV_CYCLE_STARTED") && now_us() < end) {
+            usleep(1ms);
+        }
+        load_module(partner);
+        FileLocationHandler::FileLocationHandler::registerHandler("envcycle", new EnvCycleHandler());
+    }
+
+    #! Loads the module in a Program of its own, as a load holds the parse lock of the Program that it is made for
+    private:internal static loadPartner(string partner) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule(partner);
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNKNOWN-LOCATION", location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary(getTextFileImpl(scheme, location, opts));
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+}

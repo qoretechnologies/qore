@@ -8,6 +8,21 @@
 
 %exec-class StreamPipeTest
 
+#! reports its destruction
+class ReleaseReporter {
+    private {
+        Queue released;
+    }
+
+    constructor(Queue released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released.push(True);
+    }
+}
+
 public class StreamPipeTest inherits QUnit::Test {
 
     constructor() : Test("StreamPipeTest", "1.0") {
@@ -17,6 +32,7 @@ public class StreamPipeTest inherits QUnit::Test {
         addTestCase("error in background writer", \bgWriterErr());
         addTestCase("error in background reader - reported in write", \bgReaderErrWrite());
         addTestCase("error in background reader - reported in close", \bgReaderErrClose());
+        addTestCase("the values of a reported exception", \reportedValues());
         addTestCase("PipeInputStream peek test", \peekTest());
         addTestCase("broken pipe in read", \brokenPipeRead());
         addTestCase("broken pipe in write", \brokenPipeWrite());
@@ -117,6 +133,27 @@ public class StreamPipeTest inherits QUnit::Test {
         os.write(<03>);
         os.close();
         assertEq(<0102AA03FF>, b);
+    }
+
+    #! a pipe keeps the strings of a reported exception and none of its other values
+    reportedValues() {
+        foreach bool input in (True, False) {
+            Queue released();
+            StreamPipe pipe(False);
+            InputStream is = pipe.getInputStream();
+            OutputStream os = pipe.getOutputStream();
+            auto s = input ? is : os;
+            string label = input ? "input stream" : "output stream";
+            s.reportError({"err": "A", "desc": "B", "arg": new ReleaseReporter(released)});
+            assertEq(1, released.size(), label + ": the argument is released with the hash");
+            assertThrows("A", "B", sub () { is.read(100); });
+            assertThrows("A", "B", sub () { os.write(<01>); });
+            # an exception without the two strings, and without what the first one had
+            s.reportError({"err": 1, "desc": "B", "arg": new ReleaseReporter(released)});
+            assertEq(2, released.size(), label + ": the argument is released with the second hash");
+            assertThrows("PIPE-ERROR", "an unexpected error", sub () { is.read(100); });
+            assertThrows("PIPE-ERROR", "an unexpected error", sub () { os.write(<01>); });
+        }
     }
 
     bgWriterErr() {
