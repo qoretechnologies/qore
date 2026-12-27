@@ -5253,8 +5253,6 @@ static QoreAOTContext* buildContextFromSlotMap(
                         has_unsupported = true;
                         continue;
                     }
-                    ctx->call_targets[i].explicit_type_param_instantiation =
-                        fcn->getExplicitTypeParamInstantiation();
                     if (pln) {
                         fcn->resolveParseArgs();
                     }
@@ -5263,6 +5261,10 @@ static QoreAOTContext* buildContextFromSlotMap(
                         ctx->exprs[i] = toBitsNB(QoreValue(FunctionCallNode::makeRuntimeNamed(fcn)));
                         continue;
                     }
+                    // the type arguments are kept in fcn, so they are recorded only for a call that keeps it as its
+                    // node (makeRuntimeNamed() above releases fcn)
+                    ctx->call_targets[i].explicit_type_param_instantiation =
+                        fcn->getExplicitTypeParamInstantiation();
                     ctx->exprs[i] = toBitsNB(QoreValue(fcn));
                     continue;
                 }
