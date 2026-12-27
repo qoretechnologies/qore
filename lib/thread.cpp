@@ -31921,6 +31921,36 @@ static QORE_INTERN_NOINLINE void dbg_count_interruptible_check(ThreadData* td) {
 }
 #endif
 
+//! Checks the sandbox call budgets and the memory limits of a thread with a pending QCR_SANDBOX_LIMIT request
+/** Clears the request if the thread has no expired budget and no memory limit that is exceeded any more
+*/
+static bool qore_check_sandbox_limits(ThreadData* td, int tid, ExceptionSink* xsink, const char* operation) {
+    assert(td);
+    // code of another tenant entered in a trusted build: it must not run (qore#6536)
+    if (td->sandbox_budgets.isIsolationRefused()) {
+        if (xsink) {
+            td->sandbox_budgets.raiseIsolation(xsink, operation);
+        }
+        return true;
+    }
+    if (const QoreSandboxCallBudget* budget = td->sandbox_budgets.findExpired()) {
+        if (xsink) {
+            td->sandbox_budgets.raise(budget, xsink, operation);
+        }
+        return true;
+    }
+    // a memory limit: raised until the memory in use is below the limit again
+    if (const QoreSandboxMemoryAccount* account = qore_sb_find_over_limit()) {
+        if (xsink) {
+            qore_sb_raise_memory_limit(account, xsink, operation);
+        }
+        return true;
+    }
+    // the thread has left the call since the bit was set (or the TID was reused): the bit is stale
+    thread_list.clearSandboxLimit(tid, td->sandbox_budgets);
+    return false;
+}
+
 // the check of qore_check_cancel() for the thread's data; \a check_limits: also the sandbox call budgets and memory
 // limits (qore_check_cancel_no_limits() leaves them out)
 template <bool check_sandbox, bool check_limits = check_sandbox>
@@ -31938,29 +31968,8 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
     int tid = td ? td->tid : 0;
     unsigned bits = thread_list.getCancelBits(tid);
     // an expired sandbox call budget first: it cannot be cleared by the thread and ends the whole call
-    if (check_limits && (bits & QCR_SANDBOX_LIMIT) && td) {
-        // code of another tenant entered in a trusted build: it must not run (qore#6536)
-        if (td->sandbox_budgets.isIsolationRefused()) {
-            if (xsink) {
-                td->sandbox_budgets.raiseIsolation(xsink, operation);
-            }
-            return true;
-        }
-        if (const QoreSandboxCallBudget* budget = td->sandbox_budgets.findExpired()) {
-            if (xsink) {
-                td->sandbox_budgets.raise(budget, xsink, operation);
-            }
-            return true;
-        }
-        // a memory limit: raised until the memory in use is below the limit again
-        if (const QoreSandboxMemoryAccount* account = qore_sb_find_over_limit()) {
-            if (xsink) {
-                qore_sb_raise_memory_limit(account, xsink, operation);
-            }
-            return true;
-        }
-        // the thread has left the call since the bit was set (or the TID was reused): the bit is stale
-        thread_list.clearSandboxLimit(tid, td->sandbox_budgets);
+    if (check_limits && (bits & QCR_SANDBOX_LIMIT) && td && qore_check_sandbox_limits(td, tid, xsink, operation)) {
+        return true;
     }
     // the destructor of a trusted class completes on a cancelled or interrupted thread; the request is left untouched
     // and raised after the destructor returns.  A sandbox limit was checked above: it is never deferred here, so a
@@ -32054,6 +32063,45 @@ bool qore_check_cancel_no_limits(const char* operation) {
     return qore_check_cancel_impl<true, false>(thread_data.get(), nullptr, operation);
 }
 
+//! the check of qore_check_element_limits() when a limit or an interrupt may be pending: out of line, as its frame is
+//! not needed by the check that finds none
+static QORE_INTERN_NOINLINE bool qore_check_element_limits_pending(ThreadData* td, unsigned bits, ExceptionSink* xsink,
+        const char* operation) {
+    // a cleanup critical section completes, as for every other cancellation point
+    if (!td || td->cancel_defer_count) {
+        return false;
+    }
+    // only the sandbox's own code stops here: host code and the code of a trusted module that sandboxed code called,
+    // their cleanup included, get no cancellation point.  The Program that compiled the code decides, or the current
+    // Program, by the rule that suspends the deferral of cleanup code when a Program is entered
+    // (ProgramThreadCountContextHelper::enterSwitched()); callers further up do not count
+    const QoreProgram* owner = qore_foreign_calling_code_program();
+    if (!qore_program_is_restricted(owner ? owner : td->current_pgm)) {
+        return false;
+    }
+    if (!((bits & QCR_SANDBOX_LIMIT) && qore_check_sandbox_limits(td, td->tid, xsink, operation))
+            && !(qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)
+                && qore_check_program_interrupt(xsink, operation))) {
+        return false;
+    }
+    // counted as qore_check_cancel_pending() counts it
+    ++td->cancel_found_count;
+    if (xsink) {
+        ++td->cancel_raise_count;
+    }
+    return true;
+}
+
+// documented in qore_thread_intern.h
+bool qore_check_element_limits(ExceptionSink* xsink, const char* operation) {
+    ThreadData* td = thread_data.get();
+    unsigned bits = thread_list.getCancelBits(td ? td->tid : 0);
+    if (!(bits & QCR_SANDBOX_LIMIT) && !qore_sandbox_interrupt_count.load(std::memory_order_seq_cst)) {
+        return false;
+    }
+    return qore_check_element_limits_pending(td, bits, xsink, operation);
+}
+
 // the inline poll of native code reads the words with 32-bit atomic loads (see "Inline polls of native code" in
 // design/cooperative-cancellation.md)
 static_assert(sizeof(std::atomic<unsigned>) == 4 && alignof(std::atomic<unsigned>) == 4
@@ -32077,6 +32125,17 @@ extern "C" DLLEXPORT void qore_rt_check_cancel_poll(ExceptionSink* xsink, const 
     const std::atomic<unsigned>* bits = td ? thread_list.getCancelWord(td->tid) : nullptr;
     words->thread_bits = bits ? bits : &qore_cancel_poll_unresolved;
     words->interrupt_count = &qore_sandbox_interrupt_count;
+}
+
+extern "C" DLLEXPORT int64_t qore_rt_check_element_limits(ExceptionSink* xsink, const char* operation, int64_t count) {
+    const int64_t rest = count % 100;
+    if (rest < 0) {
+        return -rest;
+    }
+    if (count > 0 && !rest) {
+        qore_check_element_limits(xsink, operation);
+    }
+    return 100 - rest;
 }
 
 unsigned qore_get_cancel_raise_count() {

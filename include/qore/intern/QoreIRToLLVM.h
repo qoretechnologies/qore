@@ -4187,6 +4187,18 @@ private:
     */
     void emitLoopCancelPoll(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
             const char* operation);
+    //! Emits the check of the limits of sandboxed code between the elements of an operator, every 100 elements
+    /** @param count the number of elements taken; it is negative while "drop" drops elements, which is no check
+    */
+    void emitElementLimitCheck(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* count, QoreIRCancelPoint point);
+    //! Emits a call of qore_rt_check_element_limits() that is made when \a due is true
+    /** @param skip_weight how often \a due is false for each time that it is true, about
+        @param count the number of elements taken
+        @param left the address of the variable that is set to the number of elements until the next check, or nullptr
+    */
+    void emitElementLimitCall(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* due, uint32_t skip_weight, llvm::Value* count, llvm::Value* left, QoreIRCancelPoint point);
 
     // Emit the in-place debug-step hook (issue #5352) at a DebugBlock (synthetic=true,
     // block-entry → dbgSyntheticBlockStep) or DebugStatement (synthetic=false,
@@ -4957,6 +4969,25 @@ private:
     llvm::Value* emitHardEqualityFastPath(bool is_eq, const QoreIRInstruction* inst, llvm::Value* lhs,
             llvm::Value* rhs, llvm::Function* llvm_func, llvm::Module& module);
 
+    //! Emits the loop of a native fold over the elements after the first one, in parts with the check of
+    //! emitElementLimitCall() between them: the first ends after 100 elements, the others after a multiple of 1000
+    /** @param label the prefix of the names of the blocks
+        @param point the point of the check
+        @param size the number of elements, at least 2 when \a part_bb is entered
+        @param initial the accumulator after the first element
+        @param part_bb the block that starts a part, which the caller branches to from \a init_end
+        @param done_bb the block that is entered when all elements have been taken
+        @param init_end the block that ends the code of the first element
+        @param part_end set to the block that branches to \a done_bb
+        @param step emits the code of an element, given the accumulator and the number of elements taken before it, and
+        returns the next accumulator
+
+        @return the accumulator in \a part_end
+    */
+    llvm::Value* emitElementParts(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            const char* label, QoreIRCancelPoint point, llvm::Value* size, llvm::Value* initial,
+            llvm::BasicBlock* part_bb, llvm::BasicBlock* done_bb, llvm::BasicBlock* init_end,
+            llvm::BasicBlock*& part_end, const std::function<llvm::Value*(llvm::Value*, llvm::Value*)>& step);
     //! Emit a fold loop over a list, iterating backwards for FoldrDiff.
     //! @param inst the IR instruction (for result id + operand)
     //! @param module LLVM module

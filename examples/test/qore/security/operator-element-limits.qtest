@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in child processes with explicit execution modes, or in a compiled host
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The limits of sandboxed code are checked every 100 elements of map, select, foldl and foldr and every 100 comparisons
+# of a sort, at the same elements in every execution mode, only in the sandbox's own code, and never for a cancelled
+# thread (issue #10192, design/cooperative-cancellation.md, "Element limits")
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+%requires ../../QoreBuildTree.qm
+%exec-class OperatorElementLimitsTest
+
+#! a function of operator-element-limits/own.q
+hashdecl ElementCase {
+    #! the kind of its argument (see make_arg() there)
+    string kind;
+    #! returns the value for the number of elements given
+    code<string(int)> value;
+    #! the operation named by the exception; none if the function never stops
+    *string label;
+    #! the smallest number of elements with which it stops
+    int stop = 100;
+    #! the start of the description
+    string prefix = "";
+}
+
+class OperatorElementLimitsTest inherits QUnit::Test {
+    private {
+        string dir;
+        string qore_bin;
+        string libdir;
+        *string qcc_bin;
+
+        const Map = "map operator expression";
+        const Select = "select operator expression";
+        const Fold = "fold operator expression";
+
+        #! the numbers of elements of each case: one below, at and above the first check, and one with two checks
+        const Sizes = (99, 100, 101, 250);
+
+        #! the functions of trusted code, which never stop
+        const Trusted = ("t_function", "t_native", "t_inherited", "t_trusted_closure", "t_trusted_sum_closure");
+
+        hash<string, hash<ElementCase>> cases;
+    }
+
+    constructor() : QUnit::Test("operator element limits", "1.0", \ARGV) {
+        dir = normalize_dir(get_script_dir() + "operator-element-limits");
+        qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        setCases();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("elements, " + mode, \elementTest(), (mode,));
+            addTestCase("cleanup, deferrals and time limits, " + mode, \hostTest(), (mode,));
+        }
+        addTestCase("elements, code compiled by qcc in a sandboxed Program", \compiledTest());
+        set_return_value(main());
+    }
+
+    private setCases() {
+        code<string(int)> n = string sub (int i) { return i.toString(); };
+        code<string(int)> n1 = string sub (int i) { return (i - 1).toString(); };
+        code<string(int)> n2 = string sub (int i) { return (i - 2).toString(); };
+        code<string(int)> odd = string sub (int i) { return ((i + 1) / 2).toString(); };
+        code<string(int)> even = string sub (int i) { return (i / 2).toString(); };
+        code<string(int)> sum = string sub (int i) { return (i * (i + 1) / 2).toString(); };
+        code<string(int)> dsum = string sub (int i) { return (i * (i + 1)).toString(); };
+        code<string(int)> isum = string sub (int i) { return (i * (i + 1) / 2 + i - 1).toString(); };
+        code<string(int)> diff = string sub (int i) { return (i - i * (i - 1) / 2).toString(); };
+        # the functions of one operator over a list, a range or an iterator
+        foreach string f in ("f_map_list", "f_map_index", "f_map_square", "f_map_scale", "f_hmap") {
+            cases{f} = <ElementCase>{"kind": "ints", "value": n, "label": Map};
+        }
+        foreach string f in ("f_map_range", "f_map_iter", "f_hmap_range", "f_chain_map_map") {
+            cases{f} = <ElementCase>{"kind": "num", "value": n, "label": Map};
+        }
+        foreach string f in ("f_map_key_i", "f_map_key_o", "f_map_key_s") {
+            cases{f} = <ElementCase>{"kind": "ihashes", "value": n, "label": Map};
+        }
+        foreach string f in ("f_map_key", "f_hmap_keys") {
+            cases{f} = <ElementCase>{"kind": "hashes", "value": n, "label": Map};
+        }
+        cases += {
+            "f_map_any": <ElementCase>{"kind": "any", "value": n, "label": Map},
+            "f_map_scale_f": <ElementCase>{"kind": "floats", "value": n, "label": Map},
+            "f_map_sel": <ElementCase>{"kind": "ints", "value": n1, "label": Map},
+            "f_map_sel_range": <ElementCase>{"kind": "num", "value": n2, "label": Map},
+            "f_hmap_sel": <ElementCase>{"kind": "ints", "value": n1, "label": Map},
+            "f_hmap_sel_range": <ElementCase>{"kind": "num", "value": n2, "label": Map},
+            "f_select": <ElementCase>{"kind": "ints", "value": odd, "label": Select},
+            "f_select_pos": <ElementCase>{"kind": "ints", "value": n, "label": Select},
+            "f_select_pos_f": <ElementCase>{"kind": "floats", "value": n, "label": Select},
+            "f_select_key": <ElementCase>{"kind": "ihashes", "value": n, "label": Select},
+            "f_select_range": <ElementCase>{"kind": "num", "value": even, "label": Select},
+            "f_foldl_sum": <ElementCase>{"kind": "ints", "value": sum, "label": Fold},
+            "f_foldl_sum_f": <ElementCase>{"kind": "floats", "label": Fold,
+                "value": string sub (int i) { return (i * (i + 1) / 2).toFloat().toString(); }},
+            "f_foldl_max": <ElementCase>{"kind": "ints", "value": n, "label": Fold},
+            "f_foldl_any": <ElementCase>{"kind": "any", "value": isum, "label": Fold},
+            "f_foldl_range": <ElementCase>{"kind": "num", "label": Fold,
+                "value": string sub (int i) { return (i * (i - 1) / 2).toString(); }},
+            "f_foldl_iter": <ElementCase>{"kind": "num", "value": sum, "label": Fold},
+            "f_foldr_diff": <ElementCase>{"kind": "ints", "value": diff, "label": Fold},
+            "f_foldr_sum": <ElementCase>{"kind": "ints", "value": sum, "label": Fold},
+            "f_foldr_expr": <ElementCase>{"kind": "ints", "value": isum, "label": Fold},
+            "f_foldr_expr_f": <ElementCase>{"kind": "floats", "label": Fold,
+                "value": string sub (int i) { return (i * (i + 1) / 2 + i - 1).toFloat().toString(); }},
+            "f_foldr_any": <ElementCase>{"kind": "any", "value": isum, "label": Fold},
+            "f_foldr_iter": <ElementCase>{"kind": "ints", "value": sum, "label": Fold},
+            "f_foldl_text": <ElementCase>{"kind": "ints", "value": n, "label": Fold},
+            "f_foldr_text": <ElementCase>{"kind": "ints", "value": n, "label": Fold},
+            "f_foldl_list": <ElementCase>{"kind": "lists", "value": n, "label": Fold},
+            "f_foldr_list": <ElementCase>{"kind": "lists", "value": n, "label": Fold},
+            # in a chain, the operator that takes the elements from the source checks
+            "f_chain_fold_map": <ElementCase>{"kind": "ints", "value": dsum, "label": Map},
+            "f_chain_fold_mapsel": <ElementCase>{"kind": "ints", "value": dsum, "label": Map},
+            "f_chain_fold_sel": <ElementCase>{"kind": "ints", "label": Select,
+                "value": string sub (int i) { int k = (i + 1) / 2; return (k * k).toString(); }},
+            "f_chain_map_sel": <ElementCase>{"kind": "ints", "value": odd, "label": Select},
+            "f_chain_map_take": <ElementCase>{"kind": "ints", "value": n, "label": "take operator expression"},
+            "f_chain_map_takewhile": <ElementCase>{"kind": "ints", "value": n,
+                "label": "takewhile operator expression"},
+            # the 20 elements that the operator skips are not counted
+            "f_chain_map_drop": <ElementCase>{"kind": "ints", "label": "drop operator expression", "stop": 120,
+                "value": string sub (int i) { return (i - 20).toString(); }},
+            # the check of first itself comes before the check of the map that it consumes
+            "f_chain_first_map": <ElementCase>{"kind": "ints", "label": "first operator expression",
+                "value": string sub (int i) { return NT_NOTHING.toString(); }},
+            # inside a try block, a handler of the function gets the exception
+            "f_in_try": <ElementCase>{"kind": "ints", "value": n, "label": Map, "prefix": "in the handler: "},
+            "f_fold_try": <ElementCase>{"kind": "ints", "value": sum, "label": Fold, "prefix": "in the handler: "},
+            "f_key_try": <ElementCase>{"kind": "ihashes", "value": n, "label": Map, "prefix": "in the handler: "},
+            # whose code it is: code of the sandbox stops, wherever it is called from
+            "t_own_method": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            "t_own_closure": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            "t_own_sum_closure": <ElementCase>{"kind": "ints", "value": sum, "label": Fold},
+        };
+        # code of trusted modules finishes, whoever calls it
+        foreach string f in (Trusted) {
+            cases{f} = <ElementCase>{"kind": "ints", "value": f =~ /native|sum/ ? sum : n};
+        }
+    }
+
+    #! writes the list of the cases for a host and returns the lines that the host must print
+    private list<string> writeCases(string path) {
+        list<string> rv = ();
+        string input;
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<ElementCase> c = i.value;
+            foreach int n in (Sizes) {
+                input += sprintf("%s %s %d\n", i.key, c.kind, n);
+                rv += sprintf("%s %d: %s", i.key, n, c.label && n >= c.stop
+                    ? sprintf("PROGRAM-INTERRUPTED: %sprogram execution was interrupted during %s", c.prefix, c.label)
+                    : c.value(n));
+            }
+        }
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(input);
+        return rv;
+    }
+
+    #! checks the output of a host, by case, so that a failure names the case
+    private checkCases(list<string> expected, string out, string how) {
+        list<string> lines = out.split("\n");
+        assertEq(expected.size(), lines.size(), how + ": " + (lines.size() < 5 ? out : "number of lines"));
+        for (int i = 0; i < expected.size(); ++i) {
+            if (expected[i] != lines[i]) {
+                assertEq(expected[i], lines[i], how);
+            }
+        }
+        assertEq(expected, lines, how);
+    }
+
+    private string command(string mode, string script, string args) {
+        return sprintf("QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s --enable-debug %s %s %s", quote(libdir),
+            quote(dir + ":" + (ENV.QORE_MODULE_DIR ?? "")), quote(qore_bin), mode, quote(dir + DirSep + script), mode,
+            args);
+    }
+
+    elementTest(string mode) {
+        TmpDir tmp("qore-element-limits-");
+        string path = tmp.path + DirSep + "cases.txt";
+        list<string> expected = writeCases(path);
+        checkCases(expected, ExecModeHarness::run_stdout(command(mode, "case-host.q",
+            quote(dir + DirSep + "own.q") + " " + quote(path)), ExecModeHarness::NativeCheck::None), mode);
+    }
+
+    #! an interrupt that comes at element 150 stops each operator when it has taken 200; a cancelled thread and code that
+    #! is not the sandbox's own finish; long operators end at the time limit
+    hostTest(string mode) {
+        string out = ExecModeHarness::run_stdout(command(mode, "trust-host.q", quote(dir + DirSep + "own.q")),
+            ExecModeHarness::NativeCheck::None);
+        string stopped = "PROGRAM-INTERRUPTED: program execution was interrupted during ";
+        assertEq((
+            "t_count: 200 elements, " + stopped + Map,
+            # the first element is the initial accumulator
+            "t_count_fold: 199 elements, " + stopped + Fold,
+            "t_count_foldr: 199 elements, " + stopped + Fold,
+            "t_count_select: 200 elements, " + stopped + Select,
+            "t_count_hash: 200 elements, " + stopped + Map,
+            "t_count_chain: 200 elements, " + stopped + Map,
+            "t_count_foreach: 150 elements, " + stopped + "foreach loop",
+            # 250 elements of the first run, and 100 of the second one
+            "t_count_again: 350 elements, " + stopped + Map,
+            "t_count_fold_again: 348 elements, " + stopped + Fold,
+            "sort of 4: \"4 5\"",
+            "sort of 250: " + stopped + "sort",
+            "sort of 4 with code: \"4 5\"",
+            "sort of 250 with code: " + stopped + "sort",
+            "the list: [250, 250, 1]",
+            "on_exit, 99: body; on_exit 99; null",
+            "on_exit, 250: body; " + stopped + Map,
+            # the Program that compiled the code decides, whichever Program uses it; restricted code is never deferred
+            "class of the host in the sandbox: 31625",
+            "class of the sandbox in the host: " + stopped + Map,
+            "class of the sandbox in the host, deferred: " + stopped + Map,
+            "cancelled thread, no sandbox: on_exit 250 sum 31375; THREAD-CANCELLED",
+            "cancelled thread, sandboxed: on_exit 250 sum 31375; THREAD-CANCELLED",
+            "trusted (governed) Program: 250",
+            "time limit, map select over a long range: SANDBOX-TIMEOUT: " + Map
+                + ": the sandbox CPU time limit of 100 ms was exceeded",
+            "time limit, cleanup of a trusted module: cleanup 250 sum 31375; SANDBOX-TIMEOUT: while loop: the "
+                "sandbox CPU time limit of 100 ms was exceeded",
+        ), (select out.split("\n"), $1 && $1 !~ /^time limit, sums/), mode);
+        # the end of the time falls in the fold, or in the loop around it
+        assertRegex("^time limit, sums: SANDBOX-TIMEOUT: (fold operator expression|while loop): the sandbox CPU "
+            "time limit of 100 ms was exceeded$", (select out.split("\n"), $1 =~ /^time limit, sums/).first(), mode);
+    }
+
+    #! code compiled by qcc that a C++ host registers in a Program with a sandbox
+    compiledTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-element-limits-qcc-");
+        string p = realpath(tmp.path) + DirSep;
+        string lib = realpath(libdir);
+        list<string> expected = writeCases(p + "cases.txt");
+        string env = sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s ", quote(lib), quote(lib),
+            quote(p + ":" + (ENV.QORE_MODULE_DIR ?? "")));
+        string out = ExecModeHarness::run_any(sprintf("%s%s --module -o %s %s", env, quote(qcc_bin),
+            quote(p + "TrustedOps.qmod"), quote(dir + DirSep + "TrustedOps.qm")));
+        assertTrue(is_file(p + "TrustedOps.qmod"), "the module was compiled: " + out);
+        out = ExecModeHarness::run_any(sprintf("%s%s -c -o %s %s", env, quote(qcc_bin), quote(p + "own.qo"),
+            quote(dir + DirSep + "own.q")));
+        assertTrue(is_file(p + "own.qo"), "the sandbox's code was compiled: " + out);
+        string root = realpath(get_script_dir() + "../../../..");
+        out = backquote(sprintf("%s -std=c++20 -I%s -I%s %s %s -L%s -Wl,-rpath,%s -lqore -o %s %s 2>&1",
+            ENV.CXX ?? "g++", quote(root + "/include"), quote(lib + "/include"),
+            quote(dir + DirSep + "case-host.cpp"), quote(p + "own.qo"), quote(lib), quote(lib), quote(p + "host"),
+            QoreBuildTree::sanitizer_flags(lib).join(" ")));
+        assertTrue(is_file(p + "host"), "the host was linked: " + out);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + quote(p + "host") + " "
+            + quote(p + "cases.txt"));
+        checkCases(expected, r.stdout, "qcc");
+        assertEq(0, r.rc, r.stderr);
+    }
+
+    #! returns the text quoted for a shell
+    private static string quote(string text) {
+        return "'" + replace(text, "'", "'\\''") + "'";
+    }
+}

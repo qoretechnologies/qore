@@ -181,6 +181,9 @@ public:
     */
     QoreIRInstruction* createCheckCancelEvery(QoreIRValue count, QoreIRCancelPoint point,
         const QoreProgramLocation* loc = nullptr, QoreIRValue limit = QoreIRValue());
+    //! The same with the point as a value that exists already, for a check in a loop
+    QoreIRInstruction* createCheckCancelEvery(QoreIRValue count, QoreIRValue point, QoreIRValue limit,
+        const QoreProgramLocation* loc = nullptr);
     //! Raises RANGE-ERROR if the bound \a which of a range is NOTHING; see QoreIROpcode::CheckRangeBound
     QoreIRInstruction* createCheckRangeBound(QoreIRValue bound, QoreIRRangeBound which,
         const QoreProgramLocation* loc = nullptr);

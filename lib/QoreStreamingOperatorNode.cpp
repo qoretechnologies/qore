@@ -494,6 +494,11 @@ bool QoreFunctionalStreamingOperator<StrictBoolean>::getNextImpl(ValueOptionalRe
         return true;
     }
 
+    // the elements of a source that is an operator itself are counted there
+    if (!op->iterator_func && cancel.check(xsink, op->getOperatorName())) {
+        return false;
+    }
+
     ValueOptionalRefHolder iv(xsink);
     if (f->getNext(iv, xsink)) {
         done = true;

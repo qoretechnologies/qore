@@ -1932,6 +1932,14 @@ int64_t qore_rt_is_collection_slice(uint64_t val);
 */
 uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key, ExceptionSink* xsink);
 
+//! Map a hash member with an int value, or that value plus \a offset or times \a scale, over a typed hash list, with
+//! the check of the limits of sandboxed code every 100 elements
+uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val, const char* key, ExceptionSink* xsink);
+uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t list_val, const char* key, int64_t offset,
+        ExceptionSink* xsink);
+uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t list_val, const char* key, int64_t scale,
+        ExceptionSink* xsink);
+
 //! Map `hash-key + integer` over a typed hash list while preserving dynamic addition semantics.
 uint64_t qore_rt_map_hash_key_offset_any(uint64_t list_val, const char* key,
         int64_t offset, ExceptionSink* xsink);
@@ -2102,6 +2110,13 @@ struct QoreCancelPollWords {
     \a xsink.
 */
 void qore_rt_check_cancel_poll(ExceptionSink* xsink, const char* operation, QoreCancelPollWords* words);
+
+//! Checks the limits of sandboxed code between the elements of an operator (qore_check_element_limits())
+/** The check is made if \a count, the number of elements taken, is a positive multiple of 100
+
+    @return the number of elements until the next multiple of 100, from 1 to 100; \a count can be negative
+*/
+int64_t qore_rt_check_element_limits(ExceptionSink* xsink, const char* operation, int64_t count);
 
 //! Raises RANGE-ERROR if \a bound_val, the QoreIRRangeBound \a which of a range operator, is NOTHING; returns 1 if
 //! an exception was raised.  See QoreIROpcode::CheckRangeBound.

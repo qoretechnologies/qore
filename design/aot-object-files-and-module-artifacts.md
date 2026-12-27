@@ -1318,7 +1318,8 @@ Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
 range. Each format bump sets the minimum to the version that it writes: v60,
 the version of the AOT9 batch (the source kind and the operand with which map and
-select take a buffer as one value and iterate a slice of one; v59, the AOT8 batch,
+select take a buffer as one value and iterate a slice of one, and the checks of the
+limits of sandboxed code between the elements of operators, qore#10192; v59, the AOT8 batch,
 had the type of a cast to a class, if it has type parameters in its type arguments,
 and the opcode of the element type of an iterator, qore#10175; v58, the AOT7
 batch, had among others the closure flag that marks a closure reading

@@ -1683,10 +1683,28 @@ enum class QoreIRCancelPoint : int64_t {
     //! a drop operator inside a pipeline, which the AST interpreter checks only while it skips elements
     //! (QoreFunctionalStreamingOperator::skipDropPrefix()); operands[2] is its limit
     DropSkip = 9,
+    //! the loops of map (also with a condition or with a hash result), select, foldl and foldr, which check only the
+    //! limits of sandboxed code (qore_check_element_limits(), qore#10192); the count is that of the elements taken
+    Map = 10,
+    Select = 11,
+    Fold = 12,
+    //! a foldr over a list, whose index runs from the end; operands[2] is the index of the first element
+    FoldReverse = 13,
+    //! the streaming operators that take the elements of the source of a pipeline that another operator consumes; for a
+    //! drop operator, operands[2] is its limit, and the elements that it skipped are not counted
+    TakeElement = 14,
+    DropElement = 15,
+    TakeWhileElement = 16,
+    TakeUntilElement = 17,
 };
 
 //! The largest QoreIRCancelPoint value
-constexpr int64_t QORE_IR_CANCEL_POINT_MAX = static_cast<int64_t>(QoreIRCancelPoint::DropSkip);
+constexpr int64_t QORE_IR_CANCEL_POINT_MAX = static_cast<int64_t>(QoreIRCancelPoint::TakeUntilElement);
+
+//! Returns true for the points that check the limits of sandboxed code only
+constexpr bool qore_ir_cancel_point_is_element_limit(int64_t point) {
+    return point >= static_cast<int64_t>(QoreIRCancelPoint::Map);
+}
 
 //! Returns the operation that a cancellation raised at a QoreIRCancelPoint names, as the AST interpreter names it
 inline const char* qore_ir_cancel_point_operation(int64_t point) {
@@ -1696,11 +1714,19 @@ inline const char* qore_ir_cancel_point_operation(int64_t point) {
         case QoreIRCancelPoint::Any: return "any operator expression";
         case QoreIRCancelPoint::All: return "all operator expression";
         case QoreIRCancelPoint::Count: return "count operator expression";
+        case QoreIRCancelPoint::TakeElement:
         case QoreIRCancelPoint::Take: return "take operator expression";
         case QoreIRCancelPoint::Drop:
+        case QoreIRCancelPoint::DropElement:
         case QoreIRCancelPoint::DropSkip: return "drop operator expression";
+        case QoreIRCancelPoint::TakeWhileElement:
         case QoreIRCancelPoint::TakeWhile: return "takewhile operator expression";
+        case QoreIRCancelPoint::TakeUntilElement:
         case QoreIRCancelPoint::TakeUntil: return "takeuntil operator expression";
+        case QoreIRCancelPoint::Map: return "map operator expression";
+        case QoreIRCancelPoint::Select: return "select operator expression";
+        case QoreIRCancelPoint::Fold:
+        case QoreIRCancelPoint::FoldReverse: return "fold operator expression";
     }
     return "operation";
 }

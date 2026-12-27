@@ -6000,9 +6000,9 @@ try {
     Changing the limit affects calls that start afterwards.
 
     @note
-    - Native code that does not reach a check point, such as a long regular expression match, a sort of a very
-      large list, a password hash derivation (see @ref password_hash_limits), or a blocking call into a library that
-      is not interruptible, is stopped when it returns, as with
+    - Native code that does not reach a check point, such as a long regular expression match, a password hash
+      derivation (see @ref password_hash_limits), or a blocking call into a library that is not interruptible, is
+      stopped when it returns, as with
       @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()".  A database query that a driver can cancel
       when the sandbox is interrupted is not cancelled by a timeout; the timeout is raised when the query returns.
     - @ref Qore::defer_thread_cancel() "defer_thread_cancel()" in trusted code defers a timeout like any other
@@ -6228,6 +6228,9 @@ sm.clearInterrupt();
 
     The interrupt mechanism is checked at:
     - <b>Loop boundaries</b>: while, for, foreach, do-while (checked before each iteration)
+    - <b>Operators over lists and iterators</b>: @ref map "map", @ref select "select", @ref foldl "foldl" and
+      @ref foldr "foldr" (checked every 100 elements), and @ref Qore::sort() "sort()" and the other sort functions
+      (checked every 100 comparisons), in the sandboxed code itself; see below
     - <b>Sleep functions</b>: sleep(), usleep()
     - <b>Lock acquisition</b>: Mutex::lock(), RWLock::readLock(), RWLock::writeLock()
     - <b>Auto-lock constructors</b>: AutoLock, AutoReadLock, AutoWriteLock
@@ -6237,6 +6240,15 @@ sm.clearInterrupt();
     - <b>Stream I/O</b>: PipeInputStream::read(), PipeOutputStream::write()
     - <b>Standard I/O</b>: StdoutOutputStream::write(), StderrOutputStream::write()
     - <b>Database operations</b>: Datasource transaction lock acquisition
+
+    The checks between the elements of an operator and between the comparisons of a sort are made for the interrupt and
+    for the time and memory limits of the sandbox (see @ref sandbox_resource_limits), only in the code of the sandbox:
+    - the code of the host and of trusted modules that sandboxed code calls finishes its operators; so does the code of
+      a program whose sandbox manager trusts its code (see
+      @ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()"): there, an
+      interrupt or a limit is raised at the next check point after the operator
+    - they are no @ref thread_cancellation "cancellation points": on a thread cancelled with
+      @ref Qore::cancel_thread() "cancel_thread()", an operator finishes
 
     When interrupted, a \c PROGRAM-INTERRUPTED exception is raised.  The destructors of the sandboxed program's
     classes do not run while the interrupt is pending, and the destructors of trusted classes (builtin classes and

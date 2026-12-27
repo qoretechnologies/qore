@@ -147,6 +147,7 @@ public:
 protected:
     const QoreSelectOperatorNode* select;
     ExceptionSink* xsink;
+    QoreElementCancelCheck cancel;
 };
 
 template <bool StrictBoolean>
@@ -201,6 +202,7 @@ protected:
     AbstractIteratorHelper h;
     size_t index = 0;
     ExceptionSink* xsink;
+    QoreElementCancelCheck cancel;
 };
 
 template <bool StrictBoolean>

@@ -288,6 +288,9 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreSelectOperatorNode::g
 template <bool StrictBoolean>
 bool QoreFunctionalSelectListOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (cancel.check(xsink, QORE_SELECT_CANCEL_OP)) {
+            return false;
+        }
         if (!next())
             return true;
 
@@ -337,6 +340,9 @@ bool QoreFunctionalSelectSingleValueOperator<StrictBoolean>::getNextImpl(ValueOp
 template <bool StrictBoolean>
 bool QoreFunctionalSelectIteratorOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (cancel.check(xsink, QORE_SELECT_CANCEL_OP)) {
+            return false;
+        }
         bool b = h.next(xsink);
         if (!b)
             return true;

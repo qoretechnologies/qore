@@ -22477,6 +22477,60 @@ void QoreIRToLLVM::emitLoopCancelPoll(llvm::Module& module, llvm::Function* llvm
     emitExceptionBranch(module, llvm_func, inst, false);
 }
 
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::emitElementLimitCheck(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+        llvm::Value* count, QoreIRCancelPoint point) {
+    // the number of elements until the next check is kept in a variable of the function, so that an element costs one
+    // decrement and one branch.  The first element calls; each call gives the elements to the next multiple of 100, so
+    // the variable needs no reset when the operator starts again at a count of 0 or 1: at most 100 elements are left,
+    // and a call at any other count only sets the variable.  So does a call while "drop" drops elements, when the count
+    // is negative
+    llvm::AllocaInst* left;
+    {
+        llvm::IRBuilder<> entry(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+        left = entry.CreateAlloca(i64_type, nullptr, "elements_left");
+        entry.CreateStore(llvm::ConstantInt::get(i64_type, 1), left);
+    }
+    llvm::Value* now_left = builder->CreateSub(builder->CreateLoad(i64_type, left),
+        llvm::ConstantInt::get(i64_type, 1));
+    builder->CreateStore(now_left, left);
+    emitElementLimitCall(module, llvm_func, inst,
+        builder->CreateICmpEQ(now_left, llvm::ConstantInt::get(i64_type, 0), "element_check_due"), 99, count, left,
+        point);
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::emitElementLimitCall(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+        llvm::Value* due, uint32_t skip_weight, llvm::Value* count, llvm::Value* left, QoreIRCancelPoint point) {
+    // the exception branch is emitted in a block that few elements reach and that does not dominate the code after it:
+    // the temporaries that the branch would move to cleanup allocas are moved here
+    promotePendingSsaToAllocas(module, llvm_func);
+    llvm::BasicBlock* check_block = llvm::BasicBlock::Create(ctx, "element_check", llvm_func);
+    llvm::BasicBlock* next_block = llvm::BasicBlock::Create(ctx, "element_check_done", llvm_func);
+    // the weights keep the registers for the elements
+    builder->CreateCondBr(due, check_block, next_block, llvm::MDBuilder(ctx).createBranchWeights(1, skip_weight));
+    builder->SetInsertPoint(check_block);
+    // no inline poll, whose code and values would only burden the loop, and no division of the count: the code
+    // generator moves it out of this block to where it runs for every element
+    auto check_limits = module.getOrInsertFunction("qore_rt_check_element_limits",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, i64_type}, false));
+    llvm::Value* next = builder->CreateCall(check_limits, {xsink_arg, builder->CreateGlobalString(
+        qore_ir_cancel_point_operation(static_cast<int64_t>(point)), "loop_cancel_operation"), count});
+    if (left) {
+        builder->CreateStore(next, left);
+    }
+    // the skip of the next exception check is for the check of an invoke right before, not for this call
+    skip_next_exception_check = false;
+    if (deferred_exception_checking) {
+        emitExceptionCheck(module, llvm_func, inst);
+    } else {
+        // nothing else can have raised an exception: the sink is tested only after the call
+        emitExceptionBranch(module, llvm_func, inst, false);
+    }
+    builder->CreateBr(next_block);
+    builder->SetInsertPoint(next_block);
+}
+
 static const char* qoreIROpcodeDiagnosticName(QoreIROpcode op) {
     return getOpcodeName(static_cast<int>(op));
 }
@@ -43204,6 +43258,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* count_int = ensureIntTypeInline(count, inst->operands[0].id);
             llvm::Value* point_int = ensureIntTypeInline(point, inst->operands[1].id);
             llvm::Value* limit_int = ensureIntTypeInline(limit, inst->operands[2].id);
+            // the check between the elements of map, select, foldl and foldr is inline: a test of the count for each
+            // element, and a call every 100
+            if (auto* point_const = llvm::dyn_cast<llvm::ConstantInt>(point_int);
+                    point_const && qore_ir_cancel_point_is_element_limit(point_const->getSExtValue())) {
+                auto cancel_point = static_cast<QoreIRCancelPoint>(point_const->getSExtValue());
+                if (cancel_point == QoreIRCancelPoint::FoldReverse) {
+                    count_int = builder->CreateSub(limit_int, count_int);
+                } else if (cancel_point == QoreIRCancelPoint::DropElement) {
+                    count_int = builder->CreateSub(count_int, limit_int);
+                }
+                emitElementLimitCheck(module, llvm_func, inst, count_int, cancel_point);
+                return true;
+            }
             auto helper = module.getOrInsertFunction("qore_rt_check_cancel_every",
                     llvm::FunctionType::get(i64_type, {i64_type, i64_type, i64_type, ptr_type}, false));
             builder->CreateCall(helper, {count_int, point_int, limit_int, xsink_arg});
@@ -48050,12 +48117,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !scale) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* scale_int = ensureIntTypeInline(scale, inst->operands[1].id);
-            auto helper = module.getOrInsertFunction("qore_rt_map_scale_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int});
+            auto helper = module.getOrInsertFunction("qore_rt_map_scale_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapScaleFloat: {
@@ -48064,12 +48132,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !scale) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* scale_float = ensureFloatType(scale, inst->operands[1].id, module);
-            auto helper = module.getOrInsertFunction("qore_rt_map_scale_float",
-                    llvm::FunctionType::get(i64_type, {i64_type, double_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float});
+            auto helper = module.getOrInsertFunction("qore_rt_map_scale_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, double_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapOffsetInt: {
@@ -48078,12 +48147,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !offset) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* offset_int = ensureIntTypeInline(offset, inst->operands[1].id);
-            auto helper = module.getOrInsertFunction("qore_rt_map_offset_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_int});
+            auto helper = module.getOrInsertFunction("qore_rt_map_offset_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapOffsetFloat: {
@@ -48092,36 +48162,39 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !offset) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* offset_float = ensureFloatType(offset, inst->operands[1].id, module);
-            auto helper = module.getOrInsertFunction("qore_rt_map_offset_float",
-                    llvm::FunctionType::get(i64_type, {i64_type, double_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_float});
+            auto helper = module.getOrInsertFunction("qore_rt_map_offset_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, double_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapSquareInt: {
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_map_square_int",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_map_square_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapSquareFloat: {
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_map_square_float",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_map_square_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         // === Fully specialized hash-key map operations ===
@@ -48148,12 +48221,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             QoreIRKeyOperands mhk_key_ops = qore_ir_emit_key(*builder, module, aot_mode, mhk->key1, "map_hk_key");
             llvm::Value* key_const = mhk_key_ops.key;
-            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const});
+            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapHashKeyOffsetInt: {
@@ -48165,12 +48239,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* offset_int = ensureIntTypeInline(offset, inst->operands[1].id);
             QoreIRKeyOperands mhk_key_ops = qore_ir_emit_key(*builder, module, aot_mode, mhk->key1, "map_hk_key");
             llvm::Value* key_const = mhk_key_ops.key;
-            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_offset_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const, offset_int});
+            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_offset_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const, offset_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapHashKeyScaleInt: {
@@ -48182,12 +48257,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* scale_int = ensureIntTypeInline(scale, inst->operands[1].id);
             QoreIRKeyOperands mhk_key_ops = qore_ir_emit_key(*builder, module, aot_mode, mhk->key1, "map_hk_key");
             llvm::Value* key_const = mhk_key_ops.key;
-            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_scale_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const, scale_int});
+            auto helper = module.getOrInsertFunction("qore_rt_map_hash_key_scale_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, key_const, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::MapHashKeyOffsetAny: {
@@ -48241,12 +48317,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_select_positive_int",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_select_positive_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::SelectHashKeyPositiveInt: {
@@ -48282,36 +48359,39 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_select_positive_float",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_select_positive_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::SelectNonZeroInt: {
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_select_nonzero_int",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_select_nonzero_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::SelectNonZeroFloat: {
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_select_nonzero_float",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_select_nonzero_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         // === Fused map+select operations (runtime helpers) ===
@@ -48321,12 +48401,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !scale) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* scale_int = ensureIntTypeInline(scale, inst->operands[1].id);
-            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_scale_positive_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int});
+            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_scale_positive_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::FusedMapSelectScalePositiveFloat: {
@@ -48335,12 +48416,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !scale) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* scale_float = ensureFloatType(scale, inst->operands[1].id, module);
-            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_scale_positive_float",
-                    llvm::FunctionType::get(i64_type, {i64_type, double_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float});
+            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_scale_positive_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, double_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::FusedMapSelectOffsetPositiveInt: {
@@ -48349,12 +48431,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !offset) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* offset_int = ensureIntTypeInline(offset, inst->operands[1].id);
-            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_offset_positive_int",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_int});
+            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_offset_positive_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::FusedMapSelectOffsetPositiveFloat: {
@@ -48363,36 +48446,39 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!list || !offset) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* offset_float = ensureFloatType(offset, inst->operands[1].id, module);
-            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_offset_positive_float",
-                    llvm::FunctionType::get(i64_type, {i64_type, double_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_float});
+            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_offset_positive_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, double_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::FusedMapSelectSquarePositiveInt: {
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_square_positive_int",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_square_positive_int_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         case QoreIROpcode::FusedMapSelectSquarePositiveFloat: {
             auto* list = getVal(inst->operands[0].id, error);
             if (!list) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_square_positive_float",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed});
+            auto helper = module.getOrInsertFunction("qore_rt_fused_map_select_square_positive_float_checked",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
+            emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
         // Fused map+foldl operations (single pass, no intermediate list)
@@ -53296,6 +53382,58 @@ void QoreIRToLLVM::finishFoldLoop(const QoreIRInstruction* inst, llvm::Function*
     trackResultForCleanup(result_phi, inst->result.id, llvm_func);
 }
 
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitElementParts(llvm::Module& module, llvm::Function* llvm_func,
+        const QoreIRInstruction* inst, const char* label, QoreIRCancelPoint point, llvm::Value* size,
+        llvm::Value* initial, llvm::BasicBlock* part_bb, llvm::BasicBlock* done_bb, llvm::BasicBlock* init_end,
+        llvm::BasicBlock*& part_end, const std::function<llvm::Value*(llvm::Value*, llvm::Value*)>& step) {
+    llvm::Value* one = llvm::ConstantInt::get(i64_type, 1);
+    // the first check is that of the other modes; after it, a part is longer, as no code of the program runs for an
+    // element here and nothing but the time shows where the loop stops: 1000 elements take about a microsecond
+    llvm::Value* interval = llvm::ConstantInt::get(i64_type, 100);
+    llvm::Value* long_interval = llvm::ConstantInt::get(i64_type, 1000);
+    auto* element_bb = llvm::BasicBlock::Create(ctx, std::string(label) + "_element", llvm_func);
+    auto* part_done_bb = llvm::BasicBlock::Create(ctx, std::string(label) + "_part_done", llvm_func);
+
+    // the part: to the next check, or to the end
+    builder->SetInsertPoint(part_bb);
+    auto* part_taken = builder->CreatePHI(i64_type, 2, "part_taken");
+    auto* part_acc = builder->CreatePHI(initial->getType(), 2, "part_acc");
+    // the number of elements after which the next check is due, which the loop carries, so that no part needs a
+    // division
+    auto* part_limit = builder->CreatePHI(i64_type, 2, "part_limit");
+    llvm::Value* bound = builder->CreateSelect(builder->CreateICmpULT(part_limit, size), part_limit, size);
+    builder->CreateBr(element_bb);
+
+    builder->SetInsertPoint(element_bb);
+    auto* taken = builder->CreatePHI(i64_type, 2, "taken");
+    auto* acc = builder->CreatePHI(initial->getType(), 2, "acc");
+    llvm::Value* next_acc = step(acc, taken);
+    llvm::Value* next_taken = builder->CreateAdd(taken, one);
+    auto* element_end = builder->GetInsertBlock();
+    builder->CreateCondBr(builder->CreateICmpEQ(next_taken, bound), part_done_bb, element_bb);
+    taken->addIncoming(part_taken, part_bb);
+    taken->addIncoming(next_taken, element_end);
+    acc->addIncoming(part_acc, part_bb);
+    acc->addIncoming(next_acc, element_end);
+
+    // also after the last element of a multiple of 100, as the AST interpreter checks before it finds the end
+    builder->SetInsertPoint(part_done_bb);
+    emitElementLimitCall(module, llvm_func, inst, builder->CreateICmpEQ(next_taken, part_limit), 2000, next_taken,
+        nullptr, point);
+    llvm::Value* next_limit = builder->CreateSelect(builder->CreateICmpEQ(part_limit, interval), long_interval,
+        builder->CreateAdd(part_limit, long_interval));
+    part_end = builder->GetInsertBlock();
+    builder->CreateCondBr(builder->CreateICmpEQ(next_taken, size), done_bb, part_bb);
+    part_taken->addIncoming(one, init_end);
+    part_taken->addIncoming(next_taken, part_end);
+    part_acc->addIncoming(initial, init_end);
+    part_acc->addIncoming(next_acc, part_end);
+    part_limit->addIncoming(interval, init_end);
+    part_limit->addIncoming(next_limit, part_end);
+    return next_acc;
+}
+
 bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& module,
         llvm::Function* llvm_func, const char* label, bool is_float,
         llvm::Value* identity_val,
@@ -53349,25 +53487,17 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     llvm::Value* last = builder->CreateSub(size, one);
     llvm::Value* first = read(reverse ? last : zero_i);
     llvm::Value* initial = identity_val ? accumulate(identity_val, first) : first;
-    llvm::Value* start = reverse ? builder->CreateSub(last, one) : one;
     auto* init_end = builder->GetInsertBlock();
     builder->CreateCondBr(builder->CreateICmpEQ(size, one), box_bb, loop_bb);
 
-    builder->SetInsertPoint(loop_bb);
-    auto* idx = builder->CreatePHI(i64_type, 2, "idx");
-    auto* acc = builder->CreatePHI(initial->getType(), 2, "acc");
-    auto* next_acc = accumulate(acc, read(idx));
-    auto* next_idx = reverse ? builder->CreateSub(idx, one) : builder->CreateAdd(idx, one);
-    auto* done = builder->CreateICmpEQ(idx, reverse ? zero_i : last);
-    auto* loop_end = builder->GetInsertBlock();
-    builder->CreateCondBr(done, box_bb, loop_bb);
-    idx->addIncoming(start, init_end);
-    idx->addIncoming(next_idx, loop_end);
-    acc->addIncoming(initial, init_end);
-    acc->addIncoming(next_acc, loop_end);
+    llvm::BasicBlock* part_end = nullptr;
+    llvm::Value* result = emitElementParts(module, llvm_func, inst, label, QoreIRCancelPoint::Fold, size, initial,
+        loop_bb, box_bb, init_end, part_end, [&](llvm::Value* acc, llvm::Value* taken) {
+            return accumulate(acc, read(reverse ? builder->CreateSub(last, taken) : taken));
+        });
 
     finishFoldLoop(inst, llvm_func, label, is_float, empty_bb, box_bb, exit_bb,
-        {{initial, init_end}, {next_acc, loop_end}});
+        {{initial, init_end}, {result, part_end}});
     return true;
 }
 
@@ -53404,8 +53534,6 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     llvm::BasicBlock* empty_bb = llvm::BasicBlock::Create(ctx, empty_name, llvm_func);
     llvm::BasicBlock* init_bb = llvm::BasicBlock::Create(ctx, init_name, llvm_func);
     llvm::BasicBlock* loop_bb = llvm::BasicBlock::Create(ctx, loop_name, llvm_func);
-    llvm::BasicBlock* load_bb = llvm::BasicBlock::Create(
-        ctx, std::string(label) + "_load", llvm_func);
     llvm::BasicBlock* box_bb = llvm::BasicBlock::Create(ctx, box_name, llvm_func);
     llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, exit_name, llvm_func);
     builder->CreateCondBr(builder->CreateICmpEQ(size, zero), empty_bb, init_bb);
@@ -53448,53 +53576,42 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     llvm::BasicBlock* init_end = builder->GetInsertBlock();
     builder->CreateCondBr(builder->CreateICmpEQ(size, one), box_bb, loop_bb);
 
-    builder->SetInsertPoint(loop_bb);
     llvm::Type* elem_type = is_float ? double_type : i64_type;
-    llvm::PHINode* idx_phi = builder->CreatePHI(i64_type, 2, "idx");
-    llvm::PHINode* acc_phi = builder->CreatePHI(elem_type, 2, "acc");
-    // the AST interpreter's map and foldl do not check for cancellation (design/cooperative-cancellation.md)
-    builder->CreateBr(load_bb);
+    llvm::BasicBlock* part_end = nullptr;
+    llvm::Value* result = emitElementParts(module, llvm_func, inst, label, QoreIRCancelPoint::Map, size, first_mapped,
+        loop_bb, box_bb, init_end, part_end, [&](llvm::Value* acc, llvm::Value* taken) -> llvm::Value* {
+            llvm::Value* entry = builder->CreateInBoundsGEP(i64_type, data, taken);
+            llvm::Value* boxed = builder->CreateLoad(i64_type, entry);
 
-    builder->SetInsertPoint(load_bb);
-    llvm::Value* entry = builder->CreateInBoundsGEP(i64_type, data, idx_phi);
-    llvm::Value* boxed = builder->CreateLoad(i64_type, entry);
-
-    llvm::Value* elem = is_float
-        ? ensureFloatTypeInline(boxed, inst->result.id, module)
-        : ensureIntTypeInline(boxed, inst->result.id);
-    llvm::Value* mapped;
-    if (map_mode == FusedMapMode::Square) {
-        mapped = is_float ? builder->CreateFMul(elem, elem) : builder->CreateMul(elem, elem);
-    } else if (map_mode == FusedMapMode::Offset) {
-        mapped = is_float
-            ? builder->CreateFAdd(elem, map_constant)
-            : builder->CreateAdd(elem, map_constant);
-    } else {
-        mapped = is_float
-            ? builder->CreateFMul(elem, map_constant)
-            : builder->CreateMul(elem, map_constant);
-    }
-    llvm::Value* next_acc;
-    if (product) {
-        next_acc = is_float ? builder->CreateFMul(acc_phi, mapped) : builder->CreateMul(acc_phi, mapped);
-    } else {
-        next_acc = is_float ? builder->CreateFAdd(acc_phi, mapped) : builder->CreateAdd(acc_phi, mapped);
-    }
-    llvm::Value* next_idx = builder->CreateAdd(idx_phi, one);
-    llvm::Value* done = builder->CreateICmpEQ(next_idx, size);
-    llvm::BasicBlock* loop_end = builder->GetInsertBlock();
-    builder->CreateCondBr(done, box_bb, loop_bb);
-
-    idx_phi->addIncoming(one, init_end);
-    idx_phi->addIncoming(next_idx, loop_end);
-    acc_phi->addIncoming(first_mapped, init_end);
-    acc_phi->addIncoming(next_acc, loop_end);
+            llvm::Value* elem = is_float
+                ? ensureFloatTypeInline(boxed, inst->result.id, module)
+                : ensureIntTypeInline(boxed, inst->result.id);
+            llvm::Value* mapped;
+            if (map_mode == FusedMapMode::Square) {
+                mapped = is_float ? builder->CreateFMul(elem, elem) : builder->CreateMul(elem, elem);
+            } else if (map_mode == FusedMapMode::Offset) {
+                mapped = is_float
+                    ? builder->CreateFAdd(elem, map_constant)
+                    : builder->CreateAdd(elem, map_constant);
+            } else {
+                mapped = is_float
+                    ? builder->CreateFMul(elem, map_constant)
+                    : builder->CreateMul(elem, map_constant);
+            }
+            llvm::Value* next_acc;
+            if (product) {
+                next_acc = is_float ? builder->CreateFMul(acc, mapped) : builder->CreateMul(acc, mapped);
+            } else {
+                next_acc = is_float ? builder->CreateFAdd(acc, mapped) : builder->CreateAdd(acc, mapped);
+            }
+            return next_acc;
+        });
 
     builder->SetInsertPoint(box_bb);
     llvm::PHINode* final_acc = builder->CreatePHI(elem_type, 2,
             std::string(label) + "_acc");
     final_acc->addIncoming(first_mapped, init_end);
-    final_acc->addIncoming(next_acc, loop_end);
+    final_acc->addIncoming(result, part_end);
     llvm::Value* boxed_result = is_float ? boxFloat(final_acc) : boxIntInline(final_acc);
     llvm::BasicBlock* box_end = builder->GetInsertBlock();
     builder->CreateBr(exit_bb);

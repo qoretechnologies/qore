@@ -196,6 +196,8 @@ private:
     size_t index = 0;
     bool initialized = false;
     bool done = false;
+    //! counts the elements taken from a source that is no operator, after the prefix that a drop operator skips
+    QoreElementCancelCheck cancel;
 
     DLLLOCAL bool skipDropPrefix(ExceptionSink* xsink);
     DLLLOCAL bool predicateMatches(ValueOptionalRefHolder& iv, ExceptionSink* xsink);

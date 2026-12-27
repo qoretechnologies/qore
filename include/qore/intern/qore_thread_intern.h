@@ -996,6 +996,20 @@ DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operati
 */
 DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
 
+//! Checks the sandbox limits and the interrupt of the Program between the elements of an operator (qore#10192)
+/** For the loops of map, select, foldl and foldr and the comparisons of a sort, which are no cancellation points for a
+    cancelled thread or a cancellation scope: cleanup code can use them on a cancelled thread.  Sandboxed code must not
+    run past the limits of its call in them, so an expired time budget, an exceeded memory limit and the interrupt of
+    the Program are raised here, but only if the code that runs is the sandbox's own; nothing is raised under a
+    cancellation deferral.  See design/cooperative-cancellation.md
+
+    @param xsink the exception that qore_check_cancel() raises for the same request is raised here
+    @param operation the label of the operator in the exception
+
+    @return true if an exception was raised
+*/
+DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operation);
+
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
     another exception (the one that the callback was made for) makes the end of the thread stick with it: the next

@@ -36,7 +36,75 @@
 #include "qore/intern/AbstractIteratorHelper.h"
 #include "qore/intern/FunctionalOperator.h"
 
+#include "qore/intern/qore_thread_intern.h"
+
+#include <cassert>
 #include <type_traits>
+
+//! Checks the limits of sandboxed code every 100 elements of an operator over a list or an iterator
+/** The loops of map, select, foldl and foldr and the comparisons of a sort (qore#10192).  In a chain of operators, the
+    one that takes the elements of the source counts them, whatever the others do with them.  Every other execution mode
+    checks at the same elements (QoreIROpcode::CheckCancelEvery); see design/cooperative-cancellation.md
+*/
+class QoreElementCancelCheck {
+public:
+    //! @param taken the number of elements already taken before the first call of check()
+    DLLLOCAL explicit QoreElementCancelCheck(unsigned taken = 0) : left(Interval + 1 - taken) {
+        assert(taken <= Interval);
+    }
+
+    //! To be called before each element is taken: checks when 100 more elements have been taken since the last check
+    /** @param operation the label of the operator in the exception
+
+        @return true if an exception was raised for a limit or an interrupt (qore_check_element_limits())
+    */
+    DLLLOCAL bool check(ExceptionSink* xsink, const char* operation) {
+        if (--left) [[likely]] {
+            return false;
+        }
+        left = Interval;
+        return qore_check_element_limits(xsink, operation);
+    }
+
+    //! the number of elements between two checks
+    static constexpr unsigned Interval = 100;
+
+private:
+    unsigned left;
+};
+
+//! Runs code for the elements of a list, with the checks of QoreElementCancelCheck
+/** For the native loops of the compiled forms of the operators, which run no Qore code for an element: the inner loop
+    has no count of its own
+
+    @param first the first index, which is the number of elements already taken
+    @param size the size of the list
+    @param operation the label of the operator in the exception
+    @param body called with each index
+
+    @return true if an exception was raised for a limit or an interrupt
+*/
+template <typename Body>
+static QORE_INTERN_ALWAYS_INLINE bool qore_for_each_element(size_t first, size_t size, ExceptionSink* xsink,
+        const char* operation, Body&& body) {
+    constexpr size_t interval = QoreElementCancelCheck::Interval;
+    for (size_t i = first; i < size;) {
+        const size_t next = (i / interval + 1) * interval;
+        const size_t end = next < size ? next : size;
+        for (; i < end; ++i) {
+            body(i);
+        }
+        if (i == next && qore_check_element_limits(xsink, operation)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! The labels of these checks, in every execution mode
+static constexpr const char* QORE_MAP_CANCEL_OP = "map operator expression";
+static constexpr const char* QORE_SELECT_CANCEL_OP = "select operator expression";
+static constexpr const char* QORE_FOLD_CANCEL_OP = "fold operator expression";
 
 class FunctionalOperatorInterface {
 public:
