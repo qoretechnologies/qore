@@ -250,15 +250,6 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         return sort(d.list());
     }
 
-    #! Returns true if the system's realpath() resolves a name of the given length; one that does not is refused
-    private bool canResolve(int len) {
-        try {
-            return realpath(pad(dir, "allowed", len)) == allowed;
-        } catch (hash<ExceptionInfo> ex) {
-            return False;
-        }
-    }
-
     #! Checks a name that leads to the link "second", which leads to nothing in or outside the allowed directory
     /** @param name the name to check
         @param len the length of the longest name that is made while the name is resolved
@@ -271,25 +262,17 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         symlink(outside + DirSep + "new", second);
         {
             on_exit unlink(second);
-            if (canResolve(len)) {
-                assertFalse(sandbox.callFunction("may_create", name), what + ", not allowed");
-                assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), name);
-            } else {
-                assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), name);
-            }
+            assertFalse(sandbox.callFunction("may_create", name), what + ", not allowed");
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), name);
             assertFalse(is_file(outside + DirSep + "new"), what + ": no file is created");
         }
 
         symlink(file, second);
         on_exit unlink(second);
-        if (canResolve(len)) {
-            assertTrue(sandbox.callFunction("may_create", name), what + ", allowed");
-            sandbox.callFunction("create_file", name);
-            on_exit unlink(file);
-            assertEq("new", File::readTextFile(file), what);
-        } else {
-            assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), name);
-        }
+        assertTrue(sandbox.callFunction("may_create", name), what + ", allowed");
+        sandbox.callFunction("create_file", name);
+        on_exit unlink(file);
+        assertEq("new", File::readTextFile(file), what);
     }
 
     longRelativeTargetTest() {
@@ -314,9 +297,7 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         }
         # nothing in the path exists, so there is no link
         string name = pad(allowed, "missing/new", 4097).substr(allowed.size() + 1);
-        if (canResolve(4097)) {
-            assertTrue(sandbox.callFunction("may_create", name), "a missing directory");
-        }
+        assertTrue(sandbox.callFunction("may_create", name), "a missing directory");
     }
 
     foldedLinkTest() {
@@ -338,6 +319,71 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         assertTrue(sandbox.callFunction("may_create", allowed + "/missing/../new"), "no link");
         assertFalse(sandbox.callFunction("may_create", allowed + "/missing/../../new"), "no link, outside");
         assertEq((), listAllowed(), "nothing is created");
+
+        # a link before ".." is followed first: the name leads to the parent of the link's target
+        mkdir(outside + DirSep + "sub");
+        mkdir(allowed + DirSep + "sub");
+        mkdir(allowed + DirSep + "sub" + DirSep + "deep");
+        on_exit {
+            rmdir(outside + DirSep + "sub");
+            remove_tree(allowed + DirSep + "sub");
+        }
+        foreach string name in ("folded/../new", "missing/../folded/../new", "missing/more/../../folded/../new",
+                "missing/../missing/../folded/../new", "missing/../folded/none/../../new",
+                "missing/../sub/../folded/../new") {
+            string path = allowed + DirSep + name;
+            # to a directory, and to nothing
+            foreach string target in ("sub", "none") {
+                string what = sprintf("%s, link to %s", name, target);
+                symlink(outside + DirSep + target, link);
+                {
+                    on_exit unlink(link);
+                    assertFalse(sandbox.callFunction("may_create", path), what + ", not allowed");
+                    assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), path);
+                }
+                symlink(allowed + DirSep + target, link);
+                on_exit unlink(link);
+                assertTrue(sandbox.callFunction("may_create", path), what + ", allowed");
+            }
+        }
+        # by its name alone, the path would be outside the allowed directory
+        symlink(allowed + DirSep + "sub" + DirSep + "deep", link);
+        assertTrue(sandbox.callFunction("may_create", allowed + "/missing/../folded/../../new"), "the link leads down");
+        unlink(link);
+        # the target of a link has this form itself
+        string first = allowed + DirSep + "first";
+        foreach string target in ("missing/../folded/../new", "missing/../folded/..") {
+            symlink(target, first);
+            on_exit unlink(first);
+            symlink(outside + DirSep + "sub", link);
+            {
+                on_exit unlink(link);
+                assertFalse(sandbox.callFunction("may_create", first), target + ", not allowed");
+                assertFalse(sandbox.callFunction("may_create", first + "/other"), target + "/other, not allowed");
+            }
+            symlink(allowed + DirSep + "sub", link);
+            on_exit unlink(link);
+            assertTrue(sandbox.callFunction("may_create", first), target + ", allowed");
+        }
+        # links that lead to each other end with an error
+        symlink("missing/../first/../folded", link);
+        symlink("missing/../folded/../first", first);
+        on_exit {
+            unlink(link);
+            unlink(first);
+        }
+        assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), link);
+        # names that the system does not take are refused with its error, however many components they have
+        foreach string part in ("m/../", "m/", "./") {
+            foreach int count in (3000, 200000) {
+                assertThrows("SANDBOX-PATH-ERROR", "too long", sandbox.getCallReference("may_create"),
+                    allowed + "/" + strmul(part, count) + "new", sprintf("%d times %s", count, part));
+            }
+        }
+        assertThrows("SANDBOX-PATH-ERROR", "too long", sandbox.getCallReference("may_create"),
+            allowed + "/" + strmul("n", 300));
+        # many of them, in a name that the system takes
+        assertTrue(sandbox.callFunction("may_create", allowed + "/" + strmul("m/../", 700) + "new"), "700 times");
     }
 
     noDescriptorTest() {
