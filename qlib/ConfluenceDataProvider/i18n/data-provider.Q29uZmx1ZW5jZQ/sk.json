@@ -2588,8 +2588,8 @@
           "message": "Vypísať priestory na lokalite"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.desc": {
-          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects archived spaces as well as current ones.",
-          "message": "Vypíše priestory.\n\n`type` oddeľuje osobný priestor od globálneho a `status` vyberá archivované aj aktuálne priestory."
+          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects current, archived or trashed spaces.",
+          "message": "Vypíše priestory.\n\n`type` rozlišuje osobné a globálne priestory. `status` vyberá aktuálne, archivované alebo presunuté do koša."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.a2V5cw.display_name": {
           "source": "Keys",
@@ -3730,6 +3730,10 @@
         "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
           "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
           "message": "Spustí sa pre každú novú prílohu.\n\nUdalosť nesie záznam o prílohe, ktorý vracia Confluence: jej ID, názov súboru, typ média, veľkosť a obsah, ku ktorému je pripojená. Akcia **List Attachments** číta rovnaké záznamy, čo aplikácia, ktorú tento modul nahrádza, vôbec nedokázala."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
         }
       }
     }

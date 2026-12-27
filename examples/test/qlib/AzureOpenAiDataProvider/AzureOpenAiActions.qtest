@@ -131,6 +131,10 @@ class AzureActionsTest inherits QUnit::Test {
             AzureOpenAiSchema::getAudioSchema()));
         assertEq("/openai", AzureOpenAiSchema::getAudioSchema().getBasePath());
         assertEq("2025-04-01-preview", AzureOpenAiSchema::AudioProvenance.api_version);
+        assertRegex("/OpenAIInference/preview/2025-04-01-preview/inference[.]json$",
+            AzureOpenAiSchema::AudioProvenance.source_url);
+        assertEq("431bd065fda5fcd73f0e08eec37b3790a1dd266dcac2ebe1c0e5141a9fad4190",
+            AzureOpenAiSchema::AudioProvenance.source_sha256);
         assertEq(118, AzureOpenAiSchema::Provenance.source_operations);
         assertRegex("^[a-f0-9]{64}$", AzureOpenAiSchema::Provenance.source_sha256);
     }

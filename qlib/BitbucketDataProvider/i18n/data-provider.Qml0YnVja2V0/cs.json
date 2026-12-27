@@ -1511,74 +1511,6 @@
           "source": "Repository",
           "message": "Repozitář"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Y3JlYXRlZF9vbg.display_name": {
-          "source": "Created on",
-          "message": "Vytvořeno dne"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "Popis"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.display_name": {
-          "source": "Fork policy",
-          "message": "Zásady forkování"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.desc": {
-          "source": "\nControls the rules for forking this repository.\n\n* **allow_forks**: unrestricted forking\n* **no_public_forks**: restrict forking to private forks (forks cannot\n  be made public later)\n* **no_forks**: deny all forking\n",
-          "message": "\nŘídí pravidla pro forkování tohoto repozitáře.\n\n* **allow_forks**: neomezené forkování\n* **no_public_forks**: omezení forkování pouze na soukromé forky (forky nelze\n  později zveřejnit)\n* **no_forks**: zakázat veškeré forkování\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOmFsbG93X2Zvcmtz.display_name": {
-          "source": "allow_forks",
-          "message": "allow_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX3B1YmxpY19mb3Jrcw.display_name": {
-          "source": "no_public_forks",
-          "message": "no_public_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX2Zvcmtz.display_name": {
-          "source": "no_forks",
-          "message": "no_forks"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.display_name": {
-          "source": "Full name",
-          "message": "Celé jméno"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.short_desc": {
-          "source": "The concatenation of the repository owner's username and the slugified name,…",
-          "message": "Kombinace uživatelského jména vlastníka repozitáře a zkráceného názvu,…"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.ZnVsbF9uYW1l.desc": {
-          "source": "The concatenation of the repository owner's username and the slugified name, e.g. \"evzijst/interruptingcow\". This is the same string used in Bitbucket URLs.",
-          "message": "Kombinace uživatelského jména vlastníka repozitáře a zkráceného názvu, např. \"evzijst/interruptingcow\". Tento řetězec se používá ve webových adresách Bitbucket."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX2lzc3Vlcw.display_name": {
-          "source": "Has issues",
-          "message": "Má issues"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX2lzc3Vlcw.desc": {
-          "source": "\nThe issue tracker for this repository is enabled. Issue Tracker\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
-          "message": "\nSledování problémů (issue tracker) pro tento repozitář je povoleno. Funkce\nIssue Trackeru nejsou podporovány pro repozitáře v pracovních prostorech\nspravovaných přes admin.atlassian.com.\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX3dpa2k.display_name": {
-          "source": "Has wiki",
-          "message": "Má wiki"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aGFzX3dpa2k.desc": {
-          "source": "\nThe wiki for this repository is enabled. Wiki\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
-          "message": "\nWiki pro tento repozitář je povolena. Funkce\nwiki nejsou podporovány pro repozitáře v pracovních prostorech\nspravovaných přes admin.atlassian.com.\n"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is private",
-          "message": "Je soukromý"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bGFuZ3VhZ2U.display_name": {
-          "source": "Language",
-          "message": "Jazyk"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bGlua3M.display_name": {
-          "source": "Links",
-          "message": "Odkazy"
-        },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqbGlua3MjNDZmMjk5ODlhZDYxMmE0YWMzNzA5OWUxNDFlYThjNDE3NmMwNDc3YTU3ZGI5ZGVkZDg4NTQ3YWI4MDJiYjQ4MQ.field.Y2xvbmU.display_name": {
           "source": "Clone",
           "message": "Klonovat"
@@ -1690,134 +1622,6 @@
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqd2F0Y2hlcnMjZDUwNGQ3MTNhMjNmNGNhYzBiYTA5ZjMzODAzZGU2MTZlZTg3MDAzMGIzZTEyZTEyNGJkMTdjNmEwNWFkYTVjYQ.field.bmFtZQ.display_name": {
           "source": "Name",
           "message": "Název"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bWFpbmJyYW5jaA.display_name": {
-          "source": "Mainbranch",
-          "message": "Hlavní větev"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.bmFtZQ.display_name": {
-          "source": "Name",
-          "message": "Název"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.b3duZXI.display_name": {
-          "source": "Owner",
-          "message": "Vlastník"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.cGFyZW50.display_name": {
-          "source": "Parent",
-          "message": "Rodič"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.cHJvamVjdA.display_name": {
-          "source": "Project",
-          "message": "Projekt"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.Y3JlYXRlZF9vbg.display_name": {
-          "source": "Created on",
-          "message": "Vytvořeno dne"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "Popis"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.display_name": {
-          "source": "Has publicly visible repos",
-          "message": "Má veřejně viditelná úložiště"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.desc": {
-          "source": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories.",
-          "message": "\nUkazuje, zda projekt obsahuje veřejně přístupné úložiště.\nPoznámka: soukromé projekty nemohou obsahovat veřejná úložiště."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aXNfcHJpdmF0ZQ.display_name": {
-          "source": "Is private",
-          "message": "Je soukromý"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.aXNfcHJpdmF0ZQ.desc": {
-          "source": "\nIndicates whether the project is publicly accessible, or whether it is\nprivate to the team and consequently only visible to team members.\nNote that private projects cannot contain public repositories.",
-          "message": "\nUkazuje, zda je projekt veřejně přístupný, nebo zda je\nsoukromý pro tým a proto viditelný pouze členům týmu.\nPoznámka: soukromé projekty nemohou obsahovat veřejná úložiště."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.display_name": {
-          "source": "Key",
-          "message": "Klíč"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.short_desc": {
-          "source": "The project's key",
-          "message": "Klíč projektu"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.a2V5.desc": {
-          "source": "The project's key.",
-          "message": "Klíč projektu."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bGlua3M.display_name": {
-          "source": "Links",
-          "message": "Odkazy"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.display_name": {
-          "source": "Name",
-          "message": "Název"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.short_desc": {
-          "source": "The name of the project",
-          "message": "Název projektu"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.bmFtZQ.desc": {
-          "source": "The name of the project.",
-          "message": "Název projektu."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.b3duZXI.display_name": {
-          "source": "Owner",
-          "message": "Vlastník"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dHlwZQ.display_name": {
-          "source": "Type",
-          "message": "Typ"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXBkYXRlZF9vbg.display_name": {
-          "source": "Updated on",
-          "message": "Aktualizováno dne"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.display_name": {
-          "source": "UUID",
-          "message": "UUID"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.short_desc": {
-          "source": "The project's immutable id",
-          "message": "Nepřístupné ID projektu"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCNiOGQxNTQwMjc2ZTJiNTAxMDgwM2E3YmUwMDJlZDk3NDE3Mjg0M2QxYTBmYjViYTRlOGRmMDEzYmY2NjVhYjJh.field.dXVpZA.desc": {
-          "source": "The project's immutable id.",
-          "message": "Nepřístupné ID projektu."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2Nt.display_name": {
-          "source": "SCM",
-          "message": "SCM"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2Nt.allowed-value.c3RyaW5nOmdpdA.display_name": {
-          "source": "git",
-          "message": "git"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.c2l6ZQ.display_name": {
-          "source": "Size",
-          "message": "Velikost"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dHlwZQ.display_name": {
-          "source": "Type",
-          "message": "Typ"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXBkYXRlZF9vbg.display_name": {
-          "source": "Updated on",
-          "message": "Aktualizováno dne"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.display_name": {
-          "source": "UUID",
-          "message": "UUID"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.short_desc": {
-          "source": "The repository's immutable id",
-          "message": "Nepřístupné ID repozitáře"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNmNDQ4MzI1ZWM4YjVkZDhlOWE4N2YxNGYwN2MwN2E4OWQ2MTEyMDkyMmZmZjc4N2U0M2VhMWE4NDg1NmRlYmQ3.field.dXVpZA.desc": {
-          "source": "The repository's immutable id. This can be used as a substitute for the slug segment in URLs. Doing this guarantees your URLs will survive renaming of the repository by its owner, or even transfer of the repository to a different user.",
-          "message": "Nepřístupné ID repozitáře. Může být použito jako náhrada za segment slug v URL. Tím se zaručí, že vaše URL přežijí přejmenování repozitáře jeho vlastníkem, nebo dokonce přesun repozitáře na jiného uživatele."
         },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqY29tbWl0I2ZiNmRmNTY5OTdiODQyYjk0NTU4N2YwZDA1YmVlZGU4YzdiNDVjZGZkNzc4NGU3N2FhYTIwNjA3N2E2MjYyMTM.field.c3VtbWFyeQ.display_name": {
           "source": "Summary",
@@ -3796,8 +3600,8 @@
           "message": "Vyhledat kód v repozitářích pracovního prostoru"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.desc": {
-          "source": "Searches the code in every repository of a workspace.\n\n`search_query` takes Bitbucket's code search syntax, ex: `foo lang:python` or `\"exact phrase\" repo:my-repo`.",
-          "message": "Vyhledává kód ve všech repozitářích pracovního prostoru.\n\n`search_query` přijímá syntaxi vyhledávání kódu v Bitbucketu, např. `foo lang:python` nebo `\"exact phrase\" repo:my-repo`."
+          "source": "Set `query.search_term` to the text to find and `query.filters` to narrow the results. For the next page, repeat the query with the previous response's `id` as `request_id` and its `pagination.next_cursor`.",
+          "message": "Hledaný text zadejte do `query.search_term` a filtry do `query.filters`. Pro další stránku zopakujte dotaz s `id` předchozí odpovědi jako `request_id` a s jejím `pagination.next_cursor`."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.d29ya3NwYWNl.display_name": {
           "source": "Workspace",
@@ -3810,162 +3614,6 @@
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.d29ya3NwYWNl.desc": {
           "source": "The workspace to work in, given as its slug or as its UUID in braces.\n\nEverything else scoped by a workspace - repositories, members - is listed from this workspace, so changing it re-reads them.",
           "message": "Pracovní prostor, ve kterém se má pracovat, zadaný jako jeho slug nebo jako UUID ve složených závorkách.\n\nVše ostatní vázané na pracovní prostor – repozitáře, členové – se načítá z tohoto pracovního prostoru, takže jeho změna způsobí jejich opětovné načtení."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "Bitbucket code search syntax, ex: \"foo lang:python\"",
-          "message": "Syntaxe vyhledávání kódu v Bitbucketu, např.: \"foo lang:python\""
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "Stránka"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "Která stránka výsledků se má vrátit, počínaje 1"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "Kterou stránku výsledků vyhledávání načíst"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "Délka stránky"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "Kolik záznamů vrátit, maximálně 100"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "Kolik záznamů vrátit v jednom požadavku, maximálně do limitu Bitbucketu `100`.\n\n`next` v odpovědi představuje URL následující stránky; stránkujte podle jeho přítomnosti, nikoli podle `size`, které Bitbucket neuvádí u každé kolekce."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.display_name": {
-          "source": "Search code in a user's repositories",
-          "message": "Vyhledat kód v repozitářích uživatele"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.short_desc": {
-          "source": "Search the code in one user's repositories",
-          "message": "Vyhledat kód v repozitářích jednoho uživatele"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.desc": {
-          "source": "Searches the code in the repositories of one user account.",
-          "message": "Vyhledává kód v repozitářích jednoho uživatelského účtu."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.display_name": {
-          "source": "User",
-          "message": "Uživatel"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.short_desc": {
-          "source": "The account UUID in braces, or the account ID",
-          "message": "UUID účtu ve složených závorkách nebo ID účtu"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VsZWN0ZWRfdXNlcg.desc": {
-          "source": "Either the UUID of the account surrounded by curly-braces, for example `{account UUID}`, OR an Atlassian Account ID.",
-          "message": "Buď UUID účtu ve složených závorkách, například `{account UUID}`, NEBO ID účtu Atlassian."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "The search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "Stránka"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "Která stránka výsledků se má vrátit, počínaje 1"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "Kterou stránku výsledků vyhledávání načíst"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "Délka stránky"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "Kolik záznamů vrátit, maximálně 100"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "Kolik záznamů vrátit v jednom požadavku, maximálně do limitu Bitbucketu `100`.\n\n`next` v odpovědi představuje URL následující stránky; stránkujte podle jeho přítomnosti, nikoli podle `size`, které Bitbucket neuvádí u každé kolekce."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.display_name": {
-          "source": "Search code in a team's repositories",
-          "message": "Vyhledat kód v repozitářích týmu"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.short_desc": {
-          "source": "Search the code in a team's repositories (deprecated by Bitbucket)",
-          "message": "Vyhledat kód v repozitářích týmu (zastaralé v Bitbucketu)"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.desc": {
-          "source": "Searches the code in a team's repositories.\n\n**Bitbucket has replaced teams with workspaces**, and this endpoint is deprecated; use **Search Code in a Workspace** instead. It is exported because the application this module replaces exported it, and removing an action silently breaks whatever still calls it.",
-          "message": "Vyhledává kód v repozitářích týmu.\n\n**Bitbucket nahradil týmy pracovními prostory (workspaces)** a tento koncový bod je zastaralý; použijte místo něj akci **Vyhledat kód v pracovním prostoru**. Je exportován, protože jej exportovala aplikace, kterou tento modul nahrazuje, a odebrání akce by tiše narušilo vše, co ji stále volá."
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.display_name": {
-          "source": "Team",
-          "message": "Tým"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.short_desc": {
-          "source": "The team name; teams are Bitbucket's superseded name for workspaces",
-          "message": "Název týmu; týmy jsou zastaralý název Bitbucketu pro pracovní prostory"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.dXNlcm5hbWU.desc": {
-          "source": "The account to search in; either the username or the UUID in curly braces",
-          "message": "Účet, ve kterém se má vyhledávat; buď uživatelské jméno, nebo UUID ve složených závorkách"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
-          "source": "The search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.desc": {
-          "source": "The search query",
-          "message": "Vyhledávací dotaz"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.display_name": {
-          "source": "Page",
-          "message": "Stránka"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.short_desc": {
-          "source": "Which page of results to return, starting at 1",
-          "message": "Která stránka výsledků se má vrátit, počínaje 1"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZQ.desc": {
-          "source": "Which page of the search results to retrieve",
-          "message": "Kterou stránku výsledků vyhledávání načíst"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.display_name": {
-          "source": "Page length",
-          "message": "Délka stránky"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.short_desc": {
-          "source": "How many records to return, up to 100",
-          "message": "Kolik záznamů vrátit, maximálně 100"
-        },
-        "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.cGFnZWxlbg.desc": {
-          "source": "How many records to return in one request, up to Bitbucket's maximum of `100`.\n\n`next` in the response is the URL of the following page; page on its presence rather than on `size`, which Bitbucket does not report for every collection.",
-          "message": "Kolik záznamů vrátit v jednom požadavku, maximálně do limitu Bitbucketu `100`.\n\n`next` v odpovědi představuje URL následující stránky; stránkujte podle jeho přítomnosti, nikoli podle `size`, které Bitbucket neuvádí u každé kolekce."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.display_name": {
           "source": "List workspaces",
@@ -4302,6 +3950,282 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "Spustí se pro každý nový pull request ve sledovaném repozitáři.\n\n`state` omezuje, které pull requesty jsou sledovány, a výchozí hodnota je `OPEN`. Událost obsahuje záznam pull requestu vrácený Bitbucketem, včetně zdrojové a cílové větve, autora a revidujících."
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Vynucení podepsaných commitů"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "Vyžaduje tento projekt podepsané commity?"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "Vyžaduje tento projekt podepsané commity?\n\n- true pokud má pracovní prostor tarif Premium a podpis je povinný na úrovni projektu nebo pracovního prostoru.\n- false jinak."
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Vynucení podepsaných commitů"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "Vyžaduje tento projekt podepsané commity?"
+        },
+        "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcHV0.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "Vyžaduje tento projekt podepsané commity?\n\n- true pokud má pracovní prostor tarif Premium a podpis je povinný na úrovni projektu nebo pracovního prostoru.\n- false jinak."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Y3JlYXRlZF9vbg.display_name": {
+          "source": "Created on",
+          "message": "Vytvořeno dne"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Popis"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Vynucení podepsaných commitů"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this repository:",
+          "message": "Vyžaduje tento repozitář podepsané commity?"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this repository:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the repository, project,\n  or workspace level;\n- otherwise false.",
+          "message": "Vyžaduje tento repozitář podepsané commity?\n\n- true pokud má pracovní prostor tarif Premium a podpis je povinný na úrovni repozitáře, projektu nebo pracovního prostoru.\n- false jinak."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.display_name": {
+          "source": "Fork policy",
+          "message": "Zásady forkování"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.desc": {
+          "source": "\nControls the rules for forking this repository.\n\n* **allow_forks**: unrestricted forking\n* **no_public_forks**: restrict forking to private forks (forks cannot\n  be made public later)\n* **no_forks**: deny all forking\n",
+          "message": "\nŘídí pravidla pro forkování tohoto repozitáře.\n\n* **allow_forks**: neomezené forkování\n* **no_public_forks**: omezení forkování pouze na soukromé forky (forky nelze\n  později zveřejnit)\n* **no_forks**: zakázat veškeré forkování\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOmFsbG93X2Zvcmtz.display_name": {
+          "source": "allow_forks",
+          "message": "allow_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX3B1YmxpY19mb3Jrcw.display_name": {
+          "source": "no_public_forks",
+          "message": "no_public_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.Zm9ya19wb2xpY3k.allowed-value.c3RyaW5nOm5vX2Zvcmtz.display_name": {
+          "source": "no_forks",
+          "message": "no_forks"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.display_name": {
+          "source": "Full name",
+          "message": "Celé jméno"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.short_desc": {
+          "source": "The concatenation of the repository owner's username and the slugified name,…",
+          "message": "Kombinace uživatelského jména vlastníka repozitáře a zkráceného názvu,…"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.ZnVsbF9uYW1l.desc": {
+          "source": "The concatenation of the repository owner's username and the slugified name, e.g. \"evzijst/interruptingcow\". This is the same string used in Bitbucket URLs.",
+          "message": "Kombinace uživatelského jména vlastníka repozitáře a zkráceného názvu, např. \"evzijst/interruptingcow\". Tento řetězec se používá ve webových adresách Bitbucket."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX2lzc3Vlcw.display_name": {
+          "source": "Has issues",
+          "message": "Má issues"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX2lzc3Vlcw.desc": {
+          "source": "\nThe issue tracker for this repository is enabled. Issue Tracker\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
+          "message": "\nSledování problémů (issue tracker) pro tento repozitář je povoleno. Funkce\nIssue Trackeru nejsou podporovány pro repozitáře v pracovních prostorech\nspravovaných přes admin.atlassian.com.\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX3dpa2k.display_name": {
+          "source": "Has wiki",
+          "message": "Má wiki"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aGFzX3dpa2k.desc": {
+          "source": "\nThe wiki for this repository is enabled. Wiki\nfeatures are not supported for repositories in workspaces\nadministered through admin.atlassian.com.\n",
+          "message": "\nWiki pro tento repozitář je povolena. Funkce\nwiki nejsou podporovány pro repozitáře v pracovních prostorech\nspravovaných přes admin.atlassian.com.\n"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.aXNfcHJpdmF0ZQ.display_name": {
+          "source": "Is private",
+          "message": "Je soukromý"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bGFuZ3VhZ2U.display_name": {
+          "source": "Language",
+          "message": "Jazyk"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bGlua3M.display_name": {
+          "source": "Links",
+          "message": "Odkazy"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bWFpbmJyYW5jaA.display_name": {
+          "source": "Mainbranch",
+          "message": "Hlavní větev"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Název"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.cGFyZW50.display_name": {
+          "source": "Parent",
+          "message": "Rodič"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Projekt"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.Y3JlYXRlZF9vbg.display_name": {
+          "source": "Created on",
+          "message": "Vytvořeno dne"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Popis"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
+          "source": "Enforced signed commits",
+          "message": "Vynucení podepsaných commitů"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.short_desc": {
+          "source": "Whether signed commits are required for this project:",
+          "message": "Vyžaduje tento projekt podepsané commity?"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.desc": {
+          "source": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false.",
+          "message": "Vyžaduje tento projekt podepsané commity?\n\n- true pokud má pracovní prostor tarif Premium a podpis je povinný na úrovni projektu nebo pracovního prostoru.\n- false jinak."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.display_name": {
+          "source": "Has publicly visible repos",
+          "message": "Má veřejně viditelná úložiště"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aGFzX3B1YmxpY2x5X3Zpc2libGVfcmVwb3M.desc": {
+          "source": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories.",
+          "message": "\nUkazuje, zda projekt obsahuje veřejně přístupné úložiště.\nPoznámka: soukromé projekty nemohou obsahovat veřejná úložiště."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aXNfcHJpdmF0ZQ.display_name": {
+          "source": "Is private",
+          "message": "Je soukromý"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.aXNfcHJpdmF0ZQ.desc": {
+          "source": "\nIndicates whether the project is publicly accessible, or whether it is\nprivate to the team and consequently only visible to team members.\nNote that private projects cannot contain public repositories.",
+          "message": "\nUkazuje, zda je projekt veřejně přístupný, nebo zda je\nsoukromý pro tým a proto viditelný pouze členům týmu.\nPoznámka: soukromé projekty nemohou obsahovat veřejná úložiště."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.display_name": {
+          "source": "Key",
+          "message": "Klíč"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.short_desc": {
+          "source": "The project's key",
+          "message": "Klíč projektu"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.a2V5.desc": {
+          "source": "The project's key.",
+          "message": "Klíč projektu."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bGlua3M.display_name": {
+          "source": "Links",
+          "message": "Odkazy"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Název"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.short_desc": {
+          "source": "The name of the project",
+          "message": "Název projektu"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.bmFtZQ.desc": {
+          "source": "The name of the project.",
+          "message": "Název projektu."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.b3duZXI.display_name": {
+          "source": "Owner",
+          "message": "Vlastník"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXBkYXRlZF9vbg.display_name": {
+          "source": "Updated on",
+          "message": "Aktualizováno dne"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.display_name": {
+          "source": "UUID",
+          "message": "UUID"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.short_desc": {
+          "source": "The project's immutable id",
+          "message": "Nepřístupné ID projektu"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcHJvamVjdCM0MzA1NGZlNWVjOTlkNDU5M2MxOGQ5OWUzODExYWU5N2VhZDc3MmM1NjAyNjY2MWVkYTMwNjQxZmU1NzJjYmM2.field.dXVpZA.desc": {
+          "source": "The project's immutable id.",
+          "message": "Nepřístupné ID projektu."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2Nt.display_name": {
+          "source": "SCM",
+          "message": "SCM"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2Nt.allowed-value.c3RyaW5nOmdpdA.display_name": {
+          "source": "git",
+          "message": "git"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.c2l6ZQ.display_name": {
+          "source": "Size",
+          "message": "Velikost"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXBkYXRlZF9vbg.display_name": {
+          "source": "Updated on",
+          "message": "Aktualizováno dne"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.display_name": {
+          "source": "UUID",
+          "message": "UUID"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.short_desc": {
+          "source": "The repository's immutable id",
+          "message": "Nepřístupné ID repozitáře"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqcmVwb3NpdG9yeSNhMTQzNmUzMmVkMmQ2NTBmMzU4MjFlZWViYTdkNzNmNTIyYTkzZDY1Nzc2YTAyNjRjMjU4YmY3N2RkMWQ4NmJi.field.dXVpZA.desc": {
+          "source": "The repository's immutable id. This can be used as a substitute for the slug segment in URLs. Doing this guarantees your URLs will survive renaming of the repository by its owner, or even transfer of the repository to a different user.",
+          "message": "Nepřístupné ID repozitáře. Může být použito jako náhrada za segment slug v URL. Tím se zaručí, že vaše URL přežijí přejmenování repozitáře jeho vlastníkem, nebo dokonce přesun repozitáře na jiného uživatele."
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.display_name": {
+          "source": "Query",
+          "message": "Dotaz"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.field.ZmlsdGVycw.display_name": {
+          "source": "Filters",
+          "message": "Filtry"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cXVlcnk.field.c2VhcmNoX3Rlcm0.display_name": {
+          "source": "Search term",
+          "message": "Hledaný výraz"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.Y29uZmln.display_name": {
+          "source": "Config",
+          "message": "Konfigurace"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.Y29uZmln.field.bWF4X3Jlc3VsdHM.display_name": {
+          "source": "Max results",
+          "message": "Maximum výsledků"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cmVxdWVzdF9pZA.display_name": {
+          "source": "Request ID",
+          "message": "ID požadavku"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.display_name": {
+          "source": "Pagination",
+          "message": "Stránkování"
+        },
+        "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.field.bmV4dF9jdXJzb3I.display_name": {
+          "source": "Next cursor",
+          "message": "Další kurzor"
         }
       }
     }

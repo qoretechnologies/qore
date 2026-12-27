@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 /** GitHubDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../RestActionWire.qm
 %requires DataProvider
 %requires ConnectionProvider
 %requires GitHubDataProvider
@@ -280,6 +282,7 @@ public class GitHubDataProviderTest inherits QUnit::Test {
     constructor() : Test("GitHubDataProviderTest", "1.0") {
         aset = GitHubSchema::getActionSet();
 
+        addTestCase("repository and issue fields over HTTP", \vendorWireTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("drift agreement", \driftTest());
         addTestCase("action identity", \actionIdentityTest());
@@ -304,6 +307,40 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    private vendorWireTest() {
+        hash<auto> repo = {"owner": "sample", "repo": "demo"};
+        foreach string action in (("repos-create-for-authenticated-user", "repos-create-in-org")) {
+            hash<auto> options = {"name": "demo", "hash_algorithm": "sha256"};
+            if (action == "repos-create-in-org") {
+                options.org = "sample";
+            }
+            hash<auto> created = RestActionWire::record(aset, action, options, {"name": "demo"}, NOTHING, 201);
+            assertEq("sha256", created.body.hash_algorithm);
+        }
+        hash<auto> req = RestActionWire::record(aset, "repos-list-collaborators",
+            repo + {"permission": "moderate"}, ());
+        assertRegex("permission=moderate", req.path);
+        hash<auto> issue = repo + {"issue_number": 7};
+        hash<auto> status = {"id": 4, "name": "Todo", "category": "planned"};
+        hash<auto> result = {"number": 7, "status": status};
+        req = RestActionWire::record(aset, "issues-create",
+            repo + {"title": "Sample", "status": "Todo", "parent_issue_id": 41}, result, NOTHING, 201);
+        assertEq(41, req.body.parent_issue_id);
+        assertEq("Todo", req.body.status);
+        req = RestActionWire::record(aset, "issues-update", issue + {"status": "Todo"}, result);
+        assertEq("Todo", req.body.status);
+        req = RestActionWire::record(aset, "issues-get", issue, result);
+        assertEq(status, req.answer.status);
+        req = RestActionWire::record(aset, "issues-get", issue, {"number": 7, "status": NULL});
+        assertTrue(req.answer.hasKey("status"));
+        # JSON null decodes to NOTHING while the field remains present.
+        assertNothing(req.answer.status);
+        foreach string action in (("issues-add-assignees", "issues-remove-assignees")) {
+            req = RestActionWire::record(aset, action, issue + {"assignees": ("reader",)}, result);
+            assertEq(status, req.answer.status);
+        }
+    }
+
     private provenanceTest() {
         hash<GitHubSchemaProvenanceInfo> p = GitHubSchema::Provenance;
         assertRegex("github/rest-api-description", p.source_url);
@@ -318,7 +355,7 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         assertLt(p.source_size, hstat(GitHubSchema::getSchemaPath()).size,
             "the pruned schema is smaller than the document it was pruned from");
         assertLt(p.source_size / 10, hstat(GitHubSchema::getSchemaPath()).size,
-            "pruning a 12.9 MB description is what makes this module loadable");
+            "pruning a 14.7 MB description is what makes this module loadable");
     }
 
     private driftTest() {
