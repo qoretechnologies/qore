@@ -1527,6 +1527,19 @@ int64 QoreSandboxBudgetStack::findStackLimit(size_t limit) const {
     return 0;
 }
 
+bool QoreSandboxBudgetStack::getEnclosingStackLimit(size_t limit, size_t& outer) const {
+    if (frames.empty()) {
+        return false;
+    }
+    // an inner call whose limit is not in force has the limit of an outer call, which is not its own
+    const Frame& frame = frames.back();
+    if (!frame.applied_stack_limit || frame.applied_stack_limit != limit) {
+        return false;
+    }
+    outer = frame.saved_stack_limit;
+    return true;
+}
+
 void QoreSandboxBudgetStack::raise(const QoreSandboxCallBudget* budget, ExceptionSink* xsink,
         const char* operation) const {
     assert(budget);

@@ -485,6 +485,15 @@ public:
     */
     DLLLOCAL bool getOuterStackLimit(size_t& limit) const;
 
+    //! Returns true if the limit in force is the stack limit of the thread's innermost call into a sandbox
+    /** @param limit the limit in force
+        @param outer the limit that was in force before that call: that of an outer call into a sandbox or the thread's
+        own, or 0 if there was none
+
+        Used for the step of an exit block (see QoreExitBlockStackHelper), which goes beyond that call's own limit only
+    */
+    DLLLOCAL bool getEnclosingStackLimit(size_t limit, size_t& outer) const;
+
     //! Returns true if a call of the thread into a sandbox has a stack size limit, applied or not
     /** A destructor of an object released at the stack limit does not get the slice of the stack guard in such a
         call (destructor_stack_floor, qore#6861): the sandbox's limit is never extended

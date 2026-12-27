@@ -348,7 +348,17 @@ llvm::Function* makeThunk(llvm::Function& f, std::string& error) {
 }
 
 uint64_t QoreIRFrameCheck::getThreshold() {
+#if QORE_DESTRUCTOR_STACK_SLICE > 0
+    // code can run below the stack limit on the step of an exit block and on the slice of a destructor that the block
+    // runs: a frame that is not checked before it is allocated must fit in what they leave of the stack guard, with
+    // the calls that raise the exception, for which 8 KB are kept (the call path of a destructor needs up to 6.5 KB,
+    // see QORE_DESTRUCTOR_STACK_SLICE)
+    constexpr uint64_t raise_size = 8 * 1024;
+    static_assert(QORE_STACK_GUARD >= QORE_DESTRUCTOR_STACK_SLICE + QORE_EXIT_BLOCK_STACK_STEP + 2 * raise_size);
+    return QORE_STACK_GUARD - QORE_DESTRUCTOR_STACK_SLICE - QORE_EXIT_BLOCK_STACK_STEP - raise_size;
+#else
     return QORE_STACK_GUARD / 2;
+#endif
 }
 
 bool QoreIRFrameCheck::emit(llvm::Module& m, const std::function<bool(llvm::Module&, std::string&)>& emit_fn,

@@ -1165,8 +1165,10 @@ class StatementBlock;
 //! type: OBE_Unconditional=0, OBE_Success=1, OBE_Error=2
 //! compiled_fn is the native function pointer; handler_func provides all_body_locals
 //! for pre-instantiation/uninstantiation of handler locals.
+//! Raises STACK-LIMIT-EXCEEDED if the stack left is not enough for the handler, which is registered in any case
+//! (see qore_exit_block_check_stack()); xsink: nullptr if the registration does not check the stack
 void qore_rt_push_compiled_handler(int type, uint64_t (*compiled_fn)(ExceptionSink*),
-        const QoreIRFunction* handler_func);
+        const QoreIRFunction* handler_func, ExceptionSink* xsink);
 
 //! Get current handler count (called at function entry to save base).
 int64_t qore_rt_get_on_block_exit_count();
@@ -1234,12 +1236,25 @@ void qore_rt_set_code_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t 
 //! deopt path before re-executing via the AST interpreter.
 void qore_rt_discard_on_block_exit(int64_t saved_count);
 
+//! Starts the code of an exit block that native code runs as part of its function
+/** Drops the exit blocks registered after the first \a keep ones of the thread, without running them, and records that
+    one runs, until the entries after \a keep are dropped again, at the next exit block or at any end of the scope
+*/
+DLLEXPORT void qore_rt_start_inline_exit_block(int64_t keep);
+
 struct QoreAOTContext;
 
 //! Register an on_block_exit handler of AOT-compiled code: its body is a native function sharing the AOT context of
 //! the function that registers it
+/** Does not check the stack: called for a handler with OnBlockExitStatement::checksStack() \c false
+*/
 void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
         uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*));
+
+//! Registers a handler as qore_rt_push_compiled_handler_aot() does, and raises STACK-LIMIT-EXCEEDED if the stack left
+//! is not enough for it (see qore_exit_block_check_stack())
+void qore_rt_register_exit_block_aot(QoreAOTContext* ctx, int type,
+        uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*), ExceptionSink* xsink);
 
 //! Pushes the call stack frame of a call that native code makes directly to a native entry of user code
 /** @param storage storage of the size and alignment given by qore_rt_native_call_frame_size() and
@@ -3456,6 +3471,12 @@ DLLEXPORT uint64_t qore_rt_to_string_checked_throwing(uint64_t val_bits, Excepti
 DLLEXPORT int64_t qore_rt_to_int_checked_throwing(uint64_t val_bits, ExceptionSink* xsink);
 DLLEXPORT double qore_rt_to_float_checked_throwing(uint64_t val_bits, ExceptionSink* xsink);
 }
+
+//! Returns the number of exit blocks that native code runs on the thread as part of its functions
+/** See qore_rt_start_inline_exit_block(); those that run in calls of their own are counted by
+    @ref QoreExitBlockRunning
+*/
+DLLLOCAL unsigned qore_native_exit_blocks_running();
 
 //! Returns the size of the storage of a call stack frame for qore_rt_push_native_call_frame()
 DLLLOCAL size_t qore_rt_native_call_frame_size();

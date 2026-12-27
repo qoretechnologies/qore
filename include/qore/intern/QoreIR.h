@@ -4677,6 +4677,11 @@ public:
      *  is intentionally not part of the persistent IR format.
      */
     uint32_t owner_scope_id = 0;
+    //! true if the registration checks the stack left for the handler (qore_exit_block_check_stack())
+    /** False if another exit block checks it for this one (OnBlockExitStatement::checksStack()), and for the handlers
+        of an AOT image without QORE_AOT_FEAT2_EXIT_BLOCK_STACK, whose registration was compiled without the check
+    */
+    bool checks_stack = true;
 };
 
 //! Marks the entry into a new scope that may have on_exit/on_success/on_error handlers
@@ -4719,7 +4724,8 @@ public:
         If the inlined handler raises an exception, the exception path of the scope (a non-inline ScopeExit, a
         landing pad or the function exit) then runs the remaining handlers, with the exception, as the AST
         interpreter does (StatementBlock::execIntern()).  A trim never runs handler code and never shrinks the
-        scope below its handler count at ScopeEnter.
+        scope below its handler count at ScopeEnter.  It also records that an exit block runs, until the next trim or
+        the end of the scope (QoreExitBlockRunning, qore_rt_start_inline_exit_block()).
     */
     bool trim = false;
     uint32_t keep_handlers = 0;  //!< the number of handlers of the scope that a trim keeps registered
@@ -5853,6 +5859,17 @@ public:
         not serialized: the IR of a handler is known to the frame that runs it
     */
     bool handler_body = false;
+    //! the code of the handler if this is the body of one lowered from the source, otherwise nullptr
+    /** Only compared, never read: it is the same for every IR function of the handler (the function is lowered again
+        for the JIT compiler and for the debugger) and in the AST interpreter, see getHandlerIdentity(); not serialized
+    */
+    const void* handler_code = nullptr;
+
+    //! Returns what identifies the handler that this function is the body of (see QoreExitBlockStackHelper)
+    const void* getHandlerIdentity() const {
+        return handler_code ? handler_code : this;
+    }
+
     //! true while qore_ir_optimize() is still to run on the function: computeSlotIdsAndEmbed() leaves the release
     //! checks to it, which prunes them with the facts that it refines (qore#6072, qore_ir_prune_release_checks());
     //! the pruning gives handlers and converts checks, which a later run cannot undo

@@ -1,0 +1,187 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cases of the ExitBlockStack-<n>.qtest tests: part 1 runs the programs in each execution mode, part 2 as
+# executables that qcc compiled, so that each takes a short time
+
+#! Exit blocks (on_exit, on_success, on_error) run to their end wherever the stack limit is exceeded
+/** The programs in exit-block-stack/ call functions with exit blocks at each offset near the end of the stack in each
+    execution mode and as qcc-compiled executables
+*/
+class ExitBlockStackBase inherits QUnit::Test {
+    public {
+        #! the options of qcc for the executables
+        const Optimizations = ("-O0", "-O3");
+
+        #! the stack sizes of the threads that exit-block-stack.q runs in, with its paddings, its levels and a
+        #! sandbox's stack limit
+        const Runs = {
+            "128 KB": "131072 8 12",
+            "256 KB": "262144 8 40",
+            "1 MB": "1048576 8 40",
+            "a sandbox with 192 KB": "1048576 8 40 196608",
+            # an outer sandbox's limit is far behind the inner one
+            "a sandbox with 192 KB in one with 512 KB": "1048576 8 16 196608 524288",
+            # the block cannot get more than the outer sandbox's limit
+            "a sandbox with 1 MB in one with 192 KB": "2097152 8 16 1048576 196608",
+            "a sandbox with 192 KB in one with 196 KB": "1048576 8 16 196608 200704",
+        };
+
+        #! the numbers of calls after which a function runs in the IR interpreter and in native code
+        const TierThresholds = ("1 1", "1 2", "2 2", "2 50", "1 200", "1 400", "200 400", "1 1000000");
+
+        #! the runs in which an outer sandbox's limit does not leave a block its stack
+        const Hard = ("a sandbox with 1 MB in one with 192 KB", "a sandbox with 192 KB in one with 196 KB");
+    }
+
+    private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir;
+        string timeout_cmd;
+        TmpDir tmp("qore-exit-block-stack-");
+    }
+
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        # what is checked is the result in each mode, at stack sizes at which not all code is compiled
+        ExecModeHarness::set_default_check(ExecModeHarness::NativeCheck::None);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string m = mode;
+            # the modes that compile the code take longer
+            if (m == "tiered") {
+                addPartCase(3, "exit blocks at the end of the stack: " + m, sub () { checkForms(m); });
+                addPartCase(3, "cases of their own: " + m, sub () { checkCases(m); });
+                continue;
+            }
+            if (m == "jit") {
+                addPartCase(5, "exit blocks at the end of the stack: " + m, sub () { checkForms(m); });
+                addPartCase(5, "cases of their own: " + m, sub () { checkCases(m); });
+                continue;
+            }
+            addPartCase(1, "exit blocks at the end of the stack: " + m, sub () { checkForms(m); });
+            addPartCase(1, "cases of their own: " + m, sub () { checkCases(m); });
+        }
+        addPartCase(3, "functions that change to native code", \checkTiers());
+        foreach string opt in (Optimizations) {
+            string o = opt;
+            if (o == "-O3") {
+                addPartCase(4, "exit blocks at the end of the stack: qcc " + o, sub () { checkForms(o); });
+                addPartCase(4, "cases of their own: qcc " + o, sub () { checkCases(o); });
+                continue;
+            }
+            addPartCase(2, "exit blocks at the end of the stack: qcc " + o, sub () { checkForms(o); });
+            addPartCase(2, "cases of their own: qcc " + o, sub () { checkCases(o); });
+        }
+        set_return_value(main());
+    }
+
+    #! adds a case if it is in the part that this test runs: each case is in one part, and each part is a test
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! runs a program in an execution mode, or as an executable compiled with an option of qcc
+    private string runProgram(string name, string mode, string args) {
+        string source = get_script_dir() + "/exit-block-stack/" + name + ".q";
+        string prefix = (timeout_cmd ? timeout_cmd + " -s KILL 240 " : "")
+            + sprintf("env LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' ", libqore_dir, libqore_dir);
+        if (mode !~ /^-/) {
+            return ExecModeHarness::run(sprintf("%s'%s' -b --exec-mode=%s '%s' %s", prefix, qore_bin, mode, source,
+                args));
+        }
+        string exe = tmp.path + "/" + name + mode;
+        if (!is_file(exe)) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%senv QORE_LIBDIR='%s' '%s' %s -o '%s' '%s'", prefix, libqore_dir, dirname(qore_bin) + "/qcc", mode,
+                exe, source));
+            assertTrue(is_file(exe), "qcc " + mode + ": " + r.out);
+        }
+        return ExecModeHarness::run_command(sprintf("%s'%s' -b %s", prefix, exe, args)).out;
+    }
+
+    private checkForms(string mode) {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        foreach hash<auto> run in (Runs.pairIterator()) {
+            int count = 0;
+            foreach string line in (runProgram("exit-block-stack", mode, run.value).split("\n")) {
+                if (!line.val()) {
+                    continue;
+                }
+                # split() leaves out an empty last field
+                list<string> l = (line + "|").split("|");
+                string label = sprintf("%s, %s: %s", mode, run.key, line);
+                assertEq(5, l.size(), label);
+                ++count;
+                assertGt(10, l[1].toInt(), label);
+                # every block did its work, once; a destructor is not started at all at the end of the stack in a call
+                # into a sandbox with a stack size limit
+                if (!inlist(run.key, Hard) && (run.key !~ /sandbox/ || l[0] !~ /^object/)) {
+                    assertEq("0", l[2], label);
+                }
+                assertEq("0", l[3], label);
+                # with 128 KB, compiled functions have less than the reserve at every offset: they are all refused
+                assertRegex(l[0] =~ /^rethrow/ ? "^(STACK-LIMIT-EXCEEDED,OTHER|OTHER,STACK-LIMIT-EXCEEDED|OTHER)$"
+                    : l[0] !~ /^exception before/ ? "^(STACK-LIMIT-EXCEEDED)?$"
+                    : run.key == "128 KB" ? "^TEST(,STACK-LIMIT-EXCEEDED)?$|^STACK-LIMIT-EXCEEDED(,TEST)?$"
+                    : "^TEST(,STACK-LIMIT-EXCEEDED)?$|^STACK-LIMIT-EXCEEDED,TEST$", l[4], label);
+            }
+            assertEq(30, count, mode + ", " + run.key);
+        }
+    }
+
+    #! a block is the same one for the count of the failures in the interpreter and in native code
+    private checkTiers() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        foreach string thresholds in (TierThresholds) {
+            (string ir, string jit) = thresholds.split(" ");
+            string out = ExecModeHarness::run_command(sprintf("env LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' "
+                "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=%s QORE_JIT_THRESHOLD=%s %s'%s' -b --exec-mode=tiered "
+                "'%s/exit-block-stack/exit-block-tiers.q'", libqore_dir, libqore_dir, ir, jit,
+                timeout_cmd ? timeout_cmd + " -s KILL 240 " : "", qore_bin, get_script_dir())).out;
+            assertEq(strmul("STACK-LIMIT-EXCEEDED|bx\n", 3), out, "thresholds " + thresholds);
+        }
+    }
+
+    #! each line of the program is "case|result|expected result"
+    private checkCases(string mode) {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        # each half has a time limit of its own
+        foreach int half in ((1, 2)) {
+            list<string> names = ();
+            foreach string line in (runProgram("exit-block-stack-cases", mode, half.toString()).split("\n")) {
+                # the exception that ends a thread is reported without the separator
+                if (line !~ /\|/) {
+                    continue;
+                }
+                list<string> l = (line + "|").split("|");
+                assertEq(3, l.size(), mode + ": " + line);
+                names += l[0];
+                if (l[0] =~ /all are counted/ && (mode == "jit" || mode == "tiered")) {
+                    # a recursion whose function is compiled meanwhile can raise the exception of its end more than
+                    # once
+                    assertGe(l[2].toInt(), l[1].toInt(), mode + ": " + l[0]);
+                    continue;
+                }
+                assertEq(l[2], l[1], mode + ": " + l[0]);
+            }
+            string label = sprintf("%s, half %d", mode, half);
+            assertEq("end", names.last(), label + ": the program ran to its end");
+            assertEq(half == 1 ? 60 : 78, names.size(), label);
+        }
+    }
+}

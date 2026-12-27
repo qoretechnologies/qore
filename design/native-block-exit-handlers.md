@@ -23,11 +23,11 @@ The handler function is always native code, emitted with the function it belongs
 function, and a nested handler is named after the handler containing it, such as `<function>_obe_1_obe_0`):
 
 - JIT: `qore_rt_push_compiled_handler()` registers the function, which is called with the exception sink;
-- AOT: `qore_rt_push_compiled_handler_aot()` registers the function with the AOT context of the function it belongs
+- AOT: `qore_rt_register_exit_block_aot()` registers the function with the AOT context of the function it belongs
   to, which it shares, as the helper of a background expression does (`background-helpers.md`): `buildAOTSlotMap()`
   walks the handler's IR without seeding its own slot ids, so its locals, expressions and nested handlers take slots of
   that function. Native code reports an exception by unwinding to the runtime with the exception already in the sink
-  (`QoreJITException`).
+  (`QoreJITException`).  `qore_rt_push_compiled_handler_aot()` does the same without the check of the stack below.
 
   Body-local metadata uses this complete shared AOT slot table, including slots added by deferred handlers.
   The parent IR's own slot table does not include every handler-local declaration. Using it can leave a handler
@@ -149,3 +149,83 @@ with statement slots from an older version is refused.
 - `examples/test/ir/handler-literal-containers`, `handler-scalar-locals` and `handler-local-rows`: locals that the
   optimizer keeps out of their storage, and what handlers give back (a lock, a counter, a saved value) (#9875).
 - The many `examples/test/ir` tests with handlers in compiled code.
+
+## The stack of an exit block
+
+The code of an exit block releases what the code before it took, so it must be able to run where the stack is used up
+(`qore_thread_intern.h`, group `exit_block_stack`; `lib/thread.cpp`).  All execution modes use the same functions:
+
+- **Registration** (`qore_exit_block_check_stack()`): the block is registered, and then `STACK-LIMIT-EXCEEDED` is raised
+  if less than `QORE_EXIT_BLOCK_STACK_RESERVE` is left (a quarter of a small stack or sandbox limit, at least the
+  step).  A block runs in the frame that registered it, so a block whose registration succeeded has the reserve also
+  at a normal exit.
+- **Which block checks** (`StatementBlock::chooseExitBlockStackChecks()`, when the block is initialized;
+  `OnBlockExitStatement::checksStack()`): a refusal leaves the exit blocks after it unregistered.  So of exit blocks
+  that follow each other only the last `on_exit` or `on_error` block checks, and an `on_success` block with another exit
+  block anywhere after it does not: in `lock(); on_success commit(); on_error rollback();`, the `on_error` block is
+  always registered.  An empty statement or a `@debug` statement between them changes nothing.  An `on_exit` or
+  `on_error` block with other statements between it and the next exit block checks: a refusal there leaves the
+  function before the next one, as an exception of one of these statements does.  An `on_success` block among these
+  statements changes nothing.  An `on_success` block never checks if another exit block follows: if the function is
+  left between the two, it runs without the reserve (documented).
+- **The step** (`QoreExitBlockStackHelper`): a block that runs because of `STACK-LIMIT-EXCEEDED` and starts with less
+  than `QORE_EXIT_BLOCK_STACK_STEP` gets the step out of the stack guard, once for all nested blocks.  In a call into a
+  sandbox with a stack size limit the step goes beyond the limit of the innermost such call instead, at most up to the
+  limit that was in force before it (`QoreSandboxBudgetStack::getEnclosingStackLimit()`): an outer sandbox's or the
+  thread's own, never into the guard.  Not where a sandbox's stack is closed.  So a block does not get the whole step
+  if that limit is less than the step away, and none if the limit of the innermost call is not the one in force (it is
+  larger than what the thread or an outer call has left): there the block has only what is left.
+- **Functions that an exit block calls** register their own blocks with the step instead of the reserve, as code on a
+  destructor's slice of the guard does.  The block runs with the reserve at a normal exit, so what a function does that
+  it calls is done, too, unless the block uses more than the difference before the call.  An exit block written in the
+  body of another one, also in an `if`, a loop or a `try` in it, runs in the frame of that one and checks nothing
+  (`PF_EXIT_BLOCK_BODY`); a closure in it is a function of its own.
+- **Which exit blocks run** is known in every mode: one that runs in a call of its own is counted by
+  `QoreExitBlockStackHelper` (`q_exit_blocks_running`), and one that the IR interpreter runs as part of its function by
+  the scope's entry (`IRScopeEntry::exit_block`).  Native code replaces the entry of a block in the thread's list of
+  handlers by one that says that the block runs (`qore_rt_start_inline_exit_block()`, called where the lowering emits a
+  trim, `QoreIRScopeExitInstruction::trim`).  Each entry holds the number of the blocks that run up to it, so a check
+  reads the last entry only, and each way out of a scope or a function drops the entry with the handlers of the scope.
+- **Bound**: a function that calls itself in its exit block would double its calls at each level.  The failures within
+  an outermost block are counted; from `QORE_EXIT_BLOCK_STACK_FAILURES` on, a further block can use the reserve below
+  its own start only, and after twice as many the step only.  Registering an exit block needs the step, so with the
+  step alone no function that the block calls could have one.  An outermost block therefore keeps the reserve until it
+  has exceeded the limit with all of it (`ThreadData::exit_blocks_repeated`); the same block gets the step at the
+  levels after that.  The block is told by its code in the source (`QoreIRFunction::getHandlerIdentity()`), which
+  is the same in every interpreter and in JIT code, as a function can change from one to the other between two levels
+  and is lowered again for the JIT, and by its native function in an AOT program.  After
+  `QORE_EXIT_BLOCK_STACK_REPEATED` such blocks each other one gets the step too, so the calls stay bounded for any
+  number of functions that call each other.  They are not bounded if each level parses a new `Program` (its
+  `PARSE-STACK-LIMIT-EXCEEDED` is not counted), or if a block and a block nested in it both call the function.
+  Each level of such a function runs an outermost block in its turn: its count starts with a tenth
+  (`QORE_EXIT_BLOCK_STACK_UNWIND_SHARE`) of the stack failures that the exception being raised has collected
+  (`qore_es_private::countStackLimit()`, with those left out of the chain), or the calls would grow with the square of
+  the stack size.  A rethrow copies the whole chain, and each copy keeps what the merge and this count need to know of
+  it (`QoreException::rethrow()`), so a function that catches and rethrows is bounded, too.  One that catches the
+  exception and goes on, or throws a new one, starts again: if its exit blocks call it too, its calls can double at
+  each level (282,000 calls at 256 KB with the IR interpreter in a debug build).
+- **The step is given once** to a block that runs because of the stack limit, with all that it calls.  A function that
+  such a block calls near the end of the step can take a lock, register its exit block, be refused, and have too little
+  stack left to run the block: the lock is kept (for a lock that is taken two calls below the block, in a debug build
+  on AArch64: with the IR interpreter at 32 of the 488 depths tested nearest to the end of a stack of 1 MB, with the
+  JIT at one, with the AST interpreter at none).
+- **What the step leaves of the stack guard**: 28 KB below the step and the slice of a destructor that the block runs,
+  for the frames of native functions and for raising the exception.  So a function of native code whose frame can be
+  larger than 20 KB checks the stack before it allocates its frame (`QoreIRFrameCheck::getThreshold()`).  Where no
+  slice of the guard has been measured (`QORE_DESTRUCTOR_STACK_SLICE` is 0), the step is not taken from the guard
+  either, and the size is half of the guard.
+- **Exceptions** (`qore_exit_block_merge()`): the exceptions of the exit block that the stack limit raised and that
+  would make the chain longer than `QORE_EXIT_BLOCK_STACK_KEPT` exceptions are dropped, so the first ones are kept,
+  and one more exception, the last of the chain, gives the number of all that were dropped.  A program gets the whole
+  chain in the exception hash, so it sees the number.  Exceptions that the stack limit did not raise are always kept.
+  Exceptions that reach the chain in another way (from a destructor, or a chain that the program itself makes with
+  `set_exception_chain()`) are appended as before: they can follow the number, and have one of their own.
+- **An exception with another name** (`on_error rethrow "OTHER"`) still counts as one of the stack limit
+  (`stack_failures`), so the exit blocks that run after the rethrow get the step.
+- **The sandbox's limit in the error**: a block's own limit is not one of a sandbox, so the limit that it replaced is
+  looked up (`QoreExitBlockStackHelper::getReplacedLimit()`).
+
+An AOT image is refused by a libqore of another build (the AOT runtime identity) before its records are read, so images
+compiled before the check are compiled again; the functions that registrations with the check call are referenced
+weakly, so that an older libqore can load the image and refuse it.  The feature bit describes the record
+(`aot-feature-words.md`).

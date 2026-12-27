@@ -6029,6 +6029,13 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     made at every function and method call in all execution modes.  The thread's own stack limit still applies: the
     sandbox limit can only make it tighter.  After the call, the thread has its whole stack again.
 
+    @note An @ref on_exit_stack "on_exit, on_success or on_error handler" that runs because the limit was exceeded can
+    use 20 KB, so that it can release what the sandboxed code holds: beyond the limit of the innermost call, once for
+    all handlers nested in it, and never beyond the limit that was in force before that call.  If less than 20 KB lies
+    between the two limits, or if the limit of the innermost call is larger than the stack that the thread or an outer
+    call has left, the handler has only the stack that is left there, and can fail before it has released anything: give
+    sandboxed code that takes locks a limit well below the stack size of its threads.
+
     @code{.py}
 SandboxManager sm();
 sm.setMaxStackSize(1024 * 1024);  # 1MB per call

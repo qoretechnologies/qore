@@ -1327,10 +1327,16 @@ static std::unique_ptr<QoreIRInstruction> readLocal(
 // Group 48: OnBlockExit - Handler with nested IR
 // ============================================================================
 
+//! The bit of the type of a handler whose registration checks the stack (QORE_AOT_FEAT2_EXIT_BLOCK_STACK)
+static constexpr uint8_t AOT_OBE_CHECKS_STACK = 0x80;
+
 static bool writeOnBlockExit(AOTInstWriteCtx& ctx) {
     auto* obe_inst = static_cast<const QoreIROnBlockExitInstruction*>(ctx.inst);
     obe_type_e type = obe_inst->stmt ? obe_inst->stmt->getType() : obe_inst->obe_type;
-    ctx.writer.writeU8(static_cast<uint8_t>(type));
+    ctx.writer.writeU8(static_cast<uint8_t>(type) | (obe_inst->checks_stack ? AOT_OBE_CHECKS_STACK : 0));
+    if (obe_inst->checks_stack) {
+        ctx.writer.feature_flags2 |= QORE_AOT_FEAT2_EXIT_BLOCK_STACK;
+    }
     if (obe_inst->handler_ir) {
         // a handler function written before in the IR of the function is written as its index (#6087)
         QoreAOTSharedHandlerTable* table = QoreAOTSharedHandlerTable::current();
@@ -1361,7 +1367,8 @@ static std::unique_ptr<QoreIRInstruction> readOnBlockExit(
         uint16_t opcode_raw, QoreIRBasicBlock* exc_target,
         const std::vector<QoreIRValue>& operands, uint32_t result_id,
         AOTInstReadCtx& ctx) {
-    obe_type_e obe_type = static_cast<obe_type_e>(QoreAOTBinaryReader::readU8(ctx.ptr));
+    uint8_t type_bits = QoreAOTBinaryReader::readU8(ctx.ptr);
+    obe_type_e obe_type = static_cast<obe_type_e>(type_bits & ~AOT_OBE_CHECKS_STACK);
     uint8_t has_handler_ir = QoreAOTBinaryReader::readU8(ctx.ptr);
     std::shared_ptr<QoreIRFunction> nested_handler;
     QoreAOTSharedHandlerTable* table = QoreAOTSharedHandlerTable::current();
@@ -1414,6 +1421,7 @@ static std::unique_ptr<QoreIRInstruction> readOnBlockExit(
     obe_inst->result = QoreIRValue(result_id);
     obe_inst->operands = std::move(operands);
     obe_inst->exception_target = exc_target;
+    obe_inst->checks_stack = type_bits & AOT_OBE_CHECKS_STACK;
     return std::unique_ptr<QoreIRInstruction>(obe_inst);
 }
 

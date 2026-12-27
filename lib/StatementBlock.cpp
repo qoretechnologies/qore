@@ -33,6 +33,7 @@
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/ReturnStatement.h"
 #include "qore/intern/OnBlockExitStatement.h"
+#include "qore/intern/DebugStatement.h"
 #include "qore/intern/ParserSupport.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/RuntimeConfig.h"
@@ -758,6 +759,7 @@ int StatementBlock::execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& 
                             }
                         }
                         QoreHandlerRunHelper handler_run(return_value, this, last_run);
+                        QoreExitBlockStackHelper stack_helper(xsink, (*i).second);
                         int hrc = (*i).second->execImpl(rc, return_value, &obe_xsink);
                         if (hrc != RC_BREAK && hrc != RC_CONTINUE) {
                             before_request.reset();
@@ -778,7 +780,7 @@ int StatementBlock::execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& 
                 // bug 380: make sure and merge every exception after every conditional execution to ensure
                 // that all on_(exit|error) statements are executed even if exceptions are thrown
                 if (obe_xsink) {
-                    xsink->assimilate(obe_xsink);
+                    qore_exit_block_merge(*xsink, obe_xsink);
                     // a thread_exit is not an exception: the block's on_error handlers do not run after it, as
                     // when the block raises it itself (#5893)
                     if (!error && xsink->isException())
@@ -978,6 +980,46 @@ LocalVar* find_local_var(const char* name, bool& in_closure, bool include_top_le
     return 0;
 }
 
+void StatementBlock::chooseExitBlockStackChecks(statement_list_t::iterator start, bool in_exit_block) {
+    // the statement that checks the stack for the exit blocks up to here
+    OnBlockExitStatement* check = nullptr;
+    // true if nothing but exit blocks stands between that statement and here
+    bool adjacent = false;
+    for (statement_list_t::iterator i = start, e = statement_list.end(); i != e; ++i) {
+        OnBlockExitStatement* obe = dynamic_cast<OnBlockExitStatement*>(*i);
+        if (!obe) {
+            // an empty statement, or a disabled @debug statement, does nothing; an enabled one is passed over, too, so
+            // that the code runs alike in both cases
+            StatementBlock* block = dynamic_cast<StatementBlock*>(*i);
+            if (!(block && block->statement_list.empty()) && !dynamic_cast<DebugStatement*>(*i)) {
+                adjacent = false;
+            }
+            continue;
+        }
+        if (!obe->getCode()) {
+            continue;
+        }
+        if (in_exit_block) {
+            obe->setChecksStack(false);
+            continue;
+        }
+        if (check && obe->getType() == OBE_Success && check->getType() != OBE_Success) {
+            // the check of the other block covers this one, which runs in the same frame; it says nothing about the
+            // statements between that block and the next one
+            obe->setChecksStack(false);
+            continue;
+        }
+        if (check) {
+            // an on_success block does not run when a later registration fails
+            if (adjacent || check->getType() == OBE_Success) {
+                check->setChecksStack(false);
+            }
+        }
+        check = obe;
+        adjacent = true;
+    }
+}
+
 int StatementBlock::parseInitIntern(QoreParseContext& parse_context, statement_list_t::iterator start) {
     QORE_TRACE("StatementBlock::parseInitIntern");
     // a handler's body starts with no target of a break or a continue (OnBlockExitStatement), as the top block of a
@@ -994,6 +1036,9 @@ int StatementBlock::parseInitIntern(QoreParseContext& parse_context, statement_l
 
     int err = 0;
 
+    if (!on_block_exit_list.empty()) {
+        chooseExitBlockStackChecks(start, parse_context.pflag & PF_EXIT_BLOCK_BODY);
+    }
     for (statement_list_t::iterator i = start, l = statement_list.last(), e = statement_list.end(); i != e; ++i) {
         i.node->data = ReturnStatement::bindDeclarationPolicy(*i);
         if ((*i)->parseInit(parse_context) && !err) {

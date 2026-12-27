@@ -1419,8 +1419,11 @@ constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES   = 0xFFFFFFFFFFFFFFFFULL;
 //! value (QoreIRLValuePathInstruction::getTernaryByte(), qore#9944): a reader that does not know them takes another
 //! operation; set only on an image with such a record
 constexpr uint64_t QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN = 1ULL << 0;
+//! OnBlockExit records check the stack left and have an exception target
+constexpr uint64_t QORE_AOT_FEAT2_EXIT_BLOCK_STACK = 1ULL << 1;
 //! Mask of all currently supported features of the second word
-constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN;
+constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN
+    | QORE_AOT_FEAT2_EXIT_BLOCK_STACK;
 
 //! Section type IDs
 enum class QoreAOTSectionType : uint16_t {

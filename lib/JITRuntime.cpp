@@ -217,6 +217,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_check_stack", reinterpret_cast<void*>(&qore_rt_check_stack) },
     { "qore_rt_check_stack_reserve", reinterpret_cast<void*>(&qore_rt_check_stack_reserve) },
     { "qore_rt_discard_on_block_exit", reinterpret_cast<void*>(&qore_rt_discard_on_block_exit) },
+    { "qore_rt_start_inline_exit_block", reinterpret_cast<void*>(&qore_rt_start_inline_exit_block) },
     { "qore_rt_add_any", reinterpret_cast<void*>(&qore_rt_add_any) },
     { "qore_rt_sub_any", reinterpret_cast<void*>(&qore_rt_sub_any) },
     { "qore_rt_mul_any", reinterpret_cast<void*>(&qore_rt_mul_any) },
@@ -750,6 +751,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_lv_path_binary_mut_consume_aot) },
     { "qore_rt_lv_path_ternary_aot", reinterpret_cast<void*>(&qore_rt_lv_path_ternary_aot) },
     { "qore_rt_push_compiled_handler_aot", reinterpret_cast<void*>(&qore_rt_push_compiled_handler_aot) },
+    { "qore_rt_register_exit_block_aot", reinterpret_cast<void*>(&qore_rt_register_exit_block_aot) },
     { "qore_rt_get_native_entry_slots", reinterpret_cast<void*>(&qore_rt_get_native_entry_slots) },
     { "qore_rt_push_native_call_frame", reinterpret_cast<void*>(&qore_rt_push_native_call_frame) },
     { "qore_rt_push_native_call_frame_at", reinterpret_cast<void*>(&qore_rt_push_native_call_frame_at) },
@@ -21187,7 +21189,16 @@ struct JITOnBlockExitHandler {
     //! the number of catch scopes open when the handler was registered (catch_stack): the catch blocks opened after it
     //! are in its block, and are left before it runs (#5969)
     size_t catch_depth = 0;
+    //! the number of exit blocks that the functions of the entries up to this one are running as part of their code
+    unsigned running = 0;
+    //! true if the entry is not a handler: it says that its function runs an exit block as part of its code
+    bool inline_run = false;
 };
+
+//! Returns the number of exit blocks that native code runs as part of its functions
+static inline unsigned native_exit_blocks_running(const std::vector<JITOnBlockExitHandler>& handlers) {
+    return handlers.empty() ? 0 : handlers.back().running;
+}
 
 namespace {
 struct jit_obe_handlers_tag {};
@@ -21195,6 +21206,12 @@ struct jit_obe_handlers_tag {};
 //! as code run at exit by the static objects can register and run handlers after exit() destroyed the thread-local
 //! objects of its thread (qore#8448)
 using jit_obe_handlers_tls = QoreTeardownSafeTls<std::vector<JITOnBlockExitHandler>, jit_obe_handlers_tag>;
+}
+
+// documented in the header
+unsigned qore_native_exit_blocks_running() {
+    const std::vector<JITOnBlockExitHandler>* handlers = jit_obe_handlers_tls::getIfExists();
+    return handlers ? native_exit_blocks_running(*handlers) : 0;
 }
 
 // Thread-local pointer to the innermost IR interpreter's slot cache
@@ -21302,17 +21319,29 @@ extern "C" DLLEXPORT void qore_rt_end_native_ir_slot_cache(void* guard_ptr, Exce
 }
 
 extern "C" DLLEXPORT void qore_rt_push_compiled_handler(int type, uint64_t (*compiled_fn)(ExceptionSink*),
-        const QoreIRFunction* handler_func) {
+        const QoreIRFunction* handler_func, ExceptionSink* xsink) {
     assert(compiled_fn);
-    jit_obe_handlers_tls::get().push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
-        qore_catch_stack_depth()});
+    std::vector<JITOnBlockExitHandler>& handlers = jit_obe_handlers_tls::get();
+    handlers.push_back({static_cast<obe_type_e>(type), compiled_fn, handler_func, nullptr, nullptr,
+        qore_catch_stack_depth(), native_exit_blocks_running(handlers)});
+    // nullptr: another exit block checks the stack for this one, too (OnBlockExitStatement::checksStack())
+    if (xsink) {
+        qore_exit_block_check_stack(xsink);
+    }
 }
 
 extern "C" DLLEXPORT void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
         uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*)) {
     assert(ctx && aot_fn);
-    jit_obe_handlers_tls::get().push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx,
-        qore_catch_stack_depth()});
+    std::vector<JITOnBlockExitHandler>& handlers = jit_obe_handlers_tls::get();
+    handlers.push_back({static_cast<obe_type_e>(type), nullptr, nullptr, aot_fn, ctx, qore_catch_stack_depth(),
+        native_exit_blocks_running(handlers)});
+}
+
+extern "C" DLLEXPORT void qore_rt_register_exit_block_aot(QoreAOTContext* ctx, int type,
+        uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*), ExceptionSink* xsink) {
+    qore_rt_push_compiled_handler_aot(ctx, type, aot_fn);
+    qore_exit_block_check_stack(xsink);
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_get_on_block_exit_count() {
@@ -21558,6 +21587,10 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
         // Execute in reverse order (LIFO) — matching the AST's
         // StatementBlock::execIntern() semantics.
         for (int i = static_cast<int>(jit_obe_handlers.size()) - 1; i >= static_cast<int>(start); --i) {
+            if (jit_obe_handlers[i].inline_run) {
+                // an exit block that ran as part of its function raised the exception, or left the scope
+                continue;
+            }
             obe_type_e type = jit_obe_handlers[i].type;
             // the catch blocks opened in the handler's block after it was registered are left before it runs, as the
             // AST interpreter leaves them as the exception leaves them: the handler sees the exception that the
@@ -21603,6 +21636,10 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
                     }
                 }
                 QoreHandlerRunGuard run_guard(run_ctx);
+                // a handler that the JIT compiled is the same one as in the interpreters, which can still run it
+                QoreExitBlockStackHelper stack_helper(xsink, jit_obe_handlers[i].aot_fn
+                    ? reinterpret_cast<const void*>(jit_obe_handlers[i].aot_fn)
+                    : jit_obe_handlers[i].handler_func->getHandlerIdentity());
                 if (jit_obe_handlers[i].aot_fn) {
                     // the handler runs with the AOT context of its function
                     QoreAOTContext* aot_ctx = jit_obe_handlers[i].aot_ctx;
@@ -21654,7 +21691,7 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
                 }
                 if (obe_xsink) {
                     if (xsink) {
-                        xsink->assimilate(obe_xsink);
+                        qore_exit_block_merge(*xsink, obe_xsink);
                     } else {
                         obe_xsink.clear();
                     }
@@ -21686,6 +21723,18 @@ extern "C" DLLEXPORT void qore_rt_exec_on_block_exit(int64_t saved_count, Except
 // at an unrelated call (issue: guard-deopt on_block_exit double-fire).
 extern "C" DLLEXPORT void qore_rt_discard_on_block_exit(int64_t saved_count) {
     qore_rt_exec_on_block_exit_impl(saved_count, nullptr, /*inline_lowered=*/true);
+}
+
+// documented in the header
+extern "C" DLLEXPORT void qore_rt_start_inline_exit_block(int64_t keep) {
+    std::vector<JITOnBlockExitHandler>& handlers = jit_obe_handlers_tls::get();
+    if (handlers.size() > static_cast<size_t>(keep)) {
+        handlers.resize(keep);
+    }
+    JITOnBlockExitHandler run{OBE_Unconditional};
+    run.running = native_exit_blocks_running(handlers) + 1;
+    run.inline_run = true;
+    handlers.push_back(run);
 }
 
 // --- AOT context-based helpers (Phase 7b) ---

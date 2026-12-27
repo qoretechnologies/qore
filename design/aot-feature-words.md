@@ -49,6 +49,10 @@ like the first one.  An image without a record that needs a bit has a second wor
 
 |!Bit|!Feature|!Set on an image with
 |0|`QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN` (qore#9944)|a `splice` or `extract` whose length or substitution is given and is not a literal: bits 0x40 (length) and 0x80 (substitution) of the byte of the operation in the record of the lvalue path; the length of the record is unchanged
+|1|`QORE_AOT_FEAT2_EXIT_BLOCK_STACK`: the registration of an exit block checks the stack left for the block; the bit 0x80 of the handler type of an `OnBlockExit` record says which registrations do|an image with a function that has such a registration (`writeOnBlockExit()`)
+
+The exit blocks of an image without bit 1 are registered without the check (`native-block-exit-handlers.md`); such an
+image compiled by another build of libqore is refused before, by the AOT runtime identity.
 
 ## Which features use the words, which use per-record flags
 
