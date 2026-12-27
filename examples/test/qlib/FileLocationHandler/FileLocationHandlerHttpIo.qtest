@@ -58,9 +58,9 @@ hashdecl HttpIoTestRequest {
 #! Test server handler with fixed routes that records every request
 class HttpIoTestHandler inherits AbstractHttpRequestHandler {
     public {
-        #! Requests to "/block" wait until this counter is zero
+        #! Requests below "/block/" wait until this counter is zero
         Counter block();
-        #! Signaled when a request to "/block" arrives
+        #! Gets the path of each request below "/block/" when it arrives
         Queue blocked();
         #! A large body, sent in chunks
         const LargeSize = 1024 * 1024 + 17;
@@ -167,10 +167,11 @@ class HttpIoTestHandler inherits AbstractHttpRequestHandler {
                 return makeResponse({"Location": "/echo/303"}, 303, binary());
             case "/post-302":
                 return makeResponse({"Location": "/echo/302"}, 302, binary());
-            case "/block":
-                blocked.push(path);
-                block.waitForZero();
-                return makeResponse({"Content-Type": "text/plain"}, 200, binary("released"));
+        }
+        if (path =~ /^\/block\//) {
+            blocked.push(path);
+            block.waitForZero();
+            return makeResponse({"Content-Type": "text/plain"}, 200, binary("released"));
         }
         if (path =~ /^\/echo/) {
             string rv = hdr.method + " " + path;
@@ -504,12 +505,27 @@ public class FileLocationHandlerHttpIoTest inherits QUnit::Test {
             }
         }
         # the documented error of the synchronous client is raised
-        assertThrows("SOCKET-TIMEOUT", \FileLocationHandler::getTextFileFromLocation(), url + "/block{timeout=200}");
-        assertEq("/block", handler.blocked.get());
-        assertThrows("SOCKET-TIMEOUT", \FileLocationHandler::getBinaryStreamFromLocation(),
-            url + "/block{timeout=200}");
-        assertEq("/block", handler.blocked.get());
+        checkResponseTimeout("text", \FileLocationHandler::getTextFileFromLocation());
+        checkResponseTimeout("stream", \FileLocationHandler::getBinaryStreamFromLocation());
         handler.block.dec();
+    }
+
+    #! A read of a location ends with its time limit while the server holds the response
+    /** On a loaded host, the limit can end before the request was sent: the same error is raised, but the server never
+        gets that request.  The read is then repeated with a longer limit, on a path of its own
+    */
+    private checkResponseTimeout(string way, code read) {
+        int ms = 200;
+        while (True) {
+            string path = sprintf("/block/%s/%d", way, ms);
+            assertThrows("SOCKET-TIMEOUT", read, sprintf("%s%s{timeout=%d}", url, path, ms));
+            while (handler.blocked.size()) {
+                if (handler.blocked.get() == path) {
+                    return;
+                }
+            }
+            ms *= 2;
+        }
     }
 
     boundManagerTest() {
