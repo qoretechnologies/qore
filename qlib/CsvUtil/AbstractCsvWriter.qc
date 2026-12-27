@@ -492,12 +492,14 @@ public namespace CsvUtil {
 
         #! Write a line with headers-values hash
         /**
-            @param values a hash with keys as column headers in single-type format or with hash with \"type\" and \"record\" members for multi-type. The format is automatically detected.
+            @param values a hash with keys as column headers in single-type format or with hash with \"type\" and \"record\" members for multi-type. The format is automatically detected.  The hash can also be a typed hash (@ref hashdecl "hashdecl").
 
             @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
          */
         writeLine(hash<auto> values) {
-            if (exists values.type && exists values.record) {
+            # a typed hash (hashdecl) has these members only if it declares them, and reading an undeclared member
+            # raises an exception (qore#10245)
+            if (values.hasKey("type") && values.hasKey("record") && exists values.type && exists values.record) {
                 writeLine(values.type, values.record);
             } else {
                 writeLine(CSV_TYPE_SINGLE, values);
