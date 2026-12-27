@@ -4634,6 +4634,9 @@ extern "C" DLLEXPORT void qore_rt_uninstantiate_local(LocalVar* var, ExceptionSi
         }
     }
     // its own entry, also if an exception left another variable above it (qore#9916)
+    // a variable with no entry in the frame that runs is an error of the generated code: a debug build stops at an
+    // assertion, and a release build removes nothing, on purpose without a message, so that no other variable's entry is
+    // removed in its place
     var->uninstantiateOwn(xsink);
 }
 
