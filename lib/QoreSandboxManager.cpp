@@ -3925,7 +3925,12 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
 
         module_root = module_path;
         struct stat sb;
-        if (stat(module_path, &sb) || !S_ISDIR(sb.st_mode)) {
+        // the module's file or directory must be there: a path that cannot be looked at (a directory that was removed,
+        // the source path that a module in a compiled program keeps) does not tell which directory is the module's
+        if (stat(module_path, &sb) || (!S_ISDIR(sb.st_mode) && !S_ISREG(sb.st_mode))) {
+            return false;
+        }
+        if (!S_ISDIR(sb.st_mode)) {
             size_t sep = module_root.find_last_of("/\\");
             if (sep == std::string::npos) {
                 // A module name alone does not establish a safe resource directory.
