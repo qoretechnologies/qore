@@ -26,8 +26,8 @@ public namespace TogetherDataProvider {
 #! Reviewed Together AI operations, presentation, and resource references
 /** All completed-response REST operations from the pinned official schema are exported. The two
     WebSocket upgrades are excluded; streaming chat remains available through TogetherLlmProvider.
-    The v1 and v2 manifests preserve their own server prefixes. Resource provisioning, training,
-    evaluations, and inference can incur charges. Dropdowns fetch one page and accept custom IDs.
+    The path of each operation starts with its API version. Resource provisioning, training,
+    and inference can incur charges. Dropdowns fetch one page and accept custom IDs.
 */
 public class TogetherManifest {
     public {
@@ -156,13 +156,6 @@ public class TogetherManifest {
                 "action": "list-batches",
                 "value_field": "id",
                 "display_field": "id",
-                "desc": "Choose an existing resource. Listings return one page; identifiers can also be supplied directly.",
-            },
-            "evaluations": <RestSchemaReferenceDataInfo>{
-                "name": "evaluations",
-                "action": "list-evaluations",
-                "value_field": "workflow_id",
-                "display_field": "workflow_id",
                 "desc": "Choose an existing resource. Listings return one page; identifiers can also be supplied directly.",
             },
             "model-resources": <RestSchemaReferenceDataInfo>{
@@ -294,13 +287,6 @@ public class TogetherManifest {
                 "display_field": "model",
                 "desc": "Models with available speech voices.",
             },
-            "code-sessions": <RestSchemaReferenceDataInfo>{
-                "name": "code-sessions",
-                "action": "list-active-sessions",
-                "records_path": ("data", "sessions",),
-                "value_field": "id",
-                "desc": "Active code interpreter sessions.",
-            },
             "gpu-regions": <RestSchemaReferenceDataInfo>{
                 "name": "gpu-regions",
                 "action": "list-regions-and-corresponding-supported-driver-versions",
@@ -349,7 +335,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-deployments",
                 "method": "GET",
-                "path": "/deployments",
+                "path": "/v1/deployments",
                 "display_name": "List deployments",
                 "short_desc": "Get the list of deployments",
                 "desc": "Get a list of all deployments in your project.",
@@ -358,7 +344,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-new-deployment",
                 "method": "POST",
-                "path": "/deployments",
+                "path": "/v1/deployments",
                 "display_name": "Create new deployment",
                 "short_desc": "Create a new deployment",
                 "desc": "Create a new deployment with specified configuration. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -467,12 +453,48 @@ public class TogetherManifest {
                         "display_name": "Volumes",
                         "short_desc": "Volumes is a list of volume mounts to attach to the container",
                     },
+                    "capacity_type": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Capacity type",
+                        "short_desc": "Capacity of the replicas above the reserved ones",
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "stable",
+                                "display_name": "Stable",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "preemptible",
+                                "display_name": "Preemptible",
+                            },
+                        ),
+                    },
+                    "model_mounts": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Model mounts",
+                        "short_desc": "Model weights to mount into the container",
+                    },
+                    "model_name": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Model name",
+                        "short_desc": "Model that the deployment handles requests for",
+                        "desc": "Model that the deployment handles requests for; the default is the name of the deployment. Several deployments of a project can share a model name, but a name that one project uses is not available to others.",
+                    },
+                    "placement_group": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Placement group",
+                        "short_desc": "Group of deployments to place on one cluster",
+                    },
+                    "regions": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Regions",
+                        "short_desc": "Regions that the deployment can run in",
+                    },
+                    "traffic_weight": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Traffic weight",
+                        "short_desc": "Share of the model's traffic for this deployment",
+                        "desc": "Share of the traffic of the model that this deployment gets, relative to the other deployments of the model.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "delete-deployment",
                 "method": "DELETE",
-                "path": "/deployments/{id}",
+                "path": "/v1/deployments/{id}",
                 "display_name": "Delete deployment",
                 "short_desc": "Delete a deployment",
                 "desc": "Delete an existing deployment. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -491,7 +513,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-deployment-by-id-or-name",
                 "method": "GET",
-                "path": "/deployments/{id}",
+                "path": "/v1/deployments/{id}",
                 "display_name": "Get deployment by ID or name",
                 "short_desc": "Get a deployment by ID or name",
                 "desc": "Retrieve details of a specific deployment by its ID or name.",
@@ -510,7 +532,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-deployment",
                 "method": "PATCH",
-                "path": "/deployments/{id}",
+                "path": "/v1/deployments/{id}",
                 "display_name": "Update deployment",
                 "short_desc": "Update a deployment",
                 "desc": "Update an existing deployment configuration. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -621,12 +643,48 @@ public class TogetherManifest {
                         "ref_data": "deployments",
                         "supports_custom_values": True,
                     },
+                    "capacity_type": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Capacity type",
+                        "short_desc": "Capacity of the replicas above the reserved ones",
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "stable",
+                                "display_name": "Stable",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "preemptible",
+                                "display_name": "Preemptible",
+                            },
+                        ),
+                    },
+                    "model_mounts": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Model mounts",
+                        "short_desc": "Model weights to mount into the container",
+                    },
+                    "model_name": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Model name",
+                        "short_desc": "Model that the deployment handles requests for",
+                        "desc": "Model that the deployment handles requests for; the default is the name of the deployment. Several deployments of a project can share a model name, but a name that one project uses is not available to others. Send the name of the deployment to reset it.",
+                    },
+                    "placement_group": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Placement group",
+                        "short_desc": "Group of deployments to place on one cluster",
+                    },
+                    "regions": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Regions",
+                        "short_desc": "Regions that the deployment can run in",
+                    },
+                    "traffic_weight": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Traffic weight",
+                        "short_desc": "Share of the model's traffic for this deployment",
+                        "desc": "Share of the traffic of the model that this deployment gets, relative to the other deployments of the model.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-logs-for-deployment",
                 "method": "GET",
-                "path": "/deployments/{id}/logs",
+                "path": "/v1/deployments/{id}/logs",
                 "display_name": "Get logs for deployment",
                 "short_desc": "Get logs for a deployment",
                 "desc": "Retrieve logs from a deployment, optionally filtered by replica ID.",
@@ -657,7 +715,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-project-secrets",
                 "method": "GET",
-                "path": "/deployments/secrets",
+                "path": "/v1/deployments/secrets",
                 "display_name": "List project secrets",
                 "short_desc": "Get the list of project secrets",
                 "desc": "Retrieve all secrets in your project.",
@@ -666,7 +724,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-new-secret",
                 "method": "POST",
-                "path": "/deployments/secrets",
+                "path": "/v1/deployments/secrets",
                 "display_name": "Create new secret",
                 "short_desc": "Create a new secret",
                 "desc": "Create a new secret to store sensitive configuration values. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -695,12 +753,17 @@ public class TogetherManifest {
                         "required": True,
                         "sensitive": True,
                     },
+                    "ttl_seconds": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Lifetime in seconds",
+                        "short_desc": "Time after which the secret is deleted",
+                        "desc": "Time after which the secret is deleted, in seconds: from 86400 (1 day) to 1209600 (14 days).",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "delete-secret",
                 "method": "DELETE",
-                "path": "/deployments/secrets/{id}",
+                "path": "/v1/deployments/secrets/{id}",
                 "display_name": "Delete secret",
                 "short_desc": "Delete a secret",
                 "desc": "Delete an existing secret. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -719,7 +782,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-secret-by-id-or-name",
                 "method": "GET",
-                "path": "/deployments/secrets/{id}",
+                "path": "/v1/deployments/secrets/{id}",
                 "display_name": "Get secret by ID or name",
                 "short_desc": "Get a secret by ID or name",
                 "desc": "Retrieve details of a specific secret by its ID or name.",
@@ -738,7 +801,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-secret",
                 "method": "PATCH",
-                "path": "/deployments/secrets/{id}",
+                "path": "/v1/deployments/secrets/{id}",
                 "display_name": "Update secret",
                 "short_desc": "Update a secret",
                 "desc": "Update an existing secret's value or metadata. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -771,12 +834,17 @@ public class TogetherManifest {
                         "ref_data": "project-secrets",
                         "supports_custom_values": True,
                     },
+                    "ttl_seconds": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Lifetime in seconds",
+                        "short_desc": "Time after which the secret is deleted",
+                        "desc": "Time after which the secret is deleted, in seconds: from 86400 (1 day) to 1209600 (14 days). A new value counts from now.",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "download-storage-file",
                 "method": "GET",
-                "path": "/deployments/storage/{filename}",
+                "path": "/v1/deployments/storage/{filename}",
                 "display_name": "Download storage file",
                 "short_desc": "Download a file",
                 "desc": "Download a file by redirecting to a signed URL.",
@@ -793,7 +861,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-file-download-url",
                 "method": "GET",
-                "path": "/deployments/storage/{filename}/url",
+                "path": "/v1/deployments/storage/{filename}/url",
                 "display_name": "Get file download URL",
                 "short_desc": "Get a file download URL",
                 "desc": "Create a signed URL for downloading a deployment storage file.",
@@ -810,7 +878,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-project-volumes",
                 "method": "GET",
-                "path": "/deployments/storage/volumes",
+                "path": "/v1/deployments/storage/volumes",
                 "display_name": "List project volumes",
                 "short_desc": "Get the list of project volumes",
                 "desc": "Retrieve all volumes in your project.",
@@ -819,7 +887,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-new-volume",
                 "method": "POST",
-                "path": "/deployments/storage/volumes",
+                "path": "/v1/deployments/storage/volumes",
                 "display_name": "Create new volume",
                 "short_desc": "Create a new volume",
                 "desc": "Create a new volume to preload files in deployments. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -856,7 +924,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-volume",
                 "method": "DELETE",
-                "path": "/deployments/storage/volumes/{id}",
+                "path": "/v1/deployments/storage/volumes/{id}",
                 "display_name": "Delete volume",
                 "short_desc": "Delete a volume",
                 "desc": "Delete an existing volume. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -875,7 +943,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-volume-by-id-or-name",
                 "method": "GET",
-                "path": "/deployments/storage/volumes/{id}",
+                "path": "/v1/deployments/storage/volumes/{id}",
                 "display_name": "Get volume by ID or name",
                 "short_desc": "Get a volume by ID or name",
                 "desc": "Retrieve details of a specific volume by its ID or name.",
@@ -898,7 +966,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-volume",
                 "method": "PATCH",
-                "path": "/deployments/storage/volumes/{id}",
+                "path": "/v1/deployments/storage/volumes/{id}",
                 "display_name": "Update volume",
                 "short_desc": "Update a volume",
                 "desc": "Update an existing volume's configuration or contents. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -937,7 +1005,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-voices",
                 "method": "GET",
-                "path": "/voices",
+                "path": "/v1/voices",
                 "display_name": "List voices",
                 "short_desc": "Fetch available voices for each model",
                 "desc": "Fetch available voices for each model.",
@@ -948,7 +1016,7 @@ public class TogetherManifest {
                 "action": "chat-completion",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/chat/completions",
+                "path": "/v1/chat/completions",
                 "response_content_type": "application/json",
                 "display_name": "Chat completion",
                 "short_desc": "Create chat completion",
@@ -1128,7 +1196,7 @@ public class TogetherManifest {
                 "action": "text-completion",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/completions",
+                "path": "/v1/completions",
                 "response_content_type": "application/json",
                 "display_name": "Text completion",
                 "short_desc": "Create completion",
@@ -1230,7 +1298,7 @@ public class TogetherManifest {
                 "action": "create-embeddings",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/embeddings",
+                "path": "/v1/embeddings",
                 "display_name": "Create embeddings",
                 "short_desc": "Create embedding",
                 "desc": "Generate vector embeddings for one or more text inputs. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1258,7 +1326,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-models",
                 "method": "GET",
-                "path": "/models",
+                "path": "/v1/models",
                 "display_name": "List models",
                 "short_desc": "List all models",
                 "desc": "Lists all of Together's open-source models and metadata including pricing, chat template, and context.",
@@ -1274,7 +1342,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "upload-model",
                 "method": "POST",
-                "path": "/models",
+                "path": "/v1/models",
                 "display_name": "Upload model",
                 "short_desc": "Upload a custom model or adapter",
                 "desc": "Upload a custom model or adapter from Hugging Face or S3. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1333,7 +1401,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-model-upload-job",
                 "method": "GET",
-                "path": "/jobs/{jobId}",
+                "path": "/v1/jobs/{jobId}",
                 "display_name": "Get model upload job",
                 "short_desc": "Get job status",
                 "desc": "Get the status of a specific job.",
@@ -1354,7 +1422,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-model-upload-jobs",
                 "method": "GET",
-                "path": "/jobs",
+                "path": "/v1/jobs",
                 "display_name": "List model upload jobs",
                 "short_desc": "List all jobs",
                 "desc": "List all jobs and their statuses.",
@@ -1365,7 +1433,7 @@ public class TogetherManifest {
                 "action": "generate-image",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/images/generations",
+                "path": "/v1/images/generations",
                 "display_name": "Generate image",
                 "short_desc": "Create image",
                 "desc": "Use an image model to generate an image for a given prompt. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1463,7 +1531,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-files",
                 "method": "GET",
-                "path": "/files",
+                "path": "/v1/files",
                 "display_name": "List files",
                 "short_desc": "List all files",
                 "desc": "List the metadata for all uploaded data files.",
@@ -1472,7 +1540,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-file",
                 "method": "GET",
-                "path": "/files/{id}",
+                "path": "/v1/files/{id}",
                 "display_name": "Get file",
                 "short_desc": "Retrieve file metadata",
                 "desc": "Retrieve the metadata for a single uploaded data file.",
@@ -1491,7 +1559,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-file",
                 "method": "DELETE",
-                "path": "/files/{id}",
+                "path": "/v1/files/{id}",
                 "display_name": "Delete file",
                 "short_desc": "Delete a file",
                 "desc": "Delete a previously uploaded data file. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -1510,7 +1578,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "download-file",
                 "method": "GET",
-                "path": "/files/{id}/content",
+                "path": "/v1/files/{id}/content",
                 "display_name": "Download file",
                 "short_desc": "Get file contents",
                 "desc": "Get the contents of a single uploaded data file.",
@@ -1529,7 +1597,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "upload-file",
                 "method": "POST",
-                "path": "/files/upload",
+                "path": "/v1/files/upload",
                 "display_name": "Upload file",
                 "short_desc": "Upload a file",
                 "desc": "Upload a file with specified purpose, file name, and file type.",
@@ -1585,7 +1653,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-fine-tune",
                 "method": "POST",
-                "path": "/fine-tunes",
+                "path": "/v1/fine-tunes",
                 "display_name": "Create fine-tune",
                 "short_desc": "Create job",
                 "desc": "Create a fine-tuning job with the provided model and training data. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1717,10 +1785,6 @@ public class TogetherManifest {
                         "display_name": "Wandb entity",
                         "short_desc": "The Weights & Biases entity for your run",
                     },
-                    "train_on_inputs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Train on inputs",
-                        "short_desc": "Train On Inputs",
-                    },
                     "training_method": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Training method",
                         "short_desc": "The training method to use",
@@ -1759,7 +1823,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-fine-tunes",
                 "method": "GET",
-                "path": "/fine-tunes",
+                "path": "/v1/fine-tunes",
                 "display_name": "List fine-tunes",
                 "short_desc": "List all jobs",
                 "desc": "List the metadata for all fine-tuning jobs.",
@@ -1769,7 +1833,7 @@ public class TogetherManifest {
                 "action": "estimate-fine-tune-price",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/fine-tunes/estimate-price",
+                "path": "/v1/fine-tunes/estimate-price",
                 "display_name": "Estimate fine-tune price",
                 "short_desc": "Estimate price",
                 "desc": "Estimate the price of a fine-tuning job. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1821,7 +1885,7 @@ public class TogetherManifest {
                 "action": "preview-fine-tune-data",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/fine-tunes/preview",
+                "path": "/v1/fine-tunes/preview",
                 "display_name": "Preview fine-tune data",
                 "short_desc": "Preview tokenized data",
                 "desc": "Preview how sampled rows from a fine-tuning training file will be tokenized before packing. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1864,7 +1928,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-fine-tune",
                 "method": "GET",
-                "path": "/fine-tunes/{id}",
+                "path": "/v1/fine-tunes/{id}",
                 "display_name": "Get fine-tune",
                 "short_desc": "List job",
                 "desc": "List the metadata for a single fine-tuning job.",
@@ -1883,7 +1947,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-fine-tune",
                 "method": "DELETE",
-                "path": "/fine-tunes/{id}",
+                "path": "/v1/fine-tunes/{id}",
                 "display_name": "Delete fine-tune",
                 "short_desc": "Delete a fine-tune job",
                 "desc": "Delete a fine-tuning job. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -1897,16 +1961,12 @@ public class TogetherManifest {
                         "ref_data": "fine-tunes",
                         "supports_custom_values": True,
                     },
-                    "force": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Force",
-                        "short_desc": "Value for Force",
-                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "list-fine-tune-events",
                 "method": "GET",
-                "path": "/fine-tunes/{id}/events",
+                "path": "/v1/fine-tunes/{id}/events",
                 "display_name": "List fine-tune events",
                 "short_desc": "List job events",
                 "desc": "List the events for a single fine-tuning job.",
@@ -1925,7 +1985,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-fine-tune-checkpoints",
                 "method": "GET",
-                "path": "/fine-tunes/{id}/checkpoints",
+                "path": "/v1/fine-tunes/{id}/checkpoints",
                 "display_name": "List fine-tune checkpoints",
                 "short_desc": "List checkpoints",
                 "desc": "List the checkpoints for a single fine-tuning job.",
@@ -1944,7 +2004,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "download-tokenized-dataset",
                 "method": "GET",
-                "path": "/fine-tunes/{id}/download-tokenized-dataset",
+                "path": "/v1/fine-tunes/{id}/download-tokenized-dataset",
                 "display_name": "Download tokenized dataset",
                 "short_desc": "Download tokenized dataset",
                 "desc": "Get a presigned URL for the tokenized dataset archive generated for a fine-tune job.",
@@ -1963,7 +2023,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "download-model",
                 "method": "GET",
-                "path": "/finetune/download",
+                "path": "/v1/finetune/download",
                 "display_name": "Download model",
                 "short_desc": "Download model",
                 "desc": "Receive a compressed fine-tuned model or checkpoint.",
@@ -2000,7 +2060,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "cancel-fine-tune",
                 "method": "POST",
-                "path": "/fine-tunes/{id}/cancel",
+                "path": "/v1/fine-tunes/{id}/cancel",
                 "display_name": "Cancel fine-tune",
                 "short_desc": "Cancel job",
                 "desc": "Cancel a currently running fine-tuning job. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2019,7 +2079,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-fine-tune-metrics",
                 "method": "GET",
-                "path": "/fine-tunes/{id}/metrics",
+                "path": "/v1/fine-tunes/{id}/metrics",
                 "display_name": "Get fine-tune metrics",
                 "short_desc": "Get metrics",
                 "desc": "Retrieves recorded training metrics for a fine-tuning job in chronological order.",
@@ -2058,7 +2118,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-fine-tune-models",
                 "method": "GET",
-                "path": "/fine-tunes/models/supported",
+                "path": "/v1/fine-tunes/models/supported",
                 "display_name": "List fine-tune models",
                 "short_desc": "List supported models",
                 "desc": "List models supported for fine-tuning.",
@@ -2067,7 +2127,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-fine-tune-model-limits",
                 "method": "GET",
-                "path": "/fine-tunes/models/limits",
+                "path": "/v1/fine-tunes/models/limits",
                 "display_name": "Get fine-tune model limits",
                 "short_desc": "Get model limits",
                 "desc": "Get model limits for a specific fine-tuning model.",
@@ -2085,7 +2145,7 @@ public class TogetherManifest {
                 "action": "rerank",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/rerank",
+                "path": "/v1/rerank",
                 "display_name": "Rerank documents",
                 "short_desc": "Create a rerank request",
                 "desc": "Rerank a list of documents by relevance to a query. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2148,7 +2208,7 @@ public class TogetherManifest {
                 "action": "generate-speech",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/audio/speech",
+                "path": "/v1/audio/speech",
                 "display_name": "Generate speech",
                 "short_desc": "Create audio generation request",
                 "desc": "Generate audio from input text. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2254,7 +2314,7 @@ public class TogetherManifest {
                 "action": "transcribe-audio",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/audio/transcriptions",
+                "path": "/v1/audio/transcriptions",
                 "display_name": "Transcribe audio",
                 "short_desc": "Create audio transcription request",
                 "desc": "Transcribes audio into text. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2275,6 +2335,7 @@ public class TogetherManifest {
                             "display_name": "OpenAI Whisper large v3",
                         },),
                         "ref_data": "models",
+                        "allowed_values_creatable": True,
                         "supports_custom_values": True,
                     },
                     "language": <RestSchemaFieldOverlayInfo>{
@@ -2326,7 +2387,7 @@ public class TogetherManifest {
                 "action": "translate-audio",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/audio/translations",
+                "path": "/v1/audio/translations",
                 "display_name": "Translate audio",
                 "short_desc": "Create audio translation request",
                 "desc": "Translates audio into English. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2347,6 +2408,7 @@ public class TogetherManifest {
                             "display_name": "OpenAI Whisper large v3",
                         },),
                         "ref_data": "models",
+                        "allowed_values_creatable": True,
                         "supports_custom_values": True,
                     },
                     "language": <RestSchemaFieldOverlayInfo>{
@@ -2385,7 +2447,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-gpu-clusters",
                 "method": "GET",
-                "path": "/compute/clusters",
+                "path": "/v1/compute/clusters",
                 "display_name": "List GPU clusters",
                 "short_desc": "List all GPU clusters",
                 "desc": "List all GPU clusters.",
@@ -2403,7 +2465,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-gpu-cluster",
                 "method": "POST",
-                "path": "/compute/clusters",
+                "path": "/v1/compute/clusters",
                 "display_name": "Create GPU cluster",
                 "short_desc": "Create a GPU cluster",
                 "desc": "Create an Instant Cluster on Together's high-performance GPU clusters. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2513,10 +2575,6 @@ public class TogetherManifest {
                             "value": "SCHEDULED_CAPACITY",
                             "display_name": "Scheduled capacity",
                         },),
-                    },
-                    "auto_scaled": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auto scaled",
-                        "short_desc": "Whether GPU cluster should be auto-scaled based on the workload",
                     },
                     "auto_scale_max_gpus": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Auto scale max GPUs",
@@ -2644,7 +2702,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-gpu-cluster-by-cluster-id",
                 "method": "GET",
-                "path": "/compute/clusters/{cluster_id}",
+                "path": "/v1/compute/clusters/{cluster_id}",
                 "display_name": "Get GPU cluster by cluster ID",
                 "short_desc": "Get GPU cluster by cluster ID",
                 "desc": "Retrieve information about a specific GPU cluster.",
@@ -2664,7 +2722,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-gpu-cluster",
                 "method": "PUT",
-                "path": "/compute/clusters/{cluster_id}",
+                "path": "/v1/compute/clusters/{cluster_id}",
                 "display_name": "Update GPU cluster",
                 "short_desc": "Update a GPU cluster",
                 "desc": "Update the configuration of an existing GPU cluster. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2740,7 +2798,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-gpu-cluster-by-cluster-id",
                 "method": "DELETE",
-                "path": "/compute/clusters/{cluster_id}",
+                "path": "/v1/compute/clusters/{cluster_id}",
                 "display_name": "Delete GPU cluster by cluster ID",
                 "short_desc": "Delete GPU cluster by cluster ID",
                 "desc": "Delete a GPU cluster by cluster ID. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -2760,7 +2818,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-regions-and-corresponding-supported-driver-versions",
                 "method": "GET",
-                "path": "/compute/regions",
+                "path": "/v1/compute/regions",
                 "display_name": "List regions and corresponding supported driver versions",
                 "short_desc": "List regions and corresponding supported driver versions",
                 "desc": "List regions and corresponding supported driver versions.",
@@ -2770,7 +2828,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-shared-volumes",
                 "method": "GET",
-                "path": "/compute/clusters/storage/volumes",
+                "path": "/v1/compute/clusters/storage/volumes",
                 "display_name": "List shared volumes",
                 "short_desc": "List all shared volumes",
                 "desc": "List all shared volumes.",
@@ -2788,7 +2846,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-shared-volume",
                 "method": "PUT",
-                "path": "/compute/clusters/storage/volumes",
+                "path": "/v1/compute/clusters/storage/volumes",
                 "display_name": "Update shared volume",
                 "short_desc": "Update a shared volume",
                 "desc": "Update the configuration of an existing shared volume. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2812,7 +2870,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-shared-volume",
                 "method": "POST",
-                "path": "/compute/clusters/storage/volumes",
+                "path": "/v1/compute/clusters/storage/volumes",
                 "display_name": "Create shared volume",
                 "short_desc": "Create a shared volume",
                 "desc": "Instant Clusters supports long-lived, resizable in-DC shared storage with user data persistence. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2851,12 +2909,17 @@ public class TogetherManifest {
                         "ref_data": "projects",
                         "supports_custom_values": True,
                     },
+                    "instance_cluster_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Cluster ID",
+                        "short_desc": "GPU cluster to place the volume with",
+                        "ref_data": "gpu-clusters",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-shared-volume-by-id",
                 "method": "GET",
-                "path": "/compute/clusters/storage/volumes/{volume_id}",
+                "path": "/v1/compute/clusters/storage/volumes/{volume_id}",
                 "display_name": "Get shared volume by ID",
                 "short_desc": "Get a shared volume by ID",
                 "desc": "Retrieve information about a specific shared volume.",
@@ -2876,7 +2939,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-shared-volume-by-id",
                 "method": "DELETE",
-                "path": "/compute/clusters/storage/volumes/{volume_id}",
+                "path": "/v1/compute/clusters/storage/volumes/{volume_id}",
                 "display_name": "Delete shared volume by ID",
                 "short_desc": "Delete a shared volume by ID",
                 "desc": "Delete a shared volume. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -2896,7 +2959,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-available-availability-zones",
                 "method": "GET",
-                "path": "/clusters/availability-zones",
+                "path": "/v1/clusters/availability-zones",
                 "display_name": "List available availability zones",
                 "short_desc": "List all available availability zones",
                 "desc": "List all available availability zones.",
@@ -2906,7 +2969,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-endpoints",
                 "method": "GET",
-                "path": "/endpoints",
+                "path": "/v1/endpoints",
                 "display_name": "List endpoints",
                 "short_desc": "List all endpoints",
                 "desc": "Returns a list of all endpoints associated with your account. This uses the v1 endpoint API. The Dedicated Inference actions manage the current project-scoped v2 resources.",
@@ -2942,79 +3005,9 @@ public class TogetherManifest {
                 },
             },
             <RestSchemaActionInfo>{
-                "action": "create-dedicated-endpoint",
-                "method": "POST",
-                "path": "/endpoints",
-                "display_name": "Create dedicated endpoint",
-                "short_desc": "Create a dedicated endpoint",
-                "desc": "Creates a new dedicated endpoint for serving models. **Usage charges may apply.** Review model, training, or resource settings before submitting. This uses the v1 endpoint API. The Dedicated Inference actions manage the current project-scoped v2 resources.",
-                "groups": ("Endpoints",),
-                "operation_id": "createEndpoint",
-                "fields": {
-                    "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display name",
-                        "short_desc": "A human-readable name for the endpoint",
-                        "example_value": "My Llama3 70b endpoint",
-                    },
-                    "model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model",
-                        "short_desc": "The model to deploy on this endpoint",
-                        "preselected": True,
-                        "required": True,
-                        "example_value": "deepseek-ai/DeepSeek-R1",
-                        "ref_data": "models",
-                        "supports_custom_values": True,
-                    },
-                    "hardware": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Hardware",
-                        "short_desc": "The hardware configuration to use for this endpoint",
-                        "preselected": True,
-                        "required": True,
-                        "example_value": "1x_nvidia_a100_80gb_sxm",
-                        "ref_data": "hardware",
-                        "supports_custom_values": True,
-                    },
-                    "autoscaling": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Autoscaling",
-                        "short_desc": "Configuration for automatic scaling of the endpoint",
-                        "preselected": True,
-                        "required": True,
-                    },
-                    "disable_prompt_cache": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable prompt cache",
-                        "short_desc": "This parameter is deprecated and no longer has any effect",
-                    },
-                    "disable_speculative_decoding": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable speculative decoding",
-                        "short_desc": "Whether to disable speculative decoding for this endpoint",
-                    },
-                    "state": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "State",
-                        "short_desc": "The desired state of the endpoint",
-                        "example_value": "STARTED",
-                        "allowed_values": (<AllowedValueInfo>{
-                            "value": "STARTED",
-                            "display_name": "Started",
-                        }, <AllowedValueInfo>{
-                            "value": "STOPPED",
-                            "display_name": "Stopped",
-                        },),
-                    },
-                    "inactive_timeout": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Inactive timeout",
-                        "short_desc": "Inactive Timeout",
-                        "example_value": 60,
-                    },
-                    "availability_zone": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Availability zone",
-                        "short_desc": "Create the endpoint in a specified availability zone (e.g., us-central-4b)",
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
                 "action": "get-endpoint",
                 "method": "GET",
-                "path": "/endpoints/{endpointId}",
+                "path": "/v1/endpoints/{endpointId}",
                 "display_name": "Get endpoint",
                 "short_desc": "Get endpoint by ID",
                 "desc": "Retrieves details about a specific endpoint, including its current state, configuration, and scaling settings. This uses the v1 endpoint API. The Dedicated Inference actions manage the current project-scoped v2 resources.",
@@ -3035,7 +3028,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-endpoint",
                 "method": "PATCH",
-                "path": "/endpoints/{endpointId}",
+                "path": "/v1/endpoints/{endpointId}",
                 "display_name": "Update endpoint",
                 "short_desc": "Update endpoint, this can also be used to start or stop a dedicated endpoint",
                 "desc": "Updates an existing endpoint's configuration. **Usage charges may apply.** Review model, training, or resource settings before submitting. This uses the v1 endpoint API. The Dedicated Inference actions manage the current project-scoped v2 resources.",
@@ -3082,7 +3075,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-endpoint",
                 "method": "DELETE",
-                "path": "/endpoints/{endpointId}",
+                "path": "/v1/endpoints/{endpointId}",
                 "display_name": "Delete endpoint",
                 "short_desc": "Delete endpoint",
                 "desc": "Permanently deletes an endpoint. **Deletion is permanent.** Check the selected resource before running this action. This uses the v1 endpoint API. The Dedicated Inference actions manage the current project-scoped v2 resources.",
@@ -3103,7 +3096,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "add-lora-adapter-to-endpoint",
                 "method": "POST",
-                "path": "/endpoints/{endpointId}/adapters",
+                "path": "/v1/endpoints/{endpointId}/adapters",
                 "display_name": "Add LoRA adapter to endpoint",
                 "short_desc": "Add a LoRA adapter to an endpoint",
                 "desc": "Adds a LoRA adapter model to a dedicated endpoint. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3132,7 +3125,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-adapters-on-endpoint",
                 "method": "GET",
-                "path": "/endpoints/{endpointId}/adapters",
+                "path": "/v1/endpoints/{endpointId}/adapters",
                 "display_name": "List adapters on endpoint",
                 "short_desc": "List adapters on an endpoint",
                 "desc": "Returns all LoRA adapters bound to the specified dedicated endpoint.",
@@ -3152,7 +3145,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "remove-lora-adapter-from-endpoint",
                 "method": "DELETE",
-                "path": "/endpoints/{endpointId}/adapters",
+                "path": "/v1/endpoints/{endpointId}/adapters",
                 "display_name": "Remove LoRA adapter from endpoint",
                 "short_desc": "Remove a LoRA adapter from an endpoint",
                 "desc": "Removes the routing rule that binds an adapter to an endpoint. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -3180,7 +3173,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-hardware",
                 "method": "GET",
-                "path": "/hardware",
+                "path": "/v1/hardware",
                 "display_name": "List hardware",
                 "short_desc": "List available hardware configurations",
                 "desc": "Returns a list of available hardware configurations for deploying models.",
@@ -3197,70 +3190,9 @@ public class TogetherManifest {
                 },
             },
             <RestSchemaActionInfo>{
-                "action": "execute-code",
-                "method": "POST",
-                "path": "/tci/execute",
-                "display_name": "Execute code",
-                "short_desc": "Execute code",
-                "desc": "Executes the given code snippet and returns the output. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
-                "groups": ("Code Execution",),
-                "operation_id": "tci/execute",
-                "fields": {
-                    "code": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Code",
-                        "short_desc": "Code snippet to execute",
-                        "preselected": True,
-                        "required": True,
-                        "example_value": "print('Hello, world!')",
-                    },
-                    "files": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Files",
-                        "short_desc": "Files to upload to the session",
-                        "fields": {
-                            "encoding": <RestSchemaFieldOverlayInfo>{
-                                "allowed_values": (<AllowedValueInfo>{
-                                    "value": "string",
-                                    "display_name": "String",
-                                }, <AllowedValueInfo>{
-                                    "value": "base64",
-                                    "display_name": "Base64",
-                                },),
-                            },
-                        },
-                    },
-                    "language": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Language",
-                        "short_desc": "Programming language for the code to execute",
-                        "preselected": True,
-                        "required": True,
-                        "allowed_values": (<AllowedValueInfo>{
-                            "value": "python",
-                            "display_name": "Python",
-                        },),
-                    },
-                    "session_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Session ID",
-                        "short_desc": "Identifier of the current session",
-                        "example_value": "ses_abcDEF123",
-                        "ref_data": "code-sessions",
-                        "supports_custom_values": True,
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "list-active-sessions",
-                "method": "GET",
-                "path": "/tci/sessions",
-                "display_name": "List active sessions",
-                "short_desc": "List active sessions",
-                "desc": "Lists all your currently active sessions.",
-                "groups": ("Code Execution",),
-                "operation_id": "sessions/list",
-            },
-            <RestSchemaActionInfo>{
                 "action": "list-batches",
                 "method": "GET",
-                "path": "/batches",
+                "path": "/v1/batches",
                 "display_name": "List batches",
                 "short_desc": "List batch jobs",
                 "desc": "List all batch jobs for the authenticated user.",
@@ -3269,7 +3201,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-batch",
                 "method": "POST",
-                "path": "/batches",
+                "path": "/v1/batches",
                 "display_name": "Create batch",
                 "short_desc": "Create a batch job",
                 "desc": "Create a new batch job with the given input file and endpoint. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3323,7 +3255,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-batch",
                 "method": "GET",
-                "path": "/batches/{id}",
+                "path": "/v1/batches/{id}",
                 "display_name": "Get batch",
                 "short_desc": "Get a batch job",
                 "desc": "Get details of a batch job by ID.",
@@ -3343,7 +3275,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "cancel-batch",
                 "method": "POST",
-                "path": "/batches/{id}/cancel",
+                "path": "/v1/batches/{id}/cancel",
                 "display_name": "Cancel batch",
                 "short_desc": "Cancel a batch job",
                 "desc": "Cancel a batch job by ID. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3361,219 +3293,9 @@ public class TogetherManifest {
                 },
             },
             <RestSchemaActionInfo>{
-                "action": "create-evaluation",
-                "method": "POST",
-                "path": "/evaluation",
-                "display_name": "Create evaluation",
-                "short_desc": "Create an evaluation job",
-                "desc": "Create an evaluation job. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
-                "groups": ("Evaluation",),
-                "operation_id": "createEvaluationJob",
-                "fields": {
-                    "type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Type",
-                        "short_desc": "The type of evaluation to perform",
-                        "preselected": True,
-                        "required": True,
-                        "example_value": "classify",
-                        "allowed_values": (<AllowedValueInfo>{
-                            "value": "classify",
-                            "display_name": "Classify",
-                        }, <AllowedValueInfo>{
-                            "value": "score",
-                            "display_name": "Score",
-                        }, <AllowedValueInfo>{
-                            "value": "compare",
-                            "display_name": "Compare",
-                        },),
-                    },
-                    "parameters": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Parameters",
-                        "short_desc": "Type-specific parameters for the evaluation",
-                        "preselected": True,
-                        "required": True,
-                        "fields": {
-                            "judge": <RestSchemaFieldOverlayInfo>{
-                                "fields": {
-                                    "model": <RestSchemaFieldOverlayInfo>{
-                                        "ref_data": "models",
-                                        "supports_custom_values": True,
-                                    },
-                                    "model_source": <RestSchemaFieldOverlayInfo>{
-                                        "allowed_values": (<AllowedValueInfo>{
-                                            "value": "serverless",
-                                            "display_name": "Serverless",
-                                        }, <AllowedValueInfo>{
-                                            "value": "dedicated",
-                                            "display_name": "Dedicated",
-                                        }, <AllowedValueInfo>{
-                                            "value": "external",
-                                            "display_name": "External",
-                                        },),
-                                    },
-                                    "external_api_token": <RestSchemaFieldOverlayInfo>{
-                                        "sensitive": True,
-                                    },
-                                },
-                            },
-                            "model_to_evaluate": <RestSchemaFieldOverlayInfo>{
-                                "fields": {
-                                    "model": <RestSchemaFieldOverlayInfo>{
-                                        "ref_data": "models",
-                                        "supports_custom_values": True,
-                                    },
-                                    "model_source": <RestSchemaFieldOverlayInfo>{
-                                        "allowed_values": (<AllowedValueInfo>{
-                                            "value": "serverless",
-                                            "display_name": "Serverless",
-                                        }, <AllowedValueInfo>{
-                                            "value": "dedicated",
-                                            "display_name": "Dedicated",
-                                        }, <AllowedValueInfo>{
-                                            "value": "external",
-                                            "display_name": "External",
-                                        },),
-                                    },
-                                    "external_api_token": <RestSchemaFieldOverlayInfo>{
-                                        "sensitive": True,
-                                    },
-                                },
-                            },
-                            "input_data_file_path": <RestSchemaFieldOverlayInfo>{
-                                "ref_data": "files",
-                                "supports_custom_values": True,
-                            },
-                            "model_a": <RestSchemaFieldOverlayInfo>{
-                                "fields": {
-                                    "model": <RestSchemaFieldOverlayInfo>{
-                                        "ref_data": "models",
-                                        "supports_custom_values": True,
-                                    },
-                                    "model_source": <RestSchemaFieldOverlayInfo>{
-                                        "allowed_values": (<AllowedValueInfo>{
-                                            "value": "serverless",
-                                            "display_name": "Serverless",
-                                        }, <AllowedValueInfo>{
-                                            "value": "dedicated",
-                                            "display_name": "Dedicated",
-                                        }, <AllowedValueInfo>{
-                                            "value": "external",
-                                            "display_name": "External",
-                                        },),
-                                    },
-                                    "external_api_token": <RestSchemaFieldOverlayInfo>{
-                                        "sensitive": True,
-                                    },
-                                },
-                            },
-                            "model_b": <RestSchemaFieldOverlayInfo>{
-                                "fields": {
-                                    "model": <RestSchemaFieldOverlayInfo>{
-                                        "ref_data": "models",
-                                        "supports_custom_values": True,
-                                    },
-                                    "model_source": <RestSchemaFieldOverlayInfo>{
-                                        "allowed_values": (<AllowedValueInfo>{
-                                            "value": "serverless",
-                                            "display_name": "Serverless",
-                                        }, <AllowedValueInfo>{
-                                            "value": "dedicated",
-                                            "display_name": "Dedicated",
-                                        }, <AllowedValueInfo>{
-                                            "value": "external",
-                                            "display_name": "External",
-                                        },),
-                                    },
-                                    "external_api_token": <RestSchemaFieldOverlayInfo>{
-                                        "sensitive": True,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "list-evaluations",
-                "method": "GET",
-                "path": "/evaluation",
-                "display_name": "List evaluations",
-                "short_desc": "Get all evaluation jobs",
-                "desc": "Get all evaluation jobs.",
-                "groups": ("Evaluation",),
-                "operation_id": "getAllEvaluationJobs",
-                "fields": {
-                    "status": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Status",
-                        "short_desc": "Value for Status",
-                    },
-                    "limit": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Limit",
-                        "short_desc": "Value for Limit",
-                        "preselected": True,
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "list-evaluation-models",
-                "method": "GET",
-                "path": "/evaluation/model-list",
-                "display_name": "List evaluation models",
-                "short_desc": "Get model list",
-                "desc": "Get model list.",
-                "groups": ("Evaluation",),
-                "operation_id": "getModelList",
-                "fields": {
-                    "model_source": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model source",
-                        "short_desc": "Value for Model Source",
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "get-evaluation",
-                "method": "GET",
-                "path": "/evaluation/{id}",
-                "display_name": "Get evaluation",
-                "short_desc": "Get evaluation job details",
-                "desc": "Get evaluation job details.",
-                "groups": ("Evaluation",),
-                "operation_id": "getEvaluationJobDetails",
-                "fields": {
-                    "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "ID",
-                        "short_desc": "Value for ID",
-                        "preselected": True,
-                        "required": True,
-                        "ref_data": "evaluations",
-                        "supports_custom_values": True,
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "get-evaluation-results",
-                "method": "GET",
-                "path": "/evaluation/{id}/status",
-                "display_name": "Get evaluation results",
-                "short_desc": "Get evaluation job status and results",
-                "desc": "Get evaluation job status and results.",
-                "groups": ("Evaluation",),
-                "operation_id": "getEvaluationJobStatusAndResults",
-                "fields": {
-                    "id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "ID",
-                        "short_desc": "Value for ID",
-                        "preselected": True,
-                        "required": True,
-                        "ref_data": "evaluations",
-                        "supports_custom_values": True,
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
                 "action": "cancel-queued-job",
                 "method": "POST",
-                "path": "/queue/cancel",
+                "path": "/v1/queue/cancel",
                 "display_name": "Cancel queued job",
                 "short_desc": "Cancel a queued job",
                 "desc": "Cancel a pending job. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3599,7 +3321,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "clear-model-s-pending-jobs",
                 "method": "POST",
-                "path": "/queue/clear",
+                "path": "/v1/queue/clear",
                 "display_name": "Clear model's pending jobs",
                 "short_desc": "Clear a model's pending jobs",
                 "desc": "Cancel all pending jobs for the given model. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3619,7 +3341,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-queue-metrics",
                 "method": "GET",
-                "path": "/queue/metrics",
+                "path": "/v1/queue/metrics",
                 "display_name": "Get queue metrics",
                 "short_desc": "Get queue metrics",
                 "desc": "Get the current queue statistics for a model, including pending and running job counts.",
@@ -3639,7 +3361,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-job-status",
                 "method": "GET",
-                "path": "/queue/status",
+                "path": "/v1/queue/status",
                 "display_name": "Get job status",
                 "short_desc": "Get job status",
                 "desc": "Poll the current status of a previously submitted job.",
@@ -3665,7 +3387,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "submit-queued-job",
                 "method": "POST",
-                "path": "/queue/submit",
+                "path": "/v1/queue/submit",
                 "display_name": "Submit queued job",
                 "short_desc": "Submit a queued job",
                 "desc": "Submit a new job to the queue for asynchronous processing. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3700,7 +3422,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-model-resources",
                 "method": "GET",
-                "path": "/rl/model-resources",
+                "path": "/v1/rl/model-resources",
                 "display_name": "List model resources",
                 "short_desc": "List model resources",
                 "desc": "Lists the caller's model resources.",
@@ -3729,7 +3451,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-model-resources",
                 "method": "POST",
-                "path": "/rl/model-resources",
+                "path": "/v1/rl/model-resources",
                 "display_name": "Create model resources",
                 "short_desc": "Create model resources",
                 "desc": "Provisions a standalone model resource that training sessions can attach to. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3749,9 +3471,6 @@ public class TogetherManifest {
                         "fields": {
                             "gpu_type": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
-                                    "value": "H100-80GB",
-                                    "display_name": "H100 80 GB",
-                                }, <AllowedValueInfo>{
                                     "value": "B200-SXM",
                                     "display_name": "B200 SXM",
                                 },),
@@ -3774,8 +3493,8 @@ public class TogetherManifest {
                                             "value": "MUON_SCALING_STRATEGY_UNSPECIFIED",
                                             "display_name": "Muon scaling strategy unspecified",
                                         }, <AllowedValueInfo>{
-                                            "value": "MUON_SCALING_STRATEGY_MATCH_ADAMW",
-                                            "display_name": "Muon scaling strategy match AdamW",
+                                            "value": "MUON_SCALING_STRATEGY_MATCH_ADAM",
+                                            "display_name": "Muon scaling strategy match Adam",
                                         }, <AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_ORIGINAL",
                                             "display_name": "Muon scaling strategy original",
@@ -3785,13 +3504,23 @@ public class TogetherManifest {
                             },
                         },
                     },
+                    "base_weights_ref": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Base weights",
+                        "short_desc": "Your own model to train instead of the base model",
+                        "desc": "Model in the model registry of the project whose weights are trained instead of those of the base model, as `together://` with the ID of the model and, if needed, `@` with the ID of a revision. It must have full weights.",
+                        "example_value": "together://ml_abc123",
+                    },
+                    "inactive_timeout": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Inactive timeout",
+                        "short_desc": "Seconds without activity before the resource stops",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "estimate-on-demand-model-resource-cost",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/rl/model-resources/estimate-cost",
+                "path": "/v1/rl/model-resources/estimate-cost",
                 "display_name": "Estimate on demand model resource cost",
                 "short_desc": "Estimate on-demand model resource cost",
                 "desc": "Estimates a model resource's on-demand hourly price without creating it. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3811,9 +3540,6 @@ public class TogetherManifest {
                         "fields": {
                             "gpu_type": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
-                                    "value": "H100-80GB",
-                                    "display_name": "H100 80 GB",
-                                }, <AllowedValueInfo>{
                                     "value": "B200-SXM",
                                     "display_name": "B200 SXM",
                                 },),
@@ -3836,8 +3562,8 @@ public class TogetherManifest {
                                             "value": "MUON_SCALING_STRATEGY_UNSPECIFIED",
                                             "display_name": "Muon scaling strategy unspecified",
                                         }, <AllowedValueInfo>{
-                                            "value": "MUON_SCALING_STRATEGY_MATCH_ADAMW",
-                                            "display_name": "Muon scaling strategy match AdamW",
+                                            "value": "MUON_SCALING_STRATEGY_MATCH_ADAM",
+                                            "display_name": "Muon scaling strategy match Adam",
                                         }, <AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_ORIGINAL",
                                             "display_name": "Muon scaling strategy original",
@@ -3847,12 +3573,22 @@ public class TogetherManifest {
                             },
                         },
                     },
+                    "base_weights_ref": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Base weights",
+                        "short_desc": "Your own model to train instead of the base model",
+                        "desc": "Model in the model registry of the project whose weights are trained instead of those of the base model, as `together://` with the ID of the model and, if needed, `@` with the ID of a revision. It must have full weights.",
+                        "example_value": "together://ml_abc123",
+                    },
+                    "inactive_timeout": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Inactive timeout",
+                        "short_desc": "Seconds without activity before the resource stops",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-model-resources",
                 "method": "GET",
-                "path": "/rl/model-resources/{model_resources_id}",
+                "path": "/v1/rl/model-resources/{model_resources_id}",
                 "display_name": "Get model resources",
                 "short_desc": "Get model resources",
                 "desc": "Gets a model resource by its ID and returns its details.",
@@ -3872,7 +3608,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "stop-model-resources",
                 "method": "POST",
-                "path": "/rl/model-resources/{model_resources_id}/stop",
+                "path": "/v1/rl/model-resources/{model_resources_id}/stop",
                 "display_name": "Stop model resources",
                 "short_desc": "Stop model resources",
                 "desc": "Stops every session attached to the resource and tears down its GPU pods. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3896,7 +3632,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-training-sessions",
                 "method": "GET",
-                "path": "/rl/training-sessions",
+                "path": "/v1/rl/training-sessions",
                 "display_name": "List training sessions",
                 "short_desc": "List training sessions",
                 "desc": "Lists all training sessions.",
@@ -3926,12 +3662,42 @@ public class TogetherManifest {
                         "display_name": "Created by",
                         "short_desc": "Value for Created By",
                     },
+                    "order_by": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Order by",
+                        "short_desc": "Order of the returned sessions",
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "created_at",
+                                "display_name": "Created at",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "created_at asc",
+                                "display_name": "Created at, oldest first",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "created_at desc",
+                                "display_name": "Created at, newest first",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "updated_at",
+                                "display_name": "Updated at",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "updated_at asc",
+                                "display_name": "Updated at, oldest first",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "updated_at desc",
+                                "display_name": "Updated at, newest first",
+                            },
+                        ),
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "create-training-session",
                 "method": "POST",
-                "path": "/rl/training-sessions",
+                "path": "/v1/rl/training-sessions",
                 "display_name": "Create training session",
                 "short_desc": "Create training session",
                 "desc": "Creates a training session and returns its details. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3942,11 +3708,6 @@ public class TogetherManifest {
                         "display_name": "Resume from checkpoint ID",
                         "short_desc": "Checkpoint ID to resume from",
                         "example_value": "123e4567-e89b-12d3-a456-426614174000",
-                    },
-                    "resume_from_hf_checkpoint": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Resume from Hugging Face checkpoint",
-                        "short_desc": "HuggingFace repo (or hf://) to resume model weights from",
-                        "example_value": "your-org/llama-3-8b-finetuned",
                     },
                     "lora_config": <RestSchemaFieldOverlayInfo>{
                         "display_name": "LoRA config",
@@ -3980,7 +3741,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-supported-models",
                 "method": "GET",
-                "path": "/rl/supported-models",
+                "path": "/v1/rl/supported-models",
                 "display_name": "List supported models",
                 "short_desc": "List supported models",
                 "desc": "Returns the models supported by the RL service and their limits for training/sampling operations.",
@@ -3990,7 +3751,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-training-session",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}",
+                "path": "/v1/rl/training-sessions/{session_id}",
                 "display_name": "Get training session",
                 "short_desc": "Get training session",
                 "desc": "Gets a training session by its ID and returns its details.",
@@ -4010,7 +3771,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-training-session",
                 "method": "PATCH",
-                "path": "/rl/training-sessions/{session_id}",
+                "path": "/v1/rl/training-sessions/{session_id}",
                 "display_name": "Update training session",
                 "short_desc": "Update a training session",
                 "desc": "Updates the display name or metadata associated with a training session. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4038,7 +3799,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "stop-training-session",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/stop",
+                "path": "/v1/rl/training-sessions/{session_id}/stop",
                 "display_name": "Stop training session",
                 "short_desc": "Stop training session",
                 "desc": "Stops a training session. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4058,7 +3819,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-forward-backward-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/forward-backward/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/forward-backward/{operation_id}",
                 "display_name": "Get forward backward operation",
                 "short_desc": "Get forward-backward operation",
                 "desc": "Retrieves the current status and result of a forward-backward operation.",
@@ -4084,7 +3845,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-optim-step-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/optim-step/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/optim-step/{operation_id}",
                 "display_name": "Get optim step operation",
                 "short_desc": "Get optim-step operation",
                 "desc": "Retrieves the current status and result of an optim-step operation.",
@@ -4110,7 +3871,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-weights-sync-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/weights-sync/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/weights-sync/{operation_id}",
                 "display_name": "Get weights sync operation",
                 "short_desc": "Get weights-sync operation",
                 "desc": "Retrieves the current status and result of a weights-sync operation.",
@@ -4136,7 +3897,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-sample-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/sample/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/sample/{operation_id}",
                 "display_name": "Get sample operation",
                 "short_desc": "Get sample operation",
                 "desc": "Retrieves the current status and result of a sample operation.",
@@ -4162,7 +3923,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "forward-backward-pass",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/forward-backward",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/forward-backward",
                 "display_name": "Forward backward pass",
                 "short_desc": "Forward-backward pass",
                 "desc": "Submits a forward-backward pass operation that will asynchronously compute gradients via backpropagation. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4243,12 +4004,26 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
+                    "forward_only": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Forward only",
+                        "short_desc": "Compute the loss without accumulating gradients",
+                    },
+                    "return_loss_fn_outputs": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Return loss outputs",
+                        "short_desc": "Return the output of the loss function per sample",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "custom-forward-backward-pass",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/custom-forward-backward",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/custom-forward-backward",
                 "display_name": "Custom forward backward pass",
                 "short_desc": "Custom forward-backward pass",
                 "desc": "Submits a forward-backward pass driven by externally computed gradients of the loss with respect to per-token log-probabilities. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4292,12 +4067,18 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-custom-forward-backward-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/custom-forward-backward/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/custom-forward-backward/{operation_id}",
                 "display_name": "Get custom forward backward operation",
                 "short_desc": "Get custom forward-backward operation",
                 "desc": "Retrieves the current status and result of a custom forward-backward operation.",
@@ -4323,7 +4104,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "forward-pass",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/forward",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/forward",
                 "display_name": "Forward pass",
                 "short_desc": "Forward pass",
                 "desc": "Submits a forward operation that will asynchronously run a no-grad forward pass and return per-token log-probabilities for each sample. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4349,7 +4130,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-forward-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/forward/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/forward/{operation_id}",
                 "display_name": "Get forward operation",
                 "short_desc": "Get forward operation",
                 "desc": "Retrieves the current status and result of a forward operation.",
@@ -4375,7 +4156,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "optimizer-step",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/optim-step",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/optim-step",
                 "display_name": "Optimizer step",
                 "short_desc": "Optimizer step",
                 "desc": "Submits an optimizer step operation that will asynchronously apply accumulated gradients to update model parameters. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4398,12 +4179,18 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "weights-sync",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/weights-sync",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/weights-sync",
                 "display_name": "Weights sync",
                 "short_desc": "Weights sync",
                 "desc": "Submits a weights-sync operation that makes the session's current trained parameters available for sampling. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4434,12 +4221,18 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "sample",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/sample",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/sample",
                 "display_name": "Sample",
                 "short_desc": "Sample",
                 "desc": "Submits a sample operation that will asynchronously generate text completions with logprobs. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4476,11 +4269,6 @@ public class TogetherManifest {
                         "short_desc": "Return Routed Experts",
                         "example_value": False,
                     },
-                    "return_routed_experts_object_uri": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Return routed experts object URI",
-                        "short_desc": "Return Routed Experts Object Uri",
-                        "example_value": False,
-                    },
                     "session_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Session ID",
                         "short_desc": "Value for Session ID",
@@ -4489,12 +4277,22 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
+                    "capture_stability_info": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Capture stability information",
+                        "short_desc": "Capture the data that score centering needs",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "create-inference-checkpoint",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/inference-checkpoint",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/inference-checkpoint",
                 "display_name": "Create inference checkpoint",
                 "short_desc": "Create inference checkpoint",
                 "desc": "Submits an operation that will asynchronously save the current LoRA adapter as an inference checkpoint and upload it to object storage. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4509,12 +4307,18 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-inference-checkpoint-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/inference-checkpoint/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/inference-checkpoint/{operation_id}",
                 "display_name": "Get inference checkpoint operation",
                 "short_desc": "Get inference checkpoint operation",
                 "desc": "Retrieves the current status and result of an inference checkpoint operation.",
@@ -4540,7 +4344,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "save-training-checkpoint",
                 "method": "POST",
-                "path": "/rl/training-sessions/{session_id}/operations/training-checkpoint",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/training-checkpoint",
                 "display_name": "Save training checkpoint",
                 "short_desc": "Save training checkpoint",
                 "desc": "Submits an operation that will asynchronously save the full training state (adapter + optimizer + step). **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4555,12 +4359,18 @@ public class TogetherManifest {
                         "ref_data": "training-sessions",
                         "supports_custom_values": True,
                     },
+                    "Idempotency-Key": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Idempotency key",
+                        "short_desc": "A key of your own for this request",
+                        "desc": "A key of your own that makes a repeated request return the original operation instead of starting another one. Use a new key for each new request.",
+                        "example_value": "invoice-batch-0001",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-save-training-checkpoint-operation",
                 "method": "GET",
-                "path": "/rl/training-sessions/{session_id}/operations/training-checkpoint/{operation_id}",
+                "path": "/v1/rl/training-sessions/{session_id}/operations/training-checkpoint/{operation_id}",
                 "display_name": "Get save training checkpoint operation",
                 "short_desc": "Get save training checkpoint operation",
                 "desc": "Retrieves the current status and result of a save training checkpoint operation.",
@@ -4586,7 +4396,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-checkpoint",
                 "method": "GET",
-                "path": "/rl/checkpoints/{id}",
+                "path": "/v1/rl/checkpoints/{id}",
                 "display_name": "Get checkpoint",
                 "short_desc": "Get checkpoint",
                 "desc": "Returns metadata for a checkpoint: type, base model, LoRA rank, step, and owning session.",
@@ -4604,7 +4414,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "download-checkpoint",
                 "method": "GET",
-                "path": "/rl/checkpoints/{id}/download",
+                "path": "/v1/rl/checkpoints/{id}/download",
                 "display_name": "Download checkpoint",
                 "short_desc": "Download checkpoint",
                 "desc": "Returns presigned URLs for downloading a checkpoint's model files.",
@@ -4638,7 +4448,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-addons",
                 "method": "GET",
-                "path": "/compute/clusters/{cluster_id}/addons",
+                "path": "/v1/compute/clusters/{cluster_id}/addons",
                 "display_name": "List addons",
                 "short_desc": "List Addons",
                 "desc": "List Addons.",
@@ -4658,7 +4468,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-addon",
                 "method": "POST",
-                "path": "/compute/clusters/{cluster_id}/addons",
+                "path": "/v1/compute/clusters/{cluster_id}/addons",
                 "display_name": "Create addon",
                 "short_desc": "Create Addon",
                 "desc": "Create Addon. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4694,7 +4504,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-addon",
                 "method": "GET",
-                "path": "/compute/clusters/{cluster_id}/addons/{addon_id}",
+                "path": "/v1/compute/clusters/{cluster_id}/addons/{addon_id}",
                 "display_name": "Get addon",
                 "short_desc": "Get Addon",
                 "desc": "Get Addon.",
@@ -4724,7 +4534,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "update-addon",
                 "method": "PUT",
-                "path": "/compute/clusters/{cluster_id}/addons/{addon_id}",
+                "path": "/v1/compute/clusters/{cluster_id}/addons/{addon_id}",
                 "display_name": "Update addon",
                 "short_desc": "Update Addon",
                 "desc": "Update Addon. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4758,7 +4568,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "delete-addon",
                 "method": "DELETE",
-                "path": "/compute/clusters/{cluster_id}/addons/{addon_id}",
+                "path": "/v1/compute/clusters/{cluster_id}/addons/{addon_id}",
                 "display_name": "Delete addon",
                 "short_desc": "Delete Addon",
                 "desc": "Delete Addon. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -4788,7 +4598,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-remediations",
                 "method": "GET",
-                "path": "/compute/clusters/{cluster_id}/instances/{instance_id}/remediations",
+                "path": "/v1/compute/clusters/{cluster_id}/instances/{instance_id}/remediations",
                 "display_name": "List remediations",
                 "short_desc": "List remediations",
                 "desc": "Lists remediations for an instance or cluster.",
@@ -4838,7 +4648,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "create-remediation",
                 "method": "POST",
-                "path": "/compute/clusters/{cluster_id}/instances/{instance_id}/remediations",
+                "path": "/v1/compute/clusters/{cluster_id}/instances/{instance_id}/remediations",
                 "display_name": "Create remediation",
                 "short_desc": "Create Remediation",
                 "desc": "Creates a new remediation for an instance. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4885,16 +4695,12 @@ public class TogetherManifest {
                         "preselected": True,
                         "required": True,
                     },
-                    "remediation_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Remediation ID",
-                        "short_desc": "Value for Remediation ID",
-                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "get-remediation",
                 "method": "GET",
-                "path": "/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}",
+                "path": "/v1/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}",
                 "display_name": "Get remediation",
                 "short_desc": "Get Remediation",
                 "desc": "Retrieve the status of a specific remdiation on a specific instance in a specific cluster.",
@@ -4931,7 +4737,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "approve-remediation",
                 "method": "POST",
-                "path": "/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}/approve",
+                "path": "/v1/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}/approve",
                 "display_name": "Approve remediation",
                 "short_desc": "Approve Remediation",
                 "desc": "Approves a pending remediation. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -4992,7 +4798,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "cancel-remediation",
                 "method": "POST",
-                "path": "/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}/cancel",
+                "path": "/v1/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}/cancel",
                 "display_name": "Cancel remediation",
                 "short_desc": "Cancel Remediation",
                 "desc": "Cancels a pending remediation. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -5029,7 +4835,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "reject-remediation",
                 "method": "POST",
-                "path": "/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}/reject",
+                "path": "/v1/compute/clusters/{cluster_id}/instances/{instance_id}/remediations/{remediation_id}/reject",
                 "display_name": "Reject remediation",
                 "short_desc": "Reject Remediation",
                 "desc": "Rejects a pending remediation. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -5070,7 +4876,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "list-passive-health-check-alerts",
                 "method": "GET",
-                "path": "/compute/passive_health_check_alerts",
+                "path": "/v1/compute/passive_health_check_alerts",
                 "display_name": "List passive health check alerts",
                 "short_desc": "List passive health check alerts",
                 "desc": "Lists passive health check alerts.",
@@ -5131,7 +4937,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-api-key-identity",
                 "method": "GET",
-                "path": "/whoami",
+                "path": "/v1/whoami",
                 "display_name": "Get API key identity",
                 "short_desc": "Get API key identity",
                 "desc": "Returns identity information about the authenticated API key.",
@@ -5141,7 +4947,7 @@ public class TogetherManifest {
             <RestSchemaActionInfo>{
                 "action": "get-billing-usage",
                 "method": "GET",
-                "path": "/billing/usage",
+                "path": "/v1/billing/usage",
                 "display_name": "Get billing usage",
                 "short_desc": "Get billing usage",
                 "desc": "Returns an organization's billing usage for a month as cost-annotated line items grouped into time windows.",

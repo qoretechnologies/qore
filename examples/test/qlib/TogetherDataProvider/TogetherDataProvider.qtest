@@ -137,9 +137,9 @@ public class TogetherDataProviderTest inherits QUnit::Test {
     constructor() : Test("TogetherDataProvider Test", "1.0", \ARGV, MyOpts) {
         conn_name = LiveProvider::get("together", "TOGETHER_CONNECTION", m_options.conn);
 
-        addTestCase("factory + app + 197 actions registered", \registrationTest());
+        addTestCase("factory + app + 189 actions registered", \registrationTest());
         addTestCase("read-only operations declare that they change nothing", \readOnlyActionsTest());
-        addTestCase("root provider lists 197 children",       \rootProviderTest());
+        addTestCase("root provider lists 189 children",       \rootProviderTest());
         addTestCase("chat-completion converts created date", \chatRequestTest());
         addTestCase("create-embeddings forwards body unchanged",
             \embeddingRequestTest());
@@ -152,6 +152,7 @@ public class TogetherDataProviderTest inherits QUnit::Test {
         addTestCase("file deletion accepts boolean and textual confirmation", \fileDeleteResponseTest());
         addTestCase("model, voice, and scoped resource dropdowns", \referenceTest());
         addTestCase("HTTP paths, authentication, binary and multipart bodies", \wireTest());
+        addTestCase("the options of the current API", \currentOptionsTest());
         addTestCase("invalid requests and no automatic paid retries", \negativeTest());
         list<hash<auto>> fixtures = parse_json(File::readTextFile(get_script_dir() + "/requests.json"));
         foreach hash<auto> item in (fixtures) {
@@ -189,7 +190,7 @@ public class TogetherDataProviderTest inherits QUnit::Test {
             assertFalse(DataProvider::DataProviderActionCatalog::actionMutatesState(action), name);
         }
         # operations that create, change or start something on the server still declare a change
-        foreach string name in (("create-fine-tune", "create-batch", "execute-code", "dedicated-create-rollout",)) {
+        foreach string name in (("create-fine-tune", "create-batch", "dedicated-create-rollout",)) {
             hash<DataProvider::DataProviderActionInfo> action =
                 DataProvider::DataProviderActionCatalog::getAppActionEx("TogetherAi", name);
             assertTrue(DataProvider::DataProviderActionCatalog::actionMutatesState(action), name);
@@ -214,7 +215,7 @@ public class TogetherDataProviderTest inherits QUnit::Test {
         list<hash<DataProviderActionInfo>> actions = select
             DataProvider::DataProviderActionCatalog::getActions("TogetherAi"),
             $1.action != AbstractDataProvider::GenericApiCallActionName;
-        assertEq(197, actions.size());
+        assertEq(189, actions.size());
         list<string> action_names = sort(map $1.action, actions);
         assertEq(sort(map $1.action, TogetherManifest::Manifest + TogetherDedicatedManifest::Manifest),
             action_names);
@@ -271,12 +272,16 @@ public class TogetherDataProviderTest inherits QUnit::Test {
             {"role": "system", "content": "You classify invoices"},
             {"role": "assistant", "content": "Paid"},
             {"role": "tool", "tool_call_id": "call-a", "content": "Paid"},
-            {"role": "function", "name": "invoice_status", "content": "Paid"},
             {"role": "user", "content": ({"type": "text", "text": "Summarize this invoice"},)}
         ) {
             prov.doRequest({"model": "test", "messages": (message,)});
             assertEq(message, fake.last_request.messages[0]);
         }
+        # Together AI does not take messages of the earlier function calls any more
+        assertThrows("TYPE-VALUE-ERROR", sub () {
+            prov.doRequest({"model": "test", "messages":
+                ({"role": "function", "name": "invoice_status", "content": "Paid"},)});
+        });
     }
 
     private embeddingRequestTest() {
@@ -378,11 +383,32 @@ public class TogetherDataProviderTest inherits QUnit::Test {
 
     private schemaTest() {
         assertRegex("^[a-f0-9]{64}$", TogetherSchema::Provenance.source_sha256);
-        assertEq(199, TogetherSchema::Provenance.source_operations);
-        assertEq(816443, TogetherSchema::Provenance.source_size);
+        assertEq(198, TogetherSchema::Provenance.source_operations);
+        assertEq(1056213, TogetherSchema::Provenance.source_size);
         list<RestSchemaActionSet> sets = TogetherSchema::getActionSets();
         for (int i = 0; i < sets.size(); ++i) {
             assertEq((), RestSchemaDrift::compare(sets[i], TogetherSchema::getSchema(i + 1)));
+        }
+        # the credentials of a connection are sent to its own server only: no operation names another one
+        hash<string, bool> declared = {};
+        foreach string file in ("together-v1-openapi.json", "together-v2-openapi.json") {
+            hash<auto> document = parse_json(File::readTextFile(get_script_dir()
+                + "/../../../../qlib/TogetherDataProvider/" + file));
+            assertEq(({"url": "https://api.together.ai"},), document.servers, file);
+            foreach hash<auto> path in (document.paths.pairIterator()) {
+                assertNothing(path.value.servers, path.key);
+                foreach hash<auto> op in (path.value.pairIterator()) {
+                    declared{op.key.upr() + " " + path.key} = True;
+                    if (op.value.typeCode() == NT_HASH) {
+                        assertNothing(op.value.servers, op.key + " " + path.key);
+                    }
+                }
+            }
+        }
+        # operations that the vendor's description does not have any more, but whose actions are kept
+        foreach string op in ("GET /v1/models", "GET /v1/endpoints", "DELETE /v1/endpoints/{endpointId}",
+                "GET /v1/whoami") {
+            assertTrue(declared{op}, op);
         }
         assertThrows("TOGETHER-SCHEMA-ERROR", sub () { TogetherSchema::getSchema(3); });
         assertThrows("TOGETHER-ACTION-ERROR", sub () { TogetherSchema::getOperationEx("unknown"); });
@@ -522,6 +548,76 @@ public class TogetherDataProviderTest inherits QUnit::Test {
         handler.setResponse("{\"text\":\"Invoice paid\"}\n", "text/plain");
         assertEq("{\"text\":\"Invoice paid\"}\n",
             root.getChildProvider("download-file").doRequest({"id": "file-a"}).toString());
+    }
+
+    #! The actions, options and values that the vendor's description of December 2026 has added, changed or removed
+    private currentOptionsTest() {
+        FakeTogetherRestClientIo fake();
+        TogetherDataProvider::TogetherDataProvider root(fake);
+        hash<auto> fixtures = map {$1.action: $1.request},
+            parse_json(File::readTextFile(get_script_dir() + "/requests.json"));
+        # each option is sent in the body with the value given
+        foreach list<auto> test in ((
+            ("create-new-deployment", {"capacity_type": "preemptible", "model_name": "invoices",
+                "placement_group": "a", "regions": ("us-east",), "traffic_weight": 2,
+                "model_mounts": ({"model_id": "ml_1", "mount_path": "/models"},)}),
+            ("update-deployment", {"capacity_type": "stable", "regions": ("eu-west",)}),
+            ("create-new-secret", {"ttl_seconds": 86400}),
+            ("update-secret", {"ttl_seconds": 1209600}),
+            ("create-shared-volume", {"instance_cluster_id": "cluster-a"}),
+            ("create-model-resources", {"inactive_timeout": 600, "base_weights_ref": "together://ml_1@rv_2"}),
+            ("forward-backward-pass", {"forward_only": True, "return_loss_fn_outputs": True}),
+            ("dedicated-create-deployment", {"inactiveTimeout": 30, "maxConcurrentRequestsPerReplica": "4"}),
+            ("dedicated-create-rollout", {"maxSurge": 2, "maxUnavailable": 1}),
+            ("create-gpu-cluster", {"nvidia_version_id": "nv-eu", "auto_scale": True}),
+        )) {
+            root.getChildProvider(test[0]).doRequest(fixtures{test[0]} + test[1]);
+            foreach hash<auto> entry in (test[1].pairIterator()) {
+                assertEq(entry.value, fake.last_request{entry.key}, test[0] + " " + entry.key);
+            }
+        }
+        # the key that makes a repeated request return the first operation is a header
+        foreach string action in ("forward-backward-pass", "custom-forward-backward-pass", "optimizer-step",
+                "weights-sync", "sample", "create-inference-checkpoint", "save-training-checkpoint") {
+            root.getChildProvider(action).doRequest(fixtures{action} + {"Idempotency-Key": "invoice-1"});
+            assertEq("invoice-1", fake.last_headers."Idempotency-Key", action);
+            assertFalse(exists fake.last_request."Idempotency-Key", action);
+            assertThrows("INVALID-REQUEST", "Idempotency-Key", sub () {
+                root.getChildProvider(action).doRequest(fixtures{action} - "Idempotency-Key");
+            });
+        }
+        # options of the query
+        root.getChildProvider("list-training-sessions").doRequest({"order_by": "updated_at desc"});
+        assertEq("updated_at desc", parse_uri_query(fake.last_path).params.order_by);
+        root.getChildProvider("dedicated-list-supported-models").doRequest({"adapterMode": "ADAPTER_MODE_DYNAMIC"});
+        assertEq("ADAPTER_MODE_DYNAMIC", parse_uri_query(fake.last_path).params.adapterMode);
+
+        # the audio actions name one model, but take each one
+        foreach string action in ("transcribe-audio", "translate-audio") {
+            AbstractDataField model = TogetherSchema::getOperationEx(action).getRequestFields().model;
+            foreach string value in ("openai/whisper-large-v3", "my-account/my-speech-model") {
+                assertEq(value, model.acceptsValue(value), action);
+            }
+        }
+
+        # values that the vendor does not accept any more
+        int before = fake.requests;
+        foreach list<auto> test in ((
+            ("create-model-resources", {"compute_config": {"gpu_type": "H100-80GB"}}),
+            ("list-training-sessions", {"order_by": "name"}),
+            ("create-new-deployment", {"capacity_type": "spot"}),
+        )) {
+            assertThrows("TYPE-VALUE-ERROR", sub () {
+                root.getChildProvider(test[0]).doRequest(fixtures{test[0]} + test[1]);
+            });
+        }
+        assertEq(before, fake.requests);
+        # actions of APIs that the vendor has shut down
+        foreach string action in ("create-evaluation", "list-evaluations", "list-evaluation-models",
+                "get-evaluation", "get-evaluation-results", "execute-code", "list-active-sessions",
+                "create-dedicated-endpoint") {
+            assertNothing(root.getChildProvider(action), action);
+        }
     }
 
     private negativeTest() {
