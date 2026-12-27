@@ -97,6 +97,9 @@
   also accept existing directories under the source or build root from `QORE_MODULE_DIR`. To supply your own external
   module path, set `QORE_MODULE_DIR_ONLY=1` and `QORE_MODULE_DIR`. The runner keeps only existing directories under
   those same roots from `QORE_INCLUDE_DIR` unless you set `QORE_TEST_ALLOW_EXTERNAL_INCLUDES=1`.
+- To run a test by hand with a copy of the modules (another worktree, for example), put the copy's `qlib` in
+  `QORE_MODULE_DIR` as `run_tests.sh` does: with `%prepend-module-path` alone its modules are not library code
+  (`get_module_hash().<module>.library` is `False`), and what they do for sandboxed code can be refused.
 - Use `QORE_TEST_OPTS` and database env vars (for example `QORE_DB_CONNSTR`) when tests need external services.
 - A test that uses `examples/test/ExecModeHarness.qm` declares `# test-exec-mode: children - <why>` when all its checks
   run in child processes that set their own `--exec-mode` (the CI jobs that run every test in one execution mode leave
