@@ -3848,8 +3848,8 @@
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
-          "message": "Urls"
+          "source": "URLs",
+          "message": "URLs"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.short_desc": {
           "source": "Unique pages to check, in response order",
@@ -4808,8 +4808,8 @@
           "message": "The HTTPS URL to receive webhook events. Must be a public host. Localhost, private IP ranges, `.local` domains, `example.com` and its subdomains are rejected."
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
-          "message": "Urls"
+          "source": "URLs",
+          "message": "URLs"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.aW5zdHJ1Y3Rpb25z.display_name": {
           "source": "Instructions",

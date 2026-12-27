@@ -3848,7 +3848,7 @@
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "Adresy URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "Adresa HTTPS URL na príjem udalostí webhooku. Hostiteľ musí byť verejný. Adresa localhost, súkromné rozsahy IP, domény `.local`, `example.com` a jej subdomény sa odmietajú."
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "Adresy URL"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.aW5zdHJ1Y3Rpb25z.display_name": {
