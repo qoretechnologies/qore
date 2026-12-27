@@ -3180,7 +3180,18 @@ bool qore_module_load_has_own_options() {
 //! decides whether a library module is parsed with its own options; called before the module initialization barrier
 //! is set, which hides the code that loads it (see QoreModuleLoadFrame::own_options)
 bool qore_module_load_gets_own_options(bool trusted, const QoreModuleFoundIn* found_in) {
-    return trusted && ((found_in && found_in->process_path) || !qore_caller_is_untrusted_module_loader());
+    if (!trusted) {
+        return false;
+    }
+    if (found_in && found_in->process_path) {
+        return true;
+    }
+    if (!qore_caller_is_untrusted_module_loader()) {
+        return true;
+    }
+    // a directory of library code that trusted code added to the module path of a Program in another spelling is the
+    // same directory (qore#10198); one that the restricted code added is its choice (see tenant_path)
+    return found_in && !found_in->tenant_path && QMM.isTrustedModuleDir(found_in->dir);
 }
 }
 
@@ -5843,6 +5854,22 @@ static bool qore_module_canonical_location(const char* path, std::string& locati
     }
     location += name;
     return true;
+}
+
+bool QoreModuleManager::isTrustedModuleDir(const char* dir) const {
+    if (!dir || !*dir) {
+        return false;
+    }
+    std::unique_ptr<char, decltype(&free)> real_dir(realpath(dir, nullptr), &free);
+    if (!real_dir) {
+        return false;
+    }
+    for (const TrustedModuleDir& td : trusted_module_dirs) {
+        if (!strcmp(real_dir.get(), td.real.c_str()) || !strcmp(real_dir.get(), td.named.c_str())) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_path,
