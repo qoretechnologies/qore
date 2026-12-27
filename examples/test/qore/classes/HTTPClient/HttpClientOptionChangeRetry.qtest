@@ -1,0 +1,936 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent HTTPClient option changes and connection acquisition across threads over loopback sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Deterministic and stress tests for HTTPClient option-change retry (qore#9674):
+    - Manager replaced once and 5 times (> old MaxShutdownRepeats=3) during acquire-start for:
+      * blocking get()/post() (verifying POST is delivered exactly once)
+      * async startPollSendRecv(), startPollSendAndStream(), startPollConnect()
+      * async poll redirect (startPollSendRecv("GET", "/redir"))
+      * HTTP/1.1 direct, HTTP/2 (TLS) direct, and HTTP/1.1 through an HTTP proxy
+    - Constant option changes in a loop while other threads send blocking and poll requests: zero HTTPCLIENT-SHUTDOWN
+    - User disconnect() during acquire-start is still reported and does not retry
+    - Already-sent POST is never sent twice when options change while the server holds the response
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientOptionChangeRetryTest
+
+class RetryTestHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        int post_count = 0;
+        *Counter slow_entered;
+        *Counter slow_release;
+    }
+
+    resetPostCount() {
+        AutoLock al(m);
+        post_count = 0;
+    }
+
+    int getPostCount() {
+        AutoLock al(m);
+        return post_count;
+    }
+
+    armSlow(*Counter entered, *Counter release) {
+        AutoLock al(m);
+        slow_entered = entered;
+        slow_release = release;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        if (path == "redir" || path == "/redir") {
+            return makeResponse(302, "", {"Location": "/ok"});
+        }
+        if (path =~ /^\/?xo-redir\?to=/) {
+            string dest = (path =~ x/to=(.+)$/)[0];
+            return makeResponse(302, "", {"Location": dest});
+        }
+        if (path == "slow-get" || path == "/slow-get") {
+            *Counter entered;
+            *Counter release;
+            {
+                AutoLock al(m);
+                entered = slow_entered;
+                release = slow_release;
+            }
+            if (entered) {
+                entered.dec();
+            }
+            if (release) {
+                release.waitForZero(15s);
+            }
+            return makeResponse(200, "slow-ok", {"Content-Type": "text/plain"});
+        }
+        if (hdr.method == "POST") {
+            *Counter entered;
+            *Counter release;
+            {
+                AutoLock al(m);
+                ++post_count;
+                if (path == "post-slow" || path == "/post-slow") {
+                    entered = slow_entered;
+                    release = slow_release;
+                }
+            }
+            if (entered) {
+                entered.dec();
+            }
+            if (release) {
+                release.waitForZero(15s);
+            }
+            return makeResponse(200, "posted:" + (body ?? ""), {"Content-Type": "text/plain"});
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Minimal HTTP/1.1 forward proxy for deterministic proxy-mode tests
+class SimpleHttpProxy {
+    private {
+        Socket listener();
+        int port;
+        bool stopping = False;
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    stop() {
+        stopping = True;
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch () {
+        }
+        done.waitForZero(15s);
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!stopping) {
+            Socket client;
+            try {
+                client = listener.accept(5s);
+            } catch () {
+                if (stopping) {
+                    break;
+                }
+                continue;
+            }
+            if (stopping) {
+                client.close();
+                break;
+            }
+            background handleClient(client);
+        }
+    }
+
+    private handleClient(Socket client) {
+        on_exit {
+            try {
+                client.close();
+            } catch () {
+            }
+        }
+        try {
+            while (!stopping) {
+                hash<auto> hdr = client.readHTTPHeader(15s);
+                *binary body;
+                if (hdr."transfer-encoding" == "chunked") {
+                    body = client.readHTTPChunkedBodyBinary(15s).body;
+                } else if (hdr."content-length" > 0) {
+                    body = client.recvBinary(hdr."content-length".toInt(), 15s);
+                }
+                # Forward absolute-form HTTP/1.1 request to origin
+                hash<UrlInfo> u = parse_url(hdr.path);
+                string target = u.path ?? "/";
+                Socket upstream();
+                on_exit {
+                    try {
+                        upstream.close();
+                    } catch () {
+                    }
+                }
+                upstream.connect(sprintf("%s:%d", u.host, u.port ?? 80), 15s);
+                string req = sprintf("%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n",
+                    hdr.method, target, u.host, u.port ?? 80);
+                if (body) {
+                    req += sprintf("Content-Length: %d\r\n", body.size());
+                }
+                req += "\r\n";
+                upstream.send(req, 15s);
+                if (body) {
+                    upstream.send(body, 15s);
+                }
+                binary resp = binary();
+                while (True) {
+                    try {
+                        binary chunk = upstream.recvBinary(0, 15s);
+                        if (!chunk.size()) {
+                            break;
+                        }
+                        resp += chunk;
+                    } catch (hash<ExceptionInfo> ex) {
+                        break;
+                    }
+                }
+                client.send(resp, 15s);
+                break;
+            }
+        } catch () {
+        }
+    }
+}
+
+class HttpClientOptionChangeRetryTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RetryTestHandler handler;
+        int h1_port;
+        int h2_port;
+        string h1_url;
+        string h2_url;
+        SimpleHttpProxy proxy;
+        string proxy_url;
+    }
+
+    constructor() : QUnit::Test("HttpClientOptionChangeRetryTest", "1.0") {
+        addTestCase("blocking get/post with 1 and 5 manager replacements (H1 direct)",
+            \blockingH1DirectTest());
+        addTestCase("blocking get/post with 1 and 5 manager replacements (H2 TLS direct)",
+            \blockingH2DirectTest());
+        addTestCase("blocking get/post with 1 and 5 manager replacements (H1 via proxy)",
+            \blockingH1ProxyTest());
+        addTestCase("poll sendRecv/sendAndStream/connect/redirect with 1 and 5 replacements (H1 direct)",
+            \pollH1DirectTest());
+        addTestCase("poll sendRecv/sendAndStream/connect/redirect with 1 and 5 replacements (H2 TLS direct)",
+            \pollH2DirectTest());
+        addTestCase("poll sendRecv/connect with 1 and 5 replacements (H1 via proxy)",
+            \pollH1ProxyTest());
+        addTestCase("constant option changes never raise HTTPCLIENT-SHUTDOWN",
+            \constantOptionChangesTest());
+        addTestCase("user disconnect during acquire-start still fails without retry",
+            \userDisconnectStillFailsTest());
+        addTestCase("already-sent POST is never sent twice on option change",
+            \alreadySentPostNotDuplicatedTest());
+        addTestCase("stream-body POST is not read before acquire and never sent twice (H1/H2/proxy)",
+            \streamBodyNotDuplicatedTest());
+        addTestCase("stale_conn_mgrs count returns to zero after many option changes",
+            \staleConnMgrsCleanedUpTest());
+        addTestCase("request started after timeout or TLS setter uses new generation settings",
+            \postSetterUsesNewSettingsTest());
+        addTestCase("cross-origin redirect retries when xo_conn_mgr is retired before conn_mgr (M1)",
+            \crossOriginRedirectRetireMidFinishTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        handler = new RetryTestHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        server.setDefaultHandler("retry", handler);
+        h1_port = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        }).port;
+        h2_port = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        h1_url = sprintf("http://127.0.0.1:%d", h1_port);
+        h2_url = sprintf("https://127.0.0.1:%d", h2_port);
+        proxy = new SimpleHttpProxy();
+        proxy_url = sprintf("http://127.0.0.1:%d", proxy.getPort());
+    }
+
+    globalTearDown() {
+        if (proxy) {
+            proxy.stop();
+        }
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private static drivePoll(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 15s);
+            }
+        }
+    }
+
+    private HTTPClient makeClient(string target_url, bool h2, *string p_url) {
+        hash<auto> opts = {
+            "url": target_url,
+            "timeout": 15s,
+            "connect_timeout": 15s,
+        };
+        if (h2) {
+            opts.http_version = "2.0";
+            opts.ssl_verify_cert = False;
+        } else {
+            opts.http_version = "1.1";
+        }
+        if (p_url) {
+            opts.proxy = p_url;
+        }
+        return new HTTPClient(opts);
+    }
+
+    #! Retire the client's current conn_mgr by changing timeout and issuing a probe get() on the new settings
+    private static retireManager(HTTPClient hc, int step) {
+        hc.setTimeout(15000 + step * 100);
+        # Trigger getConnMgr() on the new settings so the old manager is retired immediately
+        hc.get("/ok");
+    }
+
+    #! Hold a request at acquire-start, retire the manager on each of retire_count consecutive attempts,
+    #! then verify the request succeeds
+    private runBlockingHoldTest(string target_url, bool h2, *string p_url, int retire_count, string label) {
+%ifdef QoreDebug
+        HTTPClient hc = makeClient(target_url, h2, p_url);
+        on_exit hc.disconnect();
+        assertEq("ok", hc.get("/ok"), label + ": warmup");
+
+        # Test GET and POST (POST must be delivered exactly once)
+        foreach string meth in (("GET", "POST")) {
+            handler.resetPostCount();
+            Counter reached(1);
+            Counter release1(1);
+            *Counter release2;
+            Counter done(1);
+            dbg_http_hold_at("acquire-start", reached, release1);
+            on_exit {
+                if (release1.getCount() > 0) {
+                    release1.dec();
+                }
+                if (release2 && release2.getCount() > 0) {
+                    release2.dec();
+                }
+                dbg_http_hold_clear();
+                done.waitForZero(15s);
+            }
+
+            *string result;
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    result = (meth == "GET")
+                        ? hc.get("/ok")
+                        : hc.post("/ok", "payload", {"Content-Type": "text/plain"});
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+
+            # Attempt 1: hold at acquire-start and retire the current manager
+            assertEq(0, reached.waitForZero(15s), sprintf("%s %s: reached acquire-start #1", label, meth));
+            dbg_http_hold_clear();
+            retireManager(hc, 1);
+            if (retire_count > 1) {
+                # Re-arm acquire-start for Attempt 2 (which moves to an immune stale_conn_mgrs manager);
+                # retire the client's current manager (retire_count - 1) more times while Attempt 2 is held
+                Counter reached2(1);
+                release2 = new Counter(1);
+                dbg_http_hold_at("acquire-start", reached2, release2);
+                release1.dec();
+                assertEq(0, reached2.waitForZero(15s), sprintf("%s %s: reached acquire-start #2", label, meth));
+                dbg_http_hold_clear();
+                for (int i = 2; i <= retire_count; ++i) {
+                    retireManager(hc, i);
+                }
+                release2.dec();
+            } else {
+                release1.dec();
+            }
+            assertEq(0, done.waitForZero(15s), sprintf("%s %s: completed", label, meth));
+            assertNothing(bg_ex, sprintf("%s %s: unexpected exception: %y", label, meth, bg_ex));
+            assertEq(meth == "GET" ? "ok" : "posted:payload", result, sprintf("%s %s: body", label, meth));
+            if (meth == "POST") {
+                assertEq(1, handler.getPostCount(), sprintf("%s POST: delivered exactly once", label));
+            }
+        }
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    private runPollHoldTest(string target_url, bool h2, *string p_url, int retire_count, bool with_redirect,
+            string label) {
+%ifdef QoreDebug
+        HTTPClient hc = makeClient(target_url, h2, p_url);
+        on_exit hc.disconnect();
+        assertEq("ok", hc.get("/ok"), label + ": warmup");
+
+        list<string> ops = with_redirect
+            ? ("sendRecv", "sendAndStream", "connect", "redirect")
+            : ("sendRecv", "connect");
+        foreach string kind in (ops) {
+            Counter reached(1);
+            Counter release(1);
+            Counter done(1);
+            dbg_http_hold_at("acquire-start", reached, release);
+            on_exit {
+                while (release.getCount() > 0) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                done.waitForZero(15s);
+            }
+
+            *AbstractPollOperation op;
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    if (kind == "connect") {
+                        op = hc.startPollConnect();
+                    } else if (kind == "sendAndStream") {
+                        op = hc.startPollSendAndStream("GET", "/ok");
+                    } else if (kind == "redirect") {
+                        op = hc.startPollSendRecv("GET", "/redir");
+                    } else {
+                        op = hc.startPollSendRecv("GET", "/ok");
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+
+            assertEq(0, reached.waitForZero(15s), sprintf("%s %s: reached acquire-start", label, kind));
+            dbg_http_hold_clear();
+            for (int i = 1; i <= retire_count; ++i) {
+                retireManager(hc, i);
+            }
+            release.dec();
+            assertEq(0, done.waitForZero(15s), sprintf("%s %s: start returned", label, kind));
+            assertNothing(bg_ex, sprintf("%s %s: start threw: %y", label, kind, bg_ex));
+            assertTrue(exists op, sprintf("%s %s: op returned", label, kind));
+
+            drivePoll(op);
+            if (kind != "connect") {
+                hash<auto> out = op.getOutput();
+                int code = out.code ?? out.status_code ?? 0;
+                assertEq(200, code, sprintf("%s %s: HTTP 200 (got %y)", label, kind, out));
+            }
+        }
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    blockingH1DirectTest() {
+        runBlockingHoldTest(h1_url, False, NOTHING, 1, "H1 direct x1");
+        runBlockingHoldTest(h1_url, False, NOTHING, 5, "H1 direct x5");
+    }
+
+    blockingH2DirectTest() {
+        runBlockingHoldTest(h2_url, True, NOTHING, 1, "H2 direct x1");
+        runBlockingHoldTest(h2_url, True, NOTHING, 5, "H2 direct x5");
+    }
+
+    blockingH1ProxyTest() {
+        runBlockingHoldTest(h1_url, False, proxy_url, 1, "H1 proxy x1");
+        runBlockingHoldTest(h1_url, False, proxy_url, 5, "H1 proxy x5");
+    }
+
+    pollH1DirectTest() {
+        runPollHoldTest(h1_url, False, NOTHING, 1, True, "poll H1 direct x1");
+        runPollHoldTest(h1_url, False, NOTHING, 5, True, "poll H1 direct x5");
+    }
+
+    pollH2DirectTest() {
+        runPollHoldTest(h2_url, True, NOTHING, 1, True, "poll H2 direct x1");
+        runPollHoldTest(h2_url, True, NOTHING, 5, True, "poll H2 direct x5");
+    }
+
+    pollH1ProxyTest() {
+        runPollHoldTest(h1_url, False, proxy_url, 1, False, "poll H1 proxy x1");
+        runPollHoldTest(h1_url, False, proxy_url, 5, False, "poll H1 proxy x5");
+    }
+
+    constantOptionChangesTest() {
+        HTTPClient hc = makeClient(h1_url, False, NOTHING);
+        on_exit hc.disconnect();
+        assertEq("ok", hc.get("/ok"));
+
+        Mutex m();
+        list<string> errs = ();
+        int blocking_ok = 0;
+        int poll_ok = 0;
+        bool stop_mutator = False;
+        Counter workers_done(2);
+        Counter mutator_done(1);
+        int reqs_per_worker = 20;
+        on_exit {
+            stop_mutator = True;
+            mutator_done.waitForZero(30s);
+            workers_done.waitForZero(30s);
+        }
+
+        # Mutator thread: continuously changes timeout, connect_timeout, max_response_body_size, assumed_encoding
+        background sub () {
+            on_exit mutator_done.dec();
+            int i = 0;
+            while (!stop_mutator) {
+                ++i;
+                hc.setTimeout(15000 + (i % 7) * 50);
+                hc.setConnectTimeout(15000 + (i % 5) * 50);
+                hc.setMaxResponseBodySize(1024 * 1024 + (i % 3) * 4096);
+                hc.setAssumedEncoding((i % 2 == 0) ? "UTF-8" : "ISO-8859-1");
+            }
+        }();
+
+        # Blocking worker: requests under constant option changes
+        background sub () {
+            on_exit workers_done.dec();
+            try {
+                for (int i = 0; i < reqs_per_worker; ++i) {
+                    string body = hc.get("/ok");
+                    if (body != "ok") {
+                        AutoLock al(m);
+                        push errs, sprintf("blocking body=%y", body);
+                    } else {
+                        AutoLock al(m);
+                        ++blocking_ok;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(m);
+                push errs, sprintf("blocking: %s: %s", ex.err, ex.desc);
+            }
+        }();
+
+        # Poll worker: startPollSendRecv requests under constant option changes
+        background sub () {
+            on_exit workers_done.dec();
+            try {
+                for (int i = 0; i < reqs_per_worker; ++i) {
+                    AbstractPollOperation op = hc.startPollSendRecv("GET", "/redir");
+                    drivePoll(op);
+                    hash<auto> out = op.getOutput();
+                    int code = out.code ?? out.status_code ?? 0;
+                    if (code != 200) {
+                        AutoLock al(m);
+                        push errs, sprintf("poll code=%y", out);
+                    } else {
+                        AutoLock al(m);
+                        ++poll_ok;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(m);
+                push errs, sprintf("poll: %s: %s", ex.err, ex.desc);
+            }
+        }();
+
+        assertEq(0, workers_done.waitForZero(120s), "request workers finished");
+        stop_mutator = True;
+        assertEq(0, mutator_done.waitForZero(30s), "mutator finished");
+        assertEq((), errs, sprintf("zero errors under constant option changes: %y", errs));
+        assertEq(reqs_per_worker, blocking_ok, "all blocking requests succeeded");
+        assertEq(reqs_per_worker, poll_ok, "all poll requests succeeded");
+    }
+
+    userDisconnectStillFailsTest() {
+%ifdef QoreDebug
+        # Blocking: user disconnect during acquire-start still fails with HTTPCLIENT-SHUTDOWN
+        {
+            HTTPClient hc = makeClient(h1_url, False, NOTHING);
+            on_exit hc.disconnect();
+            Counter reached(1);
+            Counter release(1);
+            Counter done(1);
+            dbg_http_hold_at("acquire-start", reached, release);
+            on_exit {
+                if (release.getCount() > 0) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                done.waitForZero(15s);
+            }
+
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    hc.get("/ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+            assertEq(0, reached.waitForZero(15s), "blocking disconnect: reached acquire-start");
+            hc.disconnect();
+            release.dec();
+            assertEq(0, done.waitForZero(15s), "blocking disconnect: completed");
+            assertEq("HTTPCLIENT-SHUTDOWN", bg_ex.err, "blocking disconnect still raises HTTPCLIENT-SHUTDOWN");
+        }
+
+        # Poll: user disconnect during acquire-start still reports SOCKET-NOT-OPEN
+        {
+            HTTPClient hc = makeClient(h1_url, False, NOTHING);
+            on_exit hc.disconnect();
+            Counter reached(1);
+            Counter release(1);
+            Counter done(1);
+            dbg_http_hold_at("acquire-start", reached, release);
+            on_exit {
+                if (release.getCount() > 0) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                done.waitForZero(15s);
+            }
+
+            *AbstractPollOperation op;
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    op = hc.startPollSendRecv("GET", "/ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+            assertEq(0, reached.waitForZero(15s), "poll disconnect: reached acquire-start");
+            hc.disconnect();
+            release.dec();
+            assertEq(0, done.waitForZero(15s), "poll disconnect: start returned");
+            assertNothing(bg_ex, sprintf("poll disconnect: start threw: %y", bg_ex));
+            assertThrows("SOCKET-NOT-OPEN", \HttpClientOptionChangeRetryTest::drivePoll(), op);
+        }
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    alreadySentPostNotDuplicatedTest() {
+        HTTPClient hc = makeClient(h1_url, False, NOTHING);
+        on_exit hc.disconnect();
+        handler.resetPostCount();
+        Counter entered(1);
+        Counter release(1);
+        Counter done(1);
+        handler.armSlow(entered, release);
+        on_exit {
+            handler.armSlow(NOTHING, NOTHING);
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+            done.waitForZero(15s);
+        }
+
+        *string result;
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done.dec();
+            try {
+                result = hc.post("/post-slow", "once-only", {"Content-Type": "text/plain"});
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+
+        assertEq(0, entered.waitForZero(15s), "POST reached server");
+        # Replace the manager 5 times while the POST is in flight on the old manager
+        for (int i = 1; i <= 5; ++i) {
+            retireManager(hc, i);
+        }
+        release.dec();
+        assertEq(0, done.waitForZero(15s), "POST completed");
+        assertNothing(bg_ex, sprintf("POST unexpected error: %y", bg_ex));
+        assertEq("posted:once-only", result, "POST body");
+        assertEq(1, handler.getPostCount(), "already-sent POST was delivered exactly once");
+    }
+
+    #! Condition 4: stream-body POST (sendWithSendCallback) is not read before acquire and delivered exactly once
+    streamBodyNotDuplicatedTest() {
+%ifdef QoreDebug
+        list<hash<auto>> targets = (
+            {"url": h1_url, "h2": False, "proxy": NOTHING, "label": "stream H1 direct"},
+            {"url": h2_url, "h2": True, "proxy": NOTHING, "label": "stream H2 direct"},
+            {"url": h1_url, "h2": False, "proxy": proxy_url, "label": "stream H1 proxy"},
+        );
+        foreach hash<auto> t in (targets) {
+            HTTPClient hc = makeClient(t.url, t.h2, t.proxy);
+            on_exit hc.disconnect();
+            assertEq("ok", hc.get("/ok"), t.label + ": warmup");
+
+            handler.resetPostCount();
+            int send_cb_calls = 0;
+            Counter reached(1);
+            Counter release(1);
+            Counter done(1);
+            dbg_http_hold_at("acquire-start", reached, release);
+            on_exit {
+                if (release.getCount() > 0) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                done.waitForZero(15s);
+            }
+
+            *hash<auto> resp;
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    list<string> chunks = ("chunk1-", "chunk2");
+                    int idx = 0;
+                    resp = hc.sendWithSendCallback(auto sub () {
+                        ++send_cb_calls;
+                        return idx < chunks.size() ? chunks[idx++] : NOTHING;
+                    }, "POST", "/ok", {"Content-Type": "text/plain"}, 15s, False);
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+
+            assertEq(0, reached.waitForZero(15s), t.label + ": reached acquire-start");
+            assertEq(0, send_cb_calls, t.label + ": stream callback not read before connection acquired");
+            dbg_http_hold_clear();
+            for (int i = 1; i <= 5; ++i) {
+                retireManager(hc, i);
+            }
+            assertEq(0, send_cb_calls, t.label + ": stream callback still not read while retired at acquire");
+            release.dec();
+            assertEq(0, done.waitForZero(15s), t.label + ": completed");
+            assertNothing(bg_ex, sprintf("%s: unexpected exception: %y", t.label, bg_ex));
+            assertEq(200, resp.status_code, t.label + ": HTTP 200");
+            assertEq("posted:chunk1-chunk2", resp.body, t.label + ": full streamed body");
+            assertEq(1, handler.getPostCount(), t.label + ": delivered exactly once");
+        }
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    #! Condition 2: stale_conn_mgrs entries created during overlapping option changes are freed when requests end
+    staleConnMgrsCleanedUpTest() {
+%ifdef QoreDebug
+        HTTPClient hc = makeClient(h1_url, False, NOTHING);
+        on_exit hc.disconnect();
+        assertEq("ok", hc.get("/ok"));
+
+        # Create several generations of overlapping requests that fall back to stale_conn_mgrs
+        for (int round = 1; round <= 5; ++round) {
+            Counter reached(1);
+            Counter release(1);
+            Counter done(1);
+            dbg_http_hold_at("acquire-start", reached, release);
+            on_exit {
+                if (release.getCount() > 0) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                done.waitForZero(15s);
+            }
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    hc.get("/ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+            assertEq(0, reached.waitForZero(15s), sprintf("round %d: reached acquire-start", round));
+            dbg_http_hold_clear();
+            retireManager(hc, round * 10);
+            release.dec();
+            assertEq(0, done.waitForZero(15s), sprintf("round %d: completed", round));
+            assertNothing(bg_ex, sprintf("round %d: unexpected error: %y", round, bg_ex));
+        }
+
+        # Once all in-flight requests have ended, kept stale_conn_mgrs must drop back to 0
+        assertEq(0, dbg_http_client_stale_conn_mgr_count(hc), "stale_conn_mgrs returns to 0 after requests end");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    #! Condition 1 & L2: a request started after a timeout or TLS setter returns never gets a manager with older settings
+    postSetterUsesNewSettingsTest() {
+        # 1a. Timeout setter: start with generous 15s timeout, then lower to 150ms and hit /slow-get (held by server)
+        # — MUST time out quickly, proving the new shorter timeout is actually used
+        {
+            HTTPClient hc = makeClient(h1_url, False, NOTHING);
+            on_exit hc.disconnect();
+            assertEq("ok", hc.get("/ok"), "timeout warmup");
+
+            Counter entered(1);
+            Counter release(1);
+            handler.armSlow(entered, release);
+            on_exit {
+                handler.armSlow(NOTHING, NOTHING);
+                if (release.getCount() > 0) {
+                    release.dec();
+                }
+            }
+            hc.setTimeout(150);
+            assertEq(150, hc.getTimeout(), "timeout updated");
+            *hash<ExceptionInfo> to_ex;
+            try {
+                hc.get("/slow-get");
+            } catch (hash<ExceptionInfo> ex) {
+                to_ex = ex;
+            }
+            release.dec();
+            assertTrue(exists to_ex, "request after setTimeout(150) timed out on slow endpoint");
+            assertRegex("TIMEOUT", to_ex.err, sprintf("expected timeout error, got %s: %s", to_ex.err, to_ex.desc));
+        }
+
+        # 1b. TLS setter: start with ssl_verify_cert=False (self-signed cert accepted), then switch to
+        # SSL_VERIFY_PEER (without trusting self-signed CA) — a request started after setSslVerifyMode()
+        # MUST fail TLS verification with an SSL error (never reuse the old permissive manager!)
+        {
+            HTTPClient hc = makeClient(h2_url, True, NOTHING);
+            on_exit hc.disconnect();
+            assertEq("ok", hc.get("/ok"), "TLS warmup with SSL_VERIFY_NONE succeeds");
+
+            hc.setSslVerifyMode(SSL_VERIFY_PEER);
+            hc.acceptAllCertificates(False);
+            *hash<ExceptionInfo> tls_ex;
+            try {
+                hc.get("/ok");
+            } catch (hash<ExceptionInfo> ex) {
+                tls_ex = ex;
+            }
+            assertTrue(exists tls_ex, "request after setSslVerifyMode(SSL_VERIFY_PEER) failed");
+            assertRegex("SSL|CERT|VERIFY", (tls_ex.err ?? "") + " " + (tls_ex.desc ?? ""),
+                sprintf("expected SSL/TLS verification error, got %s: %s", tls_ex.err, tls_ex.desc));
+        }
+    }
+
+    #! M1: blocking cross-origin redirect held at acquire-start on xo_conn_mgr while finish() has retired
+    #! xo_conn_mgr but has NOT yet retired conn_mgr (held at conn-mgr-retire-after-first)
+    crossOriginRedirectRetireMidFinishTest() {
+%ifdef QoreDebug
+        # HTTPS origin with ssl_verify_cert=False so cross-origin redirects to h1_url use a separate xo_conn_mgr
+        HTTPClient hc({"url": h2_url, "http_version": "1.1", "ssl_verify_cert": False, "timeout": 15s,
+            "connect_timeout": 15s});
+        on_exit hc.disconnect();
+        string xo_path = "/xo-redir?to=" + h1_url + "/ok";
+        # Warm up both conn_mgr and xo_conn_mgr
+        assertEq("ok", hc.get(xo_path), "M1 warmup cross-origin redirect");
+
+        # Now start a blocking cross-origin redirect: hop 1 hits h2_url (already pooled), hop 2 enters acquire-start
+        # on xo_conn_mgr.  Hold at acquire-start on hop 2 (after hop 1 passes acquire-start).
+        Counter acq1_reached(1);
+        Counter acq1_release(1);
+        Counter acq2_reached(1);
+        Counter acq2_release(1);
+        Counter ret_reached(1);
+        Counter ret_release(1);
+        Counter req_done(1);
+        Counter mut_done(1);
+        dbg_http_hold_at("acquire-start", acq1_reached, acq1_release);
+        on_exit {
+            if (acq1_release.getCount() > 0) {
+                acq1_release.dec();
+            }
+            if (acq2_release.getCount() > 0) {
+                acq2_release.dec();
+            }
+            if (ret_release.getCount() > 0) {
+                ret_release.dec();
+            }
+            dbg_http_hold_clear();
+            req_done.waitForZero(15s);
+            mut_done.waitForZero(15s);
+        }
+
+        *string result;
+        *hash<ExceptionInfo> req_ex;
+        background sub () {
+            on_exit req_done.dec();
+            try {
+                result = hc.get(xo_path);
+            } catch (hash<ExceptionInfo> ex) {
+                req_ex = ex;
+            }
+        }();
+
+        # Pass hop 1 (conn_mgr acquire) and re-arm acquire-start for hop 2 (xo_conn_mgr acquire)
+        assertEq(0, acq1_reached.waitForZero(15s), "M1: hop 1 reached acquire-start");
+        dbg_http_hold_at("acquire-start", acq2_reached, acq2_release);
+        acq1_release.dec();
+        assertEq(0, acq2_reached.waitForZero(15s), "M1: hop 2 (xo_conn_mgr) reached acquire-start");
+        dbg_http_hold_clear();
+
+        # Arm conn-mgr-retire-after-first so finish() pauses AFTER retiring xo_conn_mgr and BEFORE retiring conn_mgr
+        dbg_http_hold_at("conn-mgr-retire-after-first", ret_reached, ret_release);
+        background sub () {
+            on_exit mut_done.dec();
+            try {
+                retireManager(hc, 99);
+            } catch () {
+            }
+        }();
+        assertEq(0, ret_reached.waitForZero(15s), "M1: finish() retired xo_conn_mgr and paused before conn_mgr");
+
+        # Release hop 2 while xo_conn_mgr is shut down and conn_mgr is NOT yet shut down:
+        # must retry and succeed instead of failing with HTTPCLIENT-SHUTDOWN
+        acq2_release.dec();
+        assertEq(0, req_done.waitForZero(15s), "M1: cross-origin redirect completed while conn_mgr not yet retired");
+        ret_release.dec();
+        assertEq(0, mut_done.waitForZero(15s), "M1: retireManager completed");
+        assertNothing(req_ex, sprintf("M1: unexpected exception: %y", req_ex));
+        assertEq("ok", result, "M1: cross-origin redirect body");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+}

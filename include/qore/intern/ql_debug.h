@@ -1000,6 +1000,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a request of an HTTPClient took the client's connection manager, or managers of older settings, to retire them,
     //! and has not retired them yet (the thread of the request, with no lock of the client held; qore#9663)
     ConnMgrRetire,
+    //! ConnMgrRetirement::finish() retired the first manager in its list (e.g. xo_conn_mgr) and has not yet retired
+    //! the remaining ones (e.g. conn_mgr) (qore#9674)
+    ConnMgrRetireAfterFirst,
     //! the idle timeout of an HTTP client connection expired and does not close the connection, as it is held
     //! (HttpClientConnectionBase::setIdleCloseHold(); the I/O thread, with no lock of the connection held; the point
     //! only reports it; qore#9677)

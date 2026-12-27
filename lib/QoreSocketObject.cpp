@@ -6113,6 +6113,7 @@ void qore_socket_object_private::setSslCaLocationsForAsyncPoll(const char* ca_fi
     sp->setSslCaTrustStore(nullptr, nullptr, nullptr);
     sp->ssl_ca_file = ca_file ? ca_file : "";
     sp->ssl_ca_path = ca_path ? ca_path : "";
+    sp->tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void qore_socket_object_private::setAlpnProtocolsForAsyncPoll(const QoreListNode* protocols, ExceptionSink* xsink) {
@@ -7208,6 +7209,7 @@ void QoreSocketObject::setCertificate(QoreSSLCertificate* c) {
     }
     priv->cert = c;
     priv->opaque_cert = false;
+    priv->socket->priv->tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
 // p must be already referenced before this call
@@ -7218,6 +7220,7 @@ void QoreSocketObject::setPrivateKey(QoreSSLPrivateKey* p) {
     }
     priv->pk = p;
     priv->opaque_key = false;
+    priv->socket->priv->tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void QoreSocketObject::setCertificateAndPrivateKey(QoreSSLCertificate* c, QoreSSLPrivateKey* p) {
@@ -7232,6 +7235,7 @@ void QoreSocketObject::setCertificateAndPrivateKey(QoreSSLCertificate* c, QoreSS
     }
     priv->pk = p;
     priv->opaque_key = false;
+    priv->socket->priv->tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void QoreSocketObject::freeQuicServerSslCtx() {
