@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.23";
+    version = "1.24";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_24 HttpServerUtil 1.24
+    - new listener option @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
+      "max_connection_handler_threads"; its default is @ref HttpServer::DefaultMaxConnectionHandlerThreads
+      "DefaultMaxConnectionHandlerThreads"
 
     @section httputil1_23 HttpServerUtil 1.23
     - an @ref HttpServer::AbstractHttpSocketHandlerInterface "AbstractHttpSocketHandlerInterface" object can be deleted
@@ -2088,6 +2093,14 @@ public hashdecl HttpListenerOptionInfo {
         @since HttpServerUtil 1.19
     */
     *timeout request_body_timeout;
+
+    #! The most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time; 0 = no limit
+    /** The next requests of the connection wait until a handler returns.  Without a value, the \c
+        max_connection_handler_threads option of the server applies; see @ref httpserverasyncio_connection_threads
+
+        @since HttpServerUtil 1.24
+    */
+    *int max_connection_handler_threads;
 
     #! If True, skip bind/listen (for QUIC listeners that use a separate UDP socket)
     /** @since HttpServer 1.6
@@ -3926,6 +3939,15 @@ public class HttpListenerInterface inherits AbstractLogger {
     /** @since HttpServerUtil 1.19
     */
     *int getRequestBodyTimeout() {
+        return NOTHING;
+    }
+
+    #! Returns the most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time
+    /** @return the listener's own value (0 = no limit), or nothing if the value of the server applies
+
+        @since HttpServerUtil 1.24
+    */
+    *int getMaxConnectionHandlerThreads() {
         return NOTHING;
     }
 
@@ -7455,6 +7477,17 @@ public const StreamStallTimeout = 30m;
 /** @since HttpServerUtil 1.6
 */
 public const DefaultStreamSendMinRate = 1024;
+
+#! The default for the most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time
+/** It is above the 100 streams that a client can have open at a time, so that a connection reaches it only if handlers
+    run on after their streams have ended (see @ref httpserverasyncio_connection_threads).
+
+    @see @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
+    "HttpListenerOptionInfo::max_connection_handler_threads"
+
+    @since HttpServerUtil 1.24
+*/
+public const DefaultMaxConnectionHandlerThreads = 128;
 
 #! The default minimum rate in bytes per second at which a client must send a request body
 /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "HttpListenerOptionInfo::request_body_min_rate"

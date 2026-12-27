@@ -162,6 +162,9 @@ struct QuicStreamInfo {
     /** All other body data is credited when it is received, also if it stays in @ref body (issue #9822)
     */
     QuicUncreditedBytes uncredited;
+    //! true if the connection gets the credit of the stream's data when it arrives, and only the stream's own credit
+    //! waits until it is read: the request waits for a handler (QuicSession::creditWaitingStream())
+    bool conn_credit_on_arrival = false;
     bool headers_complete = false;
     bool body_complete = false;
     //! True once the peer ended the stream with FIN (on HEADERS or after the body)
@@ -1346,6 +1349,17 @@ public:
         @return true if credit was given, which is sent once the I/O thread handles the session
     */
     DLLLOCAL bool settleStreamCreditLocked(QuicStreamInfo& stream);
+
+    //! Lets the data of a dispatched request that waits for a handler use only the window of its own stream
+    /** The window of the connection is smaller than those of its streams together: without this, the unread data of
+        requests that wait would use it, and the request that a handler reads could not get the rest of its body, so
+        that they would wait for each other.  The stream's window still limits what the session keeps for it.
+
+        @param stream_id the HTTP/3 stream ID
+
+        @return true if the connection got credit that is still to be sent
+    */
+    DLLLOCAL bool creditWaitingStream(int64_t stream_id);
 
     //! When received body data is credited
     enum class BodyCredit {

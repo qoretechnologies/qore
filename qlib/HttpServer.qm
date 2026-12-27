@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.19
+%requires(reexport) HttpServerUtil >= 1.24
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.12
+%requires HttpServerAsyncIo >= 1.16
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.29";
+    version = "1.33";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,11 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_33 HttpServer 1.33
+    - the requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time are limited, and the next
+      ones wait: new option @ref HttpServer::HttpServerOptionInfo::max_connection_handler_threads
+      "max_connection_handler_threads" (see @ref httpserverasyncio_connection_threads)
 
     @section http1_29 HttpServer 1.29
     - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed after
@@ -1531,6 +1536,24 @@ public hashdecl HttpServerOptionInfo {
         @since HttpServer 1.6
     */
     int max_handler_threads = 0;
+
+    #! The most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time; 0 = no limit
+    /** A client can reset the stream of a request and send the next one while the handler of the first runs on, so the
+        limit of the open streams of a connection does not limit its handler threads.  With this limit, the next
+        requests of the connection wait until a handler returns; no request is answered with an error.  The default is
+        @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads" (128).
+
+        With \c max_handler_threads, set this option to a lower value, or one connection can take every thread.
+
+        A listener can have a value of its own (@ref HttpListenerOptionInfo::max_connection_handler_threads).  See
+        @ref httpserverasyncio_connection_threads for what counts, and for proxies and handlers that wait for
+        another request of the same connection.
+
+        A negative value raises an \c HTTP-SERVER-INIT-ERROR exception when the server is created.
+
+        @since HttpServer 1.33
+    */
+    *int max_connection_handler_threads;
 
     #! Minimum idle handler threads kept alive in the async I/O thread pool
     /**
@@ -3396,6 +3419,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             "request_body_min_rate": opts.request_body_min_rate,
             "request_body_min_rate_window": opts.request_body_min_rate_window,
             "request_body_timeout": opts.request_body_timeout,
+            "max_connection_handler_threads": opts.max_connection_handler_threads,
             # the listener's handlers and its setting for the handlers of the server: given before the listener
             # receives a request (qore#7690)
             "handler_info": opts.handler_info,
@@ -7082,6 +7106,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 dispatch_loan_calls = calls;
             },
             "max_handler_threads": opts.max_handler_threads,
+            "max_connection_handler_threads": opts.max_connection_handler_threads,
             "min_idle_handler_threads": opts.min_idle_handler_threads,
             "max_idle_handler_threads": opts.max_idle_handler_threads,
             "quic_drain_timeout": drain_timeout,
@@ -7567,6 +7592,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         "request_body_min_rate": info.request_body_min_rate,
                         "request_body_min_rate_window": info.request_body_min_rate_window,
                         "request_body_timeout": info.request_body_timeout,
+                        # and the same limit of the handler threads of a connection
+                        "max_connection_handler_threads": info.max_connection_handler_threads,
                         # and the same client certificate options (qore#7261)
                         "get_remote_certs": info.get_remote_certs,
                         "ssl_verify_flags": info.ssl_verify_flags,
@@ -11782,6 +11809,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"request_body_timeout\" must not be "
                 "negative; got %d", info.request_body_timeout);
         }
+        if (exists info.max_connection_handler_threads && info.max_connection_handler_threads < 0) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"max_connection_handler_threads\" must "
+                "not be negative; got %d", info.max_connection_handler_threads);
+        }
     }
 
     #! Applies the listener's bound, minimum send rate and warning log to an HTTP/2 or HTTP/3 SSE stream that its
@@ -13237,6 +13268,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     *int getRequestBodyTimeout() {
         return opts.request_body_timeout;
+    }
+
+    #! Returns the listener's limit of the requests of one connection that have a handler thread; nothing if not set
+    /** @since HttpServer 1.33
+    */
+    *int getMaxConnectionHandlerThreads() {
+        return opts.max_connection_handler_threads;
     }
 
     #! Returns the limits of a request body that the server reads without a thread; the options do not change
@@ -16906,6 +16944,11 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     #! Returns the time in milliseconds in which the whole body of a request of the listener must arrive
     *int getRequestBodyTimeout() {
         return listener ? listener.getRequestBodyTimeout() : NOTHING;
+    }
+
+    #! Returns the listener's limit of the requests of one connection that have a handler thread; nothing if not set
+    *int getMaxConnectionHandlerThreads() {
+        return listener ? listener.getMaxConnectionHandlerThreads() : NOTHING;
     }
 
     #! Creates the object for the given listener

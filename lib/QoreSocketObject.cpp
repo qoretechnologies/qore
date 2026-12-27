@@ -2124,6 +2124,7 @@ public:
         RequestStreaming,
         ClientStreamData,
         Cancel,
+        Refuse,
         Response,
         ShutdownNotice,
         Shutdown,
@@ -2184,8 +2185,8 @@ public:
     DLLLOCAL QoreSocketObjectQuicEnqueuePollOperation(QoreSocketObject* sock, Action action,
             int64_t session_id, int64_t stream_id = 0)
             : sock(sock), action(action), session_id(session_id), stream_id(stream_id) {
-        assert(action == Action::Cancel || action == Action::ShutdownNotice || action == Action::Shutdown
-            || action == Action::Cleanup || action == Action::Reset
+        assert(action == Action::Cancel || action == Action::Refuse || action == Action::ShutdownNotice
+            || action == Action::Shutdown || action == Action::Cleanup || action == Action::Reset
             || action == Action::DeregisterConnectQueue || action == Action::DeregisterConnectFrameState
             || action == Action::UnregisterDatagramQueue || action == Action::WatchResponseSend);
         sock->ref();
@@ -2298,7 +2299,9 @@ public:
                 break;
 
             case Action::Cancel:
-                output = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+            case Action::Refuse:
+                output = session->cancelStream(stream_id, action == Action::Refuse
+                    ? NGHTTP3_H3_REQUEST_REJECTED : NGHTTP3_H3_REQUEST_CANCELLED, xsink);
                 // also if the stream was gone already (qore#9740)
                 session->noteHandlerDone(stream_id);
                 break;
@@ -2503,6 +2506,7 @@ private:
             case Action::ClientStreamData:
             case Action::StreamData:
             case Action::Cancel:
+            case Action::Refuse:
             case Action::Response:
             case Action::ShutdownNotice:
             case Action::Shutdown:
@@ -8053,7 +8057,8 @@ void qore_socket_object_private::installQuicStreamConsumeHook(int64_t session_id
     }
 }
 
-int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+static int qore_cancel_quic_stream(QoreSocketObject* so, int64_t session_id, int64_t stream_id, bool refuse,
+        ExceptionSink* xsink) {
     // a thread that runs continuePoll() for the controller must not wait for it either; the session's own lock
     // serializes the cancel with the I/O thread, which sends it (as QoreSocketObject::cancelHttp2Stream(); qore#9723)
     if (SocketSyncPoll::onIoExecutionPath()) {
@@ -8061,7 +8066,8 @@ int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_
         if (!session) {
             return 0;
         }
-        const int rv = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+        const int rv = session->cancelStream(stream_id,
+            refuse ? NGHTTP3_H3_REQUEST_REJECTED : NGHTTP3_H3_REQUEST_CANCELLED, xsink);
         // also if the stream was gone already or the cancel failed, and before the I/O thread is woken, which removes a
         // closed session that no handler uses (qore#9740)
         session->noteHandlerDone(stream_id);
@@ -8075,8 +8081,17 @@ int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_
 
     return static_cast<int>(qore_socket_object_exec_quic_enqueue_int(so,
         new QoreSocketObjectQuicEnqueuePollOperation(so,
-            QoreSocketObjectQuicEnqueuePollOperation::Action::Cancel, session_id, stream_id),
+            refuse ? QoreSocketObjectQuicEnqueuePollOperation::Action::Refuse
+                : QoreSocketObjectQuicEnqueuePollOperation::Action::Cancel, session_id, stream_id),
         "cancelQuicStream", xsink));
+}
+
+int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    return qore_cancel_quic_stream(so, session_id, stream_id, false, xsink);
+}
+
+int qore_socket_object_private::refuseQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    return qore_cancel_quic_stream(so, session_id, stream_id, true, xsink);
 }
 
 void QoreSocketObject::cancelQuicStreamRead(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
@@ -8362,6 +8377,15 @@ void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,
 void qore_socket_object_private::setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size) {
     if (auto session = qore_socket_object_get_quic_session(so, session_id)) {
         session->setStreamWebSocketMessageLimit(stream_id, size);
+    }
+}
+
+void qore_socket_object_private::creditQuicWaitingStream(int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    if (auto session = qore_socket_object_get_quic_session(so, session_id)) {
+        if (session->creditWaitingStream(stream_id)) {
+            qore_socket_object_wake_async_controller(so, xsink);
+        }
     }
 }
 

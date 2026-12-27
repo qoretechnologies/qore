@@ -472,6 +472,9 @@ public:
     //! Configures the receive limit of the WebSocket on this QUIC stream before CONNECT is accepted.
     DLLLOCAL void setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size);
 
+    //! Calls QuicSession::creditWaitingStream() and wakes the I/O thread, which sends the credit
+    DLLLOCAL void creditQuicWaitingStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
+
     //! Returns true if the given QUIC session of the socket is closed or no longer exists
     /** Takes the socket's lock and its QUIC session lock; it does not wait for the I/O thread.
 
@@ -603,6 +606,11 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
+
+    //! Ends a request stream of a client that the server has not processed, with H3_REQUEST_REJECTED
+    /** The client can send the request again (RFC 9114 section 4.1.1)
+    */
+    DLLLOCAL int refuseQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 
     //! Sets the limit of the data of an HTTP/2 stream that is buffered for sending; see Http2Session::setStreamSendLimit()
     /** @return 0 on success, -1 on error (exception raised)

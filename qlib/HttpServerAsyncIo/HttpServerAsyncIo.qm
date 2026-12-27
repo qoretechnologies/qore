@@ -29,7 +29,7 @@
 %allow-weak-references
 
 %requires Logger >= 1.12
-%requires HttpServerUtil >= 1.19
+%requires HttpServerUtil >= 1.24
 %requires AsyncSocketIo
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.15";
+    version = "1.16";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -211,7 +211,51 @@ module HttpServerAsyncIo {
     certificate and key are correct; the number of failures logged at \c INFO that the message reports tells such a
     background from a listener where every handshake fails.
 
+    @section httpserverasyncio_connection_threads Handler Threads of One Connection
+
+    The client of an HTTP/2 or HTTP/3 connection can have 100 streams open at a time.  It can also reset the stream of
+    a request and send the next one while the handler of the first runs on, so the limit of the streams does not limit
+    the handler threads.  The option \c max_connection_handler_threads of a listener
+    (@ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads) or of the server
+    (@ref HttpServer::HttpServerOptionInfo::max_connection_handler_threads) limits them; the default is
+    @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads" (128), and 0 means no
+    limit.
+
+    - A request, also an extended CONNECT request, counts from its dispatch until its handler has returned, whether its
+      stream is still open or not.
+    - A request above the limit waits, and is handled when a handler of the connection returns; the requests get the
+      free places in the order in which they arrived.  No error is sent.  A request whose stream the client ends while
+      it waits is not handled.
+    - When the server stops, the requests that wait are still started until the drain ends (see
+      @ref HttpServer::HttpServer::stop()).  The stream of one that is not handled is then reset with
+      \c REFUSED_STREAM (HTTP/2) or \c H3_REQUEST_REJECTED (HTTP/3), which tells the client that it can send the
+      request again.
+    - One warning is logged when a request of a connection has to wait.
+
+    A client reaches the default only if handlers run on after their streams have ended: the client has ended the
+    requests, or the handlers go on working after they have sent the whole response.
+
+    @par Many users on one connection
+    A proxy can send the requests of many users over one connection.  If some of them give up while their handlers run
+    on, the requests of the others can have to wait.  Use a higher limit, or 0, for a listener behind such a proxy.
+
+    @par Handlers that wait for another request
+    A handler that waits for another request of the same connection, such as a cancellation or an answer, can take the
+    last place that this request needs; both then wait until the first handler gives up.  With the default, this takes
+    clients that end requests early; do not set a low limit for such handlers.  A request that belongs to a persistent
+    session does not wait: it is given to the thread of the session.
+
+    @par All connections together
+    The limit is one for each connection.  The option \c max_handler_threads limits the threads of all connections;
+    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread.
+
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_16 Version 1.16
+    - the requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time are limited, and the next
+      ones wait: new option \c max_connection_handler_threads (see @ref httpserverasyncio_connection_threads)
+    - an HTTP/2 or HTTP/3 request for which the filter of a persistent session raises an error is handled outside the
+      session; before, it got no answer
 
     @subsection httpserverasyncio_v1_15 Version 1.15
     - the end of an HTTP/2 or HTTP/3 connection without stream listeners and watched responses starts no thread to notify

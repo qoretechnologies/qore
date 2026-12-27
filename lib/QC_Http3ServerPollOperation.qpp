@@ -163,6 +163,15 @@ void Http3QueueRef::push(QoreValue v) const {
     xsink.clear();
 }
 
+void Http3ServerPollOperationPriv::refuseStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    qore_socket_object_private(sock_obj).refuseQuicStreamAsync(session_id, stream_id, xsink);
+}
+
+void Http3ServerPollOperationPriv::creditWaitingStream(int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    qore_socket_object_private(sock_obj).creditQuicWaitingStream(session_id, stream_id, xsink);
+}
+
 Http3ServerPollOperationPriv::Http3ServerPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only)
     : SocketPollOperationBase(self), sock_obj(sock), headers_only(headers_only),
@@ -1228,11 +1237,8 @@ void Http3ServerPollOperationPriv::deliverSessionLifecycleEvents(Http3QueueRefLi
     // — would leave the stream registered on the server forever.
     for (auto& p : resets) {
         std::string skey = std::to_string(p.first) + ":" + std::to_string(p.second);
-        if (stream_queues.find(skey) != stream_queues.end()) {
-            // queue-backed: the NOTHING sentinel already reports the teardown on
-            // the Queue the owner is reading
-            continue;
-        }
+        // a stream with a Queue also gets the NOTHING sentinel there, but the request can still wait for a handler, and
+        // then nobody reads the Queue; its record is erased with the tunnel (takeStreamRelease())
         // Record the reset whether or not a close-notify listener has registered yet.
         // takeSessionLifecycleEvents() above drained the event and a reset stream produces
         // no further ones, so requiring registration before recording dropped the reset
@@ -2200,6 +2206,37 @@ nothing Http3ServerPollOperation::onStreamSendResult(string stream_key, bool sen
 bool Http3ServerPollOperation::isStreamPeerClosed(int session_id, int stream_id) [flags=RET_VALUE_ONLY] {
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
     return priv->isStreamPeerClosed(skey);
+}
+
+//! Ends the stream of a request that the server has not processed
+/** Sends \c RESET_STREAM and \c STOP_SENDING with \c H3_REQUEST_REJECTED, which tells the client that it can send the
+    request again (RFC 9114 section 4.1.1), and releases the stream as @ref Socket::cancelQuicStream().  Does nothing if
+    the session is gone.
+
+    @param session_id the QUIC session ID
+    @param stream_id the QUIC stream ID
+
+    @throw QUIC-ERROR the stream cannot be reset
+
+    @since %Qore 3.0
+*/
+nothing Http3ServerPollOperation::refuseStream(int session_id, int stream_id) {
+    priv->refuseStream(session_id, stream_id, xsink);
+}
+
+//! Lets the body data of a request that waits for a handler use only the flow control window of its own stream
+/** The session gives the connection's window back when data is read.  The data of requests that wait is not read, so
+    it would use that window, and the body of a request that a handler reads could not arrive.  After this call, the
+    connection's window is given back when data of this stream arrives; the stream's own window still limits how much
+    the client can send on it before it is read.  Does nothing if the session or the stream is gone.
+
+    @param session_id the QUIC session ID
+    @param stream_id the QUIC stream ID
+
+    @since %Qore 3.0
+*/
+nothing Http3ServerPollOperation::creditWaitingStream(int session_id, int stream_id) {
+    priv->creditWaitingStream(session_id, stream_id, xsink);
 }
 
 //! Called by the I/O controller on a worker thread when stream data is available

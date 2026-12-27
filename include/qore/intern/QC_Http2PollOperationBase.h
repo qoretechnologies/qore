@@ -217,6 +217,9 @@ public:
             || peer_closed_streams.find(stream_id) != peer_closed_streams.end();
     }
 
+    //! Ends a stream whose request was not processed: RST_STREAM with REFUSED_STREAM
+    DLLLOCAL void refuseStream(int32_t stream_id, ExceptionSink* xsink);
+
     //! Returns true if no more data of the given stream can arrive: the peer has ended or reset it
     DLLLOCAL bool isStreamBodyReceived(int32_t stream_id) const {
         return !sock || qore_socket_object_private(sock).isHttp2StreamBodyReceived(stream_id);

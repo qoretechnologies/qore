@@ -1,0 +1,68 @@
+# Handler threads of one HTTP/2 or HTTP/3 connection
+
+The limit of the open streams (100) does not limit the handler threads of a connection: a stream ends when the client
+resets it, but its handler runs on. This rule bounds what one connection can take. The user documentation is in the
+HttpServerAsyncIo module (`httpserverasyncio_connection_threads`).
+
+## Places
+
+`Priv::HttpConnectionPlaces` (`qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc`) counts the requests of each
+connection that have a handler. A request takes a `Priv::HttpRequestPlace` when it is dispatched and gives it back when
+its task ends, on every way out: the return or an exception of the handler, a canceled thread (`release()` runs under
+`defer_thread_cancel()`), a submission or a preparation that fails, a dispatch context that cannot be saved, a deleted
+target, and a task that the pool cancels. `HttpRequestPlaceState` makes a second release do nothing.
+
+- **Key.** An HTTP/2 connection has the unique hash of its socket, an HTTP/3 connection that of the listener with the
+  session ID. The place holds the socket object, so no other connection can get the key while a handler of this one
+  runs; session IDs are never reused.
+- **Waiting.** A request without a place waits, and gets a free place in the order of arrival. It is not refused, and
+  nothing is sent. The queue has no bound of its own: a request leaves it, with its body, when its stream ends, so it
+  holds at most the open streams of the connection.
+- **One thread at a time.** A place that becomes free, a reset, a stop and a new persistent session can all come while
+  a request is prepared for the wait (`HttpConnectionPlaces::setUp()`). The request is `busy` then: another thread only
+  changes its state, and the thread that prepares it starts or ends it afterwards. Otherwise the handler could have
+  registered its own listener for the stream already, which the late `watch()` would replace. All code that marks a
+  request busy runs with the cancellation deferred until the request is set up. A later request can start while an
+  earlier one that has got its place is still being prepared. The client can end the stream then, too: the start asks
+  the session about the stream again. A stop does not wait for such a request: its client can see the end of the
+  connection instead of the refusal.
+- **Start.** `HttpRequestPlace::begin()` decides under `defer_thread_cancel()` whether the request is dispatched,
+  ended or given to a session, so that a cancellation is not taken for the end of the stream. If the dispatch raises
+  an exception, `abandon()` refuses the stream. The answer that `onHttpRequest()` or a preparation has returned
+  (`handleHttp2MultiplexedResult()`, `handleHttp3MultiplexedResult()`) and the error answers of the dispatch methods
+  and of the handler tasks are sent under `defer_thread_cancel()` as well, as are the steps between the return and the
+  answer (`persistentRequestReturned()`, the resume of the connection's reads) and the release of the stream's record.
+  So the client of a request that has its place gets this answer also if the thread is canceled; a body that a thread
+  of its own produces is not ended by the cancellation either. Nothing in these steps waits for the client. The end of
+  a stream that is reported there runs code of the target in this thread only if no thread can be started
+  (`onPersistentRequestEnd()`), which must return promptly then. The client does not get the answer of a thread that
+  is canceled before the request has its place, while the I/O controller's callback handles its arrival, or of a
+  canceled thread on an HTTP/1.x connection, whose answer the thread sends itself: that connection is closed. A
+  handler that raises an exception after it has begun the answer on the stream itself leaves the stream as it is: no
+  error answer can follow, and the stream is not reset.
+- **Leaving.** The request has the listener of its stream while it waits (`HttpWaitingStream::watch()`); a request
+  with a collected body leaves that to the body, which has the listener already (`HttpDeferredBody::setPlace()`).
+  `leave()` and the start change the state under one lock, so a request either starts or leaves.
+- **Starting.** The thread that gives a place back only submits a timer callback of the I/O controller, in the call
+  context in which the waiting request arrived. The request therefore does not run with the sandbox or the thread data
+  of the handler that returned. A session that runs in a sandbox can come to start a request too (a place becomes free
+  while it goes through the waiting ones), but its thread cannot enter the context of the request. It then hands the
+  request over to a task with a trusted build call (`startInTask()`): the task has no sandbox and enters the context of
+  the request itself; nothing of the session is run or kept. A request that cannot be started is refused.
+- **Persistent queues.** A request for a dedicated thread never waits: that thread can be waiting for it, and it has a
+  place itself. The queue is checked at the arrival, again when the request is among the waiting ones, when a queue is
+  registered (`sessionStarted()`) and at the start. A request that the session's filter declines keeps its position; an
+  error in the filter counts as a refusal. The filter must return at once: a cancellation of the thread does not end
+  it.
+- **Flow control.** The data of a waiting HTTP/3 request gives its credit of the connection back on arrival
+  (`QuicSession::creditWaitingStream()`), as HTTP/2 always does; the stream's own window still limits it. Otherwise the
+  bodies that wait could stop the body that a running handler reads.
+- **Stop.** A drain starts waiting requests until its deadline. After that, and in a stop without a drain, a request
+  that waits is reset with `REFUSED_STREAM` or `H3_REQUEST_REJECTED`: it was not processed, and the client can send it
+  again.
+
+No code is called and no other lock is taken while the lock of the places is held.
+
+## Not done here
+
+The limit is one for each connection. There is no fair share of `max_handler_threads` between connections.

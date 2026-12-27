@@ -59,6 +59,10 @@ extern QoreClass* QC_EVENTNOTIFIER;
 // Http2PollOperationPriv implementation
 // ============================================================
 
+void Http2PollOperationPriv::refuseStream(int32_t stream_id, ExceptionSink* xsink) {
+    qore_socket_object_private(sock).resetHttp2StreamAsync(stream_id, NGHTTP2_REFUSED_STREAM, xsink);
+}
+
 Http2PollOperationPriv::Http2PollOperationPriv(QoreObject* self, QoreSocketObject* sock,
         SocketPollOperationBase* initial_op, QoreObject* initial_op_obj, bool headers_only)
     : SocketPollOperationBase(self),
@@ -1606,6 +1610,21 @@ bool Http2PollOperationBase::isClosed() [flags=RET_VALUE_ONLY] {
 */
 bool Http2PollOperationBase::isStreamPeerClosed(int stream_id) [flags=RET_VALUE_ONLY] {
     return priv->isStreamPeerClosed((int32_t)stream_id);
+}
+
+//! Ends the stream of a request that the server has not processed
+/** Sends \c RST_STREAM with \c REFUSED_STREAM, which tells the client that it can send the request again (RFC 9113
+    section 8.7), and releases the stream as @ref Socket::resetHttp2Stream().  Does nothing if the stream or the
+    connection is gone.
+
+    @param stream_id the HTTP/2 stream ID
+
+    @throw HTTP2-ERROR the frame cannot be submitted
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::refuseStream(int stream_id) {
+    priv->refuseStream((int32_t)stream_id, xsink);
 }
 
 //! Returns True if no more data of the given stream can arrive

@@ -6453,10 +6453,31 @@ void QuicSession::creditConnectionLocked(uint64_t bytes, [[maybe_unused]] BodyCr
 #endif
 }
 
+bool QuicSession::creditWaitingStream(int64_t stream_id) {
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    auto it = streams_.find(stream_id);
+    if (it == streams_.end() || !it->second->dispatched || it->second->conn_credit_on_arrival) {
+        return false;
+    }
+    QuicStreamInfo& stream = *it->second;
+    // the credit of what has arrived; the stream gets its own when the data is read
+    uint64_t credit = stream.uncredited.take();
+    stream.uncredited.add(credit);
+    stream.conn_credit_on_arrival = true;
+    if (!credit || !conn_ || ngtcp2_conn_in_closing_period(conn_) || ngtcp2_conn_in_draining_period(conn_)) {
+        return false;
+    }
+    creditConnectionLocked(credit, BodyCredit::Arrival);
+    // MAX_DATA is written on the next I/O cycle
+    pending_write_.store(true, std::memory_order_release);
+    return true;
+}
+
 bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
     uint64_t credit = stream.uncredited.take();
-    // a connection that is gone or ending sends no credit any more
-    if (!credit || !conn_ || ngtcp2_conn_in_closing_period(conn_) || ngtcp2_conn_in_draining_period(conn_)) {
+    // a connection that is gone or ending sends no credit any more, and one that got it when the data arrived has it
+    if (!credit || stream.conn_credit_on_arrival || !conn_ || ngtcp2_conn_in_closing_period(conn_)
+            || ngtcp2_conn_in_draining_period(conn_)) {
         return false;
     }
     creditConnectionLocked(credit, BodyCredit::Removal);
@@ -6844,7 +6865,9 @@ QoreValue QuicSession::takeStreamData(int64_t stream_id, bool& complete, bool* c
         // credit for it would widen the connection's window for good (issue #9822)
         if (uint64_t credit = it->second->uncredited.take()) {
             ngtcp2_conn_extend_max_stream_offset(conn_, stream_id, credit);
-            creditConnectionLocked(credit, BodyCredit::Read);
+            if (!it->second->conn_credit_on_arrival) {
+                creditConnectionLocked(credit, BodyCredit::Read);
+            }
             // Signal that MAX_STREAM_DATA/MAX_DATA frames need to be sent so the peer
             // can continue sending. Without this, the window update is delayed until
             // the next natural I/O cycle (timer or incoming packet).
@@ -7306,7 +7329,8 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         }
         tunnel = is_server_ && sit->second->connect_tunnel_active;
         // see resetStream()
-        returned = sit->second->tunnel_released || !sit->second->dispatched;
+        returned = sit->second->tunnel_released || !sit->second->dispatched
+            || app_error_code == NGHTTP3_H3_REQUEST_REJECTED;
         streams_.erase(sit);
     }
     // Signal that packets need to be written (RESET_STREAM frame), also if the release below runs out of memory
@@ -8930,6 +8954,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         if (stream->dispatched) {
             stream->body.insert(stream->body.end(), data, data + datalen);
             stream->uncredited.add(datalen);
+            if (stream->conn_credit_on_arrival) {
+                session->creditConnectionLocked(datalen, BodyCredit::Arrival);
+            }
             session->notifyStreamData();
             return 0;
         }
