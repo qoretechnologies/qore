@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.18";
+    version = "2.19";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,11 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_19 DbDataProvider v2.19
+    - a search that evaluates a part of its condition itself does not take a field of the items of a list for the column
+      with the same name: a number that is compared with such a field was refused with \c FIELD-VALUE-ERROR if it did
+      not fit a numeric column
 
     @subsection dbdataprovider_v2_18 DbDataProvider v2.18
     - an update or a delete in a table refuses the options that select rows in a search before anything is changed:

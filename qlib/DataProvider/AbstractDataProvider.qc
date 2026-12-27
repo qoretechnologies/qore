@@ -7847,7 +7847,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param expected_type the type the expression should be compatible with
         @param exp the expression to process
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
-        field references
+        field references; the fields in an argument that is evaluated for each item of a list
+        (see @ref DpqlParser::isItemScopedArg()) are those of the item, and their types are not verified
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, more than
         @ref DpqlMaxExpressionLevels levels, etc
@@ -7887,15 +7888,17 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         foreach auto arg in (exp.args) {
             *AbstractDataProviderType arg_type;
             string arg_desc;
+            # the fields of an argument that is evaluated for each item of a list are not those of the record
+            *hash<string, AbstractDataField> arg_fields = DpqlParser::isItemScopedArg(exp, $#) ? NOTHING : fields;
             if (arg instanceof hash<DataProviderExpression>) {
                 hash<DataProviderExpression> nested = cast<hash<DataProviderExpression>>(arg);
                 {
                     on_error rethrow $1.err, sprintf("%s (in an argument of expression %y)", $1.desc, exp.exp);
                     if (!AbstractDataProvider::isEncodingInvalid(nested.exp)
                         && (expmap{nested.exp} || expmap{OperatorAliasMap{nested.exp}})) {
-                        AbstractDataProvider::verifyExpressionTree(role, expmap, caps, nested, fields);
+                        AbstractDataProvider::verifyExpressionTree(role, expmap, caps, nested, arg_fields);
                     } else {
-                        AbstractDataProvider::verifyGenericExpressionTree(nested, fields);
+                        AbstractDataProvider::verifyGenericExpressionTree(nested, arg_fields);
                     }
                 }
                 arg_desc = sprintf("expression %y", nested.exp);
@@ -7903,7 +7906,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
-            arg_type = CheckedExpressionTypes::getType(arg, fields, expmap);
+            arg_type = CheckedExpressionTypes::getType(arg, arg_fields, expmap);
             if (arg_type) {
                 AbstractDataProvider::checkArgType(expinfo, $#, arg_type, arg_desc);
             }
@@ -8082,7 +8085,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @param exp the expression to verify
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
-        field references
+        field references; the fields in an argument that is evaluated for each item of a list
+        (see @ref DpqlParser::isItemScopedArg()) are those of the item, and their types are not verified
 
         An argument that the expression requires to be written as a literal must be one: the format string of
         @ref DataProvider::DP_FUNC_FORMAT "format", with as many values as it takes, and the type name of
@@ -8107,18 +8111,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         foreach auto arg in (exp.args) {
             *AbstractDataProviderType arg_type;
             string arg_desc;
+            # the fields of an argument that is evaluated for each item of a list are not those of the record
+            *hash<string, AbstractDataField> arg_fields = DpqlParser::isItemScopedArg(exp, $#) ? NOTHING : fields;
             if (arg instanceof hash<DataProviderExpression>) {
                 {
                     on_error rethrow $1.err, sprintf("%s (in an argument of expression %y)", $1.desc, exp.exp);
                     AbstractDataProvider::verifyGenericExpressionTree(cast<hash<DataProviderExpression>>(arg),
-                        fields);
+                        arg_fields);
                 }
                 arg_desc = sprintf("expression %y", arg.exp);
             } else {
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
-            arg_type = CheckedExpressionTypes::getType(arg, fields);
+            arg_type = CheckedExpressionTypes::getType(arg, arg_fields);
             # an expression without an argument signature is not checked
             if (arg_type && info.args) {
                 AbstractDataProvider::checkArgType(info, $#, arg_type, arg_desc);

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.58";
+    version = "3.59";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2407,6 +2407,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_59 DataProvider v3.59
+    - a field in an argument that is evaluated for each item of a list, such as the condition of \c any, is not taken
+      for a field of the record with the same name when the types of the arguments are checked: such an expression was
+      refused with \c DATA-PROVIDER-EXPRESSION-ERROR, and DPQL validation gave a warning for it, if the field of the
+      record had another type.  The types of the fields of the items are not checked; see
+      @ref DataProvider::DpqlParser::isItemScopedArg() "DpqlParser::isItemScopedArg()"
 
     @section dataprovider_v3_58 DataProvider v3.58
     - sandboxed code sets the debug collector
