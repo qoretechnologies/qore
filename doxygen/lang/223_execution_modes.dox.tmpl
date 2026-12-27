@@ -382,10 +382,14 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     In @ref exec_mode_ast "ast" mode the frame includes all local variables in scope.  In
     @ref exec_mode_ir "ir", @ref exec_mode_jit "jit" and @ref exec_mode_tiered "tiered" modes a function
     can keep a local variable in its own storage if only its own code uses the variable, no closure captures
-    it and no reference is taken to it.  Such a variable has no entry in the hash returned by
-    \c get_local_vars(), and \c set_local_var_value() raises \c UNKNOWN-VARIABLE for it.  Which variables
-    are absent can depend on how the function was called.  Even a parameter can be absent in a direct
-    call in native code.  Code that needs a variable should use it directly.
+    it and no reference is taken to it.  Which variables appear on the stack can depend on how the function
+    was called.
+
+    A call can also have no frame of its own on the stack of local variables.  A frame number obtained by
+    counting calls can then select a different call.  In that case \c get_local_vars() can show another call's
+    variables and \c set_local_var_value() can change a variable of the same name in that call.  The latter
+    raises \c UNKNOWN-VARIABLE if the name is absent from the frame it searches.  Use the variable directly
+    when possible.
 
     In all four modes, @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER" in the %Program that contains the
     function gives each call a complete frame, even when no debugger is attached.  For code compiled with

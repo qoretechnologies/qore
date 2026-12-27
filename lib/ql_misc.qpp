@@ -5633,8 +5633,9 @@ hash<auto> h = get_local_vars(0);
     @throw DEBUGGING the frame is in, or past the frames of, a Program that does not allow debugging (see
     @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
 
-    @note In \c ir, \c jit and \c tiered modes the hash can omit local variables unless the inspected %Program
-    has @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER".  See @ref exec_mode_locals for the rules.
+    @note In \c ir, \c jit and \c tiered modes without @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER",
+    local variables and entire call frames can be absent.  Counting calls can then select a different frame
+    (see @ref exec_mode_locals).
 
     @note A function, method or closure compiled with @ref qcc_tool "qcc" (AOT) keeps local variables in native
     code: a call that AOT-compiled code makes directly to it has no frame of its own, for which this function raises
@@ -5670,10 +5671,12 @@ set_local_var_value(0, "var", 1);
     @throw AOT-FRAME-ERROR the frame, or a frame before it, is a call that @ref exec_mode_aot "AOT-compiled" code made
     directly to an AOT-compiled function, which has no frame of its own, or the AOT-compiled code of the frame keeps
     the variable in native code, which would not see the value (see @ref aot_local_variables) (since %Qore 3.0)
-    @throw UNKNOWN-VARIABLE the given local variable is absent from the requested frame, or the variable name
-    contains a NUL character (since %Qore 3.0).  In \c ir, \c jit and \c tiered modes a variable in scope can be
-    absent unless the inspected %Program has @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER" (see
-    @ref exec_mode_locals).
+    @throw UNKNOWN-VARIABLE the given name is absent from the frame searched, or the name contains a NUL
+    character (since %Qore 3.0)
+
+    @warning In \c ir, \c jit and \c tiered modes without @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER",
+    a call can have no frame of its own.  If you choose a frame number by counting calls, this function can
+    then change a variable of the same name in a different call (see @ref exec_mode_locals).
 
     @note
     - other exceptions could be raised when making the assignment such as incompatible type exceptions
