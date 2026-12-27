@@ -10488,9 +10488,8 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_program_is_module_inline(const Qore
 }
 
 //! sets the runtime parse options override for a call of a user variant
-/** - a variant that runs in a Program other than the one that defined it (user code whose Program has released it,
-      which runs in its caller's Program) runs with the executing Program's options forced into its runtime parse
-      options;
+/** - a variant that runs in a Program other than the one that defined it runs with the executing Program's options
+      forced into its runtime parse options;
     - the code of a user module (a function or a method of the module, which runs in the module's Program) runs with
       the module's options and, for a sandboxed caller only, also with the restrictions of its caller, except for the
       options of get_module_own_access_parse_options(), which are those of the module's Program (see

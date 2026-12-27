@@ -1611,6 +1611,18 @@ public:
         return false;
     }
 
+    //! returns the Program with the ID \a id if the calling thread is deleting its data in an enclosing scope
+    /** The Programs of the thread's own scopes are allocated while the scopes exist
+    */
+    static QoreProgram* find(qore_program_id_t id) {
+        for (const QoreProgramTeardownScope* i = qore_program_teardown_scope; i; i = i->prev) {
+            if (i->pgm->getProgramId() == id) {
+                return const_cast<QoreProgram*>(i->pgm);
+            }
+        }
+        return nullptr;
+    }
+
     QoreProgramTeardownScope(const QoreProgramTeardownScope&) = delete;
     QoreProgramTeardownScope& operator=(const QoreProgramTeardownScope&) = delete;
 
@@ -1626,6 +1638,10 @@ private:
 
 bool qore_program_torn_down_by_current_thread(const QoreProgram* pgm) {
     return QoreProgramTeardownScope::contains(pgm);
+}
+
+QoreProgram* qore_get_program_torn_down_by_current_thread(qore_program_id_t id) {
+    return QoreProgramTeardownScope::find(id);
 }
 
 QoreProgram* qore_program_private::getReferencedProgram(const QoreProgram* p, qore_program_id_t id) {

@@ -23945,8 +23945,7 @@ QoreParseOptions runtime_get_effective_parse_options_for(const QoreProgram* pgm)
 QoreParseOptions runtime_get_own_program_state_parse_options(const QoreParseOptions& po) {
     ThreadData* td = thread_data.get();
     // only code running in the module's own Program reaches only the module's own state: code of another Program
-    // can run while the module's override is active (a callback of the caller, or user code whose Program has
-    // released it, which runs in its caller's Program)
+    // can run while the module's override is active (a callback of the caller, for example)
     if (!td->runtime_po_state.module_pgm || td->runtime_po_state.module_pgm != td->current_pgm) {
         return po;
     }

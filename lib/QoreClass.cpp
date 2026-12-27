@@ -919,13 +919,28 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
         }
         return nullptr;
     }
+    // the source Program has released the class: the code of a user class, its default values and initializers
+    // included, runs in the Program that compiled it and nowhere else, also for a call that names a Program: the
+    // thread that deletes the data of that Program can still run it (destructors); otherwise it is refused before any
+    // of it is evaluated
+    const qore_program_id_t released = c->released_spgm_id.load();
+    if (released && !c->sys) {
+        holder.setReleasedProgram(released);
+        if (!holder.sourceDeleted()) {
+            return qore_check_pgm_context(holder.get());
+        }
+        if (ExceptionSink* xsink = holder.getExceptionSink()) {
+            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
+                "cannot be accessed at runtime");
+        }
+        return nullptr;
+    }
     if (explicit_pgm) {
         return qore_check_pgm_context(explicit_pgm);
     }
     // the source Program has released the class (see qore_class_private::deleteClassData()): its namespace is
-    // destroyed with it, possibly in another thread, so it is not used; the method runs in the caller's Program, as
-    // it does once the namespace has been destroyed
-    if (c->released_spgm_id.load()) {
+    // destroyed with it, possibly in another thread, so it is not used; builtin code runs in the caller's Program
+    if (released) {
         return nullptr;
     }
     // No source Program and no explicit Program (e.g. a builtin/system class such as a Qorus
@@ -1151,8 +1166,8 @@ bool qore_method_call_has_pgm_context(const QoreClass& cls) {
         return false;
     }
     // as qore_get_method_pgm_context(): the source Program (also one being deleted, which the call refuses), or else
-    // the Program of the namespace; a class that its source Program has released runs in the Program of the calling
-    // code, and a class whose owning Program has been deleted is refused (qore_check_method_deleted_owner())
+    // the Program of the namespace; the call decides for a class that its source Program has released, and a class
+    // whose owning Program has been deleted is refused (qore_check_method_deleted_owner())
     if (c->spgm.load() || c->released_spgm_id.load()) {
         return true;
     }
@@ -1223,10 +1238,16 @@ int qore_check_external_fixed_method_variant(const QoreFunction* func, const Qor
     // the options of the calling code, as the method call takes them before it enters another Program
     QoreParseOptions caller_po = runtime_get_effective_parse_options_for(cur_pgm);
     // the Program that the method call enters, as in qore_get_method_pgm_context(): the source Program, held for the
-    // check, or else the Program of the namespace, unless the source Program has released the class
+    // check (also if it has released a user class), or else the Program of the namespace, unless the source Program has
+    // released the class
     const qore_class_private* qc = qore_class_private::get(cls);
     assert(qc);
     QoreSourceProgramHolder holder(qc, xsink);
+    if (!holder.get() && !holder.sourceDeleted() && !qc->sys) {
+        if (qore_program_id_t released = qc->released_spgm_id.load()) {
+            holder.setReleasedProgram(released);
+        }
+    }
     const QoreProgram* pgm = holder.get();
     if (pgm) {
         // the method call enters the source Program and sets its options, also from code of that Program
@@ -1288,6 +1309,28 @@ void QoreSourceProgramHolder::setVariantSlow(const UserVariantBase* uvb) {
         hook(nullptr, pgm, referenced);
     }
 #endif
+}
+
+void QoreSourceProgramHolder::setReleasedProgram(qore_program_id_t id) {
+    assert(!pgm && !referenced);
+    // the Program is told by its ID, as the class does not refer to it any more; the current Program and one whose data
+    // this thread deletes are allocated
+    QoreProgram* p = ::getProgram();
+    if (p && p->getProgramId() == id) {
+        pgm = p;
+        return;
+    }
+    if ((p = qore_get_program_torn_down_by_current_thread(id))) {
+        pgm = p;
+        return;
+    }
+    // a registered Program can be deleted already, as references to it can remain: entering it is refused then.  A
+    // holder without an exception sink cannot release a reference: its users take the general call path
+    if (!xsink || !(pgm = qore_program_private::getReferencedProgram(id))) {
+        deleted = true;
+        return;
+    }
+    referenced = true;
 }
 
 void QoreSourceProgramHolder::release() {
@@ -13651,6 +13694,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::handOverDispatchEntry(QoreMet
             QoreProgram* m_spgm = method_cls->spgm.load();
             if (m_spgm) {
                 keep = (m_spgm == entered);
+            } else if (method_cls->released_spgm_id.load() && !method_cls->sys) {
+                // the call enters the Program that released the class itself, whichever Program it names
+                keep = false;
             } else if (explicit_pgm_ctx) {
                 keep = (explicit_pgm_ctx == entered);
             } else if (method_cls->released_spgm_id.load()) {

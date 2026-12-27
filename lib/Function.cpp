@@ -10238,10 +10238,8 @@ void qore_set_user_call_runtime_po_override_slow(RuntimeParseOptionsOverrideHelp
     bool module_code = qore_program_is_module_inline(uvb->pgm);
     QoreCallParseOptionsOverride o;
     if (exec_pgm && exec_pgm != uvb->pgm) {
-        // the code runs in another Program, so its caller restrictions all apply: this is user code whose Program has
-        // released it (see qore_get_method_pgm_context() and qore_get_function_pgm_context()), which runs in its
-        // caller's Program, whose state it would change, or other code that runs in another Program than the one that
-        // compiled it
+        // the code runs in another Program than the one that compiled it, whose state it would change, so its caller
+        // restrictions all apply
         o.mask = get_user_variant_runtime_po_override_mask();
         if (module_code) {
             o.value = keep_module_own_access_parse_options(

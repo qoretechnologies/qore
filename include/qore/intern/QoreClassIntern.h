@@ -4536,6 +4536,9 @@ typedef vector_map_t<QoreClass*, unsigned> qc_ref_map_t;
 */
 DLLLOCAL bool qore_program_torn_down_by_current_thread(const QoreProgram* pgm);
 
+//! Returns the Program with the ID \a id if the calling thread is deleting its data, otherwise nullptr
+DLLLOCAL QoreProgram* qore_get_program_torn_down_by_current_thread(qore_program_id_t id);
+
 //! see qore_thread_intern.h
 DLLLOCAL bool qore_program_has_module_lifetime(const QoreProgram* pgm);
 //! see qore_thread_intern.h
@@ -10337,6 +10340,13 @@ public:
         return setNamespaceProgramSlow(c, p, id);
     }
 
+    //! takes the Program with the ID \a id, which has released a class that it compiled; may be called once, when set()
+    //! found no Program
+    /** sourceDeleted() returns true afterwards if the Program does not exist any more, or if a reference to it is
+        needed and there is no exception sink to release it with
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void setReleasedProgram(qore_program_id_t id);
+
     //! the Program, or nullptr if the class has no source Program (it has released the class, or it is deleted)
     DLLLOCAL QoreProgram* get() const {
         return pgm;
@@ -10444,8 +10454,9 @@ DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSour
 
 //! Returns true if a method call of the class decides the Program that it runs in itself
 /** Its source Program or the Program of its namespace, which a call from code of another Program enters (see
-    qore_get_method_pgm_context()); for a class that its source Program has released, the Program of the calling code;
-    for a class whose owning Program has been deleted, none (the call is refused)
+    qore_get_method_pgm_context()); for a class that its source Program has released, that Program, if it still runs
+    code, for a user class (otherwise the call is refused), and the Program of the calling code for a builtin class; for
+    a class whose owning Program has been deleted, none (the call is refused)
 */
 DLLLOCAL bool qore_method_call_has_pgm_context(const QoreClass& cls);
 
