@@ -2547,6 +2547,9 @@
       them, are recognized, and a word there that does not start with \c - (<tt>-b G</tt>, formerly read as
       <tt>-b -G</tt>) is an error (see @ref cmdline_grouped_options "grouped command-line options")
       (<a href="https://github.com/qoretechnologies/qore/issues/8557">issue 8557</a>)
+    - with the \c --only-first-exception option of the \c qore command, each parse reports its first error, also after an
+      earlier parse of the same %Program with an error, and the number of skipped exceptions counts only errors that were
+      skipped
     - \c qdbg-remote and \c qdbg-vsc-adapter end a wait for an answer of their debug server at once when the
       connection ends, and <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote and
       @ref debugging_vscode)
