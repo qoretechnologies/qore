@@ -36,6 +36,7 @@ class RestServerExampleTest inherits QUnit::Test {
         addTestCase("the documented requests", \testRequests());
         addTestCase("a program that does not stop", \testNoStop());
         addTestCase("the program does not start", \testNoStart());
+        addTestCase("a program that ends before it listens", \testEarlyEnd());
         set_return_value(main());
     }
 
@@ -280,5 +281,21 @@ class RestServerExampleTest inherits QUnit::Test {
             assertEq(i.rc, program.wait(), i.args + ": " + program.output);
             assertRegex(i.output, program.output, i.args);
         }
+    }
+
+    #! The end of the output is found once, and the test does not wait for it again
+    testEarlyEnd() {
+        TmpDir dir();
+        string program_file = dir.path + "/early-end.qr";
+        write(program_file, "printf(\"cannot listen\\n\");\nexit(3);\n");
+        date start = now_us();
+        ExampleProcess program(get_script_path(), program_file, "", dir.path);
+        assertNothing(program.waitFor(Listening));
+        assertNothing(program.waitFor(Listening), "again");
+        assertEq(3, program.wait());
+        assertRegex("^cannot listen", program.output);
+        program.end();
+        assertEq(3, program.wait(), "end() changes nothing");
+        assertLt(ExampleProcess::Limit, now_us() - start, "no wait ran into its limit");
     }
 }

@@ -38,6 +38,8 @@ public class ExampleProcess {
         #! Gets the exit code
         Queue ended();
         *int rc;
+        #! The end of the output was read
+        bool eof;
     }
 
     #! Starts the program
@@ -76,8 +78,7 @@ public class ExampleProcess {
 
     #! Reads the output up to a line that matches; returns the line, or nothing if the output ends before
     *string waitFor(string pattern) {
-        while (*string line = lines.get(Limit)) {
-            output += line;
+        while (*string line = readLine()) {
             if (regex(line, pattern)) {
                 return line;
             }
@@ -95,11 +96,24 @@ public class ExampleProcess {
                 }
                 return;
             }
-            while (*string line = lines.get(Limit)) {
-                output += line;
+            while (readLine()) {
             }
         }
         return rc;
+    }
+
+    #! Reads the next line of the output; returns nothing at its end, however often it is called
+    private *string readLine() {
+        if (eof) {
+            return;
+        }
+        *string line = lines.get(Limit);
+        if (exists line) {
+            output += line;
+        } else {
+            eof = True;
+        }
+        return line;
     }
 
     #! Sends the program a signal
