@@ -24,6 +24,92 @@
 
 #! contains all public definitions in the LinkedInDataProvider module
 public namespace LinkedInDataProvider {
+#! The client of an upload: its messages and errors do not give the address that it uploads to
+/** Nothing is registered with the connection manager, which can be that of the provider's client: the manager leaves
+    out the address with @ref HttpClientIo::HttpClientRequestOptions::hide_target
+    "HttpClientRequestOptions::hide_target".
+*/
+class LinkedInUploadClient inherits RestClientIo::RestClientIo {
+    private {
+        #! The forms that the request targets of the last upload, also those of its redirects, can have in a text
+        list<string> targets = ();
+    }
+
+    constructor(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        targets = ();
+        addAddress(path);
+        return RestClientIo::restDoRawRequest(method, path, body, hdr);
+    }
+
+    #! Returns the same text for every path
+    string maskDiagnosticPath(string path) {
+        return "/<masked>";
+    }
+
+    #! Returns the scheme and the authority of the URL, without user information, and the same text for every path
+    string maskDiagnosticUrl(string url_str) {
+        *list<*string> m = (url_str =~ x/^((?:[a-z][a-z0-9+.\-]*:)?\/\/)(?:[^\/?#]*@)?([^\/?#]*)(.*)$/is);
+        if (!m) {
+            return maskDiagnosticPath(url_str);
+        }
+        return m[0] + m[1] + (m[2].val() ? maskDiagnosticPath(m[2]) : "");
+    }
+
+    #! Masks the addresses of the upload in an exception
+    *hash<ExceptionInfo> maskDiagnosticException(hash<ExceptionInfo> ex) {
+        list<string> l = targets;
+        return Logger::MaskingLoggerWrapper::maskException(RestClientIo::maskDiagnosticException(ex) ?? ex,
+            (string sub (string text) {
+                return Logger::log_mask_values(text, l);
+            },));
+    }
+
+    #! Creates the response, or raises its error, with the addresses that the server gave masked
+    /** The \c Location header of the answer gives only the server of its address
+    */
+    private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw, bool req_error_passthru,
+            bool req_allow_any_response, string method, string path, *hash<auto> request_headers, *data request_body,
+            *hash<RestClient::RestRequestContext> request_context, *string shdr) {
+        map addAddress($1.target_url), raw.redirects, $1.target_url.val();
+        *softlist<auto> locations = raw.headers.location;
+        if (locations) {
+            map addAddress($1.toString()), locations;
+            list<string> masked = map maskDiagnosticUrl($1.toString()), locations;
+            raw.headers.location = masked.size() == 1 ? masked[0] : masked;
+        }
+        return RestClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
+            request_headers, request_body, request_context, shdr);
+    }
+
+    #! Adds the request target of an address, and its path and its query, in the forms that a text can have
+    private addAddress(string address) {
+        string target = address;
+        target =~ s/^(?:[a-z][a-z0-9+.\-]*:)?\/\/[^\/?#]*//i;
+        list<string> forms = (target, HttpClientIo::encode_http_request_target(target));
+        try {
+            push forms, decode_url(target);
+        } catch (hash<ExceptionInfo> ex) {
+            # the target has no decoded form
+        }
+        foreach string form in (forms) {
+            *list<*string> parts = (form =~ x/^([^?]*)(?:\?(.*))?$/s);
+            map targets += $1, (form,) + (parts ?? ()), $1.val();
+        }
+    }
+
+    #! Returns the options of the requests, which leave out the address in the messages of the connection manager
+    private hash<HttpClientIo::HttpClientRequestOptions> getCookieRequestOptions(
+            *softlist<string> extra_sensitive_headers) {
+        hash<HttpClientIo::HttpClientRequestOptions> rv =
+            RestClientIo::getCookieRequestOptions(extra_sensitive_headers);
+        rv.hide_target = True;
+        return rv;
+    }
+}
+
 #! The LinkedIn data provider common base class
 /** Uses RestClientIo for async-capable multiplexed HTTP connections.
 */
@@ -232,8 +318,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
     static hash<auto> splitAbsoluteUrl(string url) {
         hash<auto> u = parse_url(url);
         if (!u.protocol.val() || !u.host.val()) {
-            throw "LINKEDIN-UPLOAD-ERROR", sprintf("LinkedIn returned upload URL %y, which is not an "
-                "absolute URL with a scheme and a host", mask_diagnostic_url(url));
+            throw "LINKEDIN-UPLOAD-ERROR", "LinkedIn returned upload URL \"<masked>\", which is not an absolute URL "
+                "with a scheme and a host";
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string origin = sprintf("%s://%s", u.protocol, format_url_host(u.host));
@@ -262,7 +348,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         @return a client for the upload host
     */
     private RestClientIo::RestClientIo getUploadClient(string origin) {
-        return new RestClientIo::RestClientIo({
+        return new LinkedInUploadClient({
             "url": origin,
             "data": "json",
             # an upload response has an empty body and frequently no content type at all
@@ -317,7 +403,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
     private hash<auto> uploadBytes(RestClientIo::RestClientIo client, string path, binary content,
             string content_type) {
         if (isDebugEnabled()) {
-            debug("LinkedIn upload PUT %y %d byte(s) %y", http_mask_url(path), content.size(), content_type);
+            debug("LinkedIn upload PUT \"<masked>\" %d byte(s) %y", content.size(), content_type);
         }
         return client.restDoRawRequest("PUT", path, content, {
             "Content-Type": content_type,
@@ -352,8 +438,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         *string upload_url = init.body.value.uploadUrl;
         if (!image_urn.val() || !upload_url.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("the LinkedIn Images API accepted the upload "
-                "initialization for owner %y but returned image URN %y and upload URL %y", owner_urn,
-                image_urn, exists upload_url ? mask_diagnostic_url(upload_url) : NOTHING);
+                "initialization for owner %y but returned image URN %y and %s upload URL", owner_urn,
+                image_urn, upload_url.val() ? "an" : "no");
         }
         hash<auto> target = LinkedInDataProviderBase::splitAbsoluteUrl(upload_url);
         uploadBytes(getUploadClient(target.origin), target.path, content, content_type);

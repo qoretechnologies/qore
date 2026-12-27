@@ -197,7 +197,8 @@
     "code_challenge",
     "ticket",
     "pgt",
-    "pgtId"
+    "pgtId",
+    "upload_id"
   ],
   "mask": [
     "/x?custom=<masked>&b=<masked>",

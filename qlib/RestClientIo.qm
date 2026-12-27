@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.51
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.53
+%requires(reexport) HttpClientIo >= 1.55
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.37";
+    version = "1.39";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,10 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_39 Version 1.39
+    - the ID of a resumable upload (\c upload_id) in the \c Location header of an error response is masked in the whole
+      exception, also where the response repeats it
 
     @subsection restclientio_v1_37 Version 1.37
     - added @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()", which returns the
@@ -5230,9 +5234,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         /** The request is made as by @ref HttpClientIo::HttpClientConnectionManager::request()
 
             @return the response without a body; the \c body_stream key has the stream of the body as received
+
+            @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which such a request does not support
         */
         private:internal hash<auto> startStreamedRequest(string method, string path, *hash<auto> hdr, *data body,
                 *timeout timeout_ms, *hash<HttpClientIo::HttpClientRequestOptions> req_opts) {
+            if (req_opts.hide_target) {
+                # the messages of the request are logged on other threads too
+                throw "HTTPCLIENT-OPTION-ERROR",
+                    "the \"hide_target\" option is not supported for a request whose response is read as a stream";
+            }
             # the same default headers as with a response that is read into memory, also Accept-Encoding
             HttpClientIo::HttpClientRequestPollOperation op(mgr, url, method, mgr.addDefaultHeaders(hdr), body,
                     <HttpClientIo::HttpClientRequestPollOptions>{
@@ -7794,6 +7805,35 @@ rest.addSensitiveHeaders("Qorus-Token");
             });
         }
 
+        #! Returns the IDs of resumable uploads in the \c Location header of a response
+        /** The error of the response is given without these values: the server can repeat them outside of the header
+
+            @param headers the headers of the response
+
+            @return the values as they are in the header
+
+            @since RestClientIo 1.39
+        */
+        private static list<string> getLocationUploadIds(*hash<auto> headers) {
+            list<string> rv = ();
+            foreach auto location in (cast<*softlist<auto>>(headers.location)) {
+                if (location.typeCode() != NT_STRING) {
+                    continue;
+                }
+                *string id;
+                try {
+                    id = (location =~ x/[?&]upload_id=([^&#]+)/i)[0];
+                } catch () {
+                    # a value that is not valid in its encoding is searched by its bytes
+                    id = (binary_to_string(binary(location), "ISO-8859-1") =~ x/[?&]upload_id=([^&#]+)/i)[0];
+                }
+                if (id.val()) {
+                    rv += id;
+                }
+            }
+            return rv;
+        }
+
         #! Internal: deserializes a raw HTTP response into a RestResponseInfo hash
         /** @param raw the raw HTTP response hash (status_code, headers, body)
             @param req_error_passthru if False, throw on HTTP error responses
@@ -7837,8 +7877,11 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             on_error {
                 *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                    return RestClient::RestDiagnostics::redact(ex, request_headers, extra,
+                    auto rv = RestClient::RestDiagnostics::redact(ex, request_headers, extra,
                         getRedactedValueHeaderSet());
+                    # the ID of an upload in an absolute Location is masked now, but not where the response repeats it
+                    list<string> ids = RestClientIo::getLocationUploadIds(raw.headers);
+                    return ids ? RestClient::RestDiagnostics::redact(rv, NOTHING, extra, NOTHING, ids) : rv;
                 });
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
