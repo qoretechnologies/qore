@@ -129,7 +129,8 @@ public hashdecl RestSchemaRecordFilterSplit {
 
     An update or a delete whose condition is only the identity of a record is sent without a search.  If a search option
     is given too, the record is read and compared with the option; an option that cannot be compared with the record is
-    refused, unless it leaves no record out, such as a sort order.
+    refused, unless it leaves no record out, such as a sort order.  The record must have the identity that was asked
+    for, or nothing is written; see @ref restschemaactions_records_identity.
 
     @since RestSchemaActions 1.12 the records are compared once more before an update or a delete
 */

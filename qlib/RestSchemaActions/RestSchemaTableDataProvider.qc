@@ -79,6 +79,9 @@ public namespace RestSchemaActions {
     collection is walked: a paged collection that is being modified while it is read returns a different set
     of pages, and records would be skipped or repeated.
 
+    If the record is read before such a direct write, it must have the identity that was asked for, or nothing is
+    written; see @ref restschemaactions_records_identity.
+
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
     and a write that has one of them is refused; use \c max_records to refuse a write to too many records.
 */
@@ -847,6 +850,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
         @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table; or it is an
         identity, and a search option was given that cannot be compared with the record
+        @throw REST-SCHEMA-RECORD-ERROR the service answered the read of the record with something else than this record
         @throw WHERE-ERROR the predicate cannot be evaluated for an update or a delete
         @throw MAX-RECORDS-EXCEEDED more records match than \c max_records allows
     */
@@ -858,13 +862,12 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         hash<RestSchemaRecordFilterSplit> split = filter.split(where_cond);
         if (exists split.id) {
             *RestSchemaRecordWriteCondition options = getOptionCondition(search_options, what);
-            if (table.check_write_identity || options) {
-                *hash<auto> rec = readOne(split.id, search_options);
-                if (!rec || (options && !options.fits(rec))) {
-                    return ();
-                }
-            }
-            return (split.id,);
+            hash<auto> id = RestSchemaRecordWriteCondition::resolveIdentity(split.id,
+                search_options.template_context);
+            return (table.check_write_identity || options)
+                && !checkTarget(id, split.id, options, search_options, what)
+                ? ()
+                : (id,);
         }
         hash<DataProviderExpression> exp = where_cond instanceof hash<DataProviderExpression>
             ? cast<hash<DataProviderExpression>>(where_cond)
@@ -974,6 +977,136 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         @param search_options the search options, which carry the collection's scope
     */
     private *hash<auto> readOne(hash<auto> id, *hash<auto> search_options) {
+        auto rec = readResponse(id, search_options);
+        if (rec.typeCode() == NT_LIST) {
+            rec = rec[0];
+        }
+        if (rec.typeCode() != NT_HASH) {
+            return;
+        }
+        return table.to_record ? table.to_record(rec) : rec;
+    }
+
+    #! Reads the record that an update or a delete names by its identity, and returns @ref True if it is to be written
+    /** The record that the service returned must have the identity that was asked for, so that no other record is
+        changed than the one that was compared with the options.
+
+        @param id the options addressing the record
+        @param given the same as given in the condition, where a value can be a template reference
+        @param options what the search options ask of the record, if anything
+        @param search_options the search options, which carry the collection's scope
+        @param what the operation name, for error messages
+
+        @return @ref False if there is no such record or if it does not fit the options
+
+        @throw REST-SCHEMA-RECORD-ERROR the service returned another record, a record without its identity, or a list
+        that does not have exactly one record with the identity
+    */
+    private:internal bool checkTarget(hash<auto> id, hash<auto> given, *RestSchemaRecordWriteCondition options,
+            *hash<auto> search_options, string what) {
+        auto resp = readResponse(id, search_options);
+        list<hash<auto>> records = ();
+        # an empty hash is no record
+        switch (resp.typeCode()) {
+            case NT_HASH:
+                if (resp) {
+                    push records, resp;
+                }
+                break;
+            case NT_LIST:
+                foreach auto elem in (resp) {
+                    if (elem.typeCode() == NT_HASH && elem) {
+                        push records, elem;
+                    }
+                }
+                break;
+        }
+        # as for a search: an empty answer is no record
+        if (!records) {
+            return False;
+        }
+        *hash<auto> found;
+        int count = 0;
+        foreach hash<auto> elem in (records) {
+            hash<auto> rec = table.to_record ? table.to_record(elem) : elem;
+            if (hasIdentity(id, rec)) {
+                found = rec;
+                ++count;
+            }
+        }
+        if (count != 1) {
+            throw "REST-SCHEMA-RECORD-ERROR", sprintf("nothing was written: the service was asked for the record "
+                "of table %y to %s, and returned %s with %s", table.name, what,
+                count
+                    ? sprintf("%d records", count)
+                    : "another record, or one without its identity, in place of the one",
+                RestSchemaTableDataProvider::getIdentityDesc(table, given));
+        }
+        return !options || options.fits(found);
+    }
+
+    #! Returns @ref True if the record has the identity that was asked for, in every part of a composite one
+    /** @param id the options addressing the record
+        @param rec the record, in the table's shape
+    */
+    private:internal bool hasIdentity(hash<auto> id, hash<auto> rec) {
+        foreach hash<auto> i in (RestSchemaTableDataProvider::getIdParts(table).pairIterator()) {
+            auto value = RestSchemaRecordPageIterator::followPath(rec, split(".", i.value));
+            if (table.record_is_map && (!exists value || value === NULL)) {
+                # the record was found by the key of the map, which is the identity
+                continue;
+            }
+            if (!RestSchemaTableDataProvider::isSameIdentity(id{i.key}, value)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns @ref True if the two values are the same identity
+    /** An identity is text or a whole number; the number 5 and the text \c "5" are the same */
+    private:internal static bool isSameIdentity(auto a, auto b) {
+        *string ta = RestSchemaTableDataProvider::getIdentityText(a);
+        *string tb = RestSchemaTableDataProvider::getIdentityText(b);
+        return exists ta && exists tb && ta == tb;
+    }
+
+    #! Returns the text of an identity, or @ref nothing if the value cannot be one
+    private:internal static *string getIdentityText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return value == "" || AbstractDataProvider::isEncodingInvalid(value)
+                    ? NOTHING
+                    : convert_encoding(value, "UTF-8");
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+                # from 2**53 on, a float can stand for more than one whole number
+                return value > -9007199254740992.0 && value < 9007199254740992.0 && value == value.toInt()
+                    ? value.toInt().toString()
+                    : NOTHING;
+            case NT_NUMBER:
+                return value == number(value.toInt()) ? value.toInt().toString() : NOTHING;
+        }
+        return;
+    }
+
+    #! Describes the identity that was asked for in an error message
+    /** @param table the table declaration
+        @param given the identity as given in the condition; the value of a template reference is not given on
+    */
+    private:internal static string getIdentityDesc(hash<RestSchemaRecordTableInfo> table, hash<auto> given) {
+        return (map sprintf("%y %s", $1.value, given{$1.key} instanceof hash<DataProviderTemplateReference>
+            ? "as given by the template reference"
+            : AbstractDataProvider::getErrorValue(given{$1.key})),
+            RestSchemaTableDataProvider::getIdParts(table).pairIterator()).join(" and ");
+    }
+
+    #! Reads the answer of the service for one record
+    /** @return the value at @ref RestSchemaRecordTableInfo::record_path "record_path", and for a map keyed by identity
+        the record in it; @ref nothing if the service does not have the record
+    */
+    private:internal auto readResponse(hash<auto> id, *hash<auto> search_options) {
         auto resp;
         try {
             resp = getLister(table.get_action).doRequest(getScope(search_options, "search", table.get_action)
@@ -999,13 +1132,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                     table.name, rec.type());
             }
         }
-        if (rec.typeCode() == NT_LIST) {
-            rec = rec[0];
-        }
-        if (rec.typeCode() != NT_HASH) {
-            return;
-        }
-        return table.to_record ? table.to_record(rec) : rec;
+        return rec;
     }
 
     #! Returns the record in a create or update response, as the table presents it

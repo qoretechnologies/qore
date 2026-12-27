@@ -279,6 +279,23 @@ class RestSchemaRecordWriteCondition {
         return exp;
     }
 
+    # returns the identity of a record with each template reference replaced by its value, so that one value is read,
+    # compared and written
+    #
+    # raises TEMPLATE-RESOLUTION-ERROR if there is no such value, and WHERE-ERROR if it is not set or is a hash or a
+    # list
+    static hash<auto!> resolveIdentity(hash<auto> id, *hash<auto> template_context) {
+        hash<auto!> rv = {};
+        foreach hash<auto> i in (id.pairIterator()) {
+            rv{i.key} = RestSchemaRecordWriteCondition::resolveValue(i.value, template_context);
+            if (i.value instanceof hash<DataProviderTemplateReference> && rv{i.key}.typeCode() == NT_LIST) {
+                throw "WHERE-ERROR", "a template reference for the identity of a record in the condition of an update "
+                    "or a delete has a list as its value";
+            }
+        }
+        return rv;
+    }
+
     private:internal static auto resolveValue(auto value, *hash<auto> template_context) {
         if (value.typeCode() == NT_LIST) {
             list<auto!> rv = ();
