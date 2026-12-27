@@ -215,6 +215,25 @@ class ContextDataStreamClientIo inherits DataStreamClient::DataStreamClientIo {
     }
 }
 
+#! Clients whose requests end with the error of a renewal that failed
+class RaisingRestClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool raisesRenewalError() {
+        return True;
+    }
+}
+
+class RaisingDataStreamClientIo inherits DataStreamClient::DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    private bool raisesRenewalError() {
+        return True;
+    }
+}
+
 #! Records what signRequest() gets, and the encoded target that it reads
 class SigningRestClient inherits RestClient::RestClient {
     public {
@@ -287,6 +306,7 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
         addTestCase("a target of another origin", \foreignTest());
         addTestCase("a target that refuses the new token too", \refusedAgainTest());
         addTestCase("a token request that fails", \tokenErrorTest());
+        addTestCase("a client that raises the error of a token request", \renewalErrorTest());
         addTestCase("authorization errors in the response body", \bodyErrorTest());
         addTestCase("error responses that are returned", \passthruTest());
         addTestCase("authentication challenges", \challengeTest());
@@ -556,6 +576,32 @@ public class RestClientRefusedRedirectTest inherits QUnit::Test {
                 hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
                 assertEq(("POST /orders", "GET /result", NewToken), peer.getRequests(), way);
                 checkNote(ex, way, "POST", status);
+            }
+        }
+    }
+
+    renewalErrorTest() {
+        foreach string way in ("io", "io-raw", "io-signed", "data-stream") {
+            foreach int status in (0, 302, 303) {
+                # a refused response, and an authorization error in the body, for which DataStreamClientIo and raw
+                # requests have no check
+                foreach bool in_body in (way =~ /^io(-signed)?$/ ? (False, True) : (False,)) {
+                    hash<auto> opts = getOptions();
+                    reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                    if (in_body) {
+                        opts.rest_body_auth_error_check = peer.error_body = {"code": "expired"};
+                    }
+                    peer.refuse_token_requests = True;
+                    string label = sprintf("%s, %d, %y", way, status, in_body);
+                    hash<ExceptionInfo> ex = requestError(way == "data-stream" ? new RaisingDataStreamClientIo(opts)
+                        : new RaisingRestClientIo(opts), way, "POST", status ? "orders" : "result", {"a": 1});
+                    assertRegex("token request failed with HTTP 400", ex.desc, label + ": the error of the token request");
+                    assertEq(status ? ("POST /orders", "GET /result", NewToken) : ("POST /result", NewToken),
+                        peer.getRequests(), label);
+                    if (status) {
+                        checkNote(ex, label, "POST", status);
+                    }
+                }
             }
         }
     }

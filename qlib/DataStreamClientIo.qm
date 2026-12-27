@@ -591,6 +591,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             try {
                 refreshTokenForRequest(hdr);
             } catch () {
+                if (raisesRenewalError()) {
+                    add_note = exists refused;
+                    rethrow;
+                }
                 return buildAndWrapResponse(raw, prepared, method, path, hdr);
             }
             if (refused) {
