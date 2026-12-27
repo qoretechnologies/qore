@@ -47,6 +47,16 @@ class HostCanary {
 }
 
 class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
+    private {
+        #! the execution modes by the name that the command line gives them
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+    }
+
     constructor() : Test("DataProviderScopedContextLifetimeTest", "1.0") {
         addTestCase("host and sandboxed code create all 4 helpers and read on next line", \basicNextLineTest());
         addTestCase("variable reassignment in same variable keeps second then restores clean", \reassignSameVarTest());
@@ -73,13 +83,33 @@ class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! returns a Program without code that runs its code in the execution mode of this test
+    /** Only %modern code is compiled: other code runs in the AST interpreter in every execution mode, and would show
+        nothing about compiled code that leaves a context.
+    */
+    private Program newProgram() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        if (mode) {
+            p.setExecMode(ExecModes{mode});
+        }
+        return p;
+    }
+
+    #! checks that the code of the Program runs in the execution mode of this test
+    private checkExecMode(Program p, string label) {
+        assertEq(TestInterpreter::expected_exec_mode(get_script_path()), int(p.getExecMode()),
+            label + ": execution mode");
+    }
+
     private Program makeSandboxedProgram(string code, string label, *SandboxManager sm_out_ref) {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        Program p = newProgram();
         p.loadModule("DataProvider");
         p.parse(code, label);
         SandboxManager sm = sm_out_ref ?? new SandboxManager();
         sm.setIsolationDomain("tenant-" + label);
         p.setSandboxManager(sm);
+        checkExecMode(p, label);
         return p;
     }
 
@@ -644,7 +674,7 @@ sub drop_kept() { remove kept; remove g_obj; }
 
         # 6. Program::run() top-level code
         {
-            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            Program p = newProgram();
             p.disableParseOptions(PO_NO_TOP_LEVEL_STATEMENTS);
             p.loadModule("DataProvider");
             p.parse("
@@ -654,6 +684,7 @@ sub drop_kept() { remove kept; }
             SandboxManager sm();
             sm.setIsolationDomain("tenant-way-run");
             p.setSandboxManager(sm);
+            checkExecMode(p, "way-run");
             on_exit p.callFunction("drop_kept");
             p.run();
             assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed Program::run()");
@@ -720,7 +751,7 @@ sub drop_kept() { remove kept; }
 
         # 10. Foreign-compiled function from a sandboxed Program imported into an unrestricted Program
         {
-            Program src_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            Program src_p = newProgram();
             src_p.loadModule("DataProvider");
             src_p.parse("
 our auto kept;
@@ -732,7 +763,7 @@ sub export_to(Program target) {
 }
 sub drop_kept() { remove kept; }
 ", "way-foreign-src");
-            Program host_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            Program host_p = newProgram();
             host_p.loadModule("DataProvider");
             src_p.callFunction("export_to", host_p);
             host_p.parse("
@@ -744,6 +775,8 @@ auto sub run_imported() {
             SandboxManager sm();
             sm.setIsolationDomain("tenant-way-foreign");
             src_p.setSandboxManager(sm);
+            checkExecMode(src_p, "way-foreign-src");
+            checkExecMode(host_p, "way-foreign-host");
             on_exit src_p.callFunction("drop_kept");
             assertEq(NOTHING, host_p.callFunction("run_imported"),
                 "foreign-compiled sandboxed function imported into unrestricted Program");
@@ -853,9 +886,10 @@ sub drop() { remove bg_kept; }
         if (sandboxed) {
             return makeSandboxedProgram(text, label);
         }
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        Program p = newProgram();
         p.loadModule("DataProvider");
         p.parse(text, label);
+        checkExecMode(p, label);
         return p;
     }
 
@@ -985,6 +1019,8 @@ sub leave_two(Queue q) {
             assertEq({"found": NOTHING}, q.get(60s), label);
 
             # the callbacks of an idle callback worker
+            # (the number of workers is read when the first callback is dispatched: no case before this one may use the
+            # controller)
             AsyncIoController::setMaxCallbackWorkers(1);
             on_exit AsyncIoController::setMaxCallbackWorkers(0);
             AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave_two", q); });
