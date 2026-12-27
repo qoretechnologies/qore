@@ -1,0 +1,117 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%requires Util
+%requires ../../TestInterpreter.qm
+
+module ExampleProcess {
+    version = "1.0";
+    desc = "runs an example program in a child process that a test can wait for with a limit";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Returns the text quoted for the shell
+public string sub shell_quote(string s) {
+    return "'" + replace(s, "'", "'\\''") + "'";
+}
+
+#! An example program that runs in a child process
+/** The program runs with the interpreter options of the test, and so in its execution mode, with the modules of this
+    source tree, and with the binary modules that the test run was given.  No wait is without a limit; end() must be
+    called in any case, and ends a program that still runs.
+*/
+public class ExampleProcess {
+    public {
+        #! The longest wait for the program
+        const Limit = 60s;
+
+        #! The output that was read so far
+        string output = "";
+    }
+
+    private {
+        int pid;
+        #! The lines of the output, and then NOTHING
+        Queue lines();
+        #! Gets the exit code
+        Queue ended();
+        *int rc;
+    }
+
+    #! Starts the program
+    /** @param script the path of the test's script: \c get_script_path() called in the test
+        @param program the program
+        @param args the shell words of its arguments
+        @param dir an existing directory for the FIFO of its output, and its working directory
+    */
+    constructor(string script, string program, string args, string dir) {
+        string module_dir = realpath(dirname(script) + "/../../../../qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        # the output comes through a FIFO, which ends when the program does; the shell opens it before all else and
+        # writes its process ID, which is the program's, to it
+        string fifo = dir + "/output";
+        if (mkfifo(fifo)) {
+            throw "EXAMPLE-ERROR", sprintf("mkfifo(%y): %s", fifo, strerror());
+        }
+        string cmd = sprintf("exec > %s 2>&1; echo $$; cd %s && QORE_MODULE_DIR=%s exec %s %s %s %s",
+            shell_quote(fifo), shell_quote(dir), shell_quote(module_dir),
+            shell_quote(realpath(TestInterpreter::qore_interpreter())),
+            TestInterpreter::quoted_child_interpreter_options(script), shell_quote(realpath(program)), args);
+        background sub () { ended.push(system(cmd)); }();
+        # the output is read until it ends, so that the program never waits to write it
+        background sub () {
+            on_exit lines.push(NOTHING);
+            File f();
+            f.open2(fifo, O_RDONLY);
+            while (*string line = f.readLine()) {
+                lines.push(line);
+            }
+        }();
+        pid = lines.get(Limit).toInt();
+    }
+
+    #! Reads the output up to a line that matches; returns the line, or nothing if the output ends before
+    *string waitFor(string pattern) {
+        while (*string line = lines.get(Limit)) {
+            output += line;
+            if (regex(line, pattern)) {
+                return line;
+            }
+        }
+    }
+
+    #! Waits for the program to end and reads the rest of the output; returns the exit code, or nothing if it still runs
+    *int wait(timeout limit = Limit) {
+        if (!exists rc) {
+            try {
+                rc = ended.get(limit);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "QUEUE-TIMEOUT") {
+                    rethrow;
+                }
+                return;
+            }
+            while (*string line = lines.get(Limit)) {
+                output += line;
+            }
+        }
+        return rc;
+    }
+
+    #! Sends the program a signal
+    signal(int sig) {
+        kill(pid, sig);
+    }
+
+    #! Ends the program if it still runs
+    end() {
+        if (!exists rc && ended.empty()) {
+            signal(SIGKILL);
+        }
+        wait();
+    }
+}

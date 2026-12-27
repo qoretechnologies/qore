@@ -7,7 +7,7 @@
     A REST API for one directory: its files and subdirectories can be listed, created, changed, renamed and deleted.
     Each kind of object of the API is a class, and each HTTP method a method of that class.
 
-    Start it with an address and a directory:
+    Start it with an address and a directory made for this, whose files may be lost:
 
         mkdir /tmp/files
         qore restserver.qr --bind=127.0.0.1:8080 --dir=/tmp/files
@@ -15,12 +15,12 @@
     and try it in another terminal:
 
         json='Content-Type: application/json'
-        curl localhost:8080/files -H "$json" -d '{"name": "a.txt", "contents": "hello"}'
-        curl localhost:8080/files
-        curl localhost:8080/files/a.txt
-        curl -X PUT localhost:8080/files/a.txt -H "$json" -d '{"action": "rename", "newPath": "b.txt"}'
-        curl -X DELETE localhost:8080/files/b.txt
-        curl -X PUT localhost:8080/system?action=shutdown
+        curl 127.0.0.1:8080/files -H "$json" -d '{"name": "a.txt", "contents": "hello"}'
+        curl 127.0.0.1:8080/files
+        curl 127.0.0.1:8080/files/a.txt
+        curl -X PUT 127.0.0.1:8080/files/a.txt -H "$json" -d '{"action": "rename", "newPath": "b.txt"}'
+        curl -X DELETE 127.0.0.1:8080/files/b.txt
+        curl -X PUT '127.0.0.1:8080/system?action=shutdown'
 
     All requests:
 
@@ -35,7 +35,8 @@
         DELETE /files/<name>, /dirs/<name>         a subdirectory must be empty
         PUT    /system?action=shutdown             ends the program, like Ctrl-C
 
-    The server asks for no login, so whoever can connect to it can do all of this: keep it on 127.0.0.1.
+    The server asks for no login, so whoever can connect to it can do all of this: keep it on 127.0.0.1, and
+    do not serve a directory with files that you need.
 
     Copyright (C) 2013 - 2026 David Nichols
 
@@ -64,6 +65,24 @@
 
 %exec-class RestServer
 
+#! Returns a number of the request's body or query, or the default value if there is none
+/** What is not a whole number from 0 to the maximum is refused: as an owner, a name would become 0, which is root.  A
+    query argument is text; one with a leading zero is refused, as 0600 would be read as a decimal number.
+*/
+int sub number_arg(auto body, string key, int max, int default_value) {
+    if (body.typeCode() != NT_HASH || !body.hasKey(key)) {
+        return default_value;
+    }
+    auto value = body{key};
+    if (value.typeCode() == NT_STRING && value =~ /^(0|[1-9][0-9]{0,9})\z/) {
+        value = value.toInt();
+    }
+    if (value.typeCode() != NT_INT || value < 0 || value > max) {
+        throw "NUMBER-ERROR", sprintf("%y must be a whole number from 0 to %d", key, max);
+    }
+    return value;
+}
+
 #! The directory that is served
 class ServedDir inherits Dir {
     constructor(string path) {
@@ -83,6 +102,12 @@ class ServedDir inherits Dir {
 
 #! One file or subdirectory: /files/<name> or /dirs/<name>
 class EntryClass inherits AbstractRestClass {
+    public {
+        #! The highest ID of a user or group; the one after it means "no change" to chown()
+        const MaxId = 0xfffffffe;
+        const MaxMode = 07777;
+    }
+
     private {
         ServedDir dir;
         string path;
@@ -109,17 +134,26 @@ class EntryClass inherits AbstractRestClass {
 
     # a PUT request with {"action": "chown"} calls putChown()
     hash<HttpHandlerResponseInfo> putChown(hash<auto> cx, *hash<auto> ah) {
-        if (!exists cx.body.user && !exists cx.body.group) {
-            return RestHandler::make400("missing 'user' and/or 'group' parameters for chown(%y)", path);
+        try {
+            int user = number_arg(cx.body, "user", MaxId, -1);
+            int group = number_arg(cx.body, "group", MaxId, -1);
+            return user < 0 && group < 0
+                ? RestHandler::make400("missing 'user' and/or 'group' parameters for chown(%y)", path)
+                : result("chown", chown(path, user, group));
+        } catch (hash<ExceptionInfo> ex) {
+            return RestHandler::make400("chown (%y): %s: %s", path, ex.err, ex.desc);
         }
-        return result("chown", chown(path, cx.body.user, cx.body.group));
     }
 
     hash<HttpHandlerResponseInfo> putChmod(hash<auto> cx, *hash<auto> ah) {
-        if (!exists cx.body.mode) {
-            return RestHandler::make400("missing 'mode' parameter for chmod(%y)", path);
+        try {
+            int mode = number_arg(cx.body, "mode", MaxMode, -1);
+            return mode < 0
+                ? RestHandler::make400("missing 'mode' parameter for chmod(%y)", path)
+                : result("chmod", chmod(path, mode));
+        } catch (hash<ExceptionInfo> ex) {
+            return RestHandler::make400("chmod (%y): %s: %s", path, ex.err, ex.desc);
         }
-        return result("chmod", chmod(path, cx.body.mode));
     }
 
     hash<HttpHandlerResponseInfo> putRename(hash<auto> cx, *hash<auto> ah) {
@@ -183,8 +217,9 @@ class FilesClass inherits AbstractEntriesClass {
             return RestHandler::make400("missing 'name' parameter for new file");
         }
         try {
+            int mode = number_arg(cx.body, "mode", EntryClass::MaxMode, 0644);
             File f();
-            f.open2(dir.entryPath(cx.body.name), O_CREAT | O_WRONLY | O_TRUNC, cx.body.mode ?? 0644);
+            f.open2(dir.entryPath(cx.body.name), O_CREAT | O_WRONLY | O_TRUNC, mode);
             if (cx.body.contents) {
                 f.write(cx.body.contents);
             }
@@ -219,7 +254,8 @@ class DirsClass inherits AbstractEntriesClass {
             return RestHandler::make400("missing 'name' parameter for new directory");
         }
         try {
-            dir.mkdir(basename(dir.entryPath(cx.body.name)), cx.body.mode ?? 0755);
+            int mode = number_arg(cx.body, "mode", EntryClass::MaxMode, 0755);
+            dir.mkdir(basename(dir.entryPath(cx.body.name)), mode);
         } catch (hash<ExceptionInfo> ex) {
             return RestHandler::make400("mkdir %y: %s: %s", cx.body, ex.err, ex.desc);
         }
