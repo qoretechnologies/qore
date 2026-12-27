@@ -1875,7 +1875,7 @@ fetch
     payloads, so ordering and collapse decisions are made before anything expensive is retrieved.
 
     @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider"
-    implements the common "records changed since <i>t</i>" cursor on top of it: a timestamp plus the
+    implements the common "records changed since t" cursor on top of it: a timestamp plus the
     IDs already delivered at exactly that timestamp, which is what makes the cursor safe at its own
     boundary.
 
@@ -3056,8 +3056,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a DPQL list or hash literal holds only literal values: an item that is a field reference (\c \@a) or a function
       call is a parse error that says so, where it was read as the text of its characters
       (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
-    - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n, \c \\",
-      \c \\' and the others), so that a value in a list that
+    - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n,
+      <tt>\\&quot;</tt>, \c \\' and the others), so that a value in a list that
       @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
       quote can be written in it; a backslash in such a string was doubled on every round trip
       (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
@@ -4080,7 +4080,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       hook — with typed @ref DataProvider::WatchItemInfo "WatchItemInfo" item and cursor contracts; see
       @ref dataprovider_watch
     - added @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider", which
-      implements the common "records changed since <i>t</i>" cursor on top of the shared template, using a
+      implements the common "records changed since t" cursor on top of the shared template, using a
       durable timestamp plus the record IDs delivered at that timestamp so the cursor is safe at its own
       boundary
     - a watch cycle <b>stops at the first dispatch failure</b>, so that the monotonic cursor never advances past

@@ -16,8 +16,8 @@
     modules that read URLs with them (for example the connection providers, the file location handlers and the HTTP
     redirect follower).  The proxy URL of @ref Qore::HTTPClient "HTTPClient" is read in the mode of the code that
     sets it, as parse_url() reads it there, and the client connects to the proxy host and port of that reading; a
-    host that no URL can give (one with a \c "/", \c "?", \c "\#", \c "\@" or a \c ":" outside of an IPv6 address,
-    ex: the host \c "127.0.0.1:8080\#" of <tt>http://127.0.0.1:8080\#:3128</tt> in \c Compat) cannot be used for a
+    host that no URL can give (one with a \c "/", \c "?", \c "#", \c "@" or a \c ":" outside of an IPv6 address,
+    ex: the host \c "127.0.0.1:8080#" of <tt>http://127.0.0.1:8080\#:3128</tt> in \c Compat) cannot be used for a
     proxy: the connection fails with \c HTTPCLIENT-OPTION-ERROR, as the connection to such a host of a URL fails.
     The masking of passwords in URLs (get_masked_url(), get_safe_url() and the URLs given in
     error messages) is the same in every mode: it hides a password as either reading finds it, and a URL whose host
@@ -54,7 +54,7 @@
       \c origin_tls_credentials of the connection manager of @ref httpclientiointro "HttpClientIo", and the origins
       of the TLS credentials of a REST connection (the URL of the client, its other origins, and the token and ping
       endpoints), as well as the URLs that are checked against them; a URL with user information after a raw
-      \c "\#" (ex: <tt>https://a.example\#\@b.example</tt>) is refused in every mode (see
+      \c "#" (ex: <tt>https://a.example\#\@b.example</tt>) is refused in every mode (see
       @ref url_parse_mode_text_authority), and a URL that only the compatibility reading accepts, or that the mode in
       effect reads with another origin than the strict reading, is refused with
       \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as a request reads its URL in that mode
@@ -65,7 +65,7 @@
       messages (get_safe_url(), @ref Qore::HTTPClient::getSafeURL() "HTTPClient::getSafeURL()" and
       @ref Qore::HTTPClient::getSafeProxyURL() "HTTPClient::getSafeProxyURL()", the safe URLs of the connection
       providers and of the Redis and memcached clients; issue 9640) give \c "<masked>" for a host with an
-      \c "\@", or with a \c ":" outside of an IPv6 address, which the compatibility reading can find in a URL whose
+      \c "@", or with a \c ":" outside of an IPv6 address, which the compatibility reading can find in a URL whose
       user information holds credentials; the client still connects to that host as %Qore 2 did, and
       get_masked_host() masks a host in the same way for the messages of other code; a host with a \c "[" or a
       \c "]" that does not enclose an IPv6 address is masked too, as the compatibility reading takes a bracket
@@ -85,16 +85,16 @@
     In the modes \c Compat and \c Warn, a URL that the strict reading accepts is read as the strict reading reads it,
     and no warning is given for it, so the modes never read one URL differently and these modes refuse no URL that
     \c Strict accepts (issue 9640).  %Qore 2 refused some of these URLs, read some by dropping a fragment, and took a
-    fragment or a query after a host without a port or a path for part of the host (ex: the host \c "host\#frag" of
-    <tt>http://host\#frag</tt>, which is now read with the host \c "host" and the path \c "\#frag").  Examples:
+    fragment or a query after a host without a port or a path for part of the host (ex: the host \c "host#frag" of
+    <tt>http://host\#frag</tt>, which is now read with the host \c "host" and the path \c "#frag").  Examples:
 
     |!Class|!Example|!%Qore 2|!Read as
-    |a fragment after a port|<tt>http://host:8080\#frag</tt>, <tt>http://[::1]:8080\#frag</tt>|an invalid port|the host \c "host", the port \c 8080 and the path \c "\#frag"
-    |a fragment after an IPv6 address in brackets|<tt>http://[::1]\#frag</tt>, <tt>http://[fe80::1%25lo]\#frag</tt>|the host, with the text after the \c "]" dropped|the host \c "::1" (\c "fe80::1%lo") and the path \c "\#frag"
+    |a fragment after a port|<tt>http://host:8080\#frag</tt>, <tt>http://[::1]:8080\#frag</tt>|an invalid port|the host \c "host", the port \c 8080 and the path \c "#frag"
+    |a fragment after an IPv6 address in brackets|<tt>http://[::1]\#frag</tt>, <tt>http://[fe80::1%25lo]\#frag</tt>|the host, with the text after the \c "]" dropped|the host \c "::1" (\c "fe80::1%lo") and the path \c "#frag"
     |a query after an IPv6 address in brackets|<tt>http://[::1]?a=b/c</tt>|the host \c "::1", with the text after the \c "]" dropped|the host \c "::1" and the path \c "?a=b/c"
-    |a \c ":" in a fragment after a host without a port|<tt>http://host\#a:b</tt>|an invalid port|the host \c "host" and the path \c "\#a:b"
+    |a \c ":" in a fragment after a host without a port|<tt>http://host\#a:b</tt>|an invalid port|the host \c "host" and the path \c "#a:b"
     |a \c "/" in a query after a port, without a path|<tt>http://host:8080?x=a/b</tt>|an invalid port|the host \c "host", the port \c 8080 and the path \c "?x=a/b"
-    |a <tt>\\</tt> in a fragment after a host without a port|<tt>http://host\#x\\y</tt>|the host \c "host\#x\\y"|the host \c "host" and the path \c "\#x\\y"
+    |a <tt>\\</tt> in a fragment after a host without a port|<tt>http://host\#x\\y</tt>|the host <tt>host\#x\\y</tt>|the host \c "host" and the path <tt>\#x\\y</tt>
 
     A URL that both readings refuse is refused in these modes.  A URL that only the compatibility reading accepts is
     read as %Qore 2 read it, except a URL that the rules in @ref url_parse_mode_always or
@@ -103,27 +103,27 @@
     @subsection url_parse_mode_text_authority URLs With an Ambiguous Authority Are Refused
 
     In the modes \c Compat and \c Warn, a URL that the strict reading refuses is refused if the text before its path
-    (after the first \c "://" if the text before it has none of \c "/", \c "?", \c "\#", \c "\@" and \c ":", as
-    after \c "my_app://", otherwise from the start of the URL, up to the first \c "/", \c "?" or \c "\#") is an
+    (after the first \c "://" if the text before it has none of \c "/", \c "?", \c "#", \c "@" and \c ":", as
+    after \c "my_app://", otherwise from the start of the URL, up to the first \c "/", \c "?" or \c "#") is an
     authority, and the compatibility reading of the whole URL gives another host, port or user information; an empty
     port counts as a port, and so does user information that ends in that text with a host after it, when the URL
-    has another \c "\@" after the text.  A text that is no authority but names a host that a client would take for
+    has another \c "@" after the text.  A text that is no authority but names a host that a client would take for
     the server is refused alike when the compatibility reading gives another host: a host in brackets that is not
     valid there (ex: <tt>http://[a.example]/x:y\@b.example/</tt>), and a host with a port of digits that is not
-    valid, followed by an \c "\@" (ex: <tt>http://a.example:99999/x:y\@b.example/</tt>).  So is a URL whose text
-    before the first \c "://" has an \c "\@", which the compatibility reading takes for the scheme, with the server
+    valid, followed by an \c "@" (ex: <tt>http://a.example:99999/x:y\@b.example/</tt>).  So is a URL whose text
+    before the first \c "://" has an \c "@", which the compatibility reading takes for the scheme, with the server
     after that \c "://" (ex: <tt>u:pw\@a:.example/p?next=http://b.example/</tt>).  A client, a connection,
     a file location and every other reader of the URL refuse it alike, as they all read it with parse_url() (issues
     9640,
     <a href="https://github.com/qoretechnologies/qore/issues/3457">3457</a>).  The error gives no text of the URL,
-    and names the way out: percent-encode \c "\@", \c "/", \c "?" and \c "\#" in a user name or a password, and
-    \c "\@" in a path, a query or a fragment, as \c "%40", \c "%2F", \c "%3F" and \c "%23", and read the URL with
+    and names the way out: percent-encode \c "@", \c "/", \c "?" and \c "#" in a user name or a password, and
+    \c "@" in a path, a query or a fragment, as \c "%40", \c "%2F", \c "%3F" and \c "%23", and read the URL with
     \c QURL_DECODE to get the decoded user information.
 
     |!Form|!Example|!Percent-encoded form
-    |a \c ":" and an \c "\@" in the path, the query or the fragment|<tt>http://a.example/user:pw\@b.example/p</tt>|<tt>http://a.example/user:pw%40b.example/p</tt>
-    |an \c "\@" and a \c "/" in the user name|<tt>https://user\@example.com/token:key\@host</tt>|<tt>https://user%40example.com%2Ftoken:key\@host</tt>
-    |a password that starts like a port, before a \c "/", \c "?" or \c "\#"|<tt>http://user:12/pw\@host:80/</tt>|<tt>http://user:12%2Fpw\@host:80/</tt>
+    |a \c ":" and an \c "@" in the path, the query or the fragment|<tt>http://a.example/user:pw\@b.example/p</tt>|<tt>http://a.example/user:pw%40b.example/p</tt>
+    |an \c "@" and a \c "/" in the user name|<tt>https://user\@example.com/token:key\@host</tt>|<tt>https://user%40example.com%2Ftoken:key\@host</tt>
+    |a password that starts like a port, before a \c "/", \c "?" or \c "#"|<tt>http://user:12/pw\@host:80/</tt>|<tt>http://user:12%2Fpw\@host:80/</tt>
     |an empty port|<tt>http://a.example:/x:y\@b.example/</tt>|<tt>http://a.example:/x:y%40b.example/</tt>
     |an IPv6 address without brackets, or a \c "]" outside of brackets|<tt>http://::1:80/x:y\@b.example/</tt>|<tt>http://[::1]:80/x:y%40b.example/</tt>
 
@@ -199,7 +199,7 @@ hash<UrlInfo> h = parse_url(url, QURL_MODE_COMPAT);
       a later \c "@" (for example with a raw \c "/", \c "?" or \c "#" in a password) is refused; an authority that is
       an IPv6 address in brackets, with an optional port, and has no \c "@" is not such a text: an \c "@" after it
       is part of the path (ex: <tt>http://[::1]/\@scope/pkg</tt> has the host \c "::1" and the path
-      \c "/\@scope/pkg");
+      \c "/@scope/pkg");
     - a fragment (from the first \c "#") is set aside before the URL is read;
     - an IPv6 address must be given in brackets (only an IPv6 address may be given in brackets, in every mode); a
       \c "[" or \c "]" outside of brackets is refused.
@@ -215,11 +215,11 @@ hash<UrlInfo> h = parse_url(url, QURL_MODE_COMPAT);
 
     Each warning is given as a @ref Qore::UrlParseWarningInfo "UrlParseWarningInfo" hash, whose \c origin gives only
     the scheme, the host and the port of the URL, with \c "<masked>" for any part that could hold a password (also a
-    host with an \c "\@", or with a \c ":" outside an IPv6 address, as in the errors of connections: the compatibility
+    host with an \c "@", or with a \c ":" outside an IPv6 address, as in the errors of connections: the compatibility
     reading takes \c "user:password" from \c "http://user:password:3128" for the host, and an IPv6 address without
     brackets whose zone is not valid, which a password can continue, is masked whole).  The compatibility
-    reading takes a \c "\#" or a \c "?" and the text after it for part of the host (ex: \c "app.example\#token=..."
-    from \c "https://app.example\#token=..."): the origin gives the host only up to it, and then no port, as a
+    reading takes a \c "#" or a \c "?" and the text after it for part of the host (ex: \c "app.example#token=..."
+    from \c "https://app.example#token=..."): the origin gives the host only up to it, and then no port, as a
     fragment or a query can hold a token.  A warning is one line of bounded length: the description is a fixed text
     that gives no text of the URL, and in the origin each control character and line separator is given as
     \c \\xNN or \c \\uNNNN, each <tt>\\</tt> is doubled, and it is cut after at most 256 bytes, followed by \c "...",

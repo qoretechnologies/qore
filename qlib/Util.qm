@@ -693,7 +693,7 @@ public string sub ip_address_type_ex(string address) {
 
     Anything else is not a plain host: an empty string, a string that is not valid in its encoding, white space
     anywhere (also a final newline), control characters, a name that ends in more than one \c ".", and every other
-    ASCII character, such as \c "/", \c "\\", \c "@", \c "?", \c "#", \c ":" (outside an IPv6 address), \c "%",
+    ASCII character, such as \c "/", <tt>\\</tt>, \c "@", \c "?", \c "#", \c ":" (outside an IPv6 address), \c "%",
     \c "=" or a bracket outside an IPv6 address.
 
     @param host the host, as @ref Qore::parse_url() "parse_url()" returns it or as it is written in a URL
@@ -2331,7 +2331,7 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
     - A string (the value, a list element or a hash value) or a hash key that parse_to_qore_value() would not read back
       as it is, is written in quotes, so that it is read back as it is at every level and never evaluated as an
       expression, read from a file or a URL, or converted: a string or a key that is empty, that has leading or
-      trailing whitespace, or that has one of the characters <tt>, = ( ) { } [ ] " '</tt> or a placeholder
+      trailing whitespace, or that has one of the characters <tt>, = ( ) { } [ ] &quot; '</tt> or a placeholder
       (<tt>$&lt;</tt>, <tt>$</tt><i>type</i><tt>&lt;</tt>); a string that starts with \c %EVAL= or \c %STR=, or
       that would be read as another type (ex: \c "123", \c "true", \c "2026-01-01"); a key that is \c %EVAL or
       \c %STR (read with the \c = after it as such a prefix); double quotes are used, or single quotes if the text
@@ -3983,7 +3983,7 @@ url = "http://" + format_url_host("fe80::1%eth0");
 
     @throw PARSE-URL-ERROR the host is an IPv6 address without brackets with a zone that is not one or more
     unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), which no URL can carry, or
-    the host is not an absolute path and has a character that a host in a URL cannot have: \c "/", \c "\\",
+    the host is not an absolute path and has a character that a host in a URL cannot have: \c "/", <tt>\\</tt>,
     \c "@", \c "?", \c "#", white space or an ASCII control character; the message gives no text of the host
 
     @note the result is for a URL: an HTTP \c Host header has no zone (RFC 9110 section 7.2 takes the host of

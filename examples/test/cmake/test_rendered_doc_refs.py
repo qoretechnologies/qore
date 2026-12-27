@@ -211,6 +211,88 @@ Directory separator: "\" or "/". @ref peerintro "After backslashes"
         self.assertEqual([1, 3], refs.unpaired_backticks('#! a `\nint i;\n    #! b `\nint j;\n'))
         self.assertEqual([], refs.unpaired_backticks('#! a `b\n#! c`\nint i;\n'))
 
+    # texts with a double quote that shifts the quotes after it, so that a string takes in markup, and texts without one
+    SHIFTED = (r'a \c "\\" b', r'a \c "/\\" b', r'a \c "\\\\" b', r'a "C:\\" b', r'a <tt>"\\"</tt> b', r'a \c \\", b',
+               r'a \"text" b', r'a \c "\" b', r'a \c "x\" b', 'a 5" b', 'a <tt>()"</tt> b')
+    # texts with markup in quotes, which shift nothing, and the markup that Doxygen shows as text
+    QUOTED_MARKUP = ((r'a "see \c word" b', r'\c word'), ('a "since <i>t</i>" b', '&lt;i&gt;t&lt;/i&gt;'))
+    UNSHIFTED = (r'a <tt>\\</tt> b', r'a \c \\ b', r'a \c "\\a" b', r'a \c "\"" b', r'a \c "\"a\"" b',
+                 r'a \c "x==\"a\"" b', r'a \"text\" b', r"a \c '\"' b", r"a \c '\\' b", r'a <tt>\\&quot;</tt> b',
+                 r'a \c "text" b', '@code\nx = "\\\\";\n@endcode', r'@verbatim "\\" @endverbatim',
+                 r'a <a href="x\\">l</a> b', r'a \c "\",\"" b', r'a \c "\";\"" b', r'a \c "\" hello\"" b',
+                 r'a \c "<b>x</b>" b', r'a \c "<code>: <text>" b', r'a "the \@ref x" b', 'a <tt>()&quot;</tt> b',
+                 r'a @ref tgt "x \"y\"" b')
+    AFTER = ' @ref tgt "Label" and \\c code'
+
+    def test_shifted_quotes(self):
+        def lines(text):
+            return [line for line, _ in refs.shifted_quotes(text)]
+
+        for text in self.SHIFTED:
+            with self.subTest(text=text):
+                self.assertEqual([2], lines(f'/** first\n    {text}{self.AFTER}\n*/\n'))
+                # a quote without a partner takes in nothing when no quote is after it
+                self.assertEqual([], lines(f'/** first\n    {text} \\c code\n*/\n'))
+        for text, _ in self.QUOTED_MARKUP:
+            with self.subTest(text=text):
+                self.assertEqual([2], lines(f'/** first\n    {text}\n*/\n'))
+        for text in self.UNSHIFTED:
+            with self.subTest(text=text):
+                self.assertEqual([], lines(f'/** first\n    {text}{self.AFTER}\n*/\n'))
+        # the quotes of code and of other comments do not count, and each comment is reported once
+        self.assertEqual([], lines('string s = "\\\\"; # "\\\\" \\c x "a"\nstring t = "a";\n'))
+        self.assertEqual([], lines('/** \\c "\\\\" */\nint i;\n/** \\c "a" */\n'))
+        self.assertEqual([(1, '\\c'), (3, '\\b')], refs.shifted_quotes(
+            '#! \\c "\\\\", \\c "a"\nint i;\n/** \\c "\\\\" \\b x "a" \\c "\\\\" \\c "b" */\n'))
+        # a string without markup loses nothing
+        self.assertEqual([], lines('/** \\"a\\" of 5" or 6" */\n'))
+        # an escaped quote ends the string if there is no other one; the string is the text up to the last quote
+        self.assertEqual([1], lines('/** \\c "\\\\" and \\c x \\"a\\" */\n'))
+        self.assertEqual([], lines('/** \\c "\\\\" and \\"a\\" \\c x */\n'))
+        # a tag in a literal string counts after a quote that was meant as its end
+        self.assertEqual([(1, '<b>')], refs.shifted_quotes('/** \\c "\\\\" <b>x</b> "a" */\n'))
+        # an HTML tag that is cut by the end of the string is lost, too
+        self.assertEqual([(1, '<a href="')], refs.shifted_quotes('/** 5" and <a href="x">y</a> */\n'))
+
+    def test_shifted_quotes_as_doxygen_reads_them(self):
+        quoted_markup = dict(self.QUOTED_MARKUP)
+        texts = self.SHIFTED + self.UNSHIFTED + tuple(quoted_markup)
+        with tempfile.TemporaryDirectory(prefix='qore-doxygen-quotes-') as directory:
+            root = Path(directory)
+            source = root / 'pages.dox'
+            source.write_text('/** @page target Target\n@section tgt Section\n*/\n' + ''.join(
+                f'/** @page p{i} Page\n{text}{self.AFTER}\n\n@anchor anchor{i}\n"q" @ref tgt "Second"\n*/\n'
+                for i, text in enumerate(texts)))
+            html, _ = self.run_doxygen(root, [source])
+            for i, text in enumerate(texts):
+                with self.subTest(text=text):
+                    page = (html / f'p{i}.html').read_text()
+                    complete = f'id="anchor{i}"' in page and '>Label</a>' in page and '>Second</a>' in page
+                    self.assertEqual(text not in self.SHIFTED, complete)
+                    if text in quoted_markup:
+                        self.assertIn(quoted_markup[text], page)
+
+    def test_sources_option(self):
+        with tempfile.TemporaryDirectory(prefix='qore-doc-sources-') as directory:
+            source = Path(directory) / 'A.qm'
+
+            def check(text):
+                source.write_text(text)
+                return subprocess.run([sys.executable, '-I', str(CHECKER), '--sources', str(source)], text=True,
+                                      capture_output=True, timeout=10)
+
+            result = check('# comment\n/** \\c "\\\\" or \\c "/"\n*/\nint i;\n')
+            self.assertEqual(1, result.returncode)
+            self.assertIn(f'{source}:2: Doxygen reads the markup \\c as part of a quoted string', result.stderr)
+            self.assertIn(r'write <tt>\\</tt> for a backslash', result.stderr)
+            self.assertIn('Checked 1 source files; 1 faults', result.stdout)
+            result = check('/** a ` character\n*/\nint i;\n')
+            self.assertEqual(1, result.returncode)
+            self.assertIn(f'{source}:1: unpaired backtick', result.stderr)
+            result = check('/** <tt>\\\\</tt> or \\c "/"\n*/\nint i;\n')
+            self.assertEqual((0, ''), (result.returncode, result.stderr))
+            self.assertIn('Checked 1 source files; 0 faults', result.stdout)
+
     def test_declarations(self):
         self.assertEqual([
             ('group', 'my_group'), ('class', 'Qore::A'), ('struct', 'Qore::Thread::S'), ('class', 'Qore::T'),
@@ -452,7 +534,8 @@ set(QORE_QDX_COMMAND "{python}" "${{CMAKE_SOURCE_DIR}}/qdx.py")
                                       'modules/**/*.dox.tmpl') for path in ROOT.glob(pattern)]
         self.assertGreater(len(paths), 1000)
         failures = [f'{path.relative_to(ROOT)}:{line}' for path in paths
-                    for line in refs.unpaired_backticks(path.read_text(encoding='utf-8', errors='replace'))]
+                    for text in [path.read_text(encoding='utf-8', errors='replace')]
+                    for line in refs.unpaired_backticks(text) + [line for line, _ in refs.shifted_quotes(text)]]
         self.assertEqual([], failures)
 
 

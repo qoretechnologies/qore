@@ -2695,8 +2695,8 @@ string doxygen_output = proc.process();
         }
 
         #! Returns the doc comment with the restrictions of the functional domains declared in the attribute list
-        /** as qpp documents the functional domains of builtin code: a "@par Restrictions:" paragraph that references
-            the parse options restricting the code
+        /** as qpp documents the functional domains of builtin code: a <tt>\@par Restrictions:</tt> paragraph that
+            references the parse options restricting the code
         */
         private *string addDomainRestrictions(*string doc, *string attrs) {
             if (!attrs) {

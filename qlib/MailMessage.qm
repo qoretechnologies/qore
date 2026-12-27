@@ -1428,9 +1428,9 @@ string data = Message::encodeSmtpData(msg.serializeRaw()) + ".\r\n";
         - the string, if it is an address
         - otherwise the first address in the string that is not in a comment (text in parentheses) or, if there is
           one, not in a quoted string (a quoted local part is part of an address), and that starts
-          after white space or one of <tt>,;:<>()[]"</tt> (or at the start of the string) and ends before white
-          space, one of <tt>,;:<>()[]"'/?#&{}|!*\\</tt> or the end of the string, with only format characters
-          between them and the address (ex: \c "j@x.com" for <tt>"j\@x.com (John)"</tt>,
+          after white space or one of <tt>,;:&lt;&gt;()[]&quot;</tt> (or at the start of the string) and ends before
+          white space, one of <tt>,;:&lt;&gt;()[]&quot;'/?\#&amp;{}|!*\\</tt> or the end of the string, with only format
+          characters between them and the address (ex: \c "j@x.com" for <tt>"j\@x.com (John)"</tt>,
           <tt>"(v\@x.com) j\@x.com"</tt> or <tt>"j\@x.com?subject=hi"</tt>)
 
         @note an address with non-ASCII characters can only be sent to an SMTP server that supports the \c SMTPUTF8
