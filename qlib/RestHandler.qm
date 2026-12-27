@@ -209,8 +209,13 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
     hash<auto> putRename(hash<auto> cx, *hash<auto> ah) {
         if (!exists cx.body.newPath)
             return RestHandler::make400("missing 'newPath' parameter for rename(%y)", h.path);
+        # the new name is a name in the same directory: a path could lead anywhere in the file system
+        string name = cx.body.newPath;
+        if (name == "" || name == "." || name == ".." || name =~ /[\/\0]/) {
+            return RestHandler::make400("%y is not the name of a file", name);
+        }
         try {
-            rename(h.path, cx.body.newPath);
+            rename(h.path, dirname(h.path) + "/" + name);
         } catch (hash<ExceptionInfo> ex) {
             return RestHandler::make400("rename (%y): %s: %s", h.path, ex.err, ex.desc);
         }
@@ -225,13 +230,13 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
       arguments could also be passed in the message body; see @ref restargs for more information)
     - <tt>&quot;PUT /files/info.txt/chmod;mode=420 HTTP/1.1&quot;</tt>: calls the putChmod() method above (note that
       420 = 0644)
-    - <tt>&quot;PUT /files/info.txt/rename;newPath=/tmp/old.txt HTTP/1.1&quot;</tt>: calls the putRename() method
+    - <tt>&quot;PUT /files/info.txt/rename;newPath=old.txt HTTP/1.1&quot;</tt>: calls the putRename() method
       above
     - <tt>&quot;PUT /files/info.txt?action=chown;user=username HTTP/1.1&quot;</tt>: calls the putChown() method above
       (such arguments could also be passed in the message body; see @ref restargs for more information)
     - <tt>&quot;PUT /files/info.txt?action=chmod;mode=420 HTTP/1.1&quot;</tt>: calls the putChmod() method above
       (note that 420 = 0644)
-    - <tt>&quot;PUT /files/info.txt?action=rename;newPath=/tmp/old.txt HTTP/1.1&quot;</tt>: calls the putRename()
+    - <tt>&quot;PUT /files/info.txt?action=rename;newPath=old.txt HTTP/1.1&quot;</tt>: calls the putRename()
       method above
 
     @section rest_context_argument REST Handler Context Argument
