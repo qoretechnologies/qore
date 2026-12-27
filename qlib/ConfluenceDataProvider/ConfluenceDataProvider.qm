@@ -200,6 +200,11 @@ module ConfluenceDataProvider {
     filter expression language, so a search does not happen entirely on the server, and each operator says
     for itself whether the service can evaluate it.
 
+    A condition on a date of a task (\c createdAt, \c dueAt or \c completedAt) takes a date, or ISO 8601 text with a
+    time zone.  A number is not sent to Confluence, as its unit is not known: a search with a number finds no task,
+    and an update is refused with \c WHERE-ERROR.  The date options of the \c getTasks action, such as
+    \c created-at-from, take epoch milliseconds, as in the REST API.
+
     A task is created by writing a checkbox into a page and cannot be created or deleted through the API, so
     that table reads and updates only.  An update carries the record's current \c version, which is
     Confluence's optimistic locking.
