@@ -38,7 +38,7 @@
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -786,6 +786,10 @@ module SharePointDataProvider {
 
     @section sharepointdataproviderrelnotes Release Notes
 
+    @subsection sharepointdataproviderv1_6 SharePointDataProvider v1.6
+    - the \c password of the \c create-sharing-link action is declared as sensitive
+      (<a href="https://github.com/qoretechnologies/qore/issues/10317">issue 10317</a>)
+
     @subsection sharepointdataproviderv1_5 SharePointDataProvider v1.5
     - the events for new and modified files can be limited to a folder, with or without its subfolders, and to file
       names that match a mask, and the event for new folders to a folder; see
@@ -797,8 +801,6 @@ module SharePointDataProvider {
       not give
     - an item that Microsoft Graph reports more than once in a poll is judged by its last entry only, and raises at most
       one event
-    - the \c password of the \c create-sharing-link action is declared as sensitive
-      (<a href="https://github.com/qoretechnologies/qore/issues/10317">issue 10317</a>)
 
     @subsection sharepointdataproviderv1_4 SharePointDataProvider v1.4
     - pagination next-link URLs in error messages are masked with @ref Util::mask_diagnostic_url()

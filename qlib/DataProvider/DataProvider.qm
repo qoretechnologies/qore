@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.62";
+    version = "3.63";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_63 DataProvider v3.63
+    - the removal of an application, by the rollback of a failed module load or with
+      @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "deregisterDynamicApp()", keeps the actions
+      of other applications with the same connection scheme in
+      @ref DataProvider::DataProviderActionCatalog::getActionsForScheme() "getActionsForScheme()"
 
     @section dataprovider_v3_62 DataProvider v3.62
     - a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" that fails or is aborted no longer flushes its
