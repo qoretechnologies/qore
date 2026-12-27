@@ -84,6 +84,7 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
         addTestCase("values that hold an iterator", \iteratorTest());
         addTestCase("containers of the index in others of the index", \nestedTest());
         addTestCase("containers that hold themselves", \selfTest());
+        addTestCase("containers of the index that hold themselves are kept", \selfKeptTest());
         set_return_value(main());
     }
 
@@ -622,6 +623,48 @@ class DeserializedSharedContainersTest inherits QUnit::Test {
                         string what = sprintf("%s of %s, data %d, %s", outer, i.key, n, indexed ? "index" : "in place");
                         refused(data(outer, i.key, (container(i.value, "auto", (self_ref,)),), index, indexed),
                             what);
+                    }
+                }
+            }
+        }
+    }
+
+    #! Returns the element k of a list, or the member "k<k>" of a hash, as container() makes them
+    private auto step(auto v, int k) {
+        return v.typeCode() == NT_LIST ? v[k] : v{"k" + k};
+    }
+
+    #! A list or hash of the index that holds itself is kept as an element of a plain list or hash
+    private selfKeptTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            hash<auto> self_ref = {"_index": "self"};
+            list<hash<auto>> indexes = (
+                {"self": container(i.value, "auto", (self_ref,))},
+                {"self": container(i.value, "auto", (1, container(i.value, "auto", (self_ref,))))},
+                {"other": container(i.value, "auto", (self_ref,)),
+                    "self": container(i.value, "auto", ({"_index": "other"},))},
+            );
+            list<list<int>> paths = ((0,), (1, 0), (0, 0));
+            int n = 0;
+            foreach hash<auto> index in (indexes) {
+                list<int> path = paths[n++];
+                foreach string outer in ("list", "hash") {
+                    foreach bool indexed in (False, True) {
+                        string what = sprintf("%s of %s, data %d, %s", outer, i.key, n, indexed ? "index" : "in place");
+                        auto kept = Serializable::deserialize(data(outer, i.key, (self_ref,), index, indexed));
+                        assertEq(1, kept.size(), what);
+                        auto v = outer == "list" ? kept[0] : kept.k0;
+                        int size = v.size();
+                        # three times around the cycle, the container has the same type and size
+                        for (int round = 0; round < 3; ++round) {
+                            foreach int k in (path) {
+                                v = step(v, k);
+                            }
+                            assertEq(i.value + "<auto>", v.fullType(), what + ": type, round " + round);
+                            assertEq(size, v.size(), what + ": size, round " + round);
+                        }
+                        assertEq({"list": (1, 2), "hash": {"a": 1}}, Serializable::deserialize(good),
+                            what + ": the next call");
                     }
                 }
             }
