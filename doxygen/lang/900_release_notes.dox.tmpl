@@ -8386,6 +8386,10 @@
       new token when a request is rejected with HTTP status code 401
       (see @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClient "EmpathicBuildingRestClient")
       (<a href="https://github.com/qoretechnologies/qore/issues/9998">issue 9998</a>)
+    - @ref salesforcerestclientintro "SalesforceRestClient" module: an expired token that the server reports with HTTP
+      status code 403 is renewed, and a login whose new token is not accepted ends with an error (see
+      @ref SalesforceRestClient::SalesforceRestClientBase::isAuthTokenError() "isAuthTokenError()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

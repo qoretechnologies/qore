@@ -12393,6 +12393,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
+    #! Returns @ref True if a response refuses the authentication of the request
+    /** @param status_code the HTTP status code of the response
+        @param info the information of the request
+        @param body the body of the response as received
+
+        @since %RestClient 2.46
+    */
+    bool isRefusedResponse(*int status_code, *hash<auto> info, auto body) {
+        return status_code == 401 || (exists status_code && isAuthTokenError(status_code,
+            info."response-headers" ?? {}, False, info."body-content-type", body));
+    }
+
     #! Returns @ref True if a URL has the origin of the client's current URL
     /** The answer to a token request can give the client a URL of another origin
 
@@ -12575,7 +12587,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
                 }
-                add_note = refused && (prior_redirects || h.status_code == 401);
+                add_note = refused && (prior_redirects || isRefusedResponse(h.status_code, info, h.body));
                 if (negotiate_retry && h.status_code == 401 && (!refused || refused.repeat)
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
                     negotiate_retry = False;
@@ -12602,7 +12614,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
                 }
-                add_note = refused && (prior_redirects || info."response-code" == 401);
+                add_note = refused
+                    && (prior_redirects || isRefusedResponse(info."response-code", info, info."response-body"));
                 if (negotiate_retry && info."response-code" == 401 && (!refused || refused.repeat)
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
                     negotiate_retry = False;
@@ -16575,8 +16588,9 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 if (!refused) {
                     refused = rc.getRefusedRedirect(method, resp.info.redirects, True);
                 }
-                add_note = refused && (prior_redirects || refused_response || resp."code" == 401);
                 string rbody = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
+                add_note = refused
+                    && (prior_redirects || refused_response || rc.isRefusedResponse(resp."code", resp.info, rbody));
 
                 # check for Negotiate challenge and retry before other auth mechanisms
                 if (!negotiate_retried && resp."code" == 401 && (!refused || refused.repeat)

@@ -257,6 +257,9 @@ resp = rc.restGet("/api/data");
       <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
     - a signed request that is sent again has only its new signature
       (<a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - added @ref RestClientIo::RestClientIo::isTokenErrorResponse() "RestClientIo::isTokenErrorResponse()", with which
+      a subclass tells which responses report a rejected token
+      (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
 
     @subsection restclientio_v1_28 Version 1.28
     - a request header replaces all spellings of a default header, including in event streams
@@ -4761,7 +4764,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared.serialized_body, req_to, False, req_opts);
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
-            add_note = refused && raw_resp.status_code == 401;
+            add_note = refused && isRefusedResponse(raw_resp);
 
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (raw_resp.status_code == 401 && (!refused || refused.repeat)
@@ -4777,8 +4780,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     False, req_opts);
             }
 
-            # 4. If 401 and OAuth2 configured, try to refresh token and retry once
-            if (raw_resp.status_code == 401 && (!refused || refused.same_origin) && canRetryAuth()) {
+            # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
+            if ((!refused || refused.same_origin) && canRenewToken(raw_resp, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
@@ -4795,7 +4798,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
 
-            add_note = refused && (add_note || raw_resp.status_code == 401);
+            add_note = refused && (add_note || isRefusedResponse(raw_resp));
             processFinalNegotiateResponse(raw_resp.headers, negotiate_context);
 
             # 5. Deserialize
@@ -6321,7 +6324,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     getCookieRequestOptions(shdr));
 
             refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
-            add_note = refused && raw.status_code == 401;
+            add_note = refused && isRefusedResponse(raw);
 
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (raw.status_code == 401 && (!refused || refused.repeat)
@@ -6331,8 +6334,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 request_context = prepared.request_context;
             }
 
-            # 5. If 401 and OAuth2 configured, try to refresh token and retry once
-            if (raw.status_code == 401 && (!refused || refused.same_origin) && canRetryAuth()) {
+            # 5. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
+            if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
@@ -6349,7 +6352,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
 
-            add_note = refused && (add_note || raw.status_code == 401);
+            add_note = refused && (add_note || isRefusedResponse(raw));
             processFinalNegotiateResponse(raw.headers, negotiate_context);
 
             # 6. Deserialize
@@ -8337,6 +8340,35 @@ rest.addSensitiveHeaders("Qorus-Token");
                 return;
             }
             getNewTokenIntern();
+        }
+
+        #! Returns @ref True if a response rejects the token of the request
+        /** The default is an answer with HTTP status code 401; subclasses for servers that report an expired token
+            in another way can override this method.
+
+            @param resp the raw response, with \c status_code, \c headers and \c body
+
+            @return @ref True if a new token should be acquired
+
+            @since RestClientIo 1.29
+        */
+        bool isTokenErrorResponse(hash<auto> resp) {
+            return resp.status_code == 401;
+        }
+
+        #! Returns True if a rejected request can be sent again with another token
+        /** @param resp the raw response
+            @param hdr the prepared headers of the rejected request, with lowercase names
+
+            @since RestClientIo 1.29
+        */
+        private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+            return isTokenErrorResponse(resp) && canRetryAuth();
+        }
+
+        #! Returns True if a response refuses the authentication of the request
+        private bool isRefusedResponse(hash<auto> resp) {
+            return resp.status_code == 401 || isTokenErrorResponse(resp);
         }
 
         #! Returns True if a 401 retry is possible
@@ -12025,12 +12057,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                     continue;
                 }
 
-                # 401: attempt OAuth2 token refresh + retry once, but only when the
+                # the token was rejected: attempt OAuth2 token refresh + retry once, but only when the
                 # connection actually has a usable OAuth2 refresh configuration.
                 # canPingOAuth2Refresh() prevents a non-OAuth (e.g. API-key) connection
                 # from entering the OAuth2 refresh path merely because oauth2_auto_refresh
                 # defaults to True — the 401 is surfaced as a normal ping error instead.
-                if (status_code == 401 && !auth_retried
+                if (!auth_retried && rcio.isTokenErrorResponse(resp)
                         && (ping_opts.oauth2_auto_refresh ?? True)
                         && rcio.canPingOAuth2Refresh()) {
                     auth_retried = True;

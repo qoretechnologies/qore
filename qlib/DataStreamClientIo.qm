@@ -584,10 +584,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
 
         refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
-        add_note = refused && raw.status_code == 401;
+        add_note = refused && isRefusedResponse(raw);
 
-        # 401 retry for OAuth2
-        if (raw.status_code == 401 && (!refused || refused.same_origin) && canRetryAuth()) {
+        # the token was rejected: retry for OAuth2
+        if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
             try {
                 refreshTokenForRequest(hdr);
             } catch () {
