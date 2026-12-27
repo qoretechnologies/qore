@@ -6669,20 +6669,23 @@ hash<auto> sub myTool(*hash<auto> args) {
         # the modern task store and never reaches the session-scoped one below.  A modern
         # request carries no session, so falling through would fail the call instead of
         # running it; every other task method routes modern requests away for the same reason.
+        # The tool that runs is the one whose Mcp-Param-* headers were checked: a modern call looks its tool up once
+        # (qore#10176)
+        *hash<McpToolInfo> info;
         if (cx.mcp_modern) {
-            *hash<McpToolInfo> tinfo = findToolForRequest(cx, params.name);
-            if (!tinfo) {
+            info = findToolForRequest(cx, params.name);
+            if (!info) {
                 throw "MCP-SERVER-ARG-ERROR", sprintf("Tool %y is unknown; known tools: %y",
                     params.name, getKnownToolNames(cx)), JRE_InvalidParams;
             }
             # a client that sent the task augmentation asked for task execution explicitly;
             # with no augmentation the server's own policy decides
             if (exists getTaskAugmentation(params)) {
-                checkTaskAugmentationAllowed(cx, tinfo);
-                return toolsCallAsModernTask(cx, tinfo, params);
+                checkTaskAugmentationAllowed(cx, info);
+                return toolsCallAsModernTask(cx, info, params);
             }
-            if (shouldCreateTask(cx, tinfo, params)) {
-                return toolsCallAsModernTask(cx, tinfo, params);
+            if (shouldCreateTask(cx, info, params)) {
+                return toolsCallAsModernTask(cx, info, params);
             }
         } else {
             # Check if this should be a task-based call.  The standard MCP
@@ -6696,10 +6699,12 @@ hash<auto> sub myTool(*hash<auto> args) {
             }
         }
 
-        *hash<McpToolInfo> info = findToolForCall(cx, params.name);
-        if (!info) {
-            throw "MCP-SERVER-ARG-ERROR", sprintf("Tool %y is unknown; known tools: %y", params.name,
-                getKnownToolNames(cx));
+        if (!cx.mcp_modern) {
+            info = findToolForCall(cx, params.name);
+            if (!info) {
+                throw "MCP-SERVER-ARG-ERROR", sprintf("Tool %y is unknown; known tools: %y", params.name,
+                    getKnownToolNames(cx));
+            }
         }
         hash<auto> mrtr = cx.mcp_modern ? getMrtrRetryContext(cx, "tools/call", params) : {};
         hash<McpToolCallContext> call_info = <McpToolCallContext>{
