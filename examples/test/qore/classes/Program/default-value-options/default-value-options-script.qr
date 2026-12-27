@@ -1,0 +1,52 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# run by default-value-options.qtest
+
+%modern
+%no-thread-info
+%no-child-restrictions
+
+# functions of this restricted Program, which are compiled code in an executable: an open Program imports them, and
+# another open Program calls them there; they run in this Program
+
+int sub script_default(int v = call_function("gettid")) {
+    return v;
+}
+
+int sub script_two(int a, int b = 22, int v = call_function("gettid")) {
+    return v;
+}
+
+int sub script_plain(int a = 7) {
+    return a;
+}
+
+int sub script_body() {
+    return call_function("gettid");
+}
+
+const Functions = ("script_default", "script_two", "script_plain", "script_body");
+
+const Caller = "%modern
+
+string sub call(Program p, string name, *softlist<auto> args) {
+    try {
+        return sprintf('%y', p.callFunctionArgs(name, args));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+sub main() {
+    Program caller(PO_NEW_STYLE);
+    caller.parse(Caller, "caller");
+    Program importer(PO_NEW_STYLE);
+    map importer.importFunction($1), Functions;
+    printf("the caller is open: %y\n", caller.callFunction("call", caller, "gettid") != "INVALID-FUNCTION-ACCESS");
+    foreach string name in (Functions) {
+        printf("%s: %s\n", name, caller.callFunction("call", importer, name, name == "script_two" ? (21,) : ()));
+    }
+}
+
+main();
