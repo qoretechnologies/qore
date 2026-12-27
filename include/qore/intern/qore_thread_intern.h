@@ -9167,9 +9167,10 @@ DLLLOCAL void q_destructor_stack_floor_leave();
       A block that needs much stack fails a few times near the end of the stack only, and is not affected, unless
       exit blocks have failed a thousand times before it
 
-    In a call into a sandbox with a stack size limit the step goes beyond the limit of the innermost such call, but
-    never beyond the limit that was in force before that call (an outer sandbox's or the thread's own), so the stack
-    guard is not used there.  It is not given where a sandbox's stack is closed.
+    In a call into a sandbox with a stack size limit the step goes beyond the one limit in force, the thread's own or
+    that of the innermost such call, and never beyond that of another call; it is not given where another call's limit
+    is in force, nor beyond a sandbox's limit in a trusted build or a module's init closure, nor where a sandbox's
+    stack is closed (see QoreSandboxBudgetStack::getExitBlockStepLimit()).
 */
 //@{
 //! The stack that registering an exit block requires

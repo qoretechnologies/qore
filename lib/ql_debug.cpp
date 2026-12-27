@@ -64763,6 +64763,19 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     qore_sandbox_dbg_fail_next_budgets(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+
+//! Returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without a limit
+/** An exit block that gets stack beyond the limit has that limit while it runs (see
+    design/native-block-exit-handlers.md)
+*/
+static QoreValue f_dbg_stack_limit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_MANAGE_STACK
+    return static_cast<int64>(qore_dbg_stack_limit());
+#else
+    return 0;
+#endif
+}
+
 namespace {
 //! a stack location of an external module, as the language modules push when their code calls Qore code (qore#8257)
 class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
@@ -67773,6 +67786,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_budgets", f_dbg_sandbox_fail_next_budgets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_stack_limit", f_dbg_stack_limit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");

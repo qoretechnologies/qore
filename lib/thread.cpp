@@ -5475,6 +5475,18 @@ size_t qore_dbg_close_stack() {
 void qore_dbg_restore_stack(size_t limit) {
     thread_data.get()->setStackLimit(limit);
 }
+
+size_t qore_dbg_stack_limit() {
+    const ThreadData* td = thread_data.get();
+    if (!td->stack_limit) {
+        return 0;
+    }
+#ifdef STACK_DIRECTION_DOWN
+    return td->stack_start - td->stack_limit;
+#else
+    return td->stack_limit - td->stack_start;
+#endif
+}
 #endif
 
 // the stack check of check_stack_intern() for a frame that is not allocated yet (qore#6414); a function of its own, so
@@ -5585,19 +5597,17 @@ static size_t exit_block_step_limit(const ThreadData* td, size_t pos) {
         return 0;
     }
     size_t limit = stack_limit_at(pos, QORE_EXIT_BLOCK_STACK_STEP);
-    if (td->sandbox_budgets.hasStackBudget()) {
-        // the step goes beyond the limit of the innermost sandbox only, and never beyond the limit outside it, which is
-        // another sandbox's or the thread's own: the guard is not used in a call with a sandbox's stack limit
-        size_t outer;
-        if (!td->sandbox_budgets.getEnclosingStackLimit(call_stack_limit(td), outer)) {
-            return 0;
-        }
-        return outer && stack_left(pos, outer) < QORE_EXIT_BLOCK_STACK_STEP ? outer : limit;
+    size_t current = call_stack_limit(td);
+    if (!td->sandbox_budgets.getExitBlockStepLimit(td->current_pgm, current, limit)) {
+        return 0;
     }
 #if QORE_DESTRUCTOR_STACK_SLICE > 0
     return limit;
 #else
-    return 0;
+    // the thread has no guard that a block can use here
+    size_t own = current;
+    td->sandbox_budgets.getOuterStackLimit(own);
+    return !own || stack_left(pos, own) >= stack_left(pos, limit) ? limit : own;
 #endif
 }
 
@@ -5655,7 +5665,9 @@ QORE_INTERN_NOINLINE void QoreExitBlockStackHelper::enter(const ExceptionSink& p
         }
     }
     if (left < QORE_EXIT_BLOCK_STACK_STEP) {
-        if (size_t step_limit = exit_block_step_limit(td, pos)) {
+        // another sandbox's limit can be nearer than what is left: the block keeps that then
+        size_t step_limit = exit_block_step_limit(td, pos);
+        if (step_limit && stack_left(pos, step_limit) > left) {
             limit = step_limit;
             stepped = td->exit_block_stepped = true;
         }
@@ -5717,7 +5729,7 @@ void QoreExitBlockStackHelper::leave() {
 }
 #endif
 
-size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved) {
+size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved, size_t* end) {
 #ifdef QORE_MANAGE_STACK
     assert(bytes > 0);
     ThreadData* td = thread_data.get();
@@ -5727,11 +5739,17 @@ size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved) {
 #ifdef STACK_DIRECTION_DOWN
     // the lowest address the call may reach; a thread with no stack guard (0) has no limit of its own
     limit = static_cast<size_t>(bytes) >= pos ? 1 : pos - static_cast<size_t>(bytes);
+    if (end) {
+        *end = limit;
+    }
     if (td->stack_limit && limit <= td->stack_limit) {
         return 0;
     }
 #else
     limit = static_cast<size_t>(bytes) > SIZE_MAX - pos ? SIZE_MAX : pos + static_cast<size_t>(bytes);
+    if (end) {
+        *end = limit;
+    }
     if (td->stack_limit && limit >= td->stack_limit) {
         return 0;
     }

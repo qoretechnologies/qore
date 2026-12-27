@@ -39,6 +39,7 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/qore_program_private.h"
 
 #include <algorithm>
 #include <cassert>
@@ -945,6 +946,15 @@ void QoreSandboxBudgetStack::resumeCharge() {
     qore_sb_set_charge(saved);
 }
 
+//! Returns the tighter one of two stack limit addresses
+static inline size_t qore_sandbox_tighter_stack(size_t a, size_t b) {
+#ifdef STACK_DIRECTION_DOWN
+    return a > b ? a : b;
+#else
+    return a < b ? a : b;
+#endif
+}
+
 void QoreSandboxBudgetStack::suspendLoader() noexcept {
     // see reserveLoaderFloor(): nothing is allocated
     assert(charge_floors.capacity() > charge_floors.size());
@@ -1159,7 +1169,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
                 accounts_add_own(member);
             }
             if (index < floor.frames) {
-                frames.push_back({budget, owner, true, 0, 0, nullptr, false});
+                frames.push_back({budget, owner, true, 0, 0, 0, nullptr, false});
                 budget->ref();
             }
         }
@@ -1172,7 +1182,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
         carrier->caller_carrier = caller_code || outer_caller;
         carrier->build_own_carrier = build_own;
         charge = nullptr;
-        frames.push_back({carrier, owner, false, 0, 0, nullptr, false});
+        frames.push_back({carrier, owner, false, 0, 0, 0, nullptr, false});
     } catch (std::bad_alloc&) {
         if (charge) {
             charge->deref();
@@ -1206,10 +1216,11 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
 }
 
 void QoreSandboxBudgetStack::pushFrame(QoreSandboxCallBudget* budget, const void* owner) {
-    frames.push_back({budget, owner, false, 0, 0, nullptr, false});
+    frames.push_back({budget, owner, false, 0, 0, 0, nullptr, false});
     Frame& frame = frames.back();
     if (budget->stack_bytes > 0) {
-        frame.applied_stack_limit = qore_sandbox_tighten_stack(budget->stack_bytes, frame.saved_stack_limit);
+        frame.applied_stack_limit = qore_sandbox_tighten_stack(budget->stack_bytes, frame.saved_stack_limit,
+            &frame.own_stack_limit);
     }
     // the memory of the storage the thread creates from now on is charged to the call
     if (budget->charge) {
@@ -1527,16 +1538,54 @@ int64 QoreSandboxBudgetStack::findStackLimit(size_t limit) const {
     return 0;
 }
 
-bool QoreSandboxBudgetStack::getEnclosingStackLimit(size_t limit, size_t& outer) const {
-    if (frames.empty()) {
-        return false;
+//! Returns true if the code of \a pgm runs in an entry into the sandbox \a sm: in its own one, or it has none
+static bool qore_program_runs_in_entry(QoreProgram* pgm, const QoreSandboxManager* sm) {
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    if (!pp->hasSandboxManager()) {
+        return true;
     }
-    // an inner call whose limit is not in force has the limit of an outer call, which is not its own
-    const Frame& frame = frames.back();
-    if (!frame.applied_stack_limit || frame.applied_stack_limit != limit) {
-        return false;
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    pp->getSandboxManagerRefs(own_ptr, creator_ptr);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    return qore_sandbox_is_caller(*own, sm) || qore_sandbox_is_caller(*creator, sm);
+}
+
+bool QoreSandboxBudgetStack::getExitBlockStepLimit(QoreProgram* running, size_t current,
+        size_t& limit) const {
+    // the init closure of a module is not a part of the entries below its floor
+    size_t first = firstOwnFrame();
+    const Frame* innermost = nullptr;
+    for (size_t i = first; i < frames.size(); ++i) {
+        if (!frames[i].applied_stack_limit) {
+            continue;
+        }
+        // the first one that tightened the limit saved the thread's own
+        if (frames[i].saved_stack_limit != current) {
+            innermost = &frames.back();
+            if (innermost->budget->carrier || innermost->applied_stack_limit != current
+                // code of another sandbox, which the thread was in before: the limit is not that of its own call
+                || (running && !qore_program_runs_in_entry(running, innermost->budget->getManager()))) {
+                return false;
+            }
+        }
+        break;
     }
-    outer = frame.saved_stack_limit;
+    // ... but the loader's code that it calls is
+    for (size_t i = first; i < frames.size(); ++i) {
+        if (frames[i].budget->caller_carrier) {
+            first = 0;
+            break;
+        }
+    }
+    for (size_t i = first; i < frames.size(); ++i) {
+        const Frame& frame = frames[i];
+        if (!frame.own_stack_limit || &frame == innermost) {
+            continue;
+        }
+        limit = qore_sandbox_tighter_stack(limit, frame.own_stack_limit);
+    }
     return true;
 }
 

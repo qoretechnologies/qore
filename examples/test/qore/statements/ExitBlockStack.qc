@@ -20,11 +20,64 @@ class ExitBlockStackBase inherits QUnit::Test {
             "256 KB": "262144 8 40",
             "1 MB": "1048576 8 40",
             "a sandbox with 192 KB": "1048576 8 40 196608",
+            # the thread's own limit is the one in force
+            "a sandbox with 1 MB in 256 KB": "262144 8 16 1048576",
             # an outer sandbox's limit is far behind the inner one
             "a sandbox with 192 KB in one with 512 KB": "1048576 8 16 196608 524288",
             # the block cannot get more than the outer sandbox's limit
             "a sandbox with 1 MB in one with 192 KB": "2097152 8 16 1048576 196608",
             "a sandbox with 192 KB in one with 196 KB": "1048576 8 16 196608 200704",
+        };
+
+        #! the arguments of exit-block-limits.q, and if exit blocks get stack beyond the limit that their code has
+        /** None gets stack beyond the limit of another call into a sandbox
+        */
+        const Limits = {
+            "thread call 0 192000": True,
+            # a sandbox's limit holds in a trusted build
+            "thread build 0 192000": False,
+            # the thread's own limit is in force, and the sandbox's is far behind it, or nearer than the step
+            "own call 0 100000": True,
+            "own call 0 2048": True,
+            "own build 0 2048": True,
+            "short call 0 100000": True,
+            "nested call 800000 192000": True,
+            "nested build 800000 192000": False,
+            # the outer limit is nearer than the step
+            "near call 800000 192000": True,
+            # ... or the one in force
+            "nested call 192000 800000": False,
+            "nested call 192000 0": False,
+            # the outer sandbox's code created the Program
+            "created call 400000 200000": True,
+            "created call 400000 400000": False,
+            "created build 400000 400000": False,
+            "back call 200000 800000": False,
+            "back call 192000 400000": False,
+            # the code of the sandbox that loads a module, called by the module's init closure
+            "loader call 460000 400000": False,
+            "loader-twice call 460000 400000": False,
+            "loader build 460000 400000": False,
+            "loader call 420000 400000": False,
+            "loader call 350000 400000": False,
+            "loader call 350000 0": False,
+            "loader build 350000 0": False,
+            # the module's init closure calls another sandbox
+            "other call 100000 400000": True,
+            "other call 0 400000": True,
+            "other-back call 0 400000": True,
+            # ... which has a limit of its own
+            "other call 0 100000": False,
+            "other build 100000 400000": False,
+            # ... or runs destructors on their slice of the stack guard
+            "destructor call 0 0": True,
+            "destructor call 100000 0": True,
+            # the inner sandbox's code calls code without a sandbox
+            "callback call 800000 200000": True,
+            "callback call 200000 210000": False,
+            # ... or starts a thread
+            "spawn call 400000 200000": True,
+            "spawn call 200000 400000": False,
         };
 
         #! the numbers of calls after which a function runs in the IR interpreter and in native code
@@ -54,6 +107,7 @@ class ExitBlockStackBase inherits QUnit::Test {
 
         foreach string mode in (ExecModeHarness::ExecModes) {
             string m = mode;
+            addPartCase(4, "limits of sandboxes: " + m, sub () { checkLimits(m); });
             # the modes that compile the code take longer
             if (m == "tiered") {
                 addPartCase(3, "exit blocks at the end of the stack: " + m, sub () { checkForms(m); });
@@ -94,6 +148,11 @@ class ExitBlockStackBase inherits QUnit::Test {
         string source = get_script_dir() + "/exit-block-stack/" + name + ".q";
         string prefix = (timeout_cmd ? timeout_cmd + " -s KILL 240 " : "")
             + sprintf("env LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' ", libqore_dir, libqore_dir);
+        if (name == "exit-block-limits") {
+            # the modules that it loads
+            prefix += sprintf("QORE_MODULE_DIR='%s/../misc/module-loader/stopped-module-load:%s' ", get_script_dir(),
+                ENV.QORE_MODULE_DIR ?? "");
+        }
         if (mode !~ /^-/) {
             return ExecModeHarness::run(sprintf("%s'%s' -b --exec-mode=%s '%s' %s", prefix, qore_bin, mode, source,
                 args));
@@ -137,6 +196,20 @@ class ExitBlockStackBase inherits QUnit::Test {
                     : "^TEST(,STACK-LIMIT-EXCEEDED)?$|^STACK-LIMIT-EXCEEDED,TEST$", l[4], label);
             }
             assertEq(30, count, mode + ", " + run.key);
+        }
+    }
+
+    #! the stack that exit blocks get ends at the limits of the other calls into sandboxes
+    private checkLimits(string mode) {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        foreach hash<auto> i in (Limits.pairIterator()) {
+            assertEq(sprintf("%y|False|\n", i.value), runProgram("exit-block-limits", mode, i.key),
+                mode + ": " + i.key);
         }
     }
 

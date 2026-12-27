@@ -170,11 +170,22 @@ The code of an exit block releases what the code before it took, so it must be a
   left between the two, it runs without the reserve (documented).
 - **The step** (`QoreExitBlockStackHelper`): a block that runs because of `STACK-LIMIT-EXCEEDED` and starts with less
   than `QORE_EXIT_BLOCK_STACK_STEP` gets the step out of the stack guard, once for all nested blocks.  In a call into a
-  sandbox with a stack size limit the step goes beyond the limit of the innermost such call instead, at most up to the
-  limit that was in force before it (`QoreSandboxBudgetStack::getEnclosingStackLimit()`): an outer sandbox's or the
-  thread's own, never into the guard.  Not where a sandbox's stack is closed.  So a block does not get the whole step
-  if that limit is less than the step away, and none if the limit of the innermost call is not the one in force (it is
-  larger than what the thread or an outer call has left): there the block has only what is left.
+  sandbox with a stack size limit (`QoreSandboxBudgetStack::getExitBlockStepLimit()`):
+  - if the thread's own limit is the one in force (the sandbox's is larger than what the thread has left), the step goes
+    beyond it as without a sandbox, but not beyond the limit of any sandbox that the thread is in,
+  - if the limit of the innermost entry into a sandbox is the one in force, the step goes beyond this one, but not
+    beyond that of another entry; near the end of the thread's stack it can use a part of the stack guard, less than
+    without a sandbox, as it is counted from where the block starts,
+  - otherwise there is no step, and the block has only what is left: where the limit of another entry is in force, in
+    code of a sandbox that the thread was in before the innermost entry (such a call makes no entry), beyond a
+    sandbox's limit in a trusted build or in a module's init closure (the innermost entry there carries a charge and
+    does not say whose limit is in force), where a deferred deletion has moved the sandbox's limit that is in force
+    (`QoreElidedStackHelper`), and where a sandbox's stack is closed.
+
+  A block also gets less than the step if one of the limits that hold is less than the step away.  The limits of the
+  code that loads a module do not count in the module's init closure (`suspendLoader()`), also in a destructor that
+  runs there on its slice of the guard, but in code of the loader's sandboxes that the closure calls and in a trusted
+  build that it runs.
 - **Functions that an exit block calls** register their own blocks with the step instead of the reserve, as code on a
   destructor's slice of the guard does.  The block runs with the reserve at a normal exit, so what a function does that
   it calls is done, too, unless the block uses more than the difference before the call.  An exit block written in the

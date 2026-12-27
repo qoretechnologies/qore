@@ -485,14 +485,26 @@ public:
     */
     DLLLOCAL bool getOuterStackLimit(size_t& limit) const;
 
-    //! Returns true if the limit in force is the stack limit of the thread's innermost call into a sandbox
-    /** @param limit the limit in force
-        @param outer the limit that was in force before that call: that of an outer call into a sandbox or the thread's
-        own, or 0 if there was none
+    //! Gets the limit up to which the step of an exit block can go (see QoreExitBlockStackHelper)
+    /** If the thread's own limit is in force, or an exit block runs on a destructor's slice of the guard, the step goes
+        beyond it, but not beyond that of any entry into a sandbox.
 
-        Used for the step of an exit block (see QoreExitBlockStackHelper), which goes beyond that call's own limit only
+        If a sandbox's limit is in force, the step goes beyond it only if it is the limit of the thread's innermost
+        entry and the running code is that sandbox's or has none.  The limits of all other entries hold; the thread's
+        own does not, so a step that starts near it can use a part of the stack guard, less than without a sandbox.
+        The code that a trusted build or a module's init closure runs gets no step there: the innermost entry carries
+        a charge, and does not say whose limit is in force.
+
+        The limits of the code that loads a module do not count in the module's init closure, but in code of the
+        loader's sandboxes that the closure calls, and in a trusted build that it runs.
+
+        @param running the running Program or nullptr
+        @param current the stack limit in force
+        @param limit the limit with the whole step on input; tightened to those of the other entries
+
+        @return false if there is no step
     */
-    DLLLOCAL bool getEnclosingStackLimit(size_t limit, size_t& outer) const;
+    DLLLOCAL bool getExitBlockStepLimit(QoreProgram* running, size_t current, size_t& limit) const;
 
     //! Returns true if a call of the thread into a sandbox has a stack size limit, applied or not
     /** A destructor of an object released at the stack limit does not get the slice of the stack guard in such a
@@ -547,6 +559,8 @@ private:
         size_t saved_stack_limit;
         //! the stack limit address the frame set, or 0 if it did not change the limit
         size_t applied_stack_limit;
+        //! the address where the stack size limit of the frame's call ends, applied or not, or 0 if it has none
+        size_t own_stack_limit;
         //! the thread's memory charge before the frame was pushed, if the frame set one
         QoreSandboxCharge* saved_charge;
         //! true if the frame made its budget's charge the thread's charge
@@ -652,9 +666,10 @@ DLLLOCAL int64 qore_sandbox_dbg_budget_frames();
 /** Defined in thread.cpp, which owns the thread's stack guard (check_stack())
 
     @param saved set to the thread's previous stack limit address
+    @param end if not nullptr, set to the address where the \a bytes end, also if the limit was not changed
     @return the new stack limit address, or 0 if the limit was not changed
 */
-DLLLOCAL size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved);
+DLLLOCAL size_t qore_sandbox_tighten_stack(int64 bytes, size_t& saved, size_t* end = nullptr);
 
 //! Tightens the current thread's stack limit to the address \a limit if that is tighter
 /** Defined in thread.cpp; @see qore_sandbox_tighten_stack() for the arguments and the return value
