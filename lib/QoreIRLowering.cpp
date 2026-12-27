@@ -3204,6 +3204,15 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
     // wrapping for exception safety.  The runtime helpers manage the opaque
     // RefForeachState (init, get entry, record modified value, finalize/cleanup).
     if (foreach_stmt->isRef()) {
+        // the loop variables are instantiated before the reference is evaluated, as in the AST interpreter
+        // (ForEachStatement::execRef()): a closure in its expression can bind one.  They are released however the
+        // statement ends: also when the evaluation of the reference raises an exception, after the write-back on a
+        // return, and when the write-back raises an exception
+        LoopHeadLocals head_locals(*this, foreach_stmt->getLVList(), stmt->loc);
+        if (!head_locals.push(error)) {
+            return false;
+        }
+
         // Phase 0: Initialize ref foreach state from ParseReferenceNode
         QoreValue list_expr = foreach_stmt->getList();
         auto* init_inst = builder.createRefForeachInit(list_expr, stmt->loc);
@@ -3211,13 +3220,6 @@ bool QoreIRLowering::lowerForEachStatement(const ForEachStatement* foreach_stmt,
             init_inst->exception_target = exception_stack.back();
         }
         QoreIRValue state = init_inst->result;
-
-        // the loop variables are released however the statement ends: after the write-back on a return, and also when
-        // the write-back raises an exception
-        LoopHeadLocals head_locals(*this, foreach_stmt->getLVList(), stmt->loc);
-        if (!head_locals.push(error)) {
-            return false;
-        }
 
         // Check state != 0 (init failed → exception already set, skip loop)
         QoreIRBasicBlock* check_size_block = createBlock("ref_foreach.check_size");
