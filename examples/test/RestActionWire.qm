@@ -37,7 +37,8 @@ public namespace RestActionWire {
                 return <HttpResponseInfo>{"code": 404};
             }
             string ct = hdr."content-type" ?? hdr."Content-Type" ?? "";
-            requests.push({"path": cx.raw_path, "method": hdr.method, "body": !body ? NOTHING
+            requests.push({"path": cx.raw_path, "method": hdr.method, "headers": hdr,
+                "body": !body ? NOTHING
                 : ct.startsWith("multipart/") ? body.toString() : parse_json(body.toString())});
             return status == 204 ? makeResponse(204, NOTHING)
                 : makeResponse(status, response, {"Content-Type": "application/json"});
@@ -48,7 +49,7 @@ public namespace RestActionWire {
         }
     }
 
-    #! Executes the actual action against a fresh loopback server and returns the request and decoded response.
+    #! Executes the actual action against a fresh loopback server and returns the request headers, body and decoded response.
     public hash<auto> sub record(RestSchemaActionSet actions, string name, hash<auto> options, auto result,
             *hash<auto> headers = NOTHING, int status = 200) {
         HttpServer server(<HttpServerOptionInfo>{});
