@@ -51,6 +51,16 @@ class SaasRestClientOAuth2OptionsTest inherits QUnit::Test {
             "oauth2_scope_separator_char": ";",
         };
 
+        #! Values that count as not given
+        const Empty = {
+            "oauth2_auth_url": "",
+            "oauth2_token_url": "",
+            "oauth2_grant_type": "",
+            "oauth2_scopes": (),
+            "oauth2_auth_args": {},
+            "oauth2_scope_separator_char": "",
+        };
+
         #! The URLs
         const Urls = ("oauth2_auth_url", "oauth2_token_url");
 
@@ -90,6 +100,7 @@ class SaasRestClientOAuth2OptionsTest inherits QUnit::Test {
                 (i.key, i.value.opts ?? {}, i.value.derived ?? False));
         }
         addTestCase("GoHighLevel: the version_id argument", \versionIdTest());
+        addTestCase("BigCommerce: changes of stored options", \updateTest());
         addTestCase("Discord: client options", \discordTest());
         set_return_value(main());
     }
@@ -121,8 +132,16 @@ class SaasRestClientOAuth2OptionsTest inherits QUnit::Test {
         }
 
         # an option without a value is not given
-        opts = clientOptions(name, Login + more + (map {$1: NOTHING}, Common));
-        map assertEq(defaults{$1}, opts{$1}, $1 + " without a value"), Common;
+        opts = clientOptions(name, Login + more + (map {$1: NOTHING}, keys Given));
+        map assertEq(defaults{$1}, opts{$1}, $1 + " without a value"), keys Given;
+
+        # nor is one with an empty value, as a form sends it for a field that is not set
+        foreach hash<auto> i in (Empty.pairIterator()) {
+            opts = clientOptions(name, Login + more + {i.key: i.value});
+            if (exists defaults{i.key}) {
+                assertEq(defaults{i.key}, opts{i.key}, "empty " + i.key);
+            }
+        }
     }
 
     connectionTest(string name, hash<auto> more, bool derived) {
@@ -136,15 +155,65 @@ class SaasRestClientOAuth2OptionsTest inherits QUnit::Test {
         # the client of the connection gets the same ones
         hash<auto> client = clientOptions(name, opts);
         map assertEq(opts{$1}, client{$1}, "client of the connection: " + $1), Urls;
+
+        # the client of a connection gets the default of each option, also if the connection stores all of its defaults
+        client = clientOptions(name, Login + more);
+        hash<auto!> stored = more;
+        *hash<string, hash<ConnectionOptionInfo>> scheme =
+            createConnection(name, more).getConnectionSchemeInfo().options;
+        map stored{$1.key} = $1.value.default_value, scheme.pairIterator(),
+            exists $1.value.default_value && !exists stored{$1.key};
+        foreach hash<auto> i in ((more, stored)) {
+            opts = clientOptions(name, connectionOptions(name, i));
+            foreach string key in (keys (Given - (Urls + "oauth2_token_use_basic_auth"))) {
+                assertEq(client{key}, opts{key}, sprintf("%s of a connection%s", key,
+                    $# ? " that stores its defaults" : ""));
+            }
+            map assertEq(defaults{$1}, opts{$1}, $1 + " of a connection: default"), Urls;
+        }
+
+        # the connection does not change the stored values to the defaults of the module; Smartsheet stores the URLs of
+        # its domain here, and the others with derived URLs have done it before
+        hash<auto> update = getUpdate(name, more + given);
+        map assertEq(name == "SmartSheet" ? defaults{$1} : NOTHING, update{$1}, "update of " + $1), Urls;
+
+        # empty values are not given; a connection refuses an empty oauth2_grant_type itself
+        foreach hash<auto> i in ((Empty - "oauth2_grant_type").pairIterator()) {
+            client = clientOptions(name, connectionOptions(name, more + {i.key: i.value}));
+            hash<auto> expected = clientOptions(name, defaults);
+            if (exists expected{i.key}) {
+                assertEq(expected{i.key}, client{i.key}, "client of the connection: empty " + i.key);
+            }
+        }
+    }
+
+    #! Returns the changes that a connection with the given options asks for
+    private static hash<auto> getUpdate(string name, hash<auto> more) {
+        auto conn = createConnection(name, more);
+        hash<auto!> rv = {};
+        conn.setUpdateOptionsCode(sub (hash<auto> opts) {
+            rv += opts;
+        });
+        return rv;
     }
 
     private static hash<auto> connectionOptions(string name, hash<auto> more) {
-        auto conn = create_object(name + "RestConnection", {
+        return createConnection(name, more).getConnectionOptions();
+    }
+
+    private static auto createConnection(string name, hash<auto> more) {
+        return create_object(name + "RestConnection", {
             "name": "test",
             "url": "https://api.example.com/v1",
             "opts": Login + more,
         });
-        return conn.getConnectionOptions();
+    }
+
+    updateTest() {
+        # the path is corrected, so the code for the changes is called; the given URLs stay
+        assertEq({"ping_path": "store"}, getUpdate("BigCommerce", Modules.BigCommerce.opts + Given{Urls} + {
+            "ping_path": "/store",
+        }));
     }
 
     versionIdTest() {
@@ -164,7 +233,8 @@ class SaasRestClientOAuth2OptionsTest inherits QUnit::Test {
         const string Url = "wss://gateway.example.com";
         hash<auto> defaults = DiscordWebSocketClient::getOptions({"url": Url});
         assertEq({"url": Url, "headers": {"Sec-WebSocket-Version": "13"}, "data": "json", "api": 10}, defaults);
-        assertEq({"url": Url, "headers": {"Sec-WebSocket-Version": "13", "X-Test": 1}, "data": "yaml", "api": 9},
+        # the gateway only gives JSON here, so another value of "data" is not used
+        assertEq({"url": Url, "headers": {"Sec-WebSocket-Version": "13", "X-Test": 1}, "data": "json", "api": 9},
             DiscordWebSocketClient::getOptions({
                 "url": Url,
                 "headers": {"X-Test": 1},
@@ -177,7 +247,16 @@ class SaasRestClientOAuth2OptionsTest inherits QUnit::Test {
             "data": NOTHING,
             "api": NOTHING,
         }), "options without a value");
+        assertEq(defaults, DiscordWebSocketClient::getOptions({"url": Url, "headers": {}, "data": ""}), "empty values");
         # strings only: the options have a narrow type
-        assertEq(defaults + {"data": "yaml"}, DiscordWebSocketClient::getOptions({"url": Url, "data": "yaml"}));
+        assertEq(defaults, DiscordWebSocketClient::getOptions({"url": Url, "data": "none"}));
+
+        # a connection passes the default "none" of its option
+        DiscordWebSocketConnection conn({
+            "name": "test",
+            "url": "discordwss://127.0.0.1:1",
+            "opts": {"token": "test-only"},
+        });
+        assertEq("json", conn.get(False).getSerialization(), "client of a connection");
     }
 }

@@ -89,6 +89,8 @@ printf("Addresses: %Y\n", result.body);
     - the \c oauth2_* options that the caller gives to the client are used instead of being replaced
       by the defaults of this module
       (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - a connection that has an own value of such an option already uses it now; check these values before the update;
+      an empty value is replaced by the default
 
     @subsection shipporestclientv1_1 ShippoRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -170,8 +172,8 @@ public class ShippoRestClientBase {
             remove rv.oauth2_token_url;
         } else {
             # OAuth2 mode: Authorization: Bearer <token>
-            # only for options that the caller did not give (qore#10226)
-            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
+            # only for options that the caller did not give; an empty value is not given (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !rv{$1} && rv{$1} !== False;
             # RestClient handles Bearer prefix for token option
         }
 

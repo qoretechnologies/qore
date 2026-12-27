@@ -91,6 +91,8 @@ printf("Calendars: %y\n", result.body.calendars);
     - the \c oauth2_* options that the caller gives to the client are used instead of being replaced
       by the defaults of this module
       (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - a connection that has an own value of such an option already uses it now; check these values before the update;
+      an empty value is replaced by the default
 
     @subsection gohighlevelrestclientv1_2 GoHighLevelRestClient v1.2
     - the \c "locationId" value of an OAuth2 login response is validated in every code path; a value with any
@@ -201,10 +203,13 @@ public class GoHighLevelRestClientBase {
         # the options have values of different types, so the hash must not take the narrow type of the
         # defaults, which would prevent adding values of other types
         hash<auto!> rv = DefaultOptions + opts;
+        # an OAuth2 option with an empty value is not given (qore#10226)
+        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions,
+            $1 =~ /^oauth2_/ && !rv{$1} && rv{$1} !== False;
 
         if (opts.oauth2_client_id) {
-            # only for options that the caller did not give (qore#10226)
-            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
+            # only for options that the caller did not give; an empty value is not given (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !rv{$1} && rv{$1} !== False;
             # GoHighLevel requires version_id in the auth URL; it is derived from the
             # client_id by taking the portion before the first hyphen
             *string version_id = (opts.oauth2_client_id =~ x/^([0-9a-f]{24})-/)[0];

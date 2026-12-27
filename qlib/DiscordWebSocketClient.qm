@@ -99,8 +99,8 @@ module DiscordWebSocketClient {
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_8 DiscordWebSocketClient v1.8
-    - the options \c headers, \c data, and \c api that the caller gives to the client are used instead of being
-      replaced by the defaults of this module
+    - the options \c headers and \c api that the caller gives to the client are used instead of being replaced by the
+      defaults of this module; messages are always read as JSON
       (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection discordwebsocketclientv1_7 DiscordWebSocketClient v1.7
@@ -872,7 +872,9 @@ hash<auto> h = ws.getInfo();
         # only for options that the caller did not give (qore#10226); the values have different types, so the hash
         # must not take the type of the given ones
         hash<auto!> rv = opts;
-        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions, !exists rv{$1};
+        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions, !rv{$1} && rv{$1} !== False;
+        # the gateway is always asked for JSON; a connection also passes the "none" that is the default of its scheme
+        rv.data = DefaultOptions.data;
         # headers of the caller are sent with the default ones
         rv.headers = DefaultHeaders + rv.headers;
         return rv;

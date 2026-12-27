@@ -94,6 +94,7 @@ Freshworks organization|\c domain, \c oauth2_client_id, \c oauth2_client_secret,
     - the \c oauth2_* options that the caller gives to the client are used instead of being replaced by the defaults of
       this module; a connection still builds the OAuth2 URLs from its domain
       (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - an empty value of such an option is replaced by the default
 
     @subsection freshsalesrestclientv1_2 FreshsalesRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
