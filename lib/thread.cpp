@@ -2204,6 +2204,34 @@ public:
     // (qore_program_private::deleteConstantOnlyObjects(), qore#8792).  Only the owning thread reads or writes it.
     uint64_t dtor_runs = 0;
 
+    // set while the destructors of Qore code are left out (QoreDestructorSkipHelper).  Only the owning thread reads or
+    // writes it.
+    QoreDestructorSkipHelper* dtor_skip = nullptr;
+
+    // the state of the release of a chain of exceptions on the thread (qore_es_private::releaseExceptions() via
+    // QoreExceptionReleaseScope), shared across nested releases so a destructor that re-enters the release (by
+    // clearing another sink) cannot restart the budget.  The exceptions counted against the cap are:
+    // exception_release_nested (the starting chains of the nested releases that are still running; the outermost's
+    // starting chain is not counted, and a nested release's is removed again when it ends, so a destructor that
+    // raises and clears errors of its own is not charged) + exception_release_finished (the finished turns of the
+    // innermost release) + the live count of exception_release_sink (the innermost release's working sink).  At
+    // QORE_EXCEPTION_RELEASE_MAX the destructors of Qore classes that are not part of a library module are left out; at
+    // QORE_EXCEPTION_RELEASE_HARD_MAX every Qore destructor is left out and the builtin destructors that call a
+    // Qore method skip that call.  Only the owning thread reads or writes these.
+    qore_es_private* exception_release_sink = nullptr;
+    unsigned exception_release_nested = 0;
+    unsigned exception_release_finished = 0;
+    // the greatest count the release reached since the outermost one started, reported in the summary
+    unsigned exception_release_peak = 0;
+    // the nesting depth of qore_es_private::releaseExceptions() on the thread; the counts above reset when it
+    // returns to zero
+    unsigned exception_release_depth = 0;
+    // latched when a release reaches QORE_EXCEPTION_RELEASE_HARD_MAX: from then until the outermost release ends,
+    // the destructor of any Qore (user or trusted-module) class is left out and the few builtin destructors that
+    // call a Qore method skip that call (qore_exception_release_at_hard_cap()), so the release ends however the
+    // destructors nest.  Reset when the outermost release ends.  Only the owning thread reads or writes it.
+    bool exception_release_hard_cap = false;
+
     // the cancellation scopes linked to the thread, outermost first (see qore_cancel_scope and "Cancellation scopes"
     // in design/cooperative-cancellation.md); each linked scope is referenced by the list.  Only the owning thread
     // reads or writes the list
@@ -32366,15 +32394,187 @@ QoreModuleInitCallerLimitsHelper::~QoreModuleInitCallerLimitsHelper() {
     --td->cancel_defer_count;
 }
 
+QoreDestructorSkipHelper::QoreDestructorSkipHelper() : td(thread_data.get()) {
+    if (td) {
+        prev = td->dtor_skip;
+        td->dtor_skip = this;
+    }
+}
+
+QoreDestructorSkipHelper::~QoreDestructorSkipHelper() {
+    if (td) {
+        assert(td->dtor_skip == this);
+        td->dtor_skip = prev;
+    }
+}
+
+void QoreDestructorSkipHelper::add(const char* user_class) noexcept {
+    ++skipped;
+    try {
+        if (std::find(names.begin(), names.end(), user_class) != names.end()) {
+            return;
+        }
+        if (names.size() < MaxNames) {
+            names.emplace_back(user_class);
+            return;
+        }
+    } catch (const std::bad_alloc&) {
+        // the count is reported without the name
+    }
+    more_names = true;
+}
+
+void QoreDestructorSkipHelper::raise(unsigned exceptions, ExceptionSink* xsink) const {
+    QoreString classes;
+    for (auto& i : names) {
+        classes.sprintf("%s'%s'", classes.empty() ? "" : ", ", i.c_str());
+    }
+    if (more_names) {
+        classes.concat(classes.empty() ? "(unknown)" : ", ...");
+    }
+    xsink->raiseException("EXCEPTION-RELEASE-ERROR", "the release of an exception raised %u exceptions, one after the "
+        "other; %zu destructor%s of the following classes %s not run, so that the release could end: %s; the members of "
+        "the objects were released", exceptions, skipped, skipped == 1 ? "" : "s",
+        skipped == 1 ? "was" : "were", classes.c_str());
+}
+
+
+// the exceptions counted against the cap of the release running on the thread (see the ThreadData fields)
+static inline unsigned qore_exception_release_seen(ThreadData* td) noexcept {
+    return td->exception_release_nested + td->exception_release_finished
+        + (td->exception_release_sink ? td->exception_release_sink->count : 0);
+}
+
+bool qore_exception_release_at_hard_cap() noexcept {
+    ThreadData* td = thread_data.get();
+    return td && td->exception_release_sink && td->exception_release_hard_cap;
+}
+
+QoreExceptionReleaseScope::QoreExceptionReleaseScope(unsigned starting_chain, qore_es_private* working_sink)
+        : td(thread_data.get()) {
+    if (!td) {
+        return;
+    }
+    ++td->exception_release_depth;
+    // the innermost release's working sink; restored on return so a nested release does not lose the outer sink
+    prev_sink = td->exception_release_sink;
+    td->exception_release_sink = working_sink;
+    if (td->exception_release_depth == 1) {
+        // the outermost release: start the counts afresh.  exception_release_finished counts up across the whole
+        // outermost release and is NOT reset or saved on a nested entry, so the soft and hard caps bound the total
+        // number of exceptions released on the thread, not the number released by any one (possibly nested) release.
+        // The outermost release's own starting chain is not counted.
+        td->exception_release_finished = 0;
+        td->exception_release_nested = 0;
+        td->exception_release_peak = 0;
+        td->exception_release_hard_cap = false;
+    } else {
+        // a nested release (entered while another runs on the thread, e.g. a destructor that raises and clears an
+        // error of its own) counts, while it runs, both the exceptions it starts with and the outer sink's live
+        // exceptions, which are hidden from qore_exception_release_seen() while this release's inner sink is the
+        // active one; both are removed again on return.  exception_release_finished is shared with the outer release
+        // and is neither reset nor saved here, so the exceptions a nested release reports are charged to the shared
+        // budget (a plain try/throw/catch destructor still calls addFinished() 0 times and so is charged 0).
+        added_nested = starting_chain + (prev_sink ? prev_sink->count : 0);
+        td->exception_release_nested += added_nested;
+    }
+    const unsigned seen = qore_exception_release_seen(td);
+    if (seen > td->exception_release_peak) {
+        td->exception_release_peak = seen;
+    }
+}
+
+QoreExceptionReleaseScope::~QoreExceptionReleaseScope() {
+    if (!td) {
+        return;
+    }
+    td->exception_release_nested -= added_nested;
+    td->exception_release_sink = prev_sink;
+    if (!--td->exception_release_depth) {
+        td->exception_release_hard_cap = false;
+    }
+}
+
+bool QoreExceptionReleaseScope::outermost() const noexcept {
+    return td && td->exception_release_depth == 1;
+}
+
+void QoreExceptionReleaseScope::addFinished(unsigned n) noexcept {
+    if (!td) {
+        return;
+    }
+    td->exception_release_finished += n;
+    const unsigned seen = qore_exception_release_seen(td);
+    if (seen > td->exception_release_peak) {
+        td->exception_release_peak = seen;
+    }
+}
+
+bool QoreExceptionReleaseScope::hitHardCap() const noexcept {
+    return td && td->exception_release_hard_cap;
+}
+
+unsigned QoreExceptionReleaseScope::peak() const noexcept {
+    return td ? td->exception_release_peak : 0;
+}
+
 QoreDestructorCancelHelper::QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls)
         : td(thread_data.get()) {
     if (!td) {
         return;
     }
+    // while a runaway release of exceptions leaves out destructors (QoreDestructorSkipHelper), the destructor of a
+    // class declared by a user Program is left out and its class recorded, so a user object cannot keep the release
+    // from ending; a class of a trusted library module (a module Program that no sandbox governs) keeps its
+    // destructor, as its cleanup is wanted.  The test is made per class of the hierarchy (a user subclass of a
+    // trusted class is left out while the trusted base still runs); if the declaring Program is gone, the class
+    // counts as untrusted.  The release's hard cap ends the loop if a trusted or builtin destructor keeps raising.
+    // The object's members and private data are released either way
+    if (cls && td->exception_release_sink) {
+        const unsigned seen = qore_exception_release_seen(td);
+        if (seen > td->exception_release_peak) {
+            td->exception_release_peak = seen;
+        }
+        if (td->exception_release_hard_cap || seen >= QORE_EXCEPTION_RELEASE_HARD_MAX) {
+            // the release has reached its hard cap: latch it (so the builtin destructors that call a Qore method see
+            // it and skip that call, and so it stays set until the outermost release ends) and leave out the
+            // destructor of any Qore (user or trusted-module) class, so that it cannot raise again and keep the
+            // release from ending.  A builtin destructor is run, so that it cannot keep a lock or a resource for
+            // good; the class is not recorded (at the hard cap the summary names no class).  The object's members
+            // and private data are released either way
+            td->exception_release_hard_cap = true;
+            if (cls->destructorIsQoreCode()) {
+                skip_dtor = true;
+                return;
+            }
+            // a builtin destructor: fall through to run it; do not apply the per-class trusted test below
+        } else if (!cls->sys && seen >= QORE_EXCEPTION_RELEASE_MAX) {
+            // the soft cap: the declaring (source) Program decides, per class of the hierarchy: a class of a trusted
+            // library module (a module Program that no sandbox governs) keeps its destructor; any other Qore class,
+            // including one whose source Program is gone, is left out and recorded.  getReferencedSourceProgram()
+            // pins the Program for the test (null if gone).  A builtin class (cls->sys) is run.  The object's
+            // members and private data are released either way
+            QoreProgram* decl_pgm = cls->getReferencedSourceProgram();
+            const bool trusted = decl_pgm && qore_program_is_module(decl_pgm) && !qore_program_is_sandboxed(decl_pgm);
+            if (decl_pgm) {
+                ExceptionSink xs_deref;
+                decl_pgm->deref(&xs_deref);
+            }
+            if (!trusted) {
+                if (td->dtor_skip) {
+                    td->dtor_skip->add(cls->name.c_str());
+                }
+                skip_dtor = true;
+                return;
+            }
+        }
+    }
     ++td->dtor_runs;
     // the destructor of a class of a sandbox, run by the deletion of a Program of that sandbox once the deletion's
-    // budget is used up, is skipped without an exception: the deletion reports the end of its time once (qore#9751)
-    if (cls && td->deletion_budget && cls->deletionTimeOver()) {
+    // budget is used up, is skipped without an exception: the deletion reports the end of its time once (qore#9751).
+    // Never for a builtin class (cls->sys): the cancel-helper call sites now pass a builtin class too, so the test
+    // excludes it here (it was excluded before by a null cls)
+    if (cls && !cls->sys && td->deletion_budget && cls->deletionTimeOver()) {
         skip_dtor = true;
     }
     if (!sandboxed) {

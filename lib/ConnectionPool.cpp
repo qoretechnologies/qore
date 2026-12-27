@@ -616,6 +616,18 @@ void QoreConnectionPool::resetResourceImpl(QoreObject* resource, ExceptionSink* 
 }
 
 void QoreConnectionPool::destroyResourceImpl(QoreObject* resource, ExceptionSink* xsink) {
+    // at the hard cap of a runaway exception release a script destroyResource() is not run (it could raise with a new
+    // pool and extend the release without end); the resource is released by its own deref in the caller either way.
+    // A builtin destroyResource() runs no Qore code and is still run.
+    // This guard is not reached by a test: a pure-Qore pool cannot sustain the chain, because the pool's own
+    // destructor clears its ExceptionSink, swallowing any exception that destroyResource() raises, so the release
+    // self-limits before the hard cap.  The guard is defense in depth should that clear() ever be removed
+    if (qore_exception_release_at_hard_cap()) {
+        const QoreMethod* m = obj.getClass()->findMethod("destroyResource");
+        if (!m || !m->isBuiltin()) {
+            return;
+        }
+    }
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(resource->objectRefSelf(), xsink);
     obj.evalMethod("destroyResource", *args, xsink).discard(xsink);

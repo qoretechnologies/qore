@@ -567,6 +567,15 @@ public:
     }
 };
 
+//! the number of releases in a row of exceptions that the release of exceptions raised before the destructors of Qore
+//! code are left out (see qore_es_private::releaseExceptions())
+#define QORE_EXCEPTION_RELEASE_MAX 100
+
+//! the hard cap on the rounds of qore_es_private::releaseExceptions(): the release ends after this many exceptions
+//! raised one after the other even if destructors keep raising (a builtin destructor that runs Qore code is not
+//! left out by QoreDestructorSkipHelper), releasing what remains without reporting it further
+#define QORE_EXCEPTION_RELEASE_HARD_MAX (QORE_EXCEPTION_RELEASE_MAX * 2)
+
 struct qore_es_private {
     QoreException* head = nullptr, * tail = nullptr;
     // exception count
@@ -600,6 +609,17 @@ struct qore_es_private {
         return pending;
     }
 
+    //! Releases a chain of exceptions, and reports and releases the exceptions that the release raises
+    /** The release of the values of an exception can run destructors that raise further exceptions, whose release can
+        do so again: they are released in a loop, not by recursion.  After QORE_EXCEPTION_RELEASE_MAX exceptions
+        raised so, one after the other, the destructors of sandboxed Qore code are left out, so that the release ends;
+        the members and the private data of their objects are released, the destructors of trusted and builtin classes
+        still run, and one exception reported at the end names the sandboxed classes left out (see
+        QoreDestructorSkipHelper).  After QORE_EXCEPTION_RELEASE_HARD_MAX rounds the release ends even then.  The caller
+        passes the working sink \a xs, allocated before it detached the chain, so clear() does not begin the teardown
+        without the memory it needs; it is empty after each round and reused (see ExceptionSink::clear())
+    */
+    DLLLOCAL static void releaseExceptions(QoreException* e, ExceptionSink& xs);
     DLLLOCAL void insert(QoreException *e);
 
     DLLLOCAL void appendListIntern(QoreString& str) const {

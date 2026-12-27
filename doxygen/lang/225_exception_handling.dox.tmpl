@@ -38,7 +38,17 @@
     unhandled exception in a background thread does not change the exit status.  The report of an unhandled exception,
     with its chained exceptions and call stacks, and that of a warning are each written to stderr whole, so that
     output that other threads write to stderr at the same time, including the reports of their own unhandled
-    exceptions, comes before or after it and never inside its lines.
+    exceptions, comes before or after it and never inside its lines.  A value in the report that cannot be converted to
+    text, for example as it is nested too deeply for the stack of the thread, is shown as a note with its type and the
+    reason.
+
+    The values of an exception that was reported are released, which can run the destructors of objects in them; an
+    exception that such a destructor raises is reported and released in turn.  If this goes on for 100 exceptions, the
+    destructors of %Qore classes that are not part of a library module are no longer run for the objects that the release destroys: their members are
+    released, the destructors of library-module and builtin classes still run, and one last exception, \c
+    EXCEPTION-RELEASE-ERROR, names the classes left out.  If destructors keep raising after that, the release
+    ends anyway once twice that many exceptions have been raised.  Cleanup that must not be left out, such as ending a
+    transaction, therefore does not belong only in the destructor of an object that is thrown as a part of an exception.
 
     @note A maximum limit of 20 exceptions can be raised at any time; excess exceptions over this limit will be
     ignored.

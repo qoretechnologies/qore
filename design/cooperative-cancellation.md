@@ -1249,6 +1249,33 @@ if (td && td->dtor_cancel_defer_count) return false; // a trusted destructor: ne
   interrupt, which are deferred; only a sandbox limit ends it.  A host that must be able to stop such
   calls gives the sandbox a wall-time limit (`SandboxManager::setWallTimeLimit()`).
 
+**Destructors of Qore code: left out when the release of exceptions has no end.**  The release of an
+exception can run a destructor that raises the next one, and so on.  `qore_es_private::releaseExceptions()`
+releases them in a loop, and after 100 exceptions (`QORE_EXCEPTION_RELEASE_MAX`) it sets a
+`QoreDestructorSkipHelper`: while it exists, `QoreDestructorCancelHelper::skip()` is true for the destructor
+of every class that is not part of a library module, so untrusted user code cannot keep the release from ending;
+the destructor of a trusted class (host `qlib` RAII such as `FsUtil::TmpDir`, a builtin class) still runs,
+as its cleanup is wanted.  The exception budget is kept on the thread (`QoreExceptionReleaseScope`), so a nested
+release that a destructor starts shares it, and after `QORE_EXCEPTION_RELEASE_HARD_MAX` exceptions the release
+ends even if a trusted or builtin destructor keeps raising (for example a builtin destructor that runs a
+Qore callback), releasing what remains without reporting it.  The object's members and private data are
+released as described below, so an `AutoLock` member still unlocks.  The helper counts the destructors and
+records up to five class names for the exception `EXCEPTION-RELEASE-ERROR` that ends the release.
+
+Three built-in destructors run %Qore code during a release and are guarded so that at the hard limit no method
+of a script runs in them, while a builtin method still runs (as decided for the release): the connection pool
+(`QoreConnectionPool::destroyResourceImpl()`, `destroyResource`), the SQL mutation declaration
+(`SqlMutationDeclaration`, `popMutationDeclaration`) and the thread resource
+(`AbstractQoreThreadResource::cleanup()`, `cleanup`).  Each guard is defense in depth and is not reached by a
+test from pure %Qore, because each of these places self-limits: the pool's own destructor clears its
+`ExceptionSink`, swallowing an exception that a thrown `destroyResource` raises, so the release ends before the
+hard limit; the thread resource runs `cleanup()` on the object being deleted, which raises
+`OBJECT-ALREADY-DELETED`, cleared before a chain can form (issue #3551); and the SQL mutation declaration needs
+a live datasource, so with no database driver in the build it is not exercised at all.  The hard-limit
+mechanism itself is proved end to end by the trusted and trusted-holder chains of the test
+(`examples/test/qore/misc/exception-release.qtest`); the guards remain because the clearing calls that make
+these places self-limit could change, and a Qorus or driver caller could reach the SQL place.
+
 **Sandboxed classes: skipped when a request is pending.**  For a sandboxed class,
 `QoreDestructorCancelHelper` saves both deferral depths and sets them to zero for the destructor (a
 trusted destructor that releases the object, a cleanup critical section or thread teardown can be in

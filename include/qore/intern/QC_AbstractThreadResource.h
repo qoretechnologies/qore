@@ -35,6 +35,9 @@
 
 #include <qore/AbstractThreadResource.h>
 
+//! see qore_thread_intern.h; declared here so this inline header needs no heavy include
+DLLLOCAL bool qore_exception_release_at_hard_cap() noexcept;
+
 DLLEXPORT extern qore_classid_t CID_ABSTRACTTHREADRESOURCE;
 DLLLOCAL extern QoreClass* QC_ABSTRACTTHREADRESOURCE;
 DLLLOCAL QoreClass* initAbstractThreadResourceClass(QoreNamespace& ns);
@@ -54,6 +57,18 @@ public:
    }
 
    DLLLOCAL virtual void cleanup(ExceptionSink* xsink) {
+      // at the hard cap of a runaway exception release a script cleanup() is not run (it could raise and extend the
+      // release without end); the thread resource is already removed by the destructor.  A builtin cleanup() runs no
+      // Qore code and is still run.
+      // This guard is not reached by a test: the destructor runs cleanup() on the object that is being deleted, so a
+      // Qore cleanup() raises OBJECT-ALREADY-DELETED, which is cleared below (issue #3551) before the body can raise
+      // a chain; a pure-Qore chain cannot be sustained here.  The guard is defense in depth
+      if (qore_exception_release_at_hard_cap()) {
+         const QoreMethod* m = obj.getClass()->findMethod("cleanup");
+         if (!m || !m->isBuiltin()) {
+             return;
+         }
+      }
       obj.evalMethod("cleanup", 0, xsink).discard(xsink);
       // issue #3551: if the first exception is "OBJECT-ALREADY-DELETED", then ignore
       if (*xsink) {

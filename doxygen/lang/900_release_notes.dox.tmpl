@@ -5512,6 +5512,10 @@
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
 
+    - The release of the values of a reported exception ends after a fixed number of exceptions that its own
+      destructors raise, one after the other; the rest is reported together in one line (see
+      @ref exception_handling).
+
     - An HTTP/2 client connection that a TLS server refuses with the alert \c no_application_protocol now fails with
       \c HTTP2-ALPN-ERROR, so that the asynchronous automatic protocol selection of
       @ref httpclientiointro "HttpClientIo" falls back to HTTP/1.1 (@ref Qore::Http2ClientPollOperationBase; #10086).
