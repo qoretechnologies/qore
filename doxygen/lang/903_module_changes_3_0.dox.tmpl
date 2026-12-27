@@ -96,6 +96,9 @@
         were initialized (see @ref DataProvider::ImplicitModuleTransaction::rollback()
         "ImplicitModuleTransaction::rollback()";
         <a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
+      - the applications and actions that a module registered for later are dropped if its initialization fails (see
+        @ref DataProvider::DataProviderActionCatalog::registerPendingApp()
+        "DataProviderActionCatalog::registerPendingApp()")
       - a failed module load no longer removes an application or an action that another module registered as well, and
         what the failed module added to another module's application is removed now (see
         @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()")

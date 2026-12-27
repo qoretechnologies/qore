@@ -2438,6 +2438,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "deregisterDynamicApp()", keeps the actions
       of other applications with the same connection scheme in
       @ref DataProvider::DataProviderActionCatalog::getActionsForScheme() "getActionsForScheme()"
+    - the applications and actions that a module registered for later are dropped if its initialization fails; see
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()"
     - a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" that is deleted before its run has ended discards
       what its processors still hold, so a bulk mapper that is used again does not write these records
       (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)

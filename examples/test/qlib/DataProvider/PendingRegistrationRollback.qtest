@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class PendingRegistrationRollbackTest
+
+#! what a module registered for later is dropped if its initialization fails, and nothing of others
+/** The modules of the test are made as in CatalogOwnerRollback.qtest
+*/
+class PendingRegistrationRollbackTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+    }
+
+    constructor() : Test("PendingRegistrationRollback", "1.0") {
+        addTestCase("a pending app is dropped when it is asked for", \pendingAppTest());
+        addTestCase("a pending app does not hold its name", \nameTest());
+        addTestCase("a pending action is dropped without its app", \pendingActionTest());
+        addTestCase("a pending app of another module or of no module stays", \otherPendingAppTest());
+        addTestCase("a module can ask for its pending app while it is loaded", \loadedTest());
+        addTestCase("a load without a savepoint", \plainLoadTest());
+        addTestCase("an app that another thread initialized during the load is removed", \initializedByThreadTest());
+        addTestCase("an app that is not registered when the load fails is not kept", \runningTest());
+        addTestCase("an app that is registered when the load fails is not kept", \runningAfterAppTest());
+        set_return_value(main());
+    }
+
+    pendingAppTest() {
+        string app = newName("App");
+        int runs = 0;
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                ++runs;
+                regApp(app);
+            });
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertFalse(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq(0, runs, "the initialization of the failed module did not run");
+        assertEq((), (select DataProviderActionCatalog::getInitializationFailures(), $1.app == app));
+
+        string second = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                regApp(app);
+                regAction(app, "second");
+            });
+        });
+        assertNothing(loadModule(second));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(("second",), actions(app));
+        assertEq(0, runs);
+    }
+
+    nameTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { throw "WRONG", "wrong app"; });
+            DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () { throw "WRONG", "wrong"; });
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        # nobody asked for the app before the names are registered again
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+        DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () { regAction(app, "action"); });
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(("action",), actions(app));
+    }
+
+    pendingActionTest() {
+        string app = newName("App");
+        int runs = 0;
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingAppAction(app, "first", sub () {
+                ++runs;
+                regAction(app, "first");
+            });
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        regApp(app);
+        assertEq((), actions(app));
+        assertEq(0, runs, "the initialization of the failed module did not run");
+        # the name of the action is free
+        DataProviderActionCatalog::registerPendingAppAction(app, "first", sub () { regAction(app, "first"); });
+        assertEq(("first",), actions(app));
+    }
+
+    otherPendingAppTest() {
+        string app = newName("App");
+        string other = newName("App");
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(other, sub () { regApp(other); });
+        });
+        assertNothing(loadModule(first));
+        list<string> errors = ();
+        string second = makeModule(sub () {
+            foreach string name in ((app, other)) {
+                try {
+                    DataProviderActionCatalog::registerPendingApp(name, sub () { throw "WRONG", "wrong app"; });
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex.err;
+                }
+            }
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertEq(("APP-ERROR", "APP-ERROR"), errors, "both apps are pending already");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(other, DataProviderActionCatalog::getApp(other).name);
+    }
+
+    loadedTest() {
+        string app = newName("App");
+        string other = newName("App");
+        string seen = "not read";
+        list<string> names = ();
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+            DataProviderActionCatalog::registerPendingApp(other, sub () { regApp(other); });
+            names = DataProviderActionCatalog::getAppNamesNoInit();
+            seen = DataProviderActionCatalog::getApp(app).name;
+        });
+        assertNothing(loadModule(first));
+        assertTrue(inlist(app, names));
+        assertTrue(inlist(other, names));
+        assertEq(app, seen);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(other, DataProviderActionCatalog::getApp(other).name);
+    }
+
+    plainLoadTest() {
+        string app = newName("App");
+        int runs = 0;
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                ++runs;
+                regApp(app);
+            });
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertThrows("INIT-FAILED", \load_module(), dir.path + DirSep + first + ".qm");
+        assertFalse(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()));
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq(0, runs, "the initialization of the failed module did not run");
+        regApp(app);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+    }
+
+    initializedByThreadTest() {
+        string app = newName("App");
+        *string seen = "not read";
+        Counter done(1);
+        int waited = -1;
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                regApp(app);
+                regAction(app, "first");
+            });
+            background sub () {
+                on_exit done.dec();
+                seen = DataProviderActionCatalog::getApp(app).name;
+            }();
+            waited = done.waitForZero(WaitLimit);
+            throw "INIT-FAILED", "after the initialization of the app";
+        });
+        assertEq("INIT-FAILED", loadModule(first));
+        assertEq(0, waited);
+        assertEq(app, seen);
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq((), actions(app));
+    }
+
+    runningTest() {
+        string app = newName("App");
+        hash<auto> result = runDuringFailure(app, sub (Counter started, Counter failed) {
+            started.dec();
+            failed.waitForZero(WaitLimit);
+            regApp(app);
+        });
+        assertEq({"started": 0, "ended": 0}, result);
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertFalse(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()));
+        # no app of a loaded module failed to initialize
+        assertEq((), (select DataProviderActionCatalog::getInitializationFailures(), $1.app == app));
+        # the name is free
+        regApp(app);
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+    }
+
+    runningAfterAppTest() {
+        string app = newName("App");
+        hash<auto> result = runDuringFailure(app, sub (Counter started, Counter failed) {
+            regApp(app);
+            started.dec();
+            regAction(app, "first");
+            failed.waitForZero(WaitLimit);
+        });
+        assertEq({"started": 0, "ended": 0}, result);
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        regApp(app);
+        assertEq((), actions(app));
+    }
+
+    #! runs the initialization of a pending app on another thread while the load of its module fails
+    /** @return the results of the waits for the start and the end of the initialization: 0 if the wait was not ended by
+        its limit
+    */
+    private hash<auto> runDuringFailure(string app, code init) {
+        Counter started(1);
+        Counter failed(1);
+        Counter ended(1);
+        int start_rc = -1;
+        string first = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () { init(started, failed); });
+            background sub () {
+                on_exit ended.dec();
+                DataProviderActionCatalog::getApp(app);
+            }();
+            start_rc = started.waitForZero(WaitLimit);
+            throw "INIT-FAILED", "while the app is initialized";
+        });
+        *string err = loadModule(first);
+        failed.dec();
+        int end_rc = ended.waitForZero(WaitLimit);
+        assertEq("INIT-FAILED", err);
+        return {"started": start_rc, "ended": end_rc};
+    }
+
+    #! returns a name that no other test case uses
+    private string newName(string kind) {
+        return sprintf("PendingRegistrationRollback%s%d", kind, ++seq);
+    }
+
+    #! writes a module whose initialization runs the given code; returns the name of the module
+    private string makeModule(code init) {
+        string name = newName("Module");
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        return name;
+    }
+
+    #! loads a module in a savepoint; returns the error of the load, if any
+    private *string loadModule(string name) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! registers an app
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes));
+    }
+
+    #! registers an action
+    private regAction(string app, string action, int action_code = DPAT_API) {
+        DataProviderActionCatalog::registerAction(getAction(app, action, action_code));
+    }
+
+    #! returns the definition of an action
+    private hash<DataProviderActionInfo> getAction(string app, string action, int action_code = DPAT_API) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "Test action",
+            "desc": "Test action",
+            "action_code": action_code,
+        };
+    }
+
+    #! returns the names of the actions of an app, sorted
+    private list<string> actions(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+}

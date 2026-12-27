@@ -2377,6 +2377,10 @@ public class DataProviderActionCatalog {
         stack of the thread that runs \a init has no room for the record (\c STACK-LIMIT-EXCEEDED, see
         @ref reportInitializationFailure()), is raised to that reader only, and \a init is not run again (qore#9682)
 
+        If the initialization of the module that registers the pending app fails, the pending app is dropped: \a init is
+        not run any more, and the name can be registered again.  What \a init registered for the app and the module, if
+        it ran before, is removed by the rollback of the module load, or when \a init ends after the failure.
+
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -2422,10 +2426,11 @@ public class DataProviderActionCatalog {
         if (appcache{app}) {
             throw "APP-ERROR", sprintf("Application %y is already registered", app);
         }
-        if (initmap{app}) {
+        if (DataProviderActionCatalog::isPending(initmap{app})) {
             throw "APP-ERROR", sprintf("Application %y is already pending", app);
         }
 
+        DataProviderActionCatalog::keepUntilUnlocked(initmap{app});
         initmap{app} = {
             "init": DataProviderActionCatalog::makeLazyCall(init),
             "kind": "app",
@@ -2433,6 +2438,7 @@ public class DataProviderActionCatalog {
             "module_context": owner.firstKey(),
             "module_owner": owner.firstValue(),
             "governed": DataProviderActionCatalog::isGoverned(),
+            "registrant": DataProviderActionCatalog::addPendingRegistrant(app),
         };
         # its declarations are not known until it is initialized: a sandboxed caller of an object of the module
         # initializes it first (see DataProviderSandboxCheck)
@@ -2455,7 +2461,7 @@ public class DataProviderActionCatalog {
         code that only parse options restrict (no sandbox) defers it as any code that no sandbox governs (see
         registerPendingApp()); sandboxed code cannot register a pending action (see registerAction()).  Its failure,
         a stop of the thread that runs it and a failure that cannot be recorded are handled as for
-        registerPendingApp()
+        registerPendingApp(), and so is a failure of the initialization of the module that registers it
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
@@ -2499,10 +2505,11 @@ public class DataProviderActionCatalog {
         if (app_actionmap{app}{action}) {
             throw "APP-ERROR", sprintf("Application %y action %y is already registered", app, action);
         }
-        if (initactionmap{app}{action}) {
+        if (DataProviderActionCatalog::isPending(initactionmap{app}{action})) {
             throw "APP-ERROR", sprintf("Application %y action %y is already pending", app, action);
         }
 
+        DataProviderActionCatalog::keepUntilUnlocked(initactionmap{app}{action});
         initactionmap{app}{action} = {
             "init": DataProviderActionCatalog::makeLazyCall(init),
             "kind": "action",
@@ -2511,6 +2518,7 @@ public class DataProviderActionCatalog {
             "module_context": owner.firstKey(),
             "module_owner": owner.firstValue(),
             "governed": DataProviderActionCatalog::isGoverned(),
+            "registrant": DataProviderActionCatalog::addPendingRegistrant(app),
         };
         expected_initialization_map{app}{action} = True;
         DataProviderActionCatalog::addContributor(app, owner);
@@ -3130,7 +3138,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             if (app_actionmap{app}{action}) {
                 throw "APP-ERROR", sprintf("Application %y action %y is already registered", app, action);
             }
-            if (initactionmap{app}{action}) {
+            if (DataProviderActionCatalog::isPending(initactionmap{app}{action})) {
                 throw "APP-ERROR", sprintf("Application %y action %y is already pending", app, action);
             }
             return;
@@ -3138,7 +3146,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (appcache{app}) {
             throw "APP-ERROR", sprintf("Application %y is already registered", app);
         }
-        if (initmap{app}) {
+        if (DataProviderActionCatalog::isPending(initmap{app})) {
             throw "APP-ERROR", sprintf("Application %y is already pending", app);
         }
     }
@@ -6089,14 +6097,20 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
                 DataProviderActionCatalog::unlockCatalog();
             }
             map names{$1} = True, keys appcache;
-            map names{$1} = True, keys initmap;
+            hash<string, bool> dropped = {};
+            if (initmap) {
+                hash<string, hash<auto>> modules = get_module_hash();
+                map dropped{$1.key} = True, initmap.pairIterator(),
+                    modules{$1.value.registrant.firstValue() ?? ""}.init_failed;
+            }
+            map names{$1} = True, keys initmap, !dropped{$1};
             # an app whose deferred initialization is running is in neither map: its initializer is removed from
             # initmap before it is called, and the app enters appcache when the initializer registers it; its
             # pending declaration is kept until then, a failure is retained if the initializer fails, and an
             # initializer that registers nothing is recorded when it returns
             foreach hash<auto> i in (expected_initialization_map.pairIterator()) {
                 if (exists i.value{""} && !exists initialization_failure_map{i.key}{""}
-                        && !unregistered_init_map{i.key}) {
+                        && !unregistered_init_map{i.key} && !dropped{i.key}) {
                     names{i.key} = True;
                 }
             }
@@ -11540,10 +11554,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @param now @ref True if the registration runs at once, on the registrant's thread
     */
     private:internal static doInit(hash<auto> h, bool now = False) {
+        if (DataProviderActionCatalog::dropFailed(h)) {
+            return;
+        }
         # the failure as plain data, with the original released (see runForFailure())
-        if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
-                DataProviderActionCatalog::doInitIntern(h);
-            })) {
+        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+            DataProviderActionCatalog::doInitIntern(h);
+        });
+        # the initialization of the module can have failed meanwhile, on another thread
+        if (DataProviderActionCatalog::dropFailed(h)) {
+            return;
+        }
+        if (ex) {
             if (DataProviderActionCatalog::isTransientFailure(ex) && DataProviderActionCatalog::stopPending()) {
                 if (!now) {
                     defer_thread_cancel(\DataProviderActionCatalog::restorePending(), h);
@@ -11554,6 +11576,62 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex,
                 DataProviderActionCatalog::failureOwnerPath(h.module_context), True);
         }
+    }
+
+    #! Records the module that makes a pending registration, and adds the rollback of what its initialization registers
+    /** The initialization can run on another thread while the module is loaded.  The catalog lock is held
+
+        @return the path and the name of the module, if the registration belongs to one (see registrationOwner())
+    */
+    private:internal static *hash<string, string> addPendingRegistrant(string app) {
+        *hash<string, string> registrant = DataProviderActionCatalog::registrationOwner();
+        *string path = registrant.firstKey();
+        if (path.val() && path == get_module_context_path()) {
+            ImplicitModuleTransaction::add(sub () {
+                DataProviderActionCatalog::removeRegistrant(app, path);
+            });
+        }
+        return registrant;
+    }
+
+    #! Removes what a module whose load failed registered for an app, if the app is registered
+    private:internal static removeRegistrant(string app, string path) {
+        if (exists (*int serial = app_serials{app})) {
+            DataProviderActionCatalog::rollbackContributor(app, serial, path);
+        }
+    }
+
+    #! Returns @ref True if there is a pending registration, and the initialization of its module did not fail
+    /** Only the mark of the module counts: a module that is being loaded is not in the list of modules yet
+    */
+    private:internal static bool isPending(*hash<auto> h) {
+        *string name = h.registrant.firstValue();
+        return h && !(name.val() && get_module_hash(){name}.init_failed);
+    }
+
+    #! Drops a pending registration, taken out to be run, if the initialization of the module that made it failed
+    /** @return @ref True if it was dropped, with what its initialization registered for the app and the module
+    */
+    private:internal static bool dropFailed(hash<auto> h) {
+        if (DataProviderActionCatalog::isPending(h)) {
+            return False;
+        }
+        DataProviderActionCatalog::removeRegistrant(h.app, h.registrant.firstKey());
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        # nothing is expected any more, unless another registration was made meanwhile
+        if (h.kind == "app" ? !appcache{h.app} && !initmap{h.app}
+            : !app_actionmap{h.app}{h.action} && !initactionmap{h.app}{h.action}) {
+            remove expected_initialization_map{h.app}{h.action ?? ""};
+            if (!expected_initialization_map{h.app}) {
+                remove expected_initialization_map{h.app};
+            }
+            if (h.kind == "app") {
+                remove unregistered_init_map{h.app};
+                DataProviderSandboxState::clearAppPending(h.app);
+            }
+            ++catalog_revision;
+        }
+        return True;
     }
 
     #! Restores a pending registration that a stop ended (see doInit()), unless what it registers is registered or
