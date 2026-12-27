@@ -85,9 +85,8 @@ class AgentRagE2E {
                     "target_tokens": 256,
                 });
         list<hash<QoreRagUtils::ChunkInfo>> chunks = chunker.chunk(markdown, {"source_url": source});
-        # leave out headings without text; the first 50 parts of a long page are enough here (one request takes at
-        # most 96 texts with Cohere, and 2 MB with Pinecone)
-        chunks = (select chunks, $1.content.val())[0..49];
+        # leave out headings without text
+        chunks = select chunks, $1.content.val();
         if (!chunks) {
             stop("The page has no text.");
         }

@@ -39,7 +39,7 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
                 "short_desc": "LlamaParse REST API URL",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "URL of the LlamaParse REST API.",
-                "default_value": "https://api.cloud.llamaindex.ai/api/parsing",
+                "default_value": LlamaParseRestClient::LlamaParseRestClientBase::DefaultUrl,
             },
             "restclient": <DataProviderOptionInfo>{
                 "display_name": "REST client",
@@ -90,7 +90,7 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
             # the TLS client options of the tls_options option; the server's TLS certificate and host name are
             # verified unless they opt out (qore#9130)
             rest = new LlamaParseRestClient::LlamaParseRestClientIo({
-                "url": copts.url,
+                "url": LlamaParseRestClient::LlamaParseRestConnection::normalizeUrl(copts.url),
                 "apikey": copts.apikey,
             } + HttpClientIo::http_client_tls_client_options(copts.tls_options));
         }
@@ -176,6 +176,9 @@ public class LlamaParseDataProvider inherits RestSchemaActions::RestSchemaAction
         }
         if (options.restclient) {
             return options.restclient;
+        }
+        if (options.url) {
+            options.url = LlamaParseRestClient::LlamaParseRestConnection::normalizeUrl(options.url);
         }
         # the TLS client options of the tls_options option; the server's TLS certificate and host name are verified
         # unless they opt out (qore#9130)

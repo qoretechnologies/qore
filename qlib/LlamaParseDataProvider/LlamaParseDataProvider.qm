@@ -35,7 +35,7 @@
 module LlamaParseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.3.1";
     desc = "user module providing a data provider API for LlamaParse extraction";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -249,6 +249,11 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     (lazy-loaded via the @c "llama-parse" chunker strategy).
 
     @section LlamaParseDataProviderRelnotes Release Notes
+
+    @subsection LlamaParseDataProviderv1_3_1 LlamaParseDataProvider v1.3.1
+    - fixed the paths of the requests of the \c parse-document and \c upload-file actions of a data provider that is
+      created with the default \c url option: it ended in \c /api/parsing, to which the paths of the API were added; that
+      ending is also removed from another \c url
 
     @subsection LlamaParseDataProviderv1_2 LlamaParseDataProvider v1.2
     - the actions of the module are registered in one list with

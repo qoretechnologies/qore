@@ -432,7 +432,11 @@ class AgentRagExampleTest inherits QUnit::Test {
         Services services((map sprintf("## Part %d\n\n%s", $1, strmul("text ", 200)), xrange(150)).join("\n\n"));
         hash<auto> h = run(services);
         assertEq(0, h.rc, h.err);
-        assertEq(50, services.sent("/vectors/upsert")[0].vectors.size());
+        # all parts are embedded and stored, in requests that the services take
+        assertEq((96, 54, 1), (map $1.texts.size(), services.sent("/v2/embed")));
+        list<auto> vectors = foldl $1 + $2, map $1.vectors, services.sent("/vectors/upsert");
+        assertEq(150, vectors.size());
+        assertRegex("Pinecone: upserted 150 records\n", h.out);
         assertEq(1, services.sent("/query").size());
         assertEq(10, services.sent("/v2/rerank")[0].documents.size());
 %endif
