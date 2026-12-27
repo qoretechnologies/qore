@@ -7,15 +7,18 @@
 # calls a function with exit blocks in a sandbox at each depth near the end of its stack.  <inner> is the stack size
 # limit of this sandbox (0 = it has a memory limit only), and <outer> that of a sandbox whose code makes the call.  The
 # call is made directly or by a trusted build (<place>).  Prints "<an exit block got stack beyond the limit that the
-# code in the inner sandbox starts with>|<one got stack beyond the outer limit>|<the error>"; nothing with a release
-# build, which does not have dbg_stack_limit()
+# code in the inner sandbox starts with>|<one got stack beyond the outer limit>|<the error>|<how the function with the
+# exit blocks ran: ast, ir or native>"; nothing with a release build, which does not have dbg_stack_limit()
 
 %modern
 %no-child-restrictions
 
 %requires StopLoadSync
 
+# without %modern, the code of a Program is interpreted from the AST in every execution mode
 const Code = "
+%modern
+
 class State {
     public {
         static Mutex gate();
@@ -33,6 +36,11 @@ int sub limit() {
 
 auto sub call(code f) {
     return f();
+}
+
+# the function with the exit blocks
+code sub get_code() {
+    return \\locked();
 }
 
 int sub recurse(int n) {
@@ -114,6 +122,8 @@ sub load() {
 ";
 
 const Create = "
+%modern
+
 Program sub create(int size, string code) {
     SandboxManager sm();
     sm.setUncontrolledApiPolicy(True);
@@ -165,6 +175,21 @@ our string error = "";
 int sub get_limit() {
 %ifdef QoreDebug
     return dbg_stack_limit();
+%else
+    throw "TEST-ERROR", "no debug build";
+%endif
+}
+
+#! the function with the exit blocks, if it is not the one of the inner sandbox
+our *code tested;
+
+#! returns how the function ran: from the AST, from its IR or as native code
+string sub get_tier(code f) {
+%ifdef QoreDebug
+    if (dbg_jit_drop_native_code(f)) {
+        return "native";
+    }
+    return dbg_ir_guard_profile_type_count(f) == -1 ? "ast" : "ir";
 %else
     throw "TEST-ERROR", "no debug build";
 %endif
@@ -232,6 +257,7 @@ int sub hold(int n) {
 
 #! releases an object at each depth near the end of the stack
 sub destroy() {
+    tested = \deep();
     for (int i = 1; i < 700; ++i) {
         try {
             hold(i);
@@ -327,6 +353,7 @@ sub run() {
         case "callback": {
             Program plain(PO_NEW_STYLE);
             plain.parse(Code, "plain");
+            tested = plain.callFunction("get_code");
             outer.callFunction("call", sub () {
                 outer_limit = get_limit();
                 inner.callFunction("call", sub () {
@@ -399,6 +426,6 @@ sub run() {
     # the limits of two calls into a sandbox from the same place differ by a few bytes; the limit of a destructor on its
     # slice of the stack guard is exact, and a block in it gets only a few native frames more: it is registered with
     # the stack that it gets from its own start
-    printf("%y|%y|%s\n", greatest > inner_limit + (what == "destructor" ? 0 : 1024), greatest > outer_limit + 1024,
-        error);
+    printf("%y|%y|%s|%s\n", greatest > inner_limit + (what == "destructor" ? 0 : 1024), greatest > outer_limit + 1024,
+        error, get_tier(tested ?? inner.callFunction("get_code")));
 }

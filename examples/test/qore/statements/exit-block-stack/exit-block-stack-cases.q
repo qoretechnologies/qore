@@ -4,7 +4,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Run by ExitBlockStack-<n>.qtest: prints one "case|result|expected result" line for each case and "end||" last; the
-# argument is the half of the cases to run (1 or 2), all are run without it
+# argument is the half of the cases to run (1 or 2), all are run without it.  With a debug build of the library, it also
+# prints "tier: <ast, ir or native>: <name>" for the functions with exit blocks in Programs of their own
 
 %modern
 %no-child-restrictions
@@ -24,6 +25,15 @@ int sub down(int d, code w) { return d ? down(d - 1, w) + 1 : w(); }
 sub result(string name, auto actual, auto expected) {
     printf("%s|%s|%s\n", name, string(actual), string(expected));
     flush();
+}
+
+#! prints how a function of another Program ran: from the AST, from its IR or as native code
+sub tier(string name, code f) {
+%ifdef QoreDebug
+    printf("tier: %s: %s\n", dbg_jit_drop_native_code(f) ? "native"
+        : (dbg_ir_guard_profile_type_count(f) == -1 ? "ast" : "ir"), name);
+    flush();
+%endif
 }
 
 list<string> sub chain(hash<ExceptionInfo> ex) {
@@ -356,17 +366,19 @@ sub bounded() {
 sub bounded_functions() {
     foreach int size in ((3, 24)) {
         Program p(PO_NEW_STYLE);
-        string source = "our int calls = 0;\n";
+        # without %modern, the code would be interpreted from the AST in every execution mode
+        string source = "%modern\nour int calls = 0;\n";
         for (int i = 0; i < size; ++i) {
             source += sprintf("int sub f%d(int n) { ++calls; on_exit f%d(n + 1); return f%d(n + 1); }\n", i,
                 (i + 1) % size, (i + 2) % size);
         }
-        p.parse(source + "int sub get() { return calls; }\n", "functions");
+        p.parse(source + "int sub get() { return calls; }\ncode sub get_code() { return \\f0(); }\n", "functions");
         string err;
         try { p.callFunction("f0", 0); } catch (hash<ExceptionInfo> ex) { err = ex.err; }
         result(sprintf("%d functions that call each other: exception", size), err, "STACK-LIMIT-EXCEEDED");
         int n = p.callFunction("get");
         result(sprintf("%d functions that call each other: calls", size), n > 100 && n < 20000, True);
+        tier(sprintf("%d functions that call each other", size), p.callFunction("get_code"));
     }
 }
 
@@ -471,18 +483,20 @@ sub after_handled_failures() {
 #! the same if 12 statements in three functions that call each other fail: fewer than are told apart
 sub after_failures_of_many() {
     Program p(PO_NEW_STYLE);
-    string source = "our string log = '';\nint sub deep(int n) { return deep(n + 1) + 1; }\n"
+    string source = "%modern\nour string log = '';\nint sub deep(int n) { return deep(n + 1) + 1; }\n"
         "sub release() { on_exit log += 'x'; log += 'b'; }\n";
     for (int i = 0; i < 3; ++i) {
         source += sprintf("int sub f%d(int n) { on_exit deep(1); on_exit deep(1); on_exit deep(1); on_exit deep(1); "
             "return f%d(n + 1) + 1; }\n", i, (i + 1) % 3);
     }
-    p.parse(source + "int sub first() { on_exit release(); return f0(0); }\nstring sub get() { return log; }\n",
+    p.parse(source + "int sub first() { on_exit release(); return f0(0); }\nstring sub get() { return log; }\n"
+        "code sub get_code() { return \\f0(); }\n",
         "many");
     try { p.callFunction("first"); } catch (hash<ExceptionInfo> ex) {
         result("after failures of 12 statements: error", ex.err, "STACK-LIMIT-EXCEEDED");
     }
     result("after failures of 12 statements: the block of the first function", p.callFunction("get"), "bx");
+    tier("failures of 12 statements", p.callFunction("get_code"));
 }
 
 #! a block that is registered in each pass of a loop
@@ -524,8 +538,8 @@ sub programs() {
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS);
         p.importClass("Released");
         p.importFunction("deep");
-        p.parse("our Released r; sub set(code c) { r = new Released(c); } int sub fail(code c) { on_exit c(); "
-            "return deep(1); }", "p");
+        p.parse("%modern\nour Released r; sub set(code c) { r = new Released(c); } int sub fail(code c) { on_exit c(); "
+            "return deep(1); } code sub get_code() { return \\fail(); }", "p");
         p.callFunction("set", sub () { ++work; });
         try {
             p.callFunction("fail", sub () { on_exit work += 10; deep(1); });
@@ -533,6 +547,7 @@ sub programs() {
             result("blocks of two Programs: exceptions", failures(ex), 2);
         }
         result("blocks of two Programs", work, 10);
+        tier("blocks of two Programs", p.callFunction("get_code"));
     }
     result("the end of a Program", work, 11);
 }

@@ -80,6 +80,21 @@ class ExitBlockStackBase inherits QUnit::Test {
             "spawn call 200000 400000": False,
         };
 
+        #! how a function runs in each execution mode: from the AST, from its IR or as native code
+        const Tiers = {
+            "ast": "ast",
+            "ir": "ir",
+            "jit": "native",
+            "tiered": "native",
+        };
+
+        #! the functions of other Programs in each half of exit-block-stack-cases.q that report how they ran
+        const TierCases = {
+            "1": ("failures of 12 statements",),
+            "2": ("3 functions that call each other", "24 functions that call each other",
+                "blocks of two Programs"),
+        };
+
         #! the numbers of calls after which a function runs in the IR interpreter and in native code
         const TierThresholds = ("1 1", "1 2", "2 2", "2 50", "1 200", "1 400", "200 400", "1 1000000");
 
@@ -208,7 +223,7 @@ class ExitBlockStackBase inherits QUnit::Test {
             testSkip("needs a debug build of the library");
         }
         foreach hash<auto> i in (Limits.pairIterator()) {
-            assertEq(sprintf("%y|False|\n", i.value), runProgram("exit-block-limits", mode, i.key),
+            assertEq(sprintf("%y|False||%s\n", i.value, Tiers{mode}), runProgram("exit-block-limits", mode, i.key),
                 mode + ": " + i.key);
         }
     }
@@ -236,7 +251,16 @@ class ExitBlockStackBase inherits QUnit::Test {
         # each half has a time limit of its own
         foreach int half in ((1, 2)) {
             list<string> names = ();
+            list<string> tier_names = ();
             foreach string line in (runProgram("exit-block-stack-cases", mode, half.toString()).split("\n")) {
+                if (*list<*string> t = regex_extract(line, "^tier: ([a-z]+): (.*)$")) {
+                    tier_names += t[1];
+                    # the code of the other Programs is not compiled by qcc: it is compiled as in the default mode
+                    if (Tiers{mode}) {
+                        assertEq(Tiers{mode}, t[0], mode + ": " + line);
+                    }
+                    continue;
+                }
                 # the exception that ends a thread is reported without the separator
                 if (line !~ /\|/) {
                     continue;
@@ -255,6 +279,7 @@ class ExitBlockStackBase inherits QUnit::Test {
             string label = sprintf("%s, half %d", mode, half);
             assertEq("end", names.last(), label + ": the program ran to its end");
             assertEq(half == 1 ? 60 : 78, names.size(), label);
+            assertEq(HAVE_LIBRARY_DEBUGGING ? TierCases{half} : (), tier_names, label + ": the other Programs");
         }
     }
 }
