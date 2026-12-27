@@ -1326,6 +1326,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                 "QORE_QCC_GRAPH_SNAPSHOT=${_qore_qcc_graph_snapshot}"
                 "QORE_QCC_SUBSET_SCRIPT=${_qore_qcc_subset_script}"
                 "QORE_QCC_EXTERNAL_INPUTS_STAMP=${_qore_qcc_external_inputs_stamp}"
+                "QORE_QCC_PLAN_TOOL=${_qore_qcc_command}"
                 ${_qore_qcc_incremental_plan_helper}
                     ${_qore_qcc_context_path}
                     ${_qore_qcc_incremental_plan_stamp}
@@ -1460,6 +1461,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                     "QORE_QCC_PREREQUISITES_ORDERED=1"
                     "QORE_QCC_QORE_EXECUTABLE=${QORE_EXECUTABLE}"
                     "QORE_QCC_GRAPH_SNAPSHOT=${_qore_qcc_graph_snapshot}"
+                    "QORE_QCC_PLAN_TOOL=${_qore_qcc_command}"
                     ${_qore_qcc_incremental_helper}
                         ${_qore_qcc_output}
                         ${_qore_qcc_source}

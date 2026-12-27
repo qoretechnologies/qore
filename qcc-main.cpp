@@ -10794,8 +10794,277 @@ static bool plan_batch_refresh(const QCCBuildManifest& batch, const std::vector<
             || refresh_fragment(batch_script_aggregate_output, old_hash, new_hash, aggregate));
 }
 
+// Fast path for a recipe ordered behind a successful --scc-source-stale
+// pass. Only the planner can assert currency. This checks that its inputs
+// still describe the tree, without initializing Qore or rebuilding the DAG.
+static bool qcc_plan_state(const char* context, const char* graph, const char* bootstrap,
+        std::string& state, const std::string& rows = {}, const char* source = nullptr, const char* output = nullptr) {
+#if defined(__linux__) || defined(__APPLE__)
+    std::string text;
+    if (!read_file(context, text) || text.find("format=1\nkind=qcc-object-group\n") != 0) {
+        return false;
+    }
+    std::vector<std::string> inputs, outputs, digests;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) {
+            return false;
+        }
+        auto field = [&](const char* prefix, std::vector<std::string>& values) {
+            size_t len = strlen(prefix);
+            if (!text.compare(pos, len, prefix)) {
+                values.emplace_back(text, pos + len, end - pos - len);
+            }
+        };
+        field("input=", inputs);
+        field("output=", outputs);
+        field("source_content_digest=", digests);
+        pos = end + 1;
+    }
+    if (outputs.empty() || inputs.size() != outputs.size() || inputs.size() != digests.size()) {
+        return false;
+    }
+    uint64_t hash = XXH64(text.data(), text.size(), 0);
+    using Time = std::pair<int64_t, int64_t>;
+    Time floor{};
+    const time_t started = time(nullptr);
+    auto observe = [&](const std::string& path, bool optional = false, bool stamp = false) {
+        if (path.empty() || path.front() != '/') {
+            return false;
+        }
+        hash = XXH64(path.data(), path.size(), hash);
+        struct stat st;
+        if (lstat(path.c_str(), &st)) {
+            return optional && errno == ENOENT;
+        }
+        if (!S_ISREG(st.st_mode)) {
+            return false;
+        }
+#ifdef __APPLE__
+        const auto& m = st.st_mtimespec;
+        const auto& c = st.st_ctimespec;
+#else
+        const auto& m = st.st_mtim;
+        const auto& c = st.st_ctim;
+#endif
+        Time modified{m.tv_sec, m.tv_nsec};
+        // An accepting member recipe advances its own stamp, never an
+        // artifact. Only its lower bound participates in generationCurrent.
+        if (stamp) {
+            return modified >= floor;
+        }
+        // On a whole-second filesystem a second write in this tick
+        // could have the same identity. Decline to record that state.
+        if (!source && !c.tv_nsec && c.tv_sec >= started) {
+            return false;
+        }
+        if (path == context || path == bootstrap) {
+            floor = std::max(floor, modified);
+        }
+        const uint64_t identity[] = {uint64_t(st.st_dev), uint64_t(st.st_ino), uint64_t(st.st_size),
+            uint64_t(m.tv_sec), uint64_t(m.tv_nsec), uint64_t(c.tv_sec), uint64_t(c.tv_nsec)};
+        hash = XXH64(identity, sizeof(identity), hash);
+        return true;
+    };
+    if (!observe(context) || !observe(graph) || !observe(bootstrap)
+            || !observe(std::string(bootstrap) + ".publication")) {
+        return false;
+    }
+    // The snapshot freezes depfile edges only. Any source can add a
+    // reverse edge to this component, even if its contracts did not move.
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        if (!observe(inputs[i]) || !observe(digests[i])) {
+            return false;
+        }
+    }
+    std::string dir = dirname_of(bootstrap);
+    const uint64_t common = hash;
+    // A provider contributes its declaration and (when imported) body
+    // contracts. Cache those stats for hubs with hundreds of consumers.
+    std::vector<uint64_t> contracts(inputs.size());
+    auto provider = [&](size_t i) {
+        if (!contracts[i]) {
+            uint64_t saved = hash;
+            hash = 0;
+            if (!observe(outputs[i] + ".declaration-contract.stamp")
+                    || !observe(outputs[i] + ".body-contract.stamp")) {
+                return false;
+            }
+            contracts[i] = hash;
+            hash = saved;
+        }
+        hash = XXH64(&contracts[i], sizeof(uint64_t), hash);
+        return true;
+    };
+    auto member = [&](size_t i) {
+        const auto& obj = outputs[i];
+        if (!observe(obj + ".stamp", false, true)) {
+            return false;
+        }
+        for (const char* suffix : {"", ".d", ".idx.json", ".status.json", ".content.stamp",
+                ".compile-contract.stamp", ".aggregate-contract.stamp", ".source.manifest.json",
+                ".source-parse-defines"}) {
+            if (!observe(obj + suffix)) {
+                return false;
+            }
+        }
+        if (!provider(i) || !observe(obj + AOTBodyContractImportsSuffix, true)
+                || !observe(obj + AOTLoadRequiresSuffix, true)) {
+            return false;
+        }
+        return true;
+    };
+    if (rows.empty()) {
+        // Snapshot all the possible inputs before/after the planner, including
+        // a component record even when the previous graph gave it another key.
+        DIR* d = opendir(dir.c_str());
+        if (!d) {
+            return false;
+        }
+        std::set<std::string> generations;
+        errno = 0;
+        while (dirent* entry = readdir(d)) {
+            std::string name(entry->d_name);
+            if (name.size() >= 16 && !name.compare(name.size() - 16, 16, ".generation.json")) {
+                generations.insert(dir + "/" + name);
+            }
+        }
+        int err = errno;
+        closedir(d);
+        if (err || generations.empty()) {
+            return false;
+        }
+        for (const auto& record : generations) {
+            if (!observe(record)) {
+                return false;
+            }
+        }
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            if (!member(i)) {
+                return false;
+            }
+        }
+        state = std::to_string(hash) + "\n";
+        return true;
+    }
+
+    // The authoritative pass emits one row per component: its key, the
+    // member indexes and the indexes of all providers it read. A recipe
+    // validates just its own row against the original ordered context.
+    std::string_view table(rows);
+    while (!table.empty()) {
+        size_t end = table.find('\n');
+        if (end == std::string_view::npos) {
+            return false;
+        }
+        auto row = table.substr(0, end);
+        table.remove_prefix(end + 1);
+        auto fields = row;
+        std::string_view expected;
+        if (source) {
+            size_t sep = fields.find('\t');
+            if (sep == std::string_view::npos) {
+                return false;
+            }
+            expected = fields.substr(0, sep);
+            fields.remove_prefix(sep + 1);
+        }
+        size_t sep = fields.find('\t');
+        if (sep == std::string_view::npos || fields.substr(0, 4) != "scc-"
+                || fields.substr(0, sep).find('/') != std::string_view::npos) {
+            return false;
+        }
+        std::string key(fields.substr(0, sep));
+        auto indexes = fields.substr(sep + 1);
+        bool found = false;
+        std::vector<size_t> nodes;
+        size_t members = 0;
+        while (!indexes.empty()) {
+            size_t i;
+            auto id = std::from_chars(indexes.data(), indexes.data() + indexes.size(), i);
+            if (id.ec != std::errc() || i >= outputs.size() || id.ptr == indexes.data() + indexes.size()
+                    || (*id.ptr != ',' && *id.ptr != '\t')) {
+                return false;
+            }
+            if (source && !members && inputs[i] == source && outputs[i] == output) {
+                found = true;
+            }
+            nodes.push_back(i);
+            if (*id.ptr == '\t') {
+                if (members) {
+                    return false;
+                }
+                members = nodes.size();
+                if (source && !found) {
+                    // The remainder can contain hundreds of provider IDs.
+                    // Only decode it for the requested component.
+                    break;
+                }
+            }
+            indexes.remove_prefix(id.ptr - indexes.data() + 1);
+        }
+        if (source && !found) {
+            continue;
+        }
+        hash = XXH64(fields.data(), fields.size(), common);
+        if (!observe(dir + "/" + key + ".generation.json")) {
+            return false;
+        }
+        if (!members) {
+            return false;
+        }
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (!(i < members ? member(nodes[i]) : provider(nodes[i]))) {
+                return false;
+            }
+        }
+        if (source) {
+            return expected == std::to_string(hash);
+        }
+        state += std::to_string(hash) + "\t" + std::string(row) + "\n";
+    }
+    return !source && !state.empty();
+#else
+    return false;
+#endif
+}
+
 int main(int argc, char** argv) {
     qore_ensure_standard_fds();
+
+    if (argc == 5 && !strcmp(argv[1], "--plan-state")) {
+        std::string state;
+        return qcc_plan_state(argv[2], argv[3], argv[4], state)
+            && fwrite(state.data(), 1, state.size(), stdout) == state.size() ? 0 : 1;
+    }
+    if (argc == 7 && !strcmp(argv[1], "--plan-finish")) {
+        std::string before, after, rows, result;
+        if (!read_file(argv[5], before) || before.empty() || !read_file(argv[6], rows) || rows.empty()
+                || !qcc_plan_state(argv[2], argv[3], argv[4], result, rows)
+                || !qcc_plan_state(argv[2], argv[3], argv[4], after) || before != after) {
+            return 1;
+        }
+        printf("current-v1 %s\n", std::to_string(XXH64(result.data(), result.size(), 0)).c_str());
+        return fwrite(result.data(), 1, result.size(), stdout) == result.size() ? 0 : 1;
+    }
+    if (argc == 8 && !strcmp(argv[1], "--plan-current")) {
+        std::string state, recorded;
+        if (!read_file(argv[5], recorded)) {
+            return 1;
+        }
+        size_t end = recorded.find('\n');
+        if (end == std::string::npos || end + 1 == recorded.size()) {
+            return 1;
+        }
+        std::string rows = recorded.substr(end + 1);
+        if (recorded.substr(0, end) != "current-v1 " + std::to_string(XXH64(rows.data(), rows.size(), 0))
+                || !qcc_plan_state(argv[2], argv[3], argv[4], state, rows, argv[6], argv[7])) {
+            return 1;
+        }
+        puts("current");
+        return 0;
+    }
 
     // Parse command-line options
     if (parse_options_cmdline(argc, argv) != 0) {
