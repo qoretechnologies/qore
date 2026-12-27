@@ -294,6 +294,36 @@ public:
         val.unassignIgnore();
     }
 
+    //! removes the value and returns it for the caller to release, as del() releases it
+    /** @return the value; no value if there is none or if it is borrowed (a static assignment)
+    */
+    DLLLOCAL QoreValue removeForUninstantiate() {
+        if (val.static_assignment) {
+            val.unassignIgnore();
+            return QoreValue();
+        }
+        return val.removeValue(true);
+    }
+
+    //! takes the variable of another entry of the stack, with its value as it is (see QoreLValue::moveValueTo())
+    /** For an entry that is removed below the top of the stack (ThreadLocalVariableData::uninstantiateBelowTop()):
+        this entry has no value before, and \a other has none afterwards
+    */
+    DLLLOCAL void takeEntry(LocalVarValue& other) {
+        assert(!val.assigned);
+        assert(!frame_boundary && !other.frame_boundary);
+        other.val.moveValueTo(val);
+        other.val.reset_to_empty();
+        id = other.id;
+        local_var = other.local_var;
+        decl_order = other.decl_order;
+        frame_marker_id = other.frame_marker_id;
+        finalized = other.finalized;
+        block_cleared = other.block_cleared;
+        hidden = other.hidden;
+        type_substitution_cache = std::move(other.type_substitution_cache);
+    }
+
     DLLLOCAL int getLValue(LValueHelper& lvh, bool for_remove, const QoreTypeInfo* typeInfo,
             const QoreTypeInfo* refTypeInfo) const;
     DLLLOCAL void resolveLValueTypeInfo(const QoreTypeInfo*& typeInfo, const QoreTypeInfo*& refTypeInfo,
@@ -1195,6 +1225,18 @@ public:
         } else {
             thread_uninstantiate_closure_var(xsink);
         }
+    }
+
+    //! uninstantiates the variable of the frame that runs, also if it is not the top one of its stack (qore#9916)
+    /** @return true if other entries of the stack of local variables were moved; see
+        ThreadLocalVariableData::uninstantiate(const LocalVar*, ExceptionSink*)
+    */
+    DLLLOCAL bool uninstantiateOwn(ExceptionSink* xsink) const {
+        if (!closure_use) {
+            return thread_uninstantiate_lvar(this, xsink);
+        }
+        thread_uninstantiate_closure_var(name.c_str(), xsink);
+        return false;
     }
 
     DLLLOCAL void uninstantiateSelf() const  {

@@ -4633,7 +4633,8 @@ extern "C" DLLEXPORT void qore_rt_uninstantiate_local(LocalVar* var, ExceptionSi
             cvv->clearValue(xsink);
         }
     }
-    var->uninstantiate(xsink);
+    // its own entry, also if an exception left another variable above it (qore#9916)
+    var->uninstantiateOwn(xsink);
 }
 
 // --- Generic opcode dispatch helpers ---
