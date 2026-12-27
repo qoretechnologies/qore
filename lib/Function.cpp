@@ -1536,7 +1536,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         ThreadData* n_td)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
         // the thread's data is looked up here if the caller does not have it, and kept in n_td for init()
-        loc(take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()), call_site_taken)),
+        loc(take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1551,7 +1551,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1567,7 +1567,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const QoreClosureBase* n_closure)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location(qore_get_thread_data(), call_site_taken)),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1582,7 +1582,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1598,7 +1598,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const QoreClosureBase* n_closure)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location(qore_get_thread_data(), call_site_taken)),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1613,7 +1613,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
 
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1633,7 +1633,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         loc(n_hide_call_site
             ? hide_runtime_call_site(n_td ? n_td : (n_td = qore_get_thread_data()), hidden_call_site_slot,
                 hidden_call_site)
-            : take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()), call_site_taken)),
+            : take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1646,7 +1646,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1661,7 +1661,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
         QoreProgram* pgm_ctx, const QoreTypeParamInstantiation* n_explicit_type_param_instantiation,
         const name_vec_t* n_arg_names)
     : ct(CT_UNUSED), call_flags(0), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location(qore_get_thread_data(), call_site_taken)), arg_names(n_arg_names),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)), arg_names(n_arg_names),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(nullptr),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1669,7 +1669,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
     // arguments deleted: the error of the method's code is raised by the caller once the variant is known
     assert(self && !self->isValid());
     setCallName(func);
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1691,7 +1691,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const name_vec_t& n_arg_names, LexicalSemanticPolicy invocation_policy, const QoreClosureBase* n_closure)
     : ct(CT_UNUSED), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location(qore_get_thread_data(), call_site_taken)), arg_names(&n_arg_names),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)), arg_names(&n_arg_names),
         tmp(n_xsink), call_flags(n_call_flags), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1706,7 +1706,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1727,7 +1727,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const name_vec_t& n_arg_names, LexicalSemanticPolicy invocation_policy)
     : ct(CT_UNUSED), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location(qore_get_thread_data(), call_site_taken)), arg_names(&n_arg_names),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)), arg_names(&n_arg_names),
         tmp(n_xsink), call_flags(n_call_flags), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1740,7 +1740,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1762,7 +1762,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         bool n_hide_call_site)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
         loc(n_hide_call_site ? hide_runtime_call_site(hidden_call_site_slot, hidden_call_site)
-            : take_runtime_call_location(qore_get_thread_data(), call_site_taken)),
+            : take_runtime_call_location(qore_get_thread_data(), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1775,7 +1775,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
 
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_site_taken);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -2558,6 +2558,13 @@ int CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction*
         }
     }
     return 0;
+}
+
+QORE_INTERN_ALWAYS_INLINE const QoreCallerCode* CodeEvaluationHelper::getCallerCode() {
+    if (call_flags & QCEF_WRITTEN_CALL) {
+        caller_code.setWritten();
+    }
+    return &caller_code;
 }
 
 template <bool LexicalInvocation, bool NAMED>

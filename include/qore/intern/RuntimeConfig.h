@@ -186,19 +186,26 @@ public:
     }
 };
 
+//! call flag that the constructors of CodeEvaluationHelper set, never a caller: the frame took the location of a call
+//! expression that names the called code (see QoreCallerCode::setWritten())
+/** Outside QRFV_MASK (see QCEF_DEFER_DOMAIN_PO).  A bit of the call flags, as the flags of the frame that are members
+    fill their words: another member would make the stack frame of every call larger
+*/
+#define QCEF_WRITTEN_CALL (1u << 10)
+
 //! Takes the pending call of a call reference on the thread of \a rc, if any
 /** The first call set up takes it, whatever its arguments, so that it never applies to a later call; the effective
     parse options of the context that created the reference are returned only if the call is made with the arguments
     of the reference's call, otherwise the call is checked against its caller, the stricter check
 
-    @param written set to false if a call of a reference is pending: the call that takes it is not one that names the
-    called code (see QoreCallerCode::setWritten())
+    @param call_flags QCEF_WRITTEN_CALL is removed if a call of a reference is pending: the call that takes it is not one
+    that names the called code
 
     @return the effective parse options of the context that created the call reference, or nullptr if the call is not
     the reference's call
 */
 DLLLOCAL inline const QoreCallRefCreatorOptions* rc_take_call_reference_call(RuntimeConfig& rc,
-        const QoreListNode* args, bool* foreign = nullptr, bool* written = nullptr) {
+        const QoreListNode* args, bool* foreign = nullptr, unsigned* call_flags = nullptr) {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
     const QoreCallRefCreatorOptions* creator = i.call_ref_creator;
     if (!creator) {
@@ -209,8 +216,8 @@ DLLLOCAL inline const QoreCallRefCreatorOptions* rc_take_call_reference_call(Run
     i.call_ref_creator = nullptr;
     i.call_ref_args = nullptr;
     i.call_ref_foreign = false;
-    if (written) {
-        *written = false;
+    if (call_flags) {
+        *call_flags &= ~QCEF_WRITTEN_CALL;
     }
     if (marked_args != args) {
         return nullptr;
