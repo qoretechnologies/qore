@@ -11,6 +11,7 @@
 %requires FsUtil
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires AsyncSocketIo
 %requires Logger
 %requires RestClientIo
 %requires ElasticSearchLoggerAppender
@@ -18,6 +19,210 @@
 %requires json
 
 %exec-class ElasticSearchLoggerAppenderTest
+
+#! An appender that changes each document and leaves some out, as an application's subclass can
+class ChangingAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    public {
+        list<auto> seen = ();
+    }
+
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push seen, keys params;
+            if (params.message == "left out") {
+                return;
+            }
+            params.env = "prod";
+        }
+        ElasticSearchLoggerAppender::processEventImpl(type, params);
+    }
+}
+
+#! An appender of the shape that a server uses: it does the delivery itself
+class ServerAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        ElasticSearchLoggerAppender::processEventImpl(type, params);
+    }
+}
+
+#! A document that an application declares
+hashdecl DeclaredDocument {
+    string message;
+    string env = "prod";
+}
+
+#! An appender whose documents are typed hashes
+class TypedAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor(string name, LoggerLayout layout, RestClientIo::RestClientIo rest, hash<auto> opts)
+            : ElasticSearchLoggerAppender::ElasticSearchLoggerAppender(name, layout, rest, opts) {
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        hash<string, int> doc = {"count": event.getMessage().toInt()};
+        return ownDocument(doc);
+    }
+}
+
+#! An appender that makes its documents from a hashdecl
+class DeclaredAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    public {
+        #! True: serializeImpl() passes the document on with ownDocument()
+        bool own = True;
+    }
+
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    public auto serializeImpl(LoggerEvent event) {
+        hash<DeclaredDocument> doc = <DeclaredDocument>{"message": event.getMessage()};
+        return own ? ownDocument(doc) : doc;
+    }
+}
+
+#! Runs the deliveries of SystemAppender in a system policy call
+class SystemDelivery {
+    private {
+        const Deliver = SandboxManager::createSystemPolicyCall(\SystemDelivery::deliverSystem());
+    }
+
+    static deliver(object appender, *int type, auto params) {
+        Deliver(appender, type, params);
+    }
+
+    private static deliverSystem(object appender, *int type, auto params) {
+        appender.deliverDirect(type, params);
+    }
+}
+
+#! An appender that processes its events and sends them in a system policy call
+class SystemAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        SystemDelivery::deliver(self, type, params);
+    }
+
+    public flush() {
+        SystemDelivery::deliver(self);
+    }
+
+    deliverDirect(*int type, auto params) {
+        if (exists type) {
+            ElasticSearchLoggerAppender::processEventImpl(type, params);
+        } else {
+            ElasticSearchLoggerAppender::flush();
+        }
+    }
+}
+
+#! An appender that only makes other documents, as most classes of a host do
+class WorkspaceAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    private hash<auto> createDocument(LoggerEvent event) {
+        return ElasticSearchLoggerAppender::createDocument(event) + {"workspace": "ws-1", "logger": "ws." + event.getCategoryName()};
+    }
+}
+
+#! An appender that changes the origin of a document, passes it on twice, and logs an event in between
+class ForwardingAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    public {
+        *Logger logger;
+    }
+
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG && params.message != "nested") {
+            logger.info("nested");
+            params += {"logger": "svc." + params.logger, "scope": "changed"};
+            ElasticSearchLoggerAppender::processEventImpl(type, params);
+        }
+        ElasticSearchLoggerAppender::processEventImpl(type, params);
+    }
+}
+
+#! An appender that makes a text or no document of an event
+class TextAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    public auto serializeImpl(LoggerEvent event) {
+        return ownDocument(event.getMessage() == "none" ? NOTHING : "text: " + event.getMessage());
+    }
+}
+
+#! An appender that changes its documents when it puts them on the queue or processes them
+class LateChangeAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    private {
+        bool on_push;
+    }
+
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts,
+            bool on_push)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+        self.on_push = on_push;
+    }
+
+    private bool pushEvent(int type, auto params) {
+        if (on_push && type == LoggerAppender::EVENT_LOG) {
+            params = ownDocument(params + {"message": "pushed: " + params.message});
+        }
+        return ElasticSearchLoggerAppender::pushEvent(type, params);
+    }
+
+    public processEvent(int type, auto params) {
+        if (!on_push && type == LoggerAppender::EVENT_LOG) {
+            params = ownDocument(params + {"message": "processed: " + params.message});
+        }
+        ElasticSearchLoggerAppender::processEvent(type, params);
+    }
+}
+
+#! An appender that changes its documents when it makes them
+class SerializingAppender inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    public {
+        #! if the change is made known to the appender
+        bool own = True;
+    }
+
+    constructor(string name, LoggerLayout layout, FakeElasticSearchRestClientIo fake, hash<auto> opts)
+            : ElasticSearchLoggerAppender(name, layout, fake, opts) {
+    }
+
+    public auto serializeImpl(LoggerEvent event) {
+        hash<auto> doc = ElasticSearchLoggerAppender::serializeImpl(event);
+        doc.message = "masked";
+        doc.env = "prod";
+        return own ? ownDocument(doc) : doc;
+    }
+}
+
+#! A queue that gives its events to the test
+class TakingQueue inherits LoggerAppenderQueue {
+    constructor(int bytes) : LoggerAppenderQueue(bytes) {
+    }
+
+    *hash<auto> take() {
+        return getEvent(0);
+    }
+}
 
 class FakeElasticSearchRestClientIo inherits RestClientIo::RestClientIo {
     public {
@@ -252,6 +457,14 @@ public class ElasticSearchLoggerAppenderTest inherits QUnit::Test {
         addTestCase("searchValidationTest", \searchValidationTest());
         addTestCase("batchingTest", \batchingTest());
         addTestCase("flushTimerTest", \flushTimerTest());
+        addTestCase("foreign documents", \foreignDocumentTest());
+        addTestCase("logging of restricted code", \restrictedLoggingTest());
+        addTestCase("derived appenders", \derivedAppenderTest());
+        addTestCase("documents that are a hashdecl", \hashdeclTest());
+        addTestCase("documents that createDocument() changes", \createDocumentTest());
+        addTestCase("deliveries in a system policy call", \systemDeliveryTest());
+        addTestCase("documents that a subclass changes", \subclassTest());
+        addTestCase("events and copies of sandboxed code", \sandboxedEventTest());
         addTestCase("concurrentFlushCloseTest", \concurrentFlushCloseTest());
         addTestCase("shutdownWithoutCloseTest", \shutdownWithoutCloseTest());
         addTestCase("negativeTests", \negativeTests());
@@ -1003,6 +1216,677 @@ public class ElasticSearchLoggerAppenderTest inherits QUnit::Test {
                 "the held callback of the flush timer ran after close()");
         }
         assertEq(0, fake.bulk_requests.size(), "nothing was flushed after close()");
+    }
+
+    #! Tests that an appender takes only the documents that it made from events
+    private foreignDocumentTest() {
+        checkModule(self);
+        FakeElasticSearchRestClientIo fake();
+        hash<auto> opts = {"index": "foreign-test-logs", "batch_size": 2, "flush_interval_ms": 60000,
+            "fields": {"scope": "own"}};
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender("foreign-test",
+            new LoggerLayoutPattern("%m%n"), fake, opts);
+        Logger logger("foreign-test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        appender.open();
+        on_exit appender.close();
+
+        # restricted code that holds the appender; each function passes a document of its own
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setIsolationDomain("foreign-test");
+        p.setSandboxManager(sm);
+        p.loadModule("Logger");
+        p.parse("const Doc = {'message': 'foreign', 'logger': 'other', 'host': {'name': 'other'}, 'scope': 'other'};
+sub impl(auto a) { a.processEventImpl(LoggerAppender::EVENT_LOG, Doc); }
+sub event(auto a) { a.processEvent(LoggerAppender::EVENT_LOG, Doc); }
+sub text(auto a) { a.processEvent(LoggerAppender::EVENT_LOG, 'foreign'); }
+sub reference(auto a) { code c = \\a.processEventImpl(); c(LoggerAppender::EVENT_LOG, Doc); }
+sub queue(auto a) { LoggerAppenderQueue q(); q.push(a, LoggerAppender::EVENT_LOG, Doc); q.process(); }
+sub process(auto q) { q.process(); }
+sub push(auto a, auto q) { q.push(a, LoggerAppender::EVENT_LOG, Doc);
+    q.push(a, LoggerAppender::EVENT_LOG, Doc + {'_signature': 'x'}); q.push(a, LoggerAppender::EVENT_LOG, 'foreign');
+    q.push(a, LoggerAppender::EVENT_LOG, {'typeCode': string sub () { return 'x'; }}); }",
+            "restricted");
+        foreach string name in ("impl", "reference") {
+            assertThrows("ELASTICSEARCH-APPENDER-ERROR", sub () { p.callFunction(name, appender); }, NOTHING,
+                "restricted code: " + name);
+        }
+        # events that the appender did not make are dropped without an exception
+        map p.callFunction($1, appender), ("event", "text", "queue");
+        # trusted code can give the appender a document, as before
+        appender.processEventImpl(LoggerAppender::EVENT_LOG, {"message": "host"});
+        appender.flush();
+        assertEq(("host",), (map $1.message, getDocuments(fake)), "trusted code");
+        appender.close();
+
+        # a queue: foreign events are dropped, and the events before and after them are processed
+        TakingQueue queue(1000000);
+        appender.setQueue(queue);
+        appender.open();
+        logger.info("first");
+        assertGt(200, queue.currentBytes(), "the size of the document is counted");
+        p.callFunction("push", appender, queue);
+        logger.info("last");
+        # also when the restricted code processes the queue
+        p.callFunction("process", queue);
+        appender.flush();
+        list<auto> docs = getDocuments(fake);
+        assertEq(("first", "last"), (map trim($1.message), docs), "the events on the queue");
+        assertEq(("own", "own"), (map $1.scope, docs), "the constant field of each document");
+        assertEq((), (map $1, docs, $1.hasKey("_signature")), "the signature is not sent");
+
+        # an event that JSON cannot have is lost alone, and does not fail in the code that logs
+        logger.info("not UTF-8: %s", <c328>.toString("UTF-8"));
+        logger.info("next");
+        queue.process();
+        appender.flush();
+        assertEq(("next",), (map trim($1.message), getDocuments(fake)), "after a document without a JSON form");
+
+        # a document that was changed on the queue, and one that another appender made
+        logger.info("changed");
+        *hash<auto> event = queue.take();
+        while (event && event.type != LoggerAppender::EVENT_LOG) {
+            event = queue.take();
+        }
+        appender.processEvent(event.type, event.params + {"message": "other"});
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender other("other", new LoggerLayoutPattern("%m"), fake,
+            opts);
+        other.open();
+        on_exit other.close();
+        other.processEvent(event.type, event.params);
+        other.flush();
+        appender.flush();
+        assertEq(0, fake.bulk_requests.size(), "nothing to send");
+        appender.processEvent(event.type, event.params);
+        appender.flush();
+        assertEq(("changed",), (map trim($1.message), getDocuments(fake)), "the event itself");
+    }
+
+    #! Tests that restricted code can log through an appender of the host, with and without a queue, and that a class of
+    #! its own cannot use the private methods of the appender
+    private restrictedLoggingTest() {
+        checkModule(self);
+        foreach string how in ("plain", "shared", "registered", "only registered") {
+            foreach bool queued in ((False, True)) {
+                foreach string who in ("options", "safety", "domain") {
+                    string row = sprintf("%s, queued: %y, %s", how, queued, who);
+                    FakeElasticSearchRestClientIo fake();
+                    ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender("host-appender",
+                        new LoggerLayoutPattern("%m"),
+                        fake, {
+                            "index": "restricted-test-logs", "batch_size": 100, "flush_interval_ms": 3600000,
+                            "fields": {"scope": "own"},
+                        });
+                    LoggerAppenderQueue queue();
+                    if (queued) {
+                        appender.setQueue(queue);
+                    }
+                    Logger logger("host-logger", LoggerLevel::getLevelAll());
+                    logger.addAppender(appender);
+                    appender.open();
+                    on_exit {
+                        appender.close();
+                        queue.process();
+                    }
+                    if (how == "shared") {
+                        map SandboxManager::shareObject($1), (appender, logger);
+                    } else if (how == "registered") {
+                        getGlobalAsyncIoController().setLogger(logger);
+                        getGlobalAsyncIoController().setLogger();
+                    } else if (how == "only registered") {
+                        # a registration that accepts the logger does not share it
+                        SandboxManager::checkProcessWideRegistrationOf("keep a logger", logger);
+                        assertTrue(SandboxManager::isRegisteredObject(appender), row);
+                        assertFalse(SandboxManager::isSharedObject(appender), row);
+                    }
+
+                    Program p(PO_NEW_STYLE | (who == "options" ? PO_NO_EXTERNAL_INFO : 0));
+                    if (who != "options") {
+                        SandboxManager sm();
+                        if (who == "domain") {
+                            sm.setIsolationDomain("tenant");
+                        }
+                        p.setSandboxManager(sm);
+                    }
+                    map p.loadModule($1), ("Logger", "ElasticSearchLoggerAppender");
+                    p.parse("class Sub inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor() : ElasticSearchLoggerAppender('sub', new LoggerLayoutPattern('%m'),
+        {'url': 'http://127.0.0.1:1', 'index': 'i'}) {}
+    push(object a) { a.pushEvent(LoggerAppender::EVENT_LOG, {'message': 'forged', 'scope': 'forged'}); }
+    mark(object a) { a.ownDocument({'message': 'forged'}); a.processEventImpl(0, {'message': 'forged'}); }
+    add(object a) { a.addToBuffer({'message': 'forged'}); }
+}
+sub line(object a, object l) { l.info('line'); }
+sub post(object a, object l) { a.post(new LoggerEvent('x', 'cat', LoggerLevel::getLevelInfo(), 'post')); }
+sub own(object a, object l) { Logger o('FORGED', LoggerLevel::getLevelAll()); o.addAppender(a); o.info('own'); }
+sub push(object a, object l) { Sub s(); s.push(a); }
+sub mark(object a, object l) { Sub s(); s.mark(a); }
+sub add(object a, object l) { Sub s(); s.add(a); }", "restricted");
+                    if (how == "only registered" && !queued && who == "domain") {
+                        # the appender has no scope for its own processing here: it refuses the event, and sends nothing
+                        assertThrows("SANDBOX-REGISTRATION-ERROR", \p.callFunction(), ("line", appender, logger));
+                        logger.info("host");
+                        appender.flush();
+                        assertEq(("host",), (map $1.message, getDocuments(fake)), row);
+                        continue;
+                    }
+                    map p.callFunction($1, appender, logger), ("line", "post");
+                    foreach string method in ("push", "mark", "add") {
+                        string err = "none";
+                        try {
+                            p.callFunction(method, appender, logger);
+                        } catch (hash<ExceptionInfo> ex) {
+                            err = ex.err;
+                        }
+                        assertTrue(inlist(err, ("METHOD-IS-PRIVATE", "METHOD-DOES-NOT-EXIST",
+                            "SANDBOX-OBJECT-ACCESS-ERROR")), row + ": " + method + ": " + err);
+                    }
+                    # an object of the restricted code cannot hold a registered appender
+                    try {
+                        p.callFunction("own", appender, logger);
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertTrue(how =~ /registered/, row + ": " + ex.err);
+                    }
+                    queue.process();
+                    appender.flush();
+                    list<auto> docs = getDocuments(fake);
+                    assertEq(("line", "post"), (map $1.message, docs, $1.message != "own"), row);
+                    assertEq((), (map $1, docs, $1.scope != "own"), row);
+                    # a Program that only parse options restrict can name a logger of its own
+                    if (how != "plain" && who != "options") {
+                        assertEq((), (map $1, docs, $1.logger == "FORGED"), row);
+                    }
+                }
+            }
+        }
+    }
+
+    #! Tests that a hashdecl on the queue costs no other event, and that an appender can make its documents from one
+    private hashdeclTest() {
+        LoggerLayoutPattern layout("%m");
+        hash<auto> opts = {"index": "declared-logs", "batch_size": 100, "flush_interval_ms": 3600000};
+        foreach string who in ("options", "sandbox", "tenant") {
+            Program p(PO_NEW_STYLE | (who == "options" ? PO_NO_EXTERNAL_INFO : 0));
+            if (who != "options") {
+                SandboxManager sm();
+                if (who == "tenant") {
+                    sm.setIsolationDomain("tenant");
+                }
+                p.setSandboxManager(sm);
+            }
+            p.loadModule("Logger");
+            p.parse("hashdecl Foreign { string message = 'FORGED'; }
+hashdecl Signed { string message = 'FORGED'; string _signature = 'x'; }
+sub add(object a, object q, string kind) {
+    q.push(a, LoggerAppender::EVENT_LOG, kind == 'Foreign' ? <Foreign>{} : <Signed>{});
+}", "restricted");
+            foreach bool pool in ((False, True)) {
+                foreach string kind in ("Foreign", "Signed") {
+                    FakeElasticSearchRestClientIo fake();
+                    ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender("declared", layout, fake, opts);
+                    ThreadPool tp(1);
+                    LoggerAppenderQueue queue = pool
+                        ? new LoggerAppenderQueueThreadPool(tp)
+                        : new LoggerAppenderQueue();
+                    appender.setQueue(queue);
+                    Logger logger("declared", LoggerLevel::getLevelAll());
+                    logger.addAppender(appender);
+                    appender.open();
+                    logger.info("one");
+                    p.callFunction("add", appender, queue, kind);
+                    logger.info("two");
+                    logger.info("three");
+                    string row = sprintf("%s pool: %y %s", who, pool, kind);
+                    queue.process();
+                    if (pool) {
+                        # returns when the pool's thread has processed the events; process() then removes its record
+                        tp.stopWait();
+                        queue.process();
+                    }
+                    assertEq(0, queue.size(), row);
+                    appender.flush();
+                    assertEq(("one", "two", "three"), (map $1.message, getDocuments(fake)), row);
+                    if (!pool) {
+                        appender.close();
+                        queue.process();
+                    }
+                }
+            }
+        }
+
+        foreach bool own in ((True, False)) {
+            foreach bool queued in ((False, True)) {
+                FakeElasticSearchRestClientIo fake();
+                DeclaredAppender appender("declared", layout, fake, opts);
+                appender.own = own;
+                LoggerAppenderQueue queue();
+                if (queued) {
+                    appender.setQueue(queue);
+                }
+                Logger logger("declared", LoggerLevel::getLevelAll());
+                logger.addAppender(appender);
+                appender.open();
+                logger.info("one");
+                queue.process();
+                appender.flush();
+                string row = sprintf("queued: %y own: %y", queued, own);
+                if (queued && !own) {
+                    # with a queue, a document needs ownDocument()
+                    assertTrue(fake.bulk_requests.empty(), row);
+                } else {
+                    assertEq(({"message": "one", "env": "prod"},), getDocuments(fake), row);
+                }
+                appender.close();
+                queue.process();
+            }
+        }
+
+        # a document of the host that is a typed hash
+        foreach bool queued in ((False, True)) {
+            FakeElasticSearchRestClientIo fake();
+            TypedAppender appender("typed", layout, fake, opts);
+            LoggerAppenderQueue queue();
+            if (queued) {
+                appender.setQueue(queue);
+            }
+            Logger logger("typed", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            appender.open();
+            logger.info("7");
+            queue.process();
+            appender.flush();
+            assertEq(({"count": 7},), getDocuments(fake), sprintf("typed hash, queued: %y", queued));
+            appender.close();
+            queue.process();
+        }
+    }
+
+    #! Tests an appender that processes its events and sends them in a system policy call
+    private systemDeliveryTest() {
+        LoggerLayoutPattern layout("%m");
+        foreach string how in ("plain", "registered") {
+            foreach *string domain in (("tenant", NOTHING)) {
+                foreach bool queued in ((False, True)) {
+                    # not covered: a registered appender of a class of another Program than the module's processes no
+                    # event of sandboxed code without a queue (SHARED-OBJECT-ERROR)
+                    if (how == "registered" && !queued) {
+                        continue;
+                    }
+                    Program p(PO_NEW_STYLE);
+                    SandboxManager sm();
+                    if (domain) {
+                        sm.setIsolationDomain(domain);
+                    }
+                    p.setSandboxManager(sm);
+                    p.loadModule("Logger");
+                    p.parse("sub line(object l, string m) { l.info(m); }", "restricted");
+                    FakeElasticSearchRestClientIo fake();
+                    SystemAppender appender("system", layout, fake, {"index": "system-logs", "batch_size": 100,
+                        "flush_interval_ms": 3600000});
+                    LoggerAppenderQueue queue();
+                    if (queued) {
+                        appender.setQueue(queue);
+                    }
+                    Logger logger("system", LoggerLevel::getLevelAll());
+                    logger.addAppender(appender);
+                    if (how == "registered") {
+                        getGlobalAsyncIoController().setLogger(logger);
+                        getGlobalAsyncIoController().setLogger();
+                    }
+                    appender.open();
+                    logger.info("host");
+                    SandboxManager::callGoverned(sub () { logger.info("governed"); }, p);
+                    p.callFunction("line", logger, "sandbox");
+                    queue.process();
+                    appender.flush();
+                    assertEq(("host", "governed", "sandbox"), (map $1.message, getDocuments(fake)),
+                        sprintf("%s domain: %y queued: %y", how, domain, queued));
+                    appender.close();
+                    queue.process();
+                }
+            }
+        }
+    }
+
+    #! Tests that the documents of a class that overrides only createDocument() arrive, whoever logs and sends them
+    private createDocumentTest() {
+        LoggerLayoutPattern layout("%m");
+        string code = "sub line(object l, string m) { l.info(m); }";
+        Program workspace(PO_NEW_STYLE);
+        workspace.loadModule("Logger");
+        workspace.parse(code, "workspace");
+        foreach *string domain in (("tenant", NOTHING)) {
+            foreach bool queued in ((False, True)) {
+                foreach bool timer in ((False, True)) {
+                    Program p(PO_NEW_STYLE);
+                    SandboxManager sm();
+                    if (domain) {
+                        sm.setIsolationDomain(domain);
+                    }
+                    p.setSandboxManager(sm);
+                    p.loadModule("Logger");
+                    p.parse(code, "restricted");
+                    FakeElasticSearchRestClientIo fake();
+                    WorkspaceAppender appender("server", layout, fake, {"index": "workspace-logs", "batch_size": 100,
+                        "flush_interval_ms": timer ? 20 : 3600000, "fields": {"scope": "own"}});
+                    LoggerAppenderQueue queue();
+                    if (queued) {
+                        appender.setQueue(queue);
+                    }
+                    Logger logger("server", LoggerLevel::getLevelAll());
+                    logger.addAppender(appender);
+                    appender.open();
+                    logger.info("host");
+                    Counter c(1);
+                    background sub () {
+                        on_exit c.dec();
+                        logger.info("thread");
+                    }();
+                    c.waitForZero();
+                    workspace.callFunction("line", logger, "workspace");
+                    SandboxManager::callGoverned(sub () { logger.info("governed"); }, p);
+                    p.callFunction("line", logger, "sandbox");
+                    queue.process();
+                    if (!timer) {
+                        appender.flush();
+                    }
+                    list<auto> docs = getDocuments(fake);
+                    while (docs.size() < 5) {
+                        docs += getDocuments(fake);
+                    }
+                    string row = sprintf("domain: %y queued: %y timer: %y", domain, queued, timer);
+                    assertEq((map {"message": $1} + {"workspace": "ws-1", "logger": "ws.server", "scope": "own"},
+                        ("host", "thread", "workspace", "governed", "sandbox")),
+                        (map $1.("message", "workspace", "logger", "scope"), docs), row);
+                    appender.close();
+                    queue.process();
+                }
+            }
+        }
+    }
+
+    #! Tests a derived appender of the host with a queue, that a sandbox logs through, and derived appenders that
+    #! change their documents when they make them
+    private derivedAppenderTest() {
+        checkModule(self);
+        hash<auto> opts = {
+            "index": "derived-test-logs", "batch_size": 100, "flush_interval_ms": 3600000, "fields": {"scope": "own"},
+        };
+        LoggerLayoutPattern layout("%m");
+        foreach *string domain in (("tenant", NOTHING)) {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            if (domain) {
+                sm.setIsolationDomain(domain);
+            }
+            p.setSandboxManager(sm);
+            p.loadModule("Logger");
+            p.parse("sub line(object l) { l.info('sandbox'); }", "restricted");
+
+            FakeElasticSearchRestClientIo fake();
+            ServerAppender appender("server", layout, fake, opts);
+            LoggerAppenderQueue queue();
+            appender.setQueue(queue);
+            Logger logger("server", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            appender.open();
+            getGlobalAsyncIoController().setLogger(logger);
+            getGlobalAsyncIoController().setLogger();
+            logger.info("host");
+            SandboxManager::callGoverned(sub () { logger.info("governed"); }, p);
+            p.callFunction("line", logger);
+            queue.process();
+            appender.flush();
+            assertEq(("host", "governed", "sandbox"), (map $1.message, getDocuments(fake)), "domain: " + domain);
+            appender.close();
+            queue.process();
+        }
+
+        string code = "sub line(object l) { l.info('secret'); }
+sub twice(object a) {
+    auto doc = a.serializeImpl(new LoggerEvent('x', 'cat', LoggerLevel::getLevelInfo(), 'made'));
+    a.processEventImpl(LoggerAppender::EVENT_LOG, doc); a.processEventImpl(LoggerAppender::EVENT_LOG, doc);
+}
+sub lend(object a, object b) {
+    b.processEventImpl(LoggerAppender::EVENT_LOG,
+        a.serializeImpl(new LoggerEvent('x', 'cat', LoggerLevel::getLevelInfo(), 'made')));
+}
+sub change(object a, string key) {
+    auto doc = a.serializeImpl(new LoggerEvent('x', 'cat', LoggerLevel::getLevelInfo(), 'made'));
+    a.processEventImpl(LoggerAppender::EVENT_LOG, doc + {key: 'changed'});
+}";
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.loadModule("Logger");
+        p.parse(code, "restricted");
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(new SandboxManager());
+        sandbox.loadModule("Logger");
+        sandbox.parse(code, "sandbox");
+        foreach bool queued in ((False, True)) {
+            FakeElasticSearchRestClientIo fake();
+            SerializingAppender appender("changing", layout, fake, opts);
+            LoggerAppenderQueue queue();
+            if (queued) {
+                appender.setQueue(queue);
+            }
+            Logger logger("changing", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            appender.open();
+            foreach bool own in ((True, False)) {
+                appender.own = own;
+                logger.info("secret");
+                map $1.callFunction("line", logger), (p, sandbox);
+                queue.process();
+                appender.flush();
+                if (!own && queued) {
+                    # a queued document that was changed without ownDocument() is not taken
+                    assertEq(0, fake.bulk_requests.size(), "queued and changed");
+                    continue;
+                }
+                assertEq(("masked/prod/own", "masked/prod/own", "masked/prod/own"),
+                    (map sprintf("%s/%s/%s", $1.message, $1.env, $1.scope), getDocuments(fake)),
+                    sprintf("queued: %y own: %y", queued, own));
+            }
+            appender.close();
+            queue.process();
+        }
+
+        # the document of an event is used once, and only as it was made
+        FakeElasticSearchRestClientIo fake();
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender("once", layout, fake, opts);
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender other("other", layout, fake, opts);
+        map $1.open(), (appender, other);
+        on_exit map $1.close(), (appender, other);
+        foreach Program prog in ((p, sandbox)) {
+            assertThrows("ELASTICSEARCH-APPENDER-ERROR", sub () { prog.callFunction("twice", appender); });
+            foreach string key in ("message", "level", "logger", "scope", "extra") {
+                assertThrows("ELASTICSEARCH-APPENDER-ERROR", sub () { prog.callFunction("change", appender, key); });
+            }
+            assertThrows("ELASTICSEARCH-APPENDER-ERROR", sub () { prog.callFunction("lend", appender, other); });
+        }
+        appender.flush();
+        assertEq(("made", "made"), (map $1.message, getDocuments(fake)), "the documents that were taken");
+
+        # a derived class can change a document when it puts it on the queue, or when it processes it
+        foreach bool on_push in ((True, False)) {
+            foreach bool queued in ((False, True)) {
+                LateChangeAppender late("late", layout, fake, opts, on_push);
+                LoggerAppenderQueue queue();
+                if (queued) {
+                    late.setQueue(queue);
+                }
+                Logger logger("late", LoggerLevel::getLevelAll());
+                logger.addAppender(late);
+                late.open();
+                logger.info("one");
+                logger.info("two");
+                queue.process();
+                late.flush();
+                # an event that is not queued is processed without a call of processEvent()
+                string prefix = on_push ? "pushed: " : (queued ? "processed: " : "");
+                assertEq((prefix + "one", prefix + "two"), (map $1.message, getDocuments(fake)),
+                    sprintf("on_push: %y queued: %y", on_push, queued));
+                late.close();
+                queue.process();
+            }
+        }
+
+        # a derived class can make a text of an event, or no document
+        foreach bool queued in ((False, True)) {
+            TextAppender text("text", layout, fake, opts);
+            LoggerAppenderQueue queue();
+            if (queued) {
+                text.setQueue(queue);
+            }
+            Logger logger("text", LoggerLevel::getLevelAll());
+            logger.addAppender(text);
+            text.open();
+            foreach string message in ("one", "none", "two") {
+                logger.info(message);
+            }
+            queue.process();
+            text.flush();
+            assertEq(("text: one", "text: two"), (map $1.message, getDocuments(fake)), "text, queued: " + queued);
+            text.close();
+            queue.process();
+        }
+
+        # a derived class can change what a document says about its origin, pass it on twice and log in between
+        foreach bool queued in ((False, True)) {
+            ForwardingAppender forwarding("forwarding", layout, fake, opts);
+            LoggerAppenderQueue queue();
+            if (queued) {
+                forwarding.setQueue(queue);
+            }
+            Logger logger("forwarding", LoggerLevel::getLevelAll());
+            logger.addAppender(forwarding);
+            forwarding.logger = logger;
+            forwarding.open();
+            map $1.callFunction("line", logger), (p, sandbox);
+            SandboxManager::callGoverned(sub () { logger.info("secret"); }, sandbox);
+            # the events that are logged during the processing are on the queue then
+            queue.process();
+            forwarding.flush();
+            list<auto> docs = getDocuments(fake);
+            assertEq(9, docs.size(), "queued: " + queued);
+            assertEq(6, (map $1, docs, $1.logger == "svc.forwarding" && $1.scope == "changed").size(),
+                "queued: " + queued);
+            forwarding.close();
+            queue.process();
+        }
+    }
+
+    #! Tests that a subclass gets each document as it is, and can change it or leave it out
+    private subclassTest() {
+        checkModule(self);
+        foreach bool queued in ((False, True)) {
+            FakeElasticSearchRestClientIo fake();
+            ChangingAppender appender("changing", new LoggerLayoutPattern("%m"), fake, {
+                "index": "subclass-test-logs", "batch_size": 100, "flush_interval_ms": 3600000,
+            });
+            LoggerAppenderQueue queue();
+            if (queued) {
+                appender.setQueue(queue);
+            }
+            Logger logger("changing", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            appender.open();
+            map logger.info($1), ("one", "left out", "two");
+            queue.process();
+            appender.flush();
+            list<auto> docs = getDocuments(fake);
+            assertEq(("one", "two"), (map $1.message, docs), "queued: " + queued);
+            assertEq(("prod", "prod"), (map $1.env, docs), "queued: " + queued);
+            assertEq(3, appender.seen.size(), "queued: " + queued);
+            foreach auto k in (appender.seen) {
+                assertTrue(inlist("message", k) && !inlist("_signature", k), "queued: " + queued);
+            }
+            appender.close();
+            queue.process();
+        }
+    }
+
+    #! Tests what an event of sandboxed code says about its origin, and that such code cannot copy an appender
+    private sandboxedEventTest() {
+        checkModule(self);
+        FakeElasticSearchRestClientIo fake();
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender appender("host-appender",
+            new LoggerLayoutPattern("%m"), fake, {
+                "index": "origin-test-logs", "batch_size": 100, "flush_interval_ms": 3600000,
+            });
+        Logger logger("host-logger", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        appender.open();
+        on_exit appender.close();
+
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setIsolationDomain("origin-test");
+        p.setSandboxManager(sm);
+        p.loadModule("Logger");
+        p.parse("class Named inherits Logger { constructor() : Logger('own', LoggerLevel::getLevelInfo()) {}
+    string getName() { return 'other'; } }
+class Event inherits LoggerEvent { constructor() : LoggerEvent('x', 'other', LoggerLevel::getLevelInfo(), 'class') {}
+    string getCategoryName() { return 'other'; } int getThreadId() { return 999999; }
+    date getTimeStamp() { return 2001-01-01Z; } }
+sub post(object a, object l) {
+    a.post(new LoggerEvent('x', 'other', LoggerLevel::getLevelInfo(), 'post', NOTHING, NOTHING, 999999, 2001-01-01Z));
+    a.post(new Event());
+    Named n(); n.addAppender(a); n.info('logger');
+    l.info('host');
+}
+class Other inherits LoggerEvent { private { object l; }
+    constructor(object l) : LoggerEvent('x', 'other', LoggerLevel::getLevelInfo(), 'held') { self.l = l; }
+    *object getLogger() { return l; } }
+sub held(object a, object l, object child) { a.post(new Other(l)); child.info('child'); }
+sub copied(object a) { a.copy(); }", "restricted");
+
+        # an appender that the host did not register or share: the event says it itself
+        p.callFunction("post", appender, logger);
+        appender.flush();
+        list<auto> docs = getDocuments(fake);
+        assertEq(("post", "class", "logger", "host"), (map $1.message, docs), "not registered");
+        assertEq((999999, 999999), (map $1.thread_id, docs[0..1]), "not registered");
+        assertEq("host-logger", docs[3].logger, "not registered");
+
+        SandboxManager::shareObject(appender);
+        logger.info("line");
+        p.callFunction("post", appender, logger);
+        appender.flush();
+        docs = getDocuments(fake);
+        assertEq(("line", "post", "class", "logger", "host"), (map $1.message, docs), "shared");
+        assertEq(("host-logger", "host-appender", "host-appender", "host-appender", "host-logger"),
+            (map $1.logger, docs), "shared: the name");
+        date start = now_us() - 5m;
+        foreach hash<auto> doc in (docs) {
+            assertEq(gettid(), doc.thread_id, "shared: the thread: " + doc.message);
+            assertGt(start, date(doc."@timestamp", "YYYY-MM-DDTHH:mm:SS"), "shared: the time: " + doc.message);
+        }
+
+        # a logger of the host that does not log to this appender, and the child of one that does (its parent logs the
+        # event)
+        Logger elsewhere("elsewhere", LoggerLevel::getLevelAll());
+        Logger child("child-logger", LoggerLevel::getLevelAll());
+        child.setParent(logger);
+        p.callFunction("held", appender, elsewhere, child);
+        appender.flush();
+        docs = getDocuments(fake);
+        assertEq(("held", "child"), (map $1.message, docs), "other loggers");
+        assertEq(("host-appender", "host-logger"), (map $1.logger, docs), "other loggers: the name");
+
+        # the copy sends nothing when it is destroyed after the exception
+        logger.info("waiting");
+        assertThrows("ELASTICSEARCH-APPENDER-ERROR", "cannot copy", sub () { p.callFunction("copied", appender); });
+        assertEq(0, fake.bulk_requests.size(), "the copy sent nothing");
+        appender.flush();
+        assertEq(("waiting",), (map $1.message, getDocuments(fake)), "the line is sent once");
+    }
+
+    #! Returns the documents of the next bulk request
+    private list<auto> getDocuments(FakeElasticSearchRestClientIo fake) {
+        list<string> lines = map $1, fake.bulk_requests.get(TimerWaitMs).split("\n"), $1;
+        return map parse_json($1), lines, $# % 2;
     }
 
     #! Tests that closing the appender waits for a flush that is already in progress

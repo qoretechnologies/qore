@@ -595,6 +595,15 @@ entry never-handed-out+code qlib/DropboxDataProvider/DropboxDataProvider.qc Drop
 getter frozen-on-publish qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::getRelease
 entry frozen-on-publish qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::loadRelease
 helper - qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::publish
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::checkDocument  # the appender's own signature of a document, not a registry
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::copy  # refuses the copy to sandboxed code
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::initSending  # whether the host made the appender
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::keepDocument  # whose document an event has
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::ownDocument  # signs the document that the appender made
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::processEvent  # takes only documents that the appender made
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::processEventImpl  # takes only documents that the appender made
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::sendsForSandbox  # decides only which thread sends
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::serializeImpl  # whose document an event has
 entry never-handed-out+code qlib/ElevenLabsDataProvider/ElevenLabsDataProvider.qc ElevenLabsDataProvider::registerChild
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::getCapabilityRoot
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::setCreatorBound
@@ -747,6 +756,15 @@ getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.q
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRequestTypeImpl rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::prepareCachedType rest-schema-types
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::checkDocument  # the appender's own signature of a document, not a registry
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::copy  # refuses the copy to sandboxed code
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::initSending  # whether the host made the appender
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::keepDocument  # whose document an event has
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::ownDocument  # signs the document that the appender made
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::processEvent  # takes only documents that the appender made
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::processEventImpl  # takes only documents that the appender made
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::sendsForSandbox  # decides only which thread sends
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::serializeImpl  # whose document an event has
 entry never-handed-out+code qlib/PerplexityDataProvider/PerplexityDataProvider.qc PerplexityDataProvider::registerChild
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::createDataProviderIndex
 gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::index_diagnostics
