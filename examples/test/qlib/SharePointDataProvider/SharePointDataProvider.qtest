@@ -359,6 +359,7 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         addTestCase("a folder to watch that does not exist", \eventMissingFolderTest());
         addTestCase("options of the event actions", \eventActionOptionsTest());
         addTestCase("event providers created from options", \eventProviderOptionsTest());
+        addTestCase("event options given in the data context", \eventContextOptionsTest());
         addTestCase("live connection ping", \liveConnectionPingTest());
         addTestCase("live site and library navigation", \liveNavigationTest());
         addTestCase("live binary round trip", \liveBinaryRoundTripTest());
@@ -2103,6 +2104,73 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         assertEq("new-row", new SharePointNewRowDataProvider(opts + {"list_id": TestList}).getName());
         # new-folder has no mask
         assertThrows("CONSTRUCTOR-ERROR", "mask", sub () { new SharePointNewFolderDataProvider(opts + file); });
+    }
+
+    #! An event of an action is started through the action's path, with the options in the data context
+    eventContextOptionsTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        string site0 = "fabrikam.sharepoint.com,1a1b2c3d-1111-2222-3333-444455556666,"
+            "1f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
+        SharePointDataProvider::SharePointDataProvider root(rest, {"site_id": site0, "drive_id": "d0"});
+        AbstractDataProvider parent = root.getChildProviderEx("events");
+        code create = AbstractDataProvider sub (string event, *hash<auto> ctx) {
+            DataProviderDataContextHelper dch(ctx);
+            return parent.getChildProviderEx(event);
+        };
+
+        # the folder, the library and the poll interval of each event of a library
+        hash<auto> ctx = {"site_id": TestSite, "drive_id": "d1", "folder_id": "none", "poll_interval": 3600};
+        foreach string event in (("new-file", "file-modified", "new-folder")) {
+            AbstractWatchDataProviderBase prov = cast<AbstractWatchDataProviderBase>(create(event, ctx));
+            on_exit prov.stopEvents();
+            assertThrows("SHAREPOINT-FOLDER-ERROR", "\"none\" does not exist.*\"d1\"", \prov.observersReady());
+            assertEq(3600, prov.getPollIntervalSeconds(), event);
+            # an option without a value leaves the value of the connection
+            AbstractWatchDataProviderBase prov0 = cast<AbstractWatchDataProviderBase>(create(event,
+                {"folder_id": "none", "drive_id": NOTHING}));
+            on_exit prov0.stopEvents();
+            assertThrows("SHAREPOINT-FOLDER-ERROR", "\"none\" does not exist.*\"d0\"", \prov0.observersReady());
+        }
+
+        # an event without options that is created after these, from the same parent, has none of theirs
+        foreach string event in (("new-file", "file-modified", "new-folder")) {
+            rest.lookups = ();
+            AbstractWatchDataProviderBase plain = cast<AbstractWatchDataProviderBase>(create(event));
+            on_exit plain.stopEvents();
+            assertNeq(3600, plain.getPollIntervalSeconds(), event);
+            # a folder to watch is looked up at the start
+            plain.observersReady();
+            assertEq((), rest.lookups, event);
+        }
+
+        # the mask, and that it is a regular expression; the event for folders has neither
+        hash<auto> mask = {"mask": "(", "regex": True};
+        assertThrows("CONSTRUCTOR-ERROR", "valid regular expression", sub () { create("new-file", mask); });
+        assertThrows("CONSTRUCTOR-ERROR", "valid regular expression", sub () { create("file-modified", mask); });
+        assertEq("new-folder", create("new-folder", mask).getName());
+
+        # the site and the list
+        rest.links = ();
+        create("new-row", {"site_id": TestSite, "list_id": TestList}).getExampleEventData("new-row");
+        assertEq(1, rest.links.size());
+        assertNeq(-1, rest.links[0].find(TestSite));
+        assertNeq(-1, rest.links[0].find(TestList));
+
+        # the next one without options has no list, so that it makes no request
+        rest.links = ();
+        AbstractWatchDataProviderBase row = cast<AbstractWatchDataProviderBase>(create("new-row"));
+        assertTrue(exists row.getExampleEventData("new-row"));
+        assertEq((), rest.links);
+
+        # without a context, and with options of the connection in it, the connection is used
+        FakeSharePointLibraryRestClientIo other = getLibrary();
+        rest.links = ();
+        create("new-row", {"restclient": other, "list_id": TestList}).getExampleEventData("new-row");
+        assertEq(1, rest.links.size());
+        assertEq((), other.links);
+        assertNeq(-1, rest.links[0].find(site0));
+        assertEq("new-file", create("new-file").getName());
     }
 
     # --- Live tests (require -c <connection>) ---
