@@ -4,4 +4,5 @@ See online release notes for more info:
   http://docs.qore.org/current/lang/html/release_notes.html
 
 The full release notes are maintained in the doxygen documentation.
-See: doxygen/lang/900_release_notes.dox.tmpl
+See: doxygen/lang/900_release_notes.dox.tmpl (highlights of each release) and the complete lists of a major
+release in doxygen/lang/901_* to 904_*

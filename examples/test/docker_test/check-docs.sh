@@ -28,6 +28,7 @@ qore_ci_suite "module release notes tests" python3 examples/test/cmake/test_modu
 qore_ci_suite "module release notes" qore_docs_check_files "python3 -I doxygen/check-module-release-notes.py" \
     'qlib/*.qm' 'qlib/**/*.qm' 'modules/*/docs/*.dox.tmpl'
 qore_ci_suite "release notes tests" python3 examples/test/cmake/test_release_notes.py
+qore_ci_suite "release notes tool tests" python3 examples/test/cmake/test_release_notes_tool.py
 qore_ci_suite "release notes" python3 -I doxygen/check-release-notes.py
 qore_ci_suite "module main page layout tests" python3 examples/test/cmake/test_module_mainpage_layout.py
 qore_ci_suite "module main pages" qore_docs_check_files "python3 -I doxygen/check-module-mainpage.py --sources" \

@@ -1143,7 +1143,7 @@ Current usages to migrate:
 - [ ] `CMakeLists.txt` module registered with a single `qore_user_module()` call (directory path for directory modules, `.qm` path for single-file modules) — no separate doc-list or packaging variables, and no dependency list (dependencies come from `%requires`)
 - [ ] any non-source assets the docs need (logo SVGs, YAMLs) passed as extra-file arguments to `qore_user_module()`
 - [ ] Docs module list (`doxygen/lang/120_modules.dox.tmpl`) updated when applicable
-- [ ] entry in `doxygen/lang/900_release_notes.dox.tmpl` for new modules or updates
+- [ ] entry in the language release notes for new modules or updates (`design/release-notes.md` says on which page)
 - [ ] Tests added/updated for the module
 - [ ] External module dependencies use `%try-module` (not `%requires`) — except modules delivered with Qore itself (e.g., `HttpServer`, `Mime`, `Logger`, `DataProvider`) which are always available and use hard `%requires`; only in-repo modules and Qore-delivered modules use hard `%requires`
 - [ ] Binary module `QoreNamespace` constructor uses full path (e.g., `"Qore::ML"`, not just `"ML"`)

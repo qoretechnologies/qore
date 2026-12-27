@@ -82,6 +82,35 @@ my code
 */
 '''
 
+DETAIL = '''/** @page porting_3_1 Porting to Qore 3.1
+
+    @tableofcontents
+
+    An introduction.
+
+    -# first step
+       of two
+    -# second step
+
+    @section porting_3_1_language Language
+
+    @anchor porting_3_1_x
+    @par A Changed Behavior
+    The text:
+    - a detail
+    - another one
+    @par Another Change
+    Text.
+
+    @section porting_3_1_sql Databases
+
+    - a fix
+      - a nested bullet
+    - a second fix
+
+*/
+'''
+
 
 def messages(source):
     return [message for _, message in checker.inspect_source(source)]
@@ -266,6 +295,158 @@ class ReleaseNotesStructureTest(unittest.TestCase):
 
     def test_no_sections(self):
         self.assertEqual(['no release sections found'], messages('/** @page release_notes Release Notes */'))
+
+    def test_entry_limits(self):
+        cases = {
+            'compatibility': ('Changes That Can Affect Backwards-Compatibility',
+                              '    @par Change {0}\n    The text of change {0}.\n\n', 'porting_3_1'),
+            'new_features': ('New Features in Qore', '    @par Feature {0}\n    The text.\n', 'new_features_3_1'),
+            'updated_modules': ('Updated Modules', '    - module {0}\n      - an update\n', 'module_changes_3_1'),
+            'new_user_modules': ('New User Modules', '    - module {0}\n', 'module_changes_3_1'),
+            'new_builtin_modules': ('New Builtin Modules', '    - module {0}\n', None),
+        }
+        for suffix, (title, entry, page) in cases.items():
+            limit = checker.MAX_ENTRIES[suffix]
+            head = f"""/** @page release_notes Release Notes
+
+    @section qore_3_1_0 Qore 3.1.0
+
+    @par Release Summary
+    A release.
+
+    @subsection qore_3_1_0_{suffix} {title}
+"""
+            for count in (limit, limit + 1):
+                with self.subTest(suffix=suffix, count=count):
+                    source = head + ''.join(entry.format(i) for i in range(count)) + '*/\n'
+                    issues = checker.inspect_source(source)
+                    if count == limit:
+                        self.assertEqual([], issues)
+                        continue
+                    self.assertEqual(1, len(issues), issues)
+                    self.assertEqual(8, issues[0][0])
+                    self.assertIn(f'has {count} entries, more than {limit}', issues[0][1])
+                    if page:
+                        self.assertIn(f'create the page {page} ', issues[0][1])
+        # an older release has no limits
+        source = source.replace('3_1_0', '2_9_0')
+        self.assertEqual([], checker.inspect_source(source))
+
+    def test_bug_fix_limits(self):
+        def source(count, link=''):
+            return GOOD.replace('    - fixed a bug\n', link + '    - fixed a bug\n' * count, 1)
+        self.assertEqual([], messages(source(checker.MAX_BUG_FIXES_WITHOUT_PAGE)))
+        issues = messages(source(checker.MAX_BUG_FIXES_WITHOUT_PAGE + 1))
+        self.assertEqual(1, len(issues), issues)
+        self.assertIn('create the page bug_fixes_3_1 (doxygen/lang/904_bug_fixes_3_1.dox.tmpl)', issues[0])
+
+    def test_word_limit(self):
+        long = GOOD.replace('    - faster\n', '    - faster\n' * (checker.MAX_SECTION_WORDS + 1), 1)
+        issues = messages(long)
+        self.assertEqual(1, len(issues), issues)
+        self.assertRegex(issues[0], r'qore_3_1_0: the section has \d+ words, more than')
+        # commands and the targets of links are not words
+        self.assertEqual(3, checker.count_words(['- @ref some_id "two words" \\c x']))
+
+    def test_detail_page_links(self):
+        details = ('bug_fixes_3_1',)
+        link = '    The most important fixes. See\n    @ref bug_fixes_3_1 for all.\n\n'
+        good = GOOD.replace('    - faster\n', '    - faster\n    - @subpage bug_fixes_3_1\n').replace(
+            '    - fixed a bug\n', link + '    - fixed a bug\n', 1)
+        self.assertEqual([], checker.inspect_source(good, details))
+        # with a page, the limit is lower, and the message names the page
+        count = checker.MAX_ENTRIES['bug_fixes'] + 1
+        issues = [m for _, m in checker.inspect_source(good.replace('    - fixed a bug\n', '    - fixed a bug\n' * count,
+                                                                    1), details)]
+        self.assertEqual(1, len(issues), issues)
+        self.assertIn('move the less important ones to the page bug_fixes_3_1 '
+                      '(doxygen/lang/904_bug_fixes_3_1.dox.tmpl)', issues[0])
+        issues = [m for _, m in checker.inspect_source(good.replace(link, ''), details)]
+        self.assertEqual(1, len(issues), issues)
+        self.assertIn('must begin with a paragraph that links to the page with all entries (@ref bug_fixes_3_1)',
+                      issues[0])
+        issues = [m for _, m in checker.inspect_source(good.replace('@subpage', '@ref'), details)]
+        self.assertEqual(['the section must link to its detail page with "@subpage bug_fixes_3_1"'], issues)
+        # without the page, the paragraph is a loose one
+        self.assertIn('loose paragraph', messages(good)[0])
+        issues = [m for _, m in checker.inspect_source(GOOD, ('porting_9_0',))]
+        self.assertEqual(['the detail page porting_9_0 belongs to no release section'], issues)
+
+    def test_detail_page(self):
+        def inspect(source):
+            issues, entries = checker.inspect_detail_page(source, 'porting_3_1')
+            return [message for _, message in issues], entries
+        issues, entries = inspect(DETAIL)
+        self.assertEqual([], issues)
+        self.assertEqual(['@par A Changed Behavior The text: - a detail - another one', '@par Another Change Text.',
+                          '- a fix - a nested bullet', '- a second fix'], [text for _, text in entries])
+        cases = (
+            ('@page porting_3_1', '@page porting', 'the first line must be "/** @page porting_3_1 <title>"'),
+            ('    @tableofcontents\n', '', 'no @tableofcontents'),
+            ('@section porting_3_1_sql', '@section sql', 'must begin with "porting_3_1_"'),
+            ('@section porting_3_1_sql', '@section porting_3_1_language', 'is repeated'),
+            ('    - a fix\n      - a nested bullet\n    - a second fix\n', '', 'has no entries'),
+            ('    - a fix\n', '    A loose text.\n\n    - a fix\n', 'loose paragraph'),
+            ('    - a second fix\n', '    - a second fix\n' + '      more\n' * 4, 'list item of 5 lines'),
+            ('    - a second fix\n', '    - a \\c "\\r" fix\n', 'renders wrongly'),
+            ('    The text:\n', '    @parblock\n    The text:\n', '@parblock without @endparblock'),
+        )
+        for old, new, message in cases:
+            with self.subTest(message=message):
+                self.assertIn(old, DETAIL)
+                issues, _ = inspect(DETAIL.replace(old, new))
+                self.assertTrue(any(message in issue for issue in issues), issues)
+        issues, _ = inspect('/** @page porting_3_1 Title\n    @tableofcontents\n*/\n')
+        self.assertIn('no sections', issues[0])
+
+    def test_reference_texts(self):
+        """A reference whose target has no title in the language manual needs a text."""
+        good = ('@ref qore_0947', '@ref known_page', '@ref known_page.', '@ref some_anchor "a text"',
+                '@ref some_anchor\n      "a text"', '@ref Qore::Queue::get() "Queue::get()"')
+        bad = (('some_anchor', '(see @ref some_anchor).'), ('Qore::Queue::get()', '@ref Qore::Queue::get()'),
+               ('some_anchor', '@ref some_anchor and "a quoted word"'), ('some_anchor', '@ref\n      some_anchor'))
+        def inspect(text):
+            main = GOOD.replace('    - fixed a bug\n', f'    - fixed {text}\n', 1)
+            page = DETAIL.replace('    - a second fix\n', f'    - fixed {text}\n')
+            titles = ('known_page', 'qore_0947')
+            return ([message for _, message in checker.inspect_source(main, (), titles)],
+                    [message for _, message in checker.inspect_detail_page(page, 'porting_3_1', titles)[0]])
+        for text in good:
+            with self.subTest(text=text):
+                self.assertEqual(([], []), inspect(text))
+        for target, text in bad:
+            with self.subTest(text=text):
+                for issues in inspect(text):
+                    self.assertEqual(1, len(issues), issues)
+                    self.assertIn(f'the reference to {target} needs a text in quotes', issues[0])
+        # an id that is also an anchor has no title
+        self.assertEqual({'b'}, checker.find_titles('    @anchor a\n    @section a A\n    @subsection b B\n    @section c\n'))
+        # the notes of older releases keep their references
+        self.assertEqual([], messages(GOOD.replace('see details below', 'see @ref some_anchor')))
+
+    def test_detail_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / '900_release_notes.dox.tmpl'
+            page = Path(directory) / '901_porting_3_1.dox.tmpl'
+            main.write_text(GOOD.replace('    - faster\n', '    - faster\n    - @subpage porting_3_1\n').replace(
+                'Backwards-Compatibility\n', 'Backwards-Compatibility\n    See @ref porting_3_1.\n\n'), encoding='utf-8')
+            page.write_text(DETAIL, encoding='utf-8')
+            # other files of the manual are not detail pages
+            (Path(directory) / '910_other_3_1.dox.tmpl').write_text('text', encoding='utf-8')
+            issues, count = checker.inspect_files(main)
+            self.assertEqual(([], 2), (issues, count))
+            page.write_text(DETAIL.replace('    - a second fix\n', '    - a fix\n        - a nested bullet\n'),
+                            encoding='utf-8')
+            issues, _ = checker.inspect_files(main)
+            self.assertEqual(1, len(issues), issues)
+            self.assertIn('the same entry is also in 901_porting_3_1.dox.tmpl:', issues[0][2])
+
+    def test_pages_are_built(self):
+        """Every page of the notes is a source of the manual, and the check of the build covers all of them."""
+        cmake = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
+        for path in checker.find_detail_pages(checker.DEFAULT_SOURCE).values():
+            self.assertIn(f'    doxygen/lang/{path.name}\n', cmake)
+        self.assertRegex(cmake, r'check-release-notes\.py\n\s*COMMENT')
 
     def test_command_line(self):
         with tempfile.TemporaryDirectory() as directory:

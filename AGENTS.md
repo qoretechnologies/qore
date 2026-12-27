@@ -56,11 +56,16 @@
   malformed tables fail the build (`QORE_DOX_TABLE_STRICT`, on by default in this repo).
 
 ## Release Notes
-- The language release notes are `doxygen/lang/900_release_notes.dox.tmpl`; see `design/release-notes.md`.
-- **Never add text directly after a `@section qore_X_Y_Z` line or after its `@par Release Summary`.** A new entry goes
-  into the matching subsection of the newest section: `_compatibility` or `_new_features` as a `@par Title` block
-  (`@parblock` for more than one paragraph), `_updated_modules`, `_new_builtin_modules`, `_new_user_modules` or
-  `_bug_fixes` as a bullet. The summary lists only headline-level highlights.
+- The language release notes are in `doxygen/lang/`; see `design/release-notes.md`. **A new entry goes on the detail
+  page of the release under development, in the section of its area**: `901_porting_*` (changes that can break code) or
+  `902_new_features_*` as a `@par Title` block (`@parblock` for more than one paragraph), `903_module_changes_*` or
+  `904_bug_fixes_*` as a bullet.
+- The main page `900_release_notes.dox.tmpl` has only highlights: changes that most users notice or must act on. At a
+  limit of the checker, a new highlight replaces or joins a less important one. A release without detail pages keeps
+  its entries in the subsections there; never add text directly after a `@section qore_X_Y_Z` line or its summary.
+- An `@ref` to an `@anchor`, a symbol or another manual needs a text in quotes, or the reader sees the id.
+- In a merge, `doxygen/release-notes-tool.py import HEAD MERGE_HEAD` puts the entries of the other branch on the right
+  pages.
 - Entries are one-sentence summaries (at most four lines) that link (`@ref`) to the reference documentation, which
   holds the details; put any detail there first. Describe only changes relative to the last *release*: a fix to
   functionality that no release has shipped is not an entry.
@@ -73,8 +78,8 @@
     change in the same cycle, before the merge, adds its release-note line to that same version section and does not
     bump again.
   - Bundled binary modules (`modules/*`) track Qore's top-level `VERSION` and are not bumped independently.
-  - Always add a module release-note entry; add a language `_updated_modules` entry only when released behaviour
-    changes.
+  - Always add a module release-note entry; add a language release-notes entry only when released
+    behaviour changes.
   - No automated checker enforces this rule (enforced in code review).
 - Never write a backslash before a double quote (`\\"`) in doxygen text: it breaks the markup that follows.
 - `python3 -I doxygen/check-release-notes.py` checks the structure (CI and the `docs-lang*` targets run it); check the

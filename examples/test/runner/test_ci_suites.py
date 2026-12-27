@@ -57,7 +57,8 @@ SUITE_SCRIPTS = {
     ],
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],
     DOCKER / "check-docs.sh": ["test_module_release_notes.py", "check-module-release-notes.py",
-                               "test_release_notes.py", "check-release-notes.py", "test_module_mainpage_layout.py",
+                               "test_release_notes.py", "test_release_notes_tool.py", "check-release-notes.py",
+                               "test_module_mainpage_layout.py",
                                "check-module-mainpage.py"],
     ROOT / "examples" / "test" / "cpp" / "run-sanitizers.sh": ['"$out/core-$name"'],
     DOCKER / "build-perf.sh": ["check-stack-usage.py", "check-hot-inlining.py"],
@@ -260,6 +261,7 @@ class JobScriptTest(unittest.TestCase):
     DOCS_CHECKS = {"examples/test/cmake/test_module_release_notes.py": 1,
                    "doxygen/check-module-release-notes.py": 0,
                    "examples/test/cmake/test_release_notes.py": 0,
+                   "examples/test/cmake/test_release_notes_tool.py": 0,
                    "doxygen/check-release-notes.py": 0,
                    "examples/test/cmake/test_module_mainpage_layout.py": 0,
                    "doxygen/check-module-mainpage.py": 0}
@@ -312,7 +314,7 @@ class JobScriptTest(unittest.TestCase):
                 for path in self.DOCS_CHECKS:
                     self.assertIn(f"ran {Path(path).name}", r.stdout, f"{label}: {path}")
                 self.assertIn("FAILED: module release notes tests (exit code 1)", r.stdout, label)
-                self.assertIn("6 suites, 1 failed", r.stdout, label)
+                self.assertIn("7 suites, 1 failed", r.stdout, label)
 
     def test_check_docs_without_files(self):
         # with no file that the patterns of a checker match, the checker is not run, with GNU and BSD xargs alike (GNU
@@ -325,7 +327,7 @@ class JobScriptTest(unittest.TestCase):
                 self.assertEqual(2, r.stdout.count(": nothing to check"), label + ": " + r.stdout)
                 self.assertIn("passed: module release notes\n", r.stdout, label)
                 self.assertIn("passed: module main pages\n", r.stdout, label)
-                self.assertIn("6 suites, 1 failed", r.stdout, label)
+                self.assertIn("7 suites, 1 failed", r.stdout, label)
 
     def test_scripts_run_their_suites_through_the_helper(self):
         for script, suites in SUITE_SCRIPTS.items():
