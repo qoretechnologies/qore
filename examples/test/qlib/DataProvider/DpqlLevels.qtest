@@ -590,6 +590,9 @@ public class DpqlLevelsTest inherits QUnit::Test {
             "type": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
                 ExpressionTypes::getType(DpqlLevelsTest::getExpression(n));
             }},
+            "type given by a parser": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                (new DpqlParser()).inferExpressionReturnType(DpqlLevelsTest::getExpression(n));
+            }},
         };
         foreach hash<auto> i in (calls.pairIterator()) {
             code c = i.value.call;

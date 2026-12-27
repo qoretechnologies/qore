@@ -4007,12 +4007,14 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @return the type (@ref ExpressionTypes::getType()), or NOTHING if the type is only known when the expression
         is evaluated
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has too many levels (@ref DpqlMaxExpressionLevels)
+
         @since DataProvider 3.4
         @since %DataProvider 3.9 the type is given by the expression type rules (@ref ExpressionTypes), so for
         example \c 1 \c + \c 2.5 gives \c float, and \c abs(\@qty) gives the type of the field \c qty
     */
     *AbstractDataProviderType inferExpressionReturnType(hash<DataProviderExpression> exp) {
-        return CheckedExpressionTypes::getType(exp, fields, expressions);
+        return ExpressionTypes::getType(exp, fields, expressions);
     }
 
     #! Parses an argument list, also collecting the start token of each argument

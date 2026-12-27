@@ -1636,7 +1636,9 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()".
 
     An expression in a list argument counts as well, one level below the expression that has the list. A list argument has
-    no level of its own; each list inside another list has one.
+    no level of its own; each list inside another list has one.  The parser counts the levels of an expression and the
+    brackets of a literal separately and this check adds them, so that a text near both limits can be read and then be
+    refused.
 
     @section dpql_round_trip Round-Trip Conversion
 

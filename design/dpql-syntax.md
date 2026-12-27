@@ -674,8 +674,13 @@ which doesn't call itself, where they come in: `serializeDpqlExpression()`, `ser
 `expressionPushdownable()`, `translateFieldReferences()`, `ExpressionTypes::getType()`, the filters of
 `ColumnarExpressionFilter`, and the `populate` expression of a column in a `Schema` file. A method that calls itself for
 each level does so in a private method, so that the levels are counted once. Expressions in list arguments count too, one
-level below the owner of the list, and each list inside another list has a level. `evalGenericExpression()` runs for each record and doesn't count again: it expects an
-expression that has been prepared or verified.
+level below the owner of the list, and each list inside another list has a level. The parser counts the levels of an
+expression and the brackets of a literal separately and the check adds them, so a text near both limits can be read and
+then be refused.
+
+`evalGenericExpression()` runs for each record and doesn't count again: it expects an expression that has been prepared or
+verified. `SqlUtil`'s own methods (`getExpressionArg()`, `getExpressionIntern()`) don't count either when code gives a
+`Table` a typed expression hash directly.
 
 A chain of `||`, `&&`, `+` or `*` without parentheses is one expression with all of its operands, so that its length is
 not limited. `-`, `/` and `%` take two arguments: each of them, and each change between operators, is a level.
