@@ -992,9 +992,14 @@ sub leave_two(Queue q) {
             assertEq("first", q.get(30s), label + ", callback");
             assertEq("second", q.get(30s), label + ", callback");
 
-            # the next callback of the same worker does not find a context that the one before left
-            AsyncIoController::addTimerDelay(0ms, sub () { p.callFunction("leave", q); });
-            AsyncIoController::addTimerDelay(1ms, sub () { q.push({"found": DataProviderDataContextHelper::get()}); });
+            # the next callback of the same worker does not find a context that the one before left, whose value has been
+            # released before; the first callback adds the timer of the second one, as two timers have no fixed order
+            AsyncIoController::addTimerDelay(0ms, sub () {
+                p.callFunction("leave", q);
+                AsyncIoController::addTimerDelay(0ms, sub () {
+                    q.push({"found": DataProviderDataContextHelper::get()});
+                });
+            });
             assertEq("released", q.get(30s), label + ", first of two callbacks");
             assertEq({"found": NOTHING}, q.get(60s), label + ", second of two callbacks");
 
