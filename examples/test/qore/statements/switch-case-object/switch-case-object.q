@@ -110,6 +110,9 @@ sub main() {
     # the text of the error for a call and for a reference
     printf("call: %s\n", check_text("(1, m())", sprintf(ErrorText, "call", "m")));
     printf("reference: %s\n", check_text("(1, \\b())", sprintf(ErrorText, "take a reference to", "b")));
+    # a call of a static method as the case value itself, not as an element of a list
+    printf("static method: %s\n", check("class S { static int s() { return 7; } } int sub t(auto v) { " + Statement
+        + " }", "S::s()"));
     # there is no method of an object outside of the class
     foreach string value in ("(1, K::m())", "(1, \\K::m())") {
         printf("outside, %s: %s\n", value, check(Outside, value));

@@ -44,6 +44,8 @@ expression: parsed, 1, [0, 1], 1
 expression, refused: PARSE-EXCEPTION, 0
 converted: parsed, 1, [1, 0], 1
 converted, refused: PARSE-EXCEPTION, 0
+cast: parsed, 1, [1, 0], 1
+cast, refused: PARSE-EXCEPTION, 0
 method: parsed, 1, [1, 0], 1
 method, refused: PARSE-EXCEPTION, 0
 closure: parsed, 1, [1, 0], 1

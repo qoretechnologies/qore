@@ -170,6 +170,10 @@ const Kinds = {
     "converted": "hashdecl H { int x = note(); int y = 1; } const list<hash<H>> C = ({\"y\": 2},); "
         "int sub t(auto v) { switch (v) { case C[0].x: return 1; } return 0; } "
         "auto sub get() { return (t(7), t(8)); }",
+    # a cast to a hashdecl with a member that the value does not set: its initial value is computed with the case value
+    "cast": "hashdecl H { int x = note(); int y = 1; } int sub t(auto v) { switch (v) { "
+        "case (1, cast<hash<H>>({\"y\": 2}).x): return 1; } return 0; } "
+        "auto sub get() { return (t((1, 7)), t(8)); }",
     "method": Num0 + "class K { static int t(auto v) { switch (v) { case C: return 1; } return 0; } } "
         "auto sub get() { return (K::t(7), K::t(8)); }",
     "closure": "const F = int sub (auto v) { switch (v) { case C: return 1; } return 0; }; " + Num0

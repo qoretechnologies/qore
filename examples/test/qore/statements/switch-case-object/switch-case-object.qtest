@@ -58,6 +58,7 @@ call: cannot call non-static method 'm' in an expression that is evaluated witho
             "switch case
 reference: cannot take a reference to non-static method 'b' in an expression that is evaluated without an object, such "
             "as the value of a switch case
+static method: PARSE-EXCEPTION, needs evaluation
 outside, (1, K::m()): PARSE-EXCEPTION
 outside, (1, \\K::m()): INVALID-METHOD
 other class, (1, K::m()): PARSE-EXCEPTION
