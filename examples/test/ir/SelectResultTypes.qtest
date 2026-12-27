@@ -93,6 +93,7 @@ auto sub s10(list<int> x, bool ok) { return take 2, (select x, ok); }
 auto sub s11(*list<int> x, bool ok) { return take 2, (select x, ok); }
 auto sub s12(*int x, bool ok) { return take 2, (select x, ok); }
 auto sub s13(list<int> x, bool ok) { ListIterator<int> i(x); return take 2, (select i, ok); }
+auto sub s14(list<int> x, bool ok) { auto i = new ListIterator<int>(x); return take 2, (select i, ok); }
 stream("s1", \s1(), 5);
 stream("s2", \s2(), 5);
 stream("s3", \s3(), 5);
@@ -105,7 +106,9 @@ stream("s10", \s10(), (1, 2, 3));
 stream("s11 list", \s11(), (1, 2, 3));
 stream("s11 no value", \s11(), NOTHING);
 stream("s12 no value", \s12(), NOTHING);
+stream("s12 int", \s12(), 5);
 stream("s13 iterator", \s13(), (1, 2, 3));
+stream("s14 untyped iterator", \s14(), (1, 2, 3));
 ';
 
         const Expected = 'c1 5: list<*int> [1, null]
@@ -152,8 +155,12 @@ s11 no value True: nothing 0
 s11 no value False: nothing 0
 s12 no value True: nothing 0
 s12 no value False: nothing 0
+s12 int True: list<int> 1
+s12 int False: list<int> 0
 s13 iterator True: list<int> 2
 s13 iterator False: list<int> 0
+s14 untyped iterator True: list<int> 2
+s14 untyped iterator False: list<int> 0
 ';
 
         #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
