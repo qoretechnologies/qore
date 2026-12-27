@@ -825,6 +825,9 @@ public class ExaManifest {
                             "the query whose results are re-sent every time.",
                         "preselected": True,
                     },
+                    "urls": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "URLs",
+                    },
                     "trigger": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Schedule",
                         "short_desc": "How often the search runs",
@@ -930,6 +933,9 @@ public class ExaManifest {
                     "search": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Search",
                         "short_desc": "Search settings to merge into the monitor",
+                    },
+                    "urls": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "URLs",
                     },
                     "trigger": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Schedule",

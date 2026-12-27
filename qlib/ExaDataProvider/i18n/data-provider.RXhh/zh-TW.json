@@ -3848,7 +3848,7 @@
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URL 清單"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "接收 Webhook 事件的 HTTPS URL。必須使用公開主機。不得使用 Localhost、私人 IP 範圍、`.local` 網域、`example.com` 或其子網域。"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URL 清單"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.aW5zdHJ1Y3Rpb25z.display_name": {

@@ -3848,7 +3848,7 @@
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URL 목록"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "웹훅 이벤트를 수신할 HTTPS URL입니다. 공개 호스트여야 합니다. localhost, 사설 IP 주소 범위, `.local` 도메인, `example.com` 및 그 하위 도메인은 허용되지 않습니다."
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URL 목록"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.aW5zdHJ1Y3Rpb25z.display_name": {

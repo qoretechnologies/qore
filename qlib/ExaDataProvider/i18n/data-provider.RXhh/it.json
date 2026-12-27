@@ -3848,7 +3848,7 @@
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "URL HTTPS che riceve gli eventi del webhook. Deve essere un host pubblico. Sono esclusi localhost, gli intervalli di IP privati, i domini `.local`, `example.com` e i relativi sottodomini."
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URL"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.aW5zdHJ1Y3Rpb25z.display_name": {

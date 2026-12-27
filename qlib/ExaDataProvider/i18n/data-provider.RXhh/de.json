@@ -3848,7 +3848,7 @@
           "message": "URL"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URLs"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.dXJscw.short_desc": {
@@ -4808,7 +4808,7 @@
           "message": "HTTPS-URL für den Empfang von Webhook-Ereignissen. Der Host muss öffentlich erreichbar sein. Localhost, private IP-Bereiche, `.local`-Domains, `example.com` und seine Subdomains werden abgelehnt."
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.dXJscw.display_name": {
-          "source": "Urls",
+          "source": "URLs",
           "message": "URLs"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.aW5zdHJ1Y3Rpb25z.display_name": {
