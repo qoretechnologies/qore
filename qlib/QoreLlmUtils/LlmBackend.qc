@@ -381,6 +381,39 @@ public class LlmStructuredRepair {
         return NOTHING;
     }
 
+    #! Returns the number of nesting levels of the objects and arrays in a balanced JSON text
+    private static int getNestingLevels(string text) {
+        int rv = 0;
+        int level = 0;
+        bool in_string = False;
+        for (int i = 0; i < text.length(); ++i) {
+            string c = text[i];
+            if (in_string) {
+                if (c == "\\") {
+                    # the next character is part of the string
+                    ++i;
+                } else if (c == "\"") {
+                    in_string = False;
+                }
+                continue;
+            }
+            switch (c) {
+                case "\"":
+                    in_string = True;
+                    break;
+                case "{":
+                case "[":
+                    rv = max(rv, ++level);
+                    break;
+                case "}":
+                case "]":
+                    --level;
+                    break;
+            }
+        }
+        return rv;
+    }
+
     private static bool startsWithJsonContainer(string text) {
         string trimmed = trim(text);
         return trimmed.val() && (trimmed[0] == "{" || trimmed[0] == "[");
@@ -407,6 +440,14 @@ public class LlmStructuredRepair {
                     return rv;
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # a part of a JSON text with too many nesting levels is not
+                # the answer of the model
+                int limit = json_peer_parse_options().max_depth;
+                if (getNestingLevels(span) > limit) {
+                    return makeInvalid("invalid-json",
+                        sprintf("a JSON text has more than %d nesting levels",
+                            limit));
+                }
                 # Keep scanning: prose can contain non-JSON brace pairs
                 # before the actual structured payload.
             }

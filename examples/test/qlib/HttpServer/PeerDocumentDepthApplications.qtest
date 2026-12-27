@@ -330,6 +330,7 @@ public class PeerDocumentDepthApplicationsTest inherits QUnit::Test {
         addTestCase("errors of a service", \serviceErrors());
         addTestCase("events and responses", \serviceDocuments());
         addTestCase("texts of a language model", \modelTexts());
+        addTestCase("parts of a text of a language model", \modelTextParts());
         set_return_value(main());
     }
 
@@ -525,6 +526,35 @@ public class PeerDocumentDepthApplicationsTest inherits QUnit::Test {
         check("LlmStructuredRepair, literals of Python", auto sub (string text) {
             return LlmStructuredRepair::parseJsonObject("{\"flag\": None, " + text.substr(1)).valid;
         });
+    }
+
+    #! No part of a JSON text with too many levels is returned as the text of the model
+    modelTextParts() {
+        code<string (int)> objects = string sub (int levels) {
+            return strmul("{\"a\":", levels) + "1" + strmul("}", levels);
+        };
+        code<string (int)> arrays = string sub (int levels) {
+            return PeerDocumentDepthApplicationsTest::getList(levels);
+        };
+        foreach string format in ("so: %s", "so: %s and so on", "so {this} is it: %s", "so: %s or {\"a\": [1]}") {
+            assertEq((True, False), map LlmStructuredRepair::parseJsonObject(sprintf(format, objects($1))).valid,
+                (Limit, Limit + 1), "objects: " + format);
+            assertEq((True, False), map LlmStructuredRepair::parseJsonArray(sprintf(format, arrays($1))).valid,
+                (Limit, Limit + 1), "arrays: " + format);
+        }
+        # the levels count, not the brackets in a string or beside each other
+        string brackets = strmul("[{\\\"", Limit);
+        assertEq({"a": strmul("[{\"", Limit)},
+            LlmStructuredRepair::parseJsonObject(sprintf("so {\"%s\" no} it is: {\"a\": \"%s\"}", brackets,
+            brackets)).value, "brackets in a string");
+        assertEq({"a": 1}, LlmStructuredRepair::parseJsonObject("so {" + strmul("[]", Limit + 1)
+            + "} it is: {\"a\": 1}").value, "brackets beside each other");
+        assertEq({"a": 1}, LlmStructuredRepair::parseJsonObject("so {" + arrays(Limit - 1) + "} it is: {\"a\": 1}").value,
+            "224 levels that are no JSON");
+        # a schema with an array in the text of a string
+        hash<auto> schema = {"type": "object", "properties": {"a": {"type": "array"}}};
+        assertEq((True, False), map LlmStructuredRepair::coerceBySchema({"a": "so: " + arrays($1)}, schema).valid,
+            (Limit, Limit + 1), "an array for a schema");
     }
 
     #! Checks a reader with documents of 224 and of 225 levels and with other text that is not JSON
