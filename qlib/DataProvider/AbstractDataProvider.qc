@@ -7063,7 +7063,7 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
         - @c client: the expression to evaluate client-side (or NOTHING)
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.4
         @since DataProvider 3.11 the \c field_reference parameter
@@ -7130,7 +7130,7 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
         argument must be one that the provider can name (see @ref splitPushdownableExpression()).
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.4
         @since DataProvider 3.11 the \c field_reference parameter
@@ -7185,7 +7185,7 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
 
         @throw FIELD-REFERENCE-ERROR the closure returned no field reference
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.11
     */
@@ -7353,7 +7353,7 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
 
         @since DataProvider 3.3
         @since DataProvider 3.9 the expressions in the tree are verified
-        @since %DataProvider 3.58 the levels are checked
+        @since %DataProvider 3.51 the levels are checked
     */
     static hash<DataProviderExpression> prepareExpression(hash<DataProviderExpression> exp) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
@@ -7673,7 +7673,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw DATA-PROVIDER-EXPRESSION-ERROR see @ref prepareExpression()
 
         @since DataProvider 3.3
-        @since %DataProvider 3.58 the levels are checked
+        @since %DataProvider 3.51 the levels are checked
     */
     static auto prepareExpressionArg(auto arg) {
         DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", arg);

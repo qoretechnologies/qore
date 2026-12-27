@@ -41,7 +41,7 @@ public class ColumnarExpressionFilter {
         @return a filtered DataFrame block
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.5
     */
@@ -57,7 +57,7 @@ public class ColumnarExpressionFilter {
         @return a filtered ColumnarResult block
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.5
     */

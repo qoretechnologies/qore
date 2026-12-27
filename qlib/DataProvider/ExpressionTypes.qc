@@ -161,7 +161,7 @@ public class ExpressionTypes {
         @return the type, or @ref nothing if the type is only known when the expression is evaluated
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
-        (since %DataProvider 3.58)
+        (since %DataProvider 3.51)
 
         @par Example:
         @code{.py}

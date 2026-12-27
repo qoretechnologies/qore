@@ -33,7 +33,7 @@
 %requires Util >= 1.1
 
 # requires the DataProvider module for DPQL expression support
-%requires DataProvider >= 3.58
+%requires DataProvider >= 3.51
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
