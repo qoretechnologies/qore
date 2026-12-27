@@ -2549,7 +2549,9 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
           open (ex: a server that answers an interactive stream with its status and waits for the client), and also
           when the headers, the data and the end of the stream arrive together: the hash has no \c "body" key then,
           and the data and the end are returned by the following calls; see also @ref getResponse()
-        - \c hash with \c "end_stream": \c True: signals that the stream is complete
+        - \c hash with \c "end_stream": \c True: signals that the stream is complete; with HTTP/2 and HTTP/3, a response
+          without data that ends with its headers is returned as one hash with \c "end_stream", \c "status_code", and
+          \c "headers"
         - \c hash with \c "error": stream error information: a hash with \c err (the error code) and \c desc (the
           description)
         - any other \c hash: an item of the stream that carries no data, such as an empty body chunk (an empty

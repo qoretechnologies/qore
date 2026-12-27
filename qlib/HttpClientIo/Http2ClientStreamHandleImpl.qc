@@ -341,7 +341,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     /** @param timeout_ms timeout for waiting for data
 
         @return the data received, NOTHING on timeout (never for a stream that has ended), or a hash with key
-        "end_stream" set to True when the stream is complete
+        "end_stream" set to True when the stream is complete, which also has the status and the headers of a response
+        that ends with its headers
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode
         @throw HTTPCLIENT-STREAM-CLOSED if the stream is closed and no data is queued, including a read made after the
@@ -430,9 +431,12 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 {
                     AutoLock al(lock);
                     # a response can have a status without any header field (qore#9738)
-                    if ((rv.status_code || rv.headers) && state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::HeadersReceived;
+                    if (first_response && (rv.status_code || rv.headers)) {
+                        # also after a cancel, so that the status of a later event is not taken for the first one
                         response = rv;
+                        if (state == HttpClientStreamState::Open) {
+                            state = HttpClientStreamState::HeadersReceived;
+                        }
                     }
                     if (rv.body && state < HttpClientStreamState::Complete) {
                         state = HttpClientStreamState::ReceivingBody;
@@ -474,9 +478,13 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 if (rv.body) {
                     return rv.body;
                 }
-                # Return end_stream sentinel
+                # Return the end of the stream; a response without a body can end with its headers, and the status
+                # and the headers are returned with the end then.  The status in a later event is the one of the
+                # headers event, which was returned already
                 if (rv.end_stream) {
-                    return returnStreamEnd({"end_stream": True});
+                    return returnStreamEnd(first_response && (rv.status_code || rv.headers)
+                        ? rv
+                        : {"end_stream": True});
                 }
                 # Headers-only or other metadata — return the hash as-is
                 # (callers handle unknown hashes by skipping them)

@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.39";
+    version = "1.40";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_40 Version 1.40
+    - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
+      the headers of a streamed HTTP/2 response that ends with its headers together with the end of the stream;
+      before, it returned only the end, and the status was available from
+      @ref HttpClientIo::HttpClientStreamHandle::getResponse() "HttpClientStreamHandle::getResponse()"
 
     @subsection httpclientio_v1_39 Version 1.39
     - stream listener notifications kept during a sandboxed listener call now run their follow-up task in the

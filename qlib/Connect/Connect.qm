@@ -29,7 +29,7 @@
 %requires Mime >= 1.0
 %requires HttpServerUtil >= 1.20
 %requires(reexport) DataProvider
-%requires HttpClientIo >= 1.29
+%requires HttpClientIo >= 1.40
 %requires AsyncSocketIo >= 3.3
 
 %requires json >= 3.0.0
@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.18";
+    version = "1.19";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -489,6 +489,11 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_19 Connect Module Version 1.19
+    - a streaming call that a server or a proxy refuses with an HTTP error status and no body gives its error also with
+      HTTP/2: @ref Connect::ConnectClientStream::read() "ConnectClientStream::read()" raises \c CONNECT-ERROR, and
+      @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" returns the error of the status
 
     @section connect_v1_18 Connect Module Version 1.18
     - errors and end-of-stream messages of a server are read with at most 224 nesting levels, as
