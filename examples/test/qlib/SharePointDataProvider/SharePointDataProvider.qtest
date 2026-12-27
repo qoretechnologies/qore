@@ -176,6 +176,77 @@ class FakeSharePointPagedRestClientIo inherits FakeSharePointRestClientIo {
     }
 }
 
+#! A REST client that serves the change list of a library and looks up its folders
+class FakeSharePointLibraryRestClientIo inherits FakeSharePointRestClientIo {
+    public {
+        #! the changes that the next request for the change list returns
+        list<hash<auto>> feed = ();
+        #! the folders and files that can be looked up by ID
+        hash<string, hash<auto>> items = {};
+        #! the changes of the first page if the next request for the change list is answered in two pages
+        *list<hash<auto>> first_page;
+        #! the number of the last delta link given
+        int link = 0;
+        #! the IDs that were looked up
+        list<string> lookups = ();
+        #! the delta links that were requested
+        list<string> links = ();
+        #! the ID whose lookup fails with another error than "not found"
+        *string broken;
+    }
+
+    #! Adds a folder that can be looked up
+    addFolder(string id, *string parent) {
+        items{id} = {"id": id, "folder": {"childCount": 1}, "parentReference": {"driveId": "d1"}
+            + (parent ? {"id": parent} : {})};
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        hash<auto> body;
+        *string id = (path =~ x/\/items\/([^?\/]+)\?/)[0];
+        if (exists id) {
+            lookups += id;
+            if (id == broken) {
+                throw "HTTP-RESPONSE-ERROR", "503 Service Unavailable", {"status_code": 503};
+            }
+            if (!items{id}) {
+                throw "HTTP-RESPONSE-ERROR", "404 Not Found", {"status_code": 404};
+            }
+            body = items{id};
+        } else if (exists first_page) {
+            links += path;
+            body = {
+                "value": remove first_page,
+                "@odata.nextLink": "https://graph.microsoft.com/v1.0/drives/d1/root/delta?page=2",
+            };
+        } else {
+            links += path;
+            body = {
+                "value": feed,
+                "@odata.deltaLink": sprintf("https://graph.microsoft.com/v1.0/drives/d1/root/delta?token=%d", ++link),
+            };
+        }
+        return <RestClient::RestResponseInfo>{"body": body, "headers": {}};
+    }
+}
+
+#! Collects the names of the files and folders for which events are raised
+class SharePointEventCollector inherits DataProvider::Observer {
+    public {
+        list<string> names = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        names += event_id + ":" + data_.name;
+    }
+
+    list<string> take() {
+        list<string> rv = names;
+        names = ();
+        return rv;
+    }
+}
+
 #! Exposes the watch providers' change classification, which is an internal hook
 /** Subclassing is how the predicate is reached: it is deliberately not part of the module's public
     API, and widening it just to be testable would be the wrong trade.
@@ -185,6 +256,8 @@ class TestNewFileDataProvider inherits SharePointDataProvider::SharePointNewFile
         : SharePointNewFileDataProvider(rest, options) {
     }
     bool check(hash<auto> change) { return acceptChange(change); }
+    poll() { pollOnce(); }
+    *string link() { return delta_link; }
     *hash<auto> feed() { return getWatchStreamIdentityImpl(); }
 }
 
@@ -193,6 +266,8 @@ class TestFileModifiedDataProvider inherits SharePointDataProvider::SharePointFi
         : SharePointFileModifiedDataProvider(rest, options) {
     }
     bool check(hash<auto> change) { return acceptChange(change); }
+    poll() { pollOnce(); }
+    *string link() { return delta_link; }
 }
 
 class BoundedSharePointSitesDataProvider inherits SharePointDataProvider::SharePointSitesDataProvider {
@@ -212,6 +287,8 @@ class TestNewFolderDataProvider inherits SharePointDataProvider::SharePointNewFo
         : SharePointNewFolderDataProvider(rest, options) {
     }
     bool check(hash<auto> change) { return acceptChange(change); }
+    poll() { pollOnce(); }
+    *string link() { return delta_link; }
 }
 
 class TestNewRowDataProvider inherits SharePointDataProvider::SharePointNewRowDataProvider {
@@ -219,6 +296,7 @@ class TestNewRowDataProvider inherits SharePointDataProvider::SharePointNewRowDa
         : SharePointNewRowDataProvider(rest, options) {
     }
     bool check(hash<auto> change) { return acceptChange(change); }
+    poll() { pollOnce(); }
     *hash<auto> feed() { return getWatchStreamIdentityImpl(); }
 }
 
@@ -273,6 +351,14 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         addTestCase("pagination page-request bound and empty middle page", \sitesPaginationBoundTest());
         addTestCase("graph url stripping", \graphUrlStripTest());
         addTestCase("event change filtering", \eventFilterTest());
+        addTestCase("events limited to a folder", \eventFolderTest());
+        addTestCase("events limited to a folder and its subfolders", \eventSubfolderTest());
+        addTestCase("events limited to file names", \eventMaskTest());
+        addTestCase("events and the position in the change list", \eventPositionTest());
+        addTestCase("an item that is in the change list more than once", \eventRepeatedItemTest());
+        addTestCase("a folder to watch that does not exist", \eventMissingFolderTest());
+        addTestCase("options of the event actions", \eventActionOptionsTest());
+        addTestCase("event providers created from options", \eventProviderOptionsTest());
         addTestCase("live connection ping", \liveConnectionPingTest());
         addTestCase("live site and library navigation", \liveNavigationTest());
         addTestCase("live binary round trip", \liveBinaryRoundTripTest());
@@ -1650,14 +1736,16 @@ public class SharePointDataProviderTest inherits QUnit::Test {
 
         hash<auto> new_file = {"id": "1", "file": {"mimeType": "text/plain"},
             "createdDateTime": "2026-01-01T00:00:00Z", "lastModifiedDateTime": "2026-01-01T00:00:00Z",
-            "parentReference": {"path": "/drive/root:"}};
+            "parentReference": {"driveId": TestDrive, "id": "root-id"}};
         hash<auto> mod_file = new_file + {"lastModifiedDateTime": "2026-01-02T00:00:00Z"};
         hash<auto> new_dir = {"id": "2", "folder": {"childCount": 0},
             "createdDateTime": "2026-01-01T00:00:00Z", "lastModifiedDateTime": "2026-01-01T00:00:00Z",
-            "parentReference": {"path": "/drive/root:"}};
+            "parentReference": {"driveId": TestDrive, "id": "root-id"}};
         hash<auto> deleted = new_file + {"deleted": {"state": "deleted"}};
-        # the library root itself appears in the first page of a fresh delta feed
-        hash<auto> drive_root = {"id": "root", "folder": {"childCount": 3},
+        # the library root itself appears in the delta feed; only its "root" facet tells it from other folders, as Graph
+        # gives no "parentReference.path" for any item of the feed
+        hash<auto> drive_root = {"id": "root-id", "folder": {"childCount": 3}, "root": {},
+            "parentReference": {"driveId": TestDrive},
             "createdDateTime": "2026-01-01T00:00:00Z", "lastModifiedDateTime": "2026-01-01T00:00:00Z"};
 
         assertTrue(nf.check(new_file), "a newly created file is a new file");
@@ -1686,6 +1774,323 @@ public class SharePointDataProviderTest inherits QUnit::Test {
         assertEq({"feed": "drives/" + TestDrive + "/root"}, nf.feed());
         assertEq({"feed": "sites/" + TestSite + "/lists/" + TestList + "/items"},
             nr.feed());
+    }
+
+    #! Returns an entry of a change list; a file that is not "changed" is a new one
+    private hash<auto> getEntry(string name, string parent, bool changed = False, bool folder = False) {
+        return {
+            "id": "id-" + name,
+            "name": name,
+            "createdDateTime": "2026-01-01T00:00:00Z",
+            "lastModifiedDateTime": changed ? "2026-01-02T00:00:00Z" : "2026-01-01T00:00:00Z",
+            "parentReference": {"driveId": "d1", "id": parent},
+        } + (folder ? {"folder": {"childCount": 0}} : {"file": {"mimeType": "text/plain"}});
+    }
+
+    #! Returns a client for a library with the folders /in, /in/sub, /in/sub/deep and /out
+    private FakeSharePointLibraryRestClientIo getLibrary() {
+        FakeSharePointLibraryRestClientIo rest();
+        rest.addFolder("root-id");
+        rest.addFolder("in", "root-id");
+        rest.addFolder("sub", "in");
+        rest.addFolder("deep", "sub");
+        rest.addFolder("out", "root-id");
+        return rest;
+    }
+
+    #! Polls with the given changes and returns the events
+    private list<string> pollChanges(FakeSharePointLibraryRestClientIo rest, object prov, object events,
+            list<hash<auto>> feed) {
+        rest.feed = feed;
+        prov.poll();
+        return events.take();
+    }
+
+    eventFolderTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> opts = {"site_id": TestSite, "drive_id": "d1", "folder_id": "in"};
+        TestNewFileDataProvider nf(rest, opts);
+        TestFileModifiedDataProvider fm(rest, opts);
+        TestNewFolderDataProvider nd(rest, opts);
+        SharePointEventCollector events();
+        map $1.registerObserver(events), (nf, fm, nd);
+        # the first poll takes the position only
+        list<hash<auto>> feed = (getEntry("old", "in"),);
+        assertEq((), pollChanges(rest, nf, events, feed));
+        assertEq((), pollChanges(rest, fm, events, feed));
+        assertEq((), pollChanges(rest, nd, events, feed));
+
+        feed = (
+            getEntry("a", "in"), getEntry("b", "out"), getEntry("c", "sub"), getEntry("d", "root-id"),
+            getEntry("e", "in", True), getEntry("f", "out", True), getEntry("g", "sub", True),
+            getEntry("h", "in", False, True), getEntry("i", "out", False, True), getEntry("j", "sub", False, True),
+            getEntry("k", "in") + {"deleted": {"state": "deleted"}},
+        );
+        rest.lookups = ();
+        assertEq(("new-file:a",), pollChanges(rest, nf, events, feed), "new files");
+        assertEq(("file-modified:e",), pollChanges(rest, fm, events, feed), "modified files");
+        assertEq(("new-folder:h",), pollChanges(rest, nd, events, feed), "new folders");
+        assertEq(("in", "in", "in"), rest.lookups, "only the watched folder is looked up, once for each poll");
+
+        # moved: the entry has the new parent; the dates of a file do not change when it is moved
+        assertEq(("file-modified:f",), pollChanges(rest, fm, events, (getEntry("f", "in", True),)), "moved in");
+        assertEq((), pollChanges(rest, fm, events, (getEntry("f", "out", True),)), "moved out");
+        assertEq(("new-file:b",), pollChanges(rest, nf, events, (getEntry("b", "in"),)), "moved in, never changed");
+
+        # an ID that is false as a condition is an ID, too
+        rest.addFolder("0", "root-id");
+        TestNewFileDataProvider zero(rest, opts + {"folder_id": "0"});
+        zero.registerObserver(events);
+        zero.poll();
+        assertEq(("new-file:z",), pollChanges(rest, zero, events, (getEntry("a", "in"), getEntry("z", "0"))));
+
+        # without a folder all folders count and nothing is looked up, also with "recursive"
+        rest.lookups = ();
+        TestNewFileDataProvider all(rest, opts - "folder_id" + {"recursive": True});
+        all.registerObserver(events);
+        all.poll();
+        assertEq(("new-file:a", "new-file:b", "new-file:c", "new-file:d"),
+            pollChanges(rest, all, events, feed), "the whole library");
+        assertEq((), rest.lookups);
+    }
+
+    eventSubfolderTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> opts = {"site_id": TestSite, "drive_id": "d1", "folder_id": "in", "recursive": True};
+        TestNewFileDataProvider nf(rest, opts);
+        TestNewFolderDataProvider nd(rest, opts);
+        SharePointEventCollector events();
+        map $1.registerObserver(events), (nf, nd);
+        map $1.poll(), (nf, nd);
+
+        list<hash<auto>> feed = (getEntry("a", "in"), getEntry("b", "sub"), getEntry("c", "deep"),
+            getEntry("d", "deep"), getEntry("e", "out"), getEntry("f", "root-id"),
+            getEntry("g", "deep", False, True), getEntry("h", "out", False, True));
+        rest.lookups = ();
+        assertEq(("new-file:a", "new-file:b", "new-file:c", "new-file:d"), pollChanges(rest, nf, events, feed));
+        assertEq(("in", "sub", "deep", "out", "root-id"), rest.lookups, "each folder is looked up once for each poll");
+        assertEq(("new-folder:g",), pollChanges(rest, nd, events, feed));
+
+        # the parents of the folders in the same answer are taken from there; the last entry of a folder counts
+        rest.lookups = ();
+        assertEq(("new-file:x",), pollChanges(rest, nf, events, (
+            getEntry("n1", "out", False, True), getEntry("n2", "id-n1", False, True), getEntry("x", "id-n2"),
+            getEntry("n1", "in", False, True))));
+        assertEq(("in",), rest.lookups);
+
+        # a folder that was moved is not remembered from the last poll
+        rest.addFolder("sub", "out");
+        assertEq((), pollChanges(rest, nf, events, (getEntry("y", "deep"),)), "a parent folder moved out");
+        rest.addFolder("sub", "in");
+        assertEq(("new-file:z",), pollChanges(rest, nf, events, (getEntry("z", "deep"),)), "and in again");
+
+        # a folder that is gone meanwhile is not in the watched one and is no error: the other files are reported; and a
+        # circle of parents ends
+        assertEq(("new-file:z",), pollChanges(rest, nf, events, (getEntry("y", "gone"), getEntry("z", "in"))));
+        rest.addFolder("c1", "c2");
+        rest.addFolder("c2", "c1");
+        assertEq((), pollChanges(rest, nf, events, (getEntry("y", "c1"),)));
+    }
+
+    eventMaskTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        SharePointEventCollector events();
+        list<hash<auto>> feed = map getEntry($1, "in"), ("a.pdf", ".pdf", "a.pdf.bak", "A.PDF", "b[1].txt", "0");
+        code run = list<auto> sub (hash<auto> filter) {
+            TestNewFileDataProvider nf(rest, {"site_id": TestSite, "drive_id": "d1"} + filter);
+            nf.registerObserver(events);
+            nf.poll();
+            return map $1.substr(9), pollChanges(rest, nf, events, feed);
+        };
+        list<string> names = map $1.name, feed;
+        assertEq(names, run({}), "no mask");
+        assertEq(names, run({"mask": "*"}));
+        assertEq(names, run({"mask": ""}), "an empty mask is the same as none");
+        assertEq(("a.pdf", ".pdf"), run({"mask": "*.pdf"}), "the whole name must match, also a dotfile's");
+        assertEq(("a.pdf", ".pdf", "a.pdf.bak"), run({"mask": "\\.pdf", "regex": True}));
+        assertEq((), run({"mask": "\\.pdf"}), "a backslash is literal in a glob");
+        assertEq(("0",), run({"mask": "?"}));
+        assertEq(("0",), run({"mask": "0"}));
+        assertEq(("0",), run({"mask": "0", "regex": True}));
+        assertEq((), run({"mask": "*.pdf", "folder_id": "out"}), "both must match");
+
+        assertThrows("CONSTRUCTOR-ERROR", "file name mask .*valid regular expression", sub () {
+            run({"mask": "*.pdf", "regex": True});
+        });
+        assertThrows("ONEDRIVE-ITEM-ERROR", "folder ID", sub () { run({"folder_id": "a/b"}); });
+
+        # a renamed file is judged by its new name
+        TestFileModifiedDataProvider fm(rest, {"site_id": TestSite, "drive_id": "d1", "mask": "*.pdf"});
+        fm.registerObserver(events);
+        fm.poll();
+        hash<auto> file = getEntry("r.txt", "in", True);
+        assertEq((), pollChanges(rest, fm, events, (file,)));
+        assertEq(("file-modified:r.pdf",), pollChanges(rest, fm, events, (file + {"name": "r.pdf"},)));
+        assertEq((), pollChanges(rest, fm, events, (file,)));
+    }
+
+    eventPositionTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> opts = {"site_id": TestSite, "drive_id": "d1", "folder_id": "in", "mask": "*.pdf",
+            "recursive": True};
+        SharePointEventCollector events();
+        TestNewFileDataProvider nf(rest, opts);
+        nf.registerObserver(events);
+        nf.poll();
+        string link1 = nf.link();
+        assertEq((), pollChanges(rest, nf, events, (getEntry("a.txt", "in"), getEntry("b.pdf", "out"))));
+        string link2 = nf.link();
+        assertNeq(link1, link2, "changes that do not match do not hold the position");
+        assertRegex("token=1$", rest.links.last());
+
+        # the filter is not part of the feed: a changed filter goes on from the stored position
+        assertEq({"feed": "drives/d1/root"}, nf.feed());
+        assertEq(nf.feed(), new TestNewFileDataProvider(rest, opts + {"mask": "*", "folder_id": "out"}).feed());
+
+        # a failed lookup of a parent folder raises no event at all, and the changes are read again
+        rest.broken = "sub";
+        list<hash<auto>> feed = (getEntry("c.pdf", "in"), getEntry("d.pdf", "sub"));
+        assertEq((), pollChanges(rest, nf, events, feed));
+        assertEq(link2, nf.link(), "the position stays");
+        remove rest.broken;
+        assertEq(("new-file:c.pdf", "new-file:d.pdf"), pollChanges(rest, nf, events, feed));
+        assertNeq(link2, nf.link());
+    }
+
+    #! Microsoft Graph can report an item more than once in a poll; only its last entry is valid
+    eventRepeatedItemTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> base = {"site_id": TestSite, "drive_id": "d1"};
+        hash<auto> opts = base + {"folder_id": "in", "recursive": True};
+        SharePointEventCollector events();
+        TestNewFileDataProvider nf(rest, opts + {"mask": "*.pdf"});
+        TestFileModifiedDataProvider fm(rest, base);
+        TestNewFolderDataProvider nd(rest, opts);
+        TestNewRowDataProvider nr(rest, {"site_id": TestSite, "list_id": TestList});
+        map $1.registerObserver(events), (nf, fm, nd, nr);
+        map $1.poll(), (nf, fm, nd, nr);
+
+        hash<auto> file = getEntry("a.pdf", "in");
+        hash<auto> other = getEntry("b.pdf", "in");
+        assertEq(("new-file:b.pdf", "new-file:a.pdf"), pollChanges(rest, nf, events, (file, other, file)),
+            "one event for the item, at the place of its last entry");
+
+        # the last entry says that the file does not match any more
+        hash<auto> moved = {"parentReference": {"driveId": "d1", "id": "out"}};
+        hash<auto> gone = {"id": file.id, "deleted": {"state": "deleted"}};
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file, other, file + moved)), "moved out");
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file, other, file + {"name": "a.txt"})),
+            "renamed");
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file, other, gone)), "deleted");
+
+        # and the other way round: it matches with its last entry only
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (file + moved, file)), "moved in");
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (file + {"name": "a.txt"}, file)), "renamed");
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (gone, file)), "restored");
+
+        # the entries can be in different pages of the same poll
+        rest.first_page = (file, other);
+        assertEq(("new-file:b.pdf",), pollChanges(rest, nf, events, (file + moved,)), "two pages");
+        rest.first_page = (file + moved,);
+        assertEq(("new-file:a.pdf",), pollChanges(rest, nf, events, (file,)), "two pages");
+
+        # a folder that is deleted by its last entry has no parent any more, so its files are not in the watched folder
+        hash<auto> dir = getEntry("n", "in", False, True);
+        assertEq(("new-file:c.pdf",), pollChanges(rest, nf, events, (dir, getEntry("c.pdf", dir.id))));
+        assertEq((), pollChanges(rest, nf, events, (dir, getEntry("c.pdf", dir.id),
+            {"id": dir.id, "folder": {"childCount": 0}, "deleted": {"state": "deleted"}})));
+
+        # the events without a filter, for folders and for list items
+        hash<auto> changed = getEntry("m.txt", "out", True);
+        assertEq(("file-modified:m.txt",), pollChanges(rest, fm, events, (changed, changed)));
+        assertEq((), pollChanges(rest, fm, events, (changed, {"id": changed.id, "deleted": {"state": "deleted"}})));
+        assertEq(("new-folder:n",), pollChanges(rest, nd, events, (dir, dir)));
+        assertEq((), pollChanges(rest, nd, events, (dir, dir + moved)));
+        hash<auto> row = getEntry("1", "list") + {"id": "1", "fields": {"Title": "x"}};
+        assertEq(("new-row:1",), pollChanges(rest, nr, events, (row, row)));
+        assertEq((), pollChanges(rest, nr, events, (row, row + {"lastModifiedDateTime": "2026-01-02T00:00:00Z"})));
+
+        # entries without an ID cannot be compared: each one is kept
+        hash<auto> plain = file - "id";
+        assertEq(("new-file:a.pdf", "new-file:a.pdf"), pollChanges(rest, nf, events, (plain, plain)));
+    }
+
+    eventMissingFolderTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> opts = {"site_id": TestSite, "drive_id": "d1", "folder_id": "none"};
+        TestNewFileDataProvider nf(rest, opts);
+        on_exit nf.stopEvents();
+        assertThrows("SHAREPOINT-FOLDER-ERROR", "\"none\" does not exist.*\"d1\"", \nf.observersReady());
+        assertFalse(nf.isActive());
+        rest.items."file" = {"id": "file", "file": {}};
+        TestNewFileDataProvider nf2(rest, opts + {"folder_id": "file"});
+        on_exit nf2.stopEvents();
+        assertThrows("SHAREPOINT-FOLDER-ERROR", "\"file\".*not a folder", \nf2.observersReady());
+
+        # a folder that is removed later: no event, and the position stays
+        SharePointEventCollector events();
+        TestNewFileDataProvider nf3(rest, opts + {"folder_id": "in"});
+        nf3.registerObserver(events);
+        nf3.poll();
+        string link = nf3.link();
+        remove rest.items."in";
+        assertEq((), pollChanges(rest, nf3, events, (getEntry("a", "in"),)));
+        assertEq(link, nf3.link());
+
+        # an error that can be temporary does not prevent the start
+        rest.addFolder("in", "root-id");
+        rest.broken = "in";
+        TestNewFileDataProvider nf4(rest, opts + {"folder_id": "in"});
+        on_exit nf4.stopEvents();
+        nf4.observersReady();
+        assertTrue(nf4.isActive());
+    }
+
+    eventActionOptionsTest() {
+        checkModule();
+        hash<string, list<string>> exp = {
+            "new-file": ("drive_id", "folder_id", "mask", "poll_interval", "recursive", "regex", "site_id"),
+            "file-modified": ("drive_id", "folder_id", "mask", "poll_interval", "recursive", "regex", "site_id"),
+            "new-folder": ("drive_id", "folder_id", "poll_interval", "recursive", "site_id"),
+            "new-row": ("list_id", "poll_interval", "site_id"),
+        };
+        hash<string, hash<DataProviderActionInfo>> actions = map {$1.action: $1},
+            DataProviderActionCatalog::getActionsNoInit(SharePointDataProvider::AppName);
+        foreach hash<auto> i in (exp.pairIterator()) {
+            hash<auto> options = actions{i.key}.options;
+            assertEq(i.value, sort(keys options), i.key);
+            assertEq((), (map $1.key, options.pairIterator(), $1.value.loc != "constructor") ?? (), i.key);
+            assertEq((), (map $1.key, options.pairIterator(),
+                !$1.value.display_name || !$1.value.short_desc || !$1.value.desc || !$1.value.type) ?? (), i.key);
+            assertTrue(exists actions{i.key}.output_type, i.key);
+        }
+        hash<auto> options = actions."new-file".options;
+        assertEq("folders", options.folder_id.ref_data);
+        assertEq(("site_id", "drive_id"), options.folder_id.depends_on);
+        assertEq(False, options.recursive.default_value);
+        assertEq("*", options.mask.default_value);
+        assertEq(False, options.regex.default_value);
+        assertEq((), (map $1, keys options, options{$1}.required && $1 != "site_id" && $1 != "drive_id") ?? ());
+    }
+
+    eventProviderOptionsTest() {
+        checkModule();
+        FakeSharePointLibraryRestClientIo rest = getLibrary();
+        hash<auto> opts = {"restclient": rest, "site_id": TestSite, "poll_interval": 60};
+        hash<auto> folder = {"drive_id": "d1", "folder_id": "in", "recursive": True};
+        hash<auto> file = folder + {"mask": "*.pdf", "regex": False};
+        assertEq("new-file", new SharePointNewFileDataProvider(opts + file).getName());
+        assertEq("file-modified", new SharePointFileModifiedDataProvider(opts + file).getName());
+        assertEq("new-folder", new SharePointNewFolderDataProvider(opts + folder).getName());
+        assertEq("new-row", new SharePointNewRowDataProvider(opts + {"list_id": TestList}).getName());
+        # new-folder has no mask
+        assertThrows("CONSTRUCTOR-ERROR", "mask", sub () { new SharePointNewFolderDataProvider(opts + file); });
     }
 
     # --- Live tests (require -c <connection>) ---
