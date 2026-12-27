@@ -1992,7 +1992,8 @@ public:
 
     int tclear = 0;   // clearing thread-local variables in progress? if so, this is the TID
 
-    int exceptions_raised = 0,
+    //! the parse errors that were not reported because of only_first_except
+    int exceptions_skipped = 0,
         ptid = 0;      // TID of thread destroying the program's private data
 
     //! every functional domain that code parsed into this Program uses, whether or not its parse options allow it
@@ -6383,6 +6384,8 @@ public:
                 return;
             }
 
+            // read with the parse lock held
+            const int skipped_before = exceptions_skipped;
             startParsing(xsink, wS, wm);
             sink_scope.arm();
 
@@ -6436,7 +6439,7 @@ public:
             parseSink = nullptr;
             warnSink = nullptr;
             // read with the parse lock held, which is released below
-            skipped = only_first_except && exceptions_raised > 1 ? exceptions_raised : 0;
+            skipped = exceptions_skipped - skipped_before;
             // release program-level parse lock
         }
 
@@ -6802,7 +6805,6 @@ public:
         // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860):
         // checked before the file is read
         if (checkCallerParseRestrictions(xsink)) {
-            exceptions_raised++;
             return;
         }
 
@@ -6814,7 +6816,6 @@ public:
             if (!open_path && q_source_read_policy_applies()) {
                 fp = q_open_policy_checked_source(filename, xsink);
                 if (!fp && *xsink) {
-                    exceptions_raised++;
                     return;
                 }
             } else {
@@ -6822,13 +6823,12 @@ public:
             }
         }
         if (!fp) {
-            if ((first_except_only && !exceptions_raised) || !first_except_only) {
+            if (!first_except_only || !xsink->isException()) {
                 int err = errno;
                 // a module file is named in the form for the code that loads the module (qore#7507)
                 xsink->raiseErrnoException("PARSE-EXCEPTION", err, "cannot open qore script '%s'",
                     qore_msg_path(filename).c_str());
             }
-            exceptions_raised++;
             return;
         }
         ON_BLOCK_EXIT(fclose, fp);
@@ -7704,14 +7704,17 @@ public:
                 pendingParseSink = new ExceptionSink;
                 sink = pendingParseSink;
             }
-            if ((only_first_except && !exceptions_raised) || !only_first_except) {
+            // an error is skipped only if the sink that decides on the commit of this parse has an exception already;
+            // an error of an earlier parse does not count (see internParseCommit())
+            if (only_first_except && sink->isException()) {
+                ++exceptions_skipped;
+            } else {
                 QoreException *ne = new ParseException(loc, err, d.release());
                 if (collect_diagnostics) {
                     markDiagnostic(*ne);
                 }
                 qore_exception_sink_ops(sink).raiseException(ne);
             }
-            exceptions_raised++;
         }
     }
 
