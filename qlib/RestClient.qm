@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.44";
+    version = "2.45";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_45 RestClient v2.45
+    - added the \a redirect_args argument of
+      @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      "AbstractRestConnection::processOAuth2TokenResponse()" and
+      @ref RestClient::AbstractRestConnection::getOAuth2RedirectNames()
+      "AbstractRestConnection::getOAuth2RedirectNames()": a connection names the values that it takes from the redirect
+      of an authorization code request
 
     @section restclientv2_44 RestClient v2.44
     - a request header replaces all default headers of the same name regardless of letter case; previously,
@@ -12700,6 +12708,16 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     private:internal {
         #! the error for user information in the URL that cannot be sent, raised when a client is created (qore#9200)
         *hash<auto> userinfo_error;
+
+        #! the names of the values that only a token response gives; see @ref getOAuth2RedirectNames()
+        const TokenResponseNames = (
+            "access_token",
+            "refresh_token",
+            "id_token",
+            "token_type",
+            "expires_in",
+            "OAuth",
+        );
     }
 
     public {
@@ -13641,7 +13659,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         \c update_options callback that its creator gave, if any, and which the host's later clients use; a \c url
         value in the response does not change the URL of the connection
 
+        A class that handles the response of its provider overrides @ref processOAuth2TokenResponseImpl(), not this
+        method: an override of this method without the \a redirect_args parameter is not used by a call that gives it
+
         @param resp the token response
+        @param redirect_args the parameters of the redirect of an authorization code request, if any: only the ones that
+        the connection names with @ref getOAuth2RedirectNames() are used, as defaults for \c resp
 
         @return the options of the connection with the new options of the response
 
@@ -13652,14 +13675,20 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         "AbstractConnection::callerMayUpdateStoredOptions()"), while it may call the \c update_options callback that
         it receives with the options of the connection (see @ref sandbox_lending_policy)
 
-        @since %RestClient 2.0
+        @since
+        - %RestClient 2.0
+        - %RestClient 2.45 added the \a redirect_args parameter
     */
-    hash<auto> processOAuth2TokenResponse(hash<auto> resp) {
+    hash<auto> processOAuth2TokenResponse(hash<auto> resp, *hash<auto> redirect_args) {
         # the options of the response change the host's connection and are persisted for it: a mutation of the lent
         # object, not a read of what it holds
         if (!callerMayUpdateStoredOptions()) {
             throw "PERMISSION-DENIED", sprintf("connection %y: code that was lent a connection cannot update its "
                 "stored options with an OAuth2 token response", name);
+        }
+        if (redirect_args && (*list<string> names = getOAuth2RedirectNames())) {
+            # a value of the token response is taken before one of the redirect, and tokens only from the response
+            resp = (redirect_args{names} - TokenResponseNames) + resp;
         }
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
@@ -14768,6 +14797,20 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                 return RestClient::getScopeString(v, separator) ?? "";
         }
         return v ?? "";
+    }
+
+    #! Returns the names of the values that the connection takes from the redirect of an authorization code request
+    /** The redirect is a request of the user's browser, so its values are not those of the token server: a class whose
+        provider gives a value only there, such as the ID of the account, names it here and checks its form in
+        @ref processOAuth2TokenResponseImpl()
+
+        @return the names; the base class has none; the names of the values that only a token response gives
+        (\c access_token, \c refresh_token, \c id_token, \c token_type, \c expires_in and \c OAuth) are ignored
+
+        @since %RestClient 2.45
+    */
+    private *list<string> getOAuth2RedirectNames() {
+        return NOTHING;
     }
 
     #! Processes OAuth2 login responses and returns updated options
