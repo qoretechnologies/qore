@@ -3656,8 +3656,9 @@ private:
 #define QRFV_EXPORTED_ONLY (1 << 1)
 //! call flag of CodeEvaluationHelper and QoreFunction::evalFunction(): defer the switch of the runtime parse options
 /** to the called Program until the functional-domain check has been made with the caller's (a deliberate
-    cross-Program QoreProgram::callFunction()); the bits in QRFV_MASK of the call flags are QRFV_* variant filters,
-    so that one argument carries both
+    cross-Program QoreProgram::callFunction()); the default values of the parameters are code of the called function
+    and are evaluated with the called Program's options, as its body runs; the bits in QRFV_MASK of the call flags are
+    QRFV_* variant filters, so that one argument carries both
 */
 #define QCEF_DEFER_DOMAIN_PO (1u << 8)
 //! the bits of the call flags of CodeEvaluationHelper that hold the QRFV_* variant filter
