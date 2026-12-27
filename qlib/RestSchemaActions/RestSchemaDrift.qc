@@ -78,6 +78,10 @@ public const RSD_OVERLAY_ORPHANED = "overlay-orphaned";
 #! Drift kinds that are safe to adopt without changing the manifest
 /** An addition or a documentation change cannot invalidate an action that already works; everything else
     changes a contract somebody may be relying on.
+
+    @note This is what a kind normally means.  A new option that is required is not compatible, as no
+    existing call gives it, and some differences of the other kinds are; @ref RestSchemaDriftInfo::compatible says it
+    for each difference.
 */
 public const RestSchemaCompatibleDrift = {
     RSD_OPERATION_ADDED: True,
@@ -256,13 +260,15 @@ public class RestSchemaDrift {
         }
         foreach string name in (keys new_fields) {
             if (!exists old_fields{name}) {
+                bool required = RestSchemaDrift::isRequired(new_fields{name});
                 rv += <RestSchemaDriftInfo>{
                     "kind": RSD_OPTION_ADDED,
                     "action": action,
                     "option": name,
-                    "desc": sprintf("option %y is new", name),
+                    "desc": sprintf("option %y is new%s", name, required ? " and required" : ""),
                     "new_value": new_fields{name}.getType().getName(),
-                    "compatible": True,
+                    # no existing caller gives the option, and a default in the schema does not fill it in
+                    "compatible": !required,
                 };
             }
         }
@@ -309,8 +315,8 @@ public class RestSchemaDrift {
             };
         }
 
-        bool old_req = old_field.getType().isMandatory() || (old_field.getAttributes().required ?? False);
-        bool new_req = new_field.getType().isMandatory() || (new_field.getAttributes().required ?? False);
+        bool old_req = RestSchemaDrift::isRequired(old_field);
+        bool new_req = RestSchemaDrift::isRequired(new_field);
         if (old_req != new_req) {
             rv += <RestSchemaDriftInfo>{
                 "kind": RSD_OPTION_REQUIREDNESS_CHANGED,
@@ -336,8 +342,9 @@ public class RestSchemaDrift {
                     new_values),
                 "old_value": old_values,
                 "new_value": new_values,
-                # gaining a value is compatible; losing one rejects requests that used to work
-                "compatible": !removed,
+                # no list means that every value is accepted: a new list rejects requests that used to work, as a
+                # list that loses a value does; a list that gains a value or is dropped does not
+                "compatible": !new_values || (old_values && !removed),
             };
         }
 
@@ -351,6 +358,13 @@ public class RestSchemaDrift {
             };
         }
         return rv;
+    }
+
+    #! Returns whether a call has to give the option
+    /** An option whose type also accepts no value, such as a nullable one, is required by its attribute only
+    */
+    private static bool isRequired(AbstractDataField field) {
+        return field.getType().isMandatory() || (field.getAttributes().required ?? False);
     }
 
     #! Compares the request content types accepted by an operation
