@@ -259,6 +259,8 @@ public class DpqlParser {
         DpqlTokenizer tokenizer;
         #! Collected errors
         list<hash<DpqlDiagnostic>> errors = ();
+        #! The warnings of argument types that come from the types of the record's fields
+        list<hash<DpqlDiagnostic>> field_type_warnings = ();
         #! Token stream for result
         list<hash<DpqlTokenInfo>> tokens = ();
         #! Available expressions (for validation)
@@ -459,6 +461,7 @@ public class DpqlParser {
     hash<DpqlParseResult> parseWithInfo(string text) {
         # Reset state
         errors = ();
+        field_type_warnings = ();
         tokens = ();
         remove prefix_op_paren_tok;
         remove prefix_op_name_tok;
@@ -3681,6 +3684,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 (issue.pos >= 0 && issue.pos < arg_tokens.size()) ? arg_tokens[issue.pos] : name_tok);
             throw "DPQL-PARSE-ERROR", "An argument that must be written as a literal is not one";
         }
+        removeItemWarnings(rv, arg_tokens);
         return rv;
     }
 
@@ -3740,10 +3744,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             validateFunctionArgTypes(name_tok.value, expressions{name}, args, arg_tokens);
         }
 
-        return <DataProviderExpression>{
-            "exp": name,
-            "args": args,
-        };
+        hash<DataProviderExpression> rv({"exp": name, "args": args});
+        removeItemWarnings(rv, arg_tokens);
+        return rv;
     }
 
     #! Returns what a diagnostic says of a prefix expression operator that has fewer values than it needs
@@ -3822,8 +3825,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
             # Check if the argument type is compatible with the expected type
             if (!AbstractDataProvider::isArgTypeCompatible(sig.type, arg_type)) {
-                addWarning(sprintf("%s must be %s, not %s.", describeArgument(name, info, i),
-                    getTypeSentenceForm(sig.type), getTypeSentenceForm(arg_type)), "DPQL-W004", tok);
+                addArgTypeWarning(sprintf("%s must be %s, not %s.", describeArgument(name, info, i),
+                    getTypeSentenceForm(sig.type), getTypeSentenceForm(arg_type)), sig.type, arg, tok);
             }
         }
 
@@ -3848,11 +3851,56 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
 
                 *AbstractDataProviderType arg_type = inferArgType(arg);
                 if (arg_type && !AbstractDataProvider::isArgTypeCompatible(last_sig.type, arg_type)) {
-                    addWarning(sprintf("Value %d of '%s' must be %s, not %s.", i + 1, name,
-                        getTypeSentenceForm(last_sig.type), getTypeSentenceForm(arg_type)), "DPQL-W004", tok);
+                    addArgTypeWarning(sprintf("Value %d of '%s' must be %s, not %s.", i + 1, name,
+                        getTypeSentenceForm(last_sig.type), getTypeSentenceForm(arg_type)), last_sig.type, arg, tok);
                 }
             }
         }
+    }
+
+    #! Adds a warning for the type of an argument
+    /** The warning is remembered if it comes from the type of a field of the record; see @ref removeItemWarnings() */
+    private addArgTypeWarning(string message, AbstractDataProviderType type, auto arg, hash<DpqlTokenInfo> tok) {
+        addWarning(message, "DPQL-W004", tok);
+        *AbstractDataProviderType known = ExpressionTypes::getType(arg, NOTHING, expressions);
+        if (!known || AbstractDataProvider::isArgTypeCompatible(type, known)) {
+            field_type_warnings += errors.last();
+        }
+    }
+
+    #! Removes the warnings that took the fields of the items of a list for fields of the record
+    /** An argument is parsed before it is known if it is evaluated for each item of a list, and its fields are then
+        those of the item, whose types are not known here.
+
+        @param exp the parsed expression
+        @param arg_tokens the first token of each argument
+    */
+    private removeItemWarnings(hash<DataProviderExpression> exp, list<hash<DpqlTokenInfo>> arg_tokens) {
+        if (!field_type_warnings) {
+            return;
+        }
+        foreach hash<DpqlTokenInfo> start in (arg_tokens) {
+            if (!DpqlParser::isItemScopedArg(exp, $#)) {
+                continue;
+            }
+            *hash<DpqlTokenInfo> end = arg_tokens[$# + 1];
+            list<hash<DpqlDiagnostic>> removed = ();
+            foreach hash<DpqlDiagnostic> warning in (field_type_warnings) {
+                if (DpqlParser::isBefore(warning, start) || (end && !DpqlParser::isBefore(warning, end))) {
+                    continue;
+                }
+                removed += warning;
+            }
+            foreach hash<DpqlDiagnostic> warning in (removed) {
+                errors = select errors, $1 != warning;
+                field_type_warnings = select field_type_warnings, $1 != warning;
+            }
+        }
+    }
+
+    #! Returns @ref True if a diagnostic is before a token in the text
+    private static bool isBefore(hash<DpqlDiagnostic> diag, hash<DpqlTokenInfo> tok) {
+        return diag.line < tok.line || (diag.line == tok.line && diag.column < tok.column);
     }
 
     #! Returns how a diagnostic names an argument of a function: by its display name, or by its position
