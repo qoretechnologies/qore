@@ -32,6 +32,7 @@
 #include "qore/Qore.h"
 #include "qore/intern/ThreadLocalVariableData.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/QoreDataBreakpoint.h"
 
 bool ThreadLocalVariableData::uninstantiateBelowTop(const LocalVar* local, ExceptionSink* xsink) {
     Block* b = curr;
@@ -55,6 +56,9 @@ bool ThreadLocalVariableData::uninstantiateBelowTop(const LocalVar* local, Excep
             break;
         }
     }
+
+    // the data breakpoints of the variables whose entries move
+    qore_data_watch_local_entry_removed(*this, b, p);
 
     // the value is released when the stack is complete again: its destructor can run code, which uses the stack
     ValueHolder value(b->var[p].removeForUninstantiate(), xsink);
