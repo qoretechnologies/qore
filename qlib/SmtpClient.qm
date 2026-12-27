@@ -190,6 +190,7 @@ smtp.sendMessage(msg);@endcode
     @subsection smtpclient_v2_9 SmtpClient 2.9
     - sandboxed code sets the log code of a client only if its sandbox created the client; the SMTP data provider leaves
       the log code of a client that was lent to sandboxed code as it is
+    - sandboxed code cannot replace the client of an SMTP data provider that was lent to it
 
     @subsection smtpclient_v2_8 SmtpClient 2.8
     - the SMTP data provider takes the TLS options \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data
@@ -2637,12 +2638,13 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
     }
 }
 
-# creates the client of a data provider from the provider's checked constructor options
-SmtpClient sub create_provider_client(hash<auto> copts, code log_info, code log_debug) {
-    return new SmtpClient(copts.url, copts.(keys SmtpClientDataProvider::TlsOptions) + {
+# returns the options of the client of a data provider from the provider's checked constructor options; the provider's
+# constructor creates the client itself, so that a sandbox that owns the provider owns the client, too
+hash<auto> sub get_provider_client_options(hash<auto> copts, code log_info, code log_debug) {
+    return copts.(keys SmtpClientDataProvider::TlsOptions) + {
         "log": log_info,
         "dbglog": log_debug,
-    });
+    };
 }
 
 #! Data provider implementing an API for sending email messages
@@ -2743,7 +2745,7 @@ public class SmtpClientDataProvider inherits DataProvider::AbstractDataProvider 
             }
         };
 
-        smtp = create_provider_client(copts, log_info, log_debug);
+        smtp = new SmtpClient(copts.url, get_provider_client_options(copts, log_info, log_debug));
     }
 
     #! Creates the object from an SmtpClient object
@@ -2826,6 +2828,8 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", SmtpClientDataProvider::ConstructorOptions, options);
         code log_info = sub (string msg) {
             if (logger) {
@@ -2838,7 +2842,7 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
             }
         };
 
-        smtp = create_provider_client(copts, log_info, log_debug);
+        smtp = new SmtpClient(copts.url, get_provider_client_options(copts, log_info, log_debug));
     }
 
     #! Creates the object from an SMTP connection
@@ -2850,6 +2854,8 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
         client can have its log code (since %SmtpClient 2.9)
     */
     constructor(SmtpClient smtp, *SmtpClientDataProvider parent) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         self.smtp = smtp;
         self.parent = parent;
         # the log code runs for every user of the client

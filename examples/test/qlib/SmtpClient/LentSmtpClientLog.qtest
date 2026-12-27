@@ -38,12 +38,20 @@ class LoggingClient inherits SmtpClient::SmtpClient {
 
 # records what a provider logs
 class RecordingLogger inherits Logger::LoggerWrapper {
+    private {
+        string name;
+    }
+
+    constructor(string name = "logger") {
+        self.name = name;
+    }
+
     info(string msg) {
-        push messages, "logger " + vsprintf(msg, argv);
+        push messages, name + " " + vsprintf(msg, argv);
     }
 
     debug(string msg) {
-        push messages, "logger " + vsprintf(msg, argv);
+        push messages, name + " " + vsprintf(msg, argv);
     }
 }
 
@@ -84,8 +92,21 @@ object sub make_parent() {
     return rv;
 }
 
-object sub get_child(object parent) {
-    return parent.getChildProviderEx("send-email");
+object sub get_child(object parent, *string logger) {
+    object rv = parent.getChildProviderEx("send-email");
+    if (logger) {
+        rv.setLogger(new RecordingLogger(logger));
+    }
+    return rv;
+}
+
+string sub replace_client(object provider, object client) {
+    try {
+        provider.smtp = client;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
 }
 
 # the send fails, as nothing listens; the client logs the message and the error
@@ -118,6 +139,8 @@ class LentSmtpClientLogTest inherits QUnit::Test {
         addTestCase("provider with an own client", \ownProviderTest());
         addTestCase("provider that a factory makes", \factoryProviderTest());
         addTestCase("child of a provider that was lent", \lentParentTest());
+        addTestCase("child of an own provider", \ownParentTest());
+        addTestCase("the client of a provider that was lent", \replaceClientTest());
         set_return_value(main());
     }
 
@@ -235,6 +258,37 @@ class LentSmtpClientLogTest inherits QUnit::Test {
             host.callFunction("send", child.smtp);
             assertRegex("^logger SmtpClient: ", host.callFunction("take_messages")[0], label);
             assertEq((), tenant.callFunction("take_messages"), label);
+        }
+    }
+
+    #! The client of an own provider, made from a URL, logs with the logger of the child that sends with it
+    ownParentTest() {
+        foreach hash<auto> i in ({
+            "host": program(),
+            "tenant": program(False),
+            "tenant with uncontrolled APIs": program(True),
+        }.pairIterator()) {
+            object child = i.value.callFunction("get_child", i.value.callFunction("make_parent"), "child");
+            i.value.callFunction("send", child.smtp);
+            assertRegex("^child SmtpClient: ", i.value.callFunction("take_messages")[0], i.key);
+        }
+    }
+
+    #! Sandboxed code does not replace the client that a lent provider sends the messages of all of its users with
+    replaceClientTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            Program tenant = program(uncontrolled);
+            object client = host.callFunction("make_client");
+            object provider = host.callFunction("make_provider", client);
+            object other = tenant.callFunction("make_client");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("replace_client", provider, other), label);
+            assertEq(client.uniqueHash(), provider.smtp.uniqueHash(), label);
+            # the owners replace the client
+            assertEq("set", host.callFunction("replace_client", provider, host.callFunction("make_client")), label);
+            assertEq("set", tenant.callFunction("replace_client", tenant.callFunction("make_provider", other),
+                tenant.callFunction("make_client")), label);
         }
     }
 }
