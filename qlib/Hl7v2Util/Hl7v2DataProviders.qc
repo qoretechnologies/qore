@@ -100,6 +100,23 @@ public namespace Hl7v2Util {
     }
 
     #! HL7 v2 write data provider
+    /** A record is a plain or a typed hash in one of the following forms:
+        - \c message: a parsed message (@ref Hl7v2MessageInfo)
+        - \c segments: a list of parsed segments (@ref Hl7v2Segment), optionally with \c delimiters
+          (@ref Hl7v2DelimiterInfo); a parsed message can therefore also be given as the record itself
+        - \c tag and \c fields: a single segment, such as a record of the @ref Hl7v2ReadDataProvider
+
+        A message is written with its own delimiters; the default delimiters are used for segments without delimiters
+        and for a single segment.
+
+        @par Example
+        @code{.py}
+%requires Hl7v2Util
+
+Hl7v2Message msg(text);
+hash<auto> result = new Hl7v2WriteDataProvider({"path": "out.hl7"}).createRecord(msg.getMessage());
+        @endcode
+    */
     public class Hl7v2WriteDataProvider inherits DataProvider::AbstractDataProvider {
         public {
             const RequestType = Hl7v2WriteRecordDataType;
@@ -167,19 +184,16 @@ public namespace Hl7v2Util {
             Hl7v2Base base();
             string text;
             int segments;
-            if (exists rec.message) {
-                hash<Hl7v2MessageInfo> message = rec.message;
+            # a plain copy without the hashdecl of the record, as reading a member that a typed hash does not declare
+            # raises an exception (qore#10245)
+            hash<auto> h += rec;
+            if (exists h.message || exists h.segments) {
+                hash<auto> msg = h.message ?? h;
+                hash<Hl7v2MessageInfo> message = Hl7v2WriteDataProvider::getMessageInfo(msg);
                 text = base.formatMessage(message);
                 segments = message.segments.size();
-            } else if (exists rec.segments) {
-                list<hash<Hl7v2Segment>> segment_list = rec.segments;
-                text = base.formatMessage(<Hl7v2MessageInfo>{
-                    "delimiters": base.getDelimiters().getInfo(),
-                    "segments": segment_list,
-                });
-                segments = segment_list.size();
-            } else if (exists rec.tag && exists rec.fields) {
-                text = base.formatSegment(rec) + "\r";
+            } else if (exists h.tag && exists h.fields) {
+                text = base.formatSegment(h) + "\r";
                 segments = 1;
             } else {
                 throw "HL7V2-WRITE-ERROR", "record must contain `message`, `segments`, or `tag` and `fields`";
@@ -193,6 +207,26 @@ public namespace Hl7v2Util {
                 "path": path,
                 "characters": text.length(),
                 "segments": segments,
+            };
+        }
+
+        #! Returns the message to write from a typed or a plain hash with the segments and optionally the delimiters
+        /** @param msg the message; without \c delimiters, the default delimiters are used
+
+            @return the message with only the members of @ref Hl7v2MessageInfo
+
+            @throw HL7V2-WRITE-ERROR the message has no segments
+        */
+        private:internal static hash<Hl7v2MessageInfo> getMessageInfo(hash<auto> msg) {
+            # a plain copy: see createRecordImpl()
+            hash<auto> h += msg;
+            if (!exists h.segments) {
+                throw "HL7V2-WRITE-ERROR", "`message` must contain `segments`";
+            }
+            hash<auto> info = h.delimiters ?? (new Hl7v2Delimiters()).getInfo();
+            return <Hl7v2MessageInfo>{
+                "delimiters": new hash<Hl7v2DelimiterInfo>(info),
+                "segments": h.segments,
             };
         }
     }
