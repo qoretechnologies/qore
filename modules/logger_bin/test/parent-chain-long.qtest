@@ -21,6 +21,7 @@ class ParentChainCountAppender inherits LoggerAppender {
     }
 
     private auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
     }
 
     processEventImpl(int type, auto params) {
@@ -36,8 +37,9 @@ class ParentChainCountAppender inherits LoggerAppender {
 */
 class LoggerParentChainLongTest inherits QUnit::Test {
     public {
-        #! the stack size of the test thread
-        const StackSize = 128 * 1024;
+        #! the stack size of the test thread: enough for the test's own code in every execution mode, far too small for
+        #! a call for each logger of the chain
+        const StackSize = 256 * 1024;
         #! the length of the chain; each logger added walks the chain of its new parent to look for a cycle
         const ChainLength = 5000;
     }
