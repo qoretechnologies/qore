@@ -362,9 +362,11 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   kind (`qore_ns_private::getRollbackTypeOwners()`: the pending declarations of the namespaces that existed, and every
   declaration of the namespaces the parse added); they name each other's types without references as well, and the
   lists free them in hash order.
-- What cannot be tombstoned (a type parameter of a function signature, an unknown kind of derived type that names a
-  user declaration, nesting deeper than 64, a type that is freed with a declaration, but whose names have been
-  replaced already, as an orphaned type parameter type or one built on an orphaned immortal type): no tombstone is
+- A type parameter of a function or method has no declaration to make a tombstone from.  Once the function is
+  destroyed, the type names nothing and is kept until library cleanup, and it is its own tombstone.
+- What cannot be tombstoned (a type parameter of a function or method that still exists, an unknown kind of derived
+  type that names a user declaration, nesting deeper than 64, a type that is freed with a declaration, but whose names
+  have been replaced already, as one built on an orphaned immortal type): no tombstone is
   made, the pointer is not orphaned, and the declaration is marked unfreeable (`type_owner_unfreeable`): it is kept
   until library cleanup, as before.
 - A concrete declaration of a tombstone is a builtin one, which is never retired, and only the cache of its generic

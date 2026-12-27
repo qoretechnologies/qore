@@ -172,6 +172,15 @@ static inline void qore_assert_tombstone_source(const T* p) {
     assert(qore_tombstone_source_is_live(p));
 }
 
+//! Returns true if a type parameter type is its own tombstone: that of a function or method that was destroyed
+/** It names no declaration any more, and it is kept until library cleanup, so its address identifies it.  One whose
+    function exists is not tombstoned: the code of the function still finds it by its signature.  A type parameter of a
+    class or hashdecl, which has a serial number, is always made from its declaration
+*/
+static bool qore_is_own_tombstone(const QoreTypeParameterTypeInfo* tpi) {
+    return !tpi->getOwnerSerial() && tpi->isOrphaned() && !QoreTypeInfo::isMortal(tpi);
+}
+
 //! Makes the tombstones for one request; the caller holds the registry lock
 /** A tombstone is registered before the tombstones that it refers to are made, so a declaration that refers back to
     one being made (a type parameter's bound naming its class, a hashdecl member naming its hashdecl) finds it
@@ -240,8 +249,10 @@ public:
         bool u = false;
         fpTypeIntern(fp, ti, u, depth + 1);
         if (!u) {
-            // a type parameter belongs to a declaration: its address would make each Program's fingerprint another one
-            assert(failed || !dynamic_cast<const QoreTypeParameterTypeInfo*>(ti));
+            // a type parameter of a class or hashdecl belongs to a declaration: its address would make each Program's
+            // fingerprint another one
+            assert(failed || !dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)
+                || qore_is_own_tombstone(static_cast<const QoreTypeParameterTypeInfo*>(ti)));
             // a type that names no user declaration is never retired: its address identifies it
             fp.resize(start);
             fp += 'B';
@@ -432,8 +443,8 @@ public:
 
         A tombstone and the types that name it are kept until library cleanup, so the request fails for a type, at any
         depth, that is freed with a declaration.  A mortal type names a user declaration, so it has a tombstone of its
-        own, unless each declaration that it names has been retired and what names them was replaced already: in a type
-        that it is built on and that was made immortal alone, or by the orphaning of a type parameter type.  A type of
+        own, also if each declaration that it names has been retired and what names them was replaced already (in a type
+        that it is built on and that was made immortal alone, for example): it is made from its parts again.  A type of
         a declaration that is not retired never fails here, except a refused type (QoreTypeInfo::isRefused()): most
         have no tombstone, so the declaration is kept until library cleanup
     */
@@ -730,7 +741,10 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
         // found by its declaration's serial number, which it keeps when it is orphaned: the fingerprint is the same
         // before and after the declaration is retired.  The type parameter of a function or method, whose number is
-        // 0, is not tombstoned
+        // 0, is identified by its address once the function is destroyed, and is not tombstoned before
+        if (qore_is_own_tombstone(tpi)) {
+            return;
+        }
         uint64_t owner = tpi->getOwnerSerial();
         for (size_t i = 0, e = stack.size(); i < e; ++i) {
             if (owner && stack[i].serial == owner) {
@@ -861,6 +875,9 @@ QoreTombstoneBuilder::Source QoreTombstoneBuilder::findOwner(const QoreTypeParam
 }
 
 const QoreTypeInfo* QoreTombstoneBuilder::tombTypeParam(const QoreTypeParameterTypeInfo* tpi, int depth) {
+    if (qore_is_own_tombstone(tpi)) {
+        return tpi;
+    }
     Source owner = findOwner(tpi);
     if (owner.qc) {
         noteNamed(qore_class_private::get(*owner.qc));
