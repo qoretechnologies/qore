@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A stream of an ftp or sftp location that is dropped before its end ends the transfer and its connection
+    (qore#10323)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires FileLocationHandler
+%requires ./fake-sftp/ssh2.qm
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%exec-class DroppedLocationStreamsTest
+
+#! The bound on every wait for the end of a transfer: a hang guard only, never a timing assertion
+const Guard = 60s;
+
+#! More than the buffers of the pipe and of the data connection hold, so that the sender has to wait for the reader
+const FileSize = 64 * 1024 * 1024;
+
+#! The start of each file
+const FileStart = "0123456789";
+
+public class DroppedLocationStreamsTest inherits QUnit::Test {
+    private {
+        FtpServer serv;
+        #! The ends of the control connections of the FTP server
+        Queue ended();
+        #! True if a transfer did not end: its thread stays then
+        bool hung = False;
+    }
+
+    constructor() : Test("DroppedLocationStreams", "1.0", \ARGV) {
+        addTestCase("ftp streams", \ftpTest());
+        addTestCase("sftp streams", \sftpTest());
+        int rc = main();
+        if (hung) {
+            # a thread that waits for the reader forever would keep the process
+            exit(rc);
+        }
+        set_return_value(rc);
+    }
+
+    #! Returns the next entry of the queue; fails if a transfer does not end
+    private auto next(Queue q, string what) {
+        if (hung) {
+            fail(what + ": not checked, as a transfer before has not ended");
+        }
+        try {
+            return q.get(Guard);
+        } catch (hash<ExceptionInfo> ex) {
+            hung = True;
+            fail(what + ": the transfer has not ended: " + ex.err);
+        }
+    }
+
+    private readStart(InputStream is, string what) {
+        binary data = binary();
+        while (data.size() < FileStart.size()) {
+            data += is.read(FileStart.size() - data.size());
+        }
+        assertEq(FileStart, data.toString(), what);
+    }
+
+    #! Drops a stream of the location in one of several ways before its end
+    private dropStream(string way, string loc) {
+        switch (way) {
+            case "input stream": {
+                InputStream is = FileLocationHandler::getBinaryStreamFromLocation(loc);
+                readStart(is, way);
+                break;
+            }
+            case "input stream that is not read": {
+                InputStream is = FileLocationHandler::getBinaryStreamFromLocation(loc);
+                assertTrue(is instanceof PipeInputStream, way);
+                break;
+            }
+            case "stream reader": {
+                StreamReader reader = FileLocationHandler::getStreamReaderFromLocation(loc);
+                assertEq(FileStart, reader.readString(FileStart.size()), way);
+                break;
+            }
+            case "exception of the reader": {
+                assertThrows("READER-ERROR", sub () {
+                    InputStream is = FileLocationHandler::getBinaryStreamFromLocation(loc);
+                    readStart(is, way);
+                    throw "READER-ERROR", "the reader fails";
+                }, NOTHING, way);
+                break;
+            }
+            default:
+                fail("unknown way " + way);
+        }
+    }
+
+    private static list<string> getWays() {
+        return ("input stream", "input stream that is not read", "stream reader", "exception of the reader");
+    }
+
+    private ftpTest() {
+        serv = new FtpServer(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit if (!hung) {
+            serv.shutdown();
+        }
+        serv.setFs();
+        serv.setSessionEndHook(sub () { ended.push(True); });
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d/", serv.getPort());
+        {
+            File f();
+            f.open2(serv.getLocalDir() + DirSep + "big.txt", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(FileStart);
+            f.setPos(FileSize - 1);
+            f.write("x");
+            f.close();
+            f.open2(serv.getLocalDir() + DirSep + "small.txt", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(FileStart);
+        }
+
+        foreach string way in (getWays()) {
+            dropStream(way, url + "big.txt");
+            assertTrue(next(ended, way), way + ": the connection has ended");
+        }
+
+        # a stream that is read to its end is complete and ends the connection too
+        {
+            InputStream is = FileLocationHandler::getBinaryStreamFromLocation(url + "small.txt");
+            readStart(is, "whole file");
+            assertNothing(is.read(1), "whole file");
+        }
+        assertTrue(next(ended, "whole file"), "whole file: the connection has ended");
+
+        # the reader gets the error of the transfer
+        {
+            InputStream is = FileLocationHandler::getBinaryStreamFromLocation(url + "missing.txt");
+            assertThrows("FTP-GET-ERROR", sub () { is.read(1); }, NOTHING, "missing file");
+        }
+        assertTrue(next(ended, "missing file"), "missing file: the connection has ended");
+        assertEq(0, ended.size());
+    }
+
+    private sftpTest() {
+        string url = "sftp://user@server/dir/";
+        FakeSftpServer::files = {
+            "/dir/big.txt": binary(FileStart + strmul("x", 1024 * 1024)),
+            "/dir/small.txt": binary(FileStart),
+        };
+        foreach string way in (getWays()) {
+            dropStream(way, url + "big.txt");
+            assertEq("get failed BROKEN-PIPE-ERROR", next(FakeSftpServer::events, way), way);
+            assertEq("released", next(FakeSftpServer::events, way), way);
+        }
+
+        {
+            InputStream is = FileLocationHandler::getBinaryStreamFromLocation(url + "small.txt");
+            readStart(is, "whole file");
+            assertNothing(is.read(1), "whole file");
+        }
+        assertEq("sent", next(FakeSftpServer::events, "whole file"));
+        assertEq("released", next(FakeSftpServer::events, "whole file"));
+        assertEq(0, FakeSftpServer::events.size());
+    }
+}

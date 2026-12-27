@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.1
 
 module FileLocationHandler {
-    version = "3.21";
+    version = "3.22";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -722,6 +722,11 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_22 FileLocationHandler v3.22
+    - an input stream or a stream reader of an \c ftp(s) or \c sftp location that is dropped before its end ends the
+      transfer and its connection; before, both stayed until the process ended
+      (<a href="https://github.com/qoretechnologies/qore/issues/10323">issue 10323</a>)
 
     @section filelocationhandler_v3_21 FileLocationHandler v3.21
     - the handler modules of \c QORE_FILE_LOCATION_HANDLERS no longer depend on the code that needs a handler first: its

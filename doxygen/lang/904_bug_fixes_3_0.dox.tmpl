@@ -788,6 +788,10 @@
       @ref weak_assignment_operator "weak reference", is converted to \c softlist or \c softlist<T>; the converted
       value is unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7759">issue 7759</a>)
+    - an input stream or a stream reader of an \c ftp(s) or \c sftp location of the
+      @ref filelocationhandlerintro "FileLocationHandler" module that was dropped before its end left the thread and the
+      connection of its transfer open
+      (<a href="https://github.com/qoretechnologies/qore/issues/10323">issue 10323</a>)
 
     @section bug_fixes_3_0_strings Strings, Encodings and Formatting
 
