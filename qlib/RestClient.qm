@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.47";
+    version = "2.48";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_48 RestClient v2.48
+    - the values that are masked in the error of a failed request are found faster in a large binary body: the decision
+      if a JSON-escaped form of them can be in the body is made only for the parts of the body that can hold one; the
+      search that follows if one can be there is as before; this takes about a sixth of the instructions for 8 MB of
+      random bytes, and about 13% fewer for 96 KB
+      (<a href="https://github.com/qoretechnologies/qore/issues/10291">issue 10291</a>)
 
     @section restclientv2_47 RestClient v2.47
     - a value that is filled in to the token URL for an alternate token server can have such parts itself, and white
@@ -1502,6 +1509,18 @@ public class RestDiagnostics {
         const EscapeChunkSize = 16384;
         const EscapeChunkOverlap = 4096;
 
+        # the largest minimum length of the runs of getEscapeRuns(): that of the escape of a code unit in UTF-8
+        # (qore#10291)
+        const MaxEscapeRunMinimum = 6;
+
+        # the most short stretches that one match of the regex of getEscapeRunPlan() holds: the regex engine limits the
+        # steps of a match, so they must not grow with the value (qore#10291)
+        const MaxEscapeGapStretches = 32;
+
+        # the number of bytes from 0x80 for each 100 bytes from which the runs of getEscapeRuns() are looked for: with
+        # fewer, as in text, it can take longer than it saves (qore#10291)
+        const MinRunHighBytePercent = 40;
+
         # the printable ASCII characters and the ASCII white space: an encoding that holds them as the same bytes is
         # ASCII-compatible, and a secret is found in its bytes (qore#9564)
         const AsciiProbe = "\t\n\r !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -1526,6 +1545,11 @@ public class RestDiagnostics {
         # measure of the cost of redact(), which they read with the reflection module (qore#9564)
         static int escapeDecodeCalls = 0;
         static int escapeDecodeBytes = 0;
+
+        # the number of values whose decoded text was approximated, and the number of bytes of them, or of their parts
+        # that can hold a form of a secret, for which it was (see getEscapeRuns()); as above (qore#10291)
+        static int escapeApproximationCalls = 0;
+        static int escapeApproximationBytes = 0;
     }
 
     #! Returns True if a header is sensitive
@@ -2294,8 +2318,9 @@ throw body.err, body.desc, body.arg;
     # if a native approximation of the decoded text holds a form of the secrets (see escapedMatchPossible())
     # - plans, plan_key: the plans made in this call of redact(), and the key of the plan of these forms, if it is
     #   cached
+    # - many_high: if work has many bytes from 0x80 (see hasManyHighBytes()); it only changes the time (qore#10291)
     private static string scrubEscaped(string work, list<string> views, list<string> hex_views, string marker,
-            string enc, *RestEscapePlanCache plans, *string plan_key) {
+            string enc, *RestEscapePlanCache plans, *string plan_key, bool many_high) {
         int width = EscapeUnitWidth{enc};
         bool le = enc =~ /LE$/;
         *hash<auto> plan;
@@ -2307,7 +2332,11 @@ throw body.err, body.desc, body.arg;
                 plans.set(plan_key, plan);
             }
         }
-        if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le)) {
+        # only a large value or a chunk of one is searched in its runs
+        if (plan && work.size() > EscapeChunkSize) {
+            plan += RestDiagnostics::getEscapeRunPlan(views + hex_views, plan.nb, width, le);
+        }
+        if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le, many_high)) {
             return work;
         }
         list<binary> needles = ();
@@ -2330,8 +2359,9 @@ throw body.err, body.desc, body.arg;
             while (True) {
                 int end = min(size, start + EscapeChunkSize + EscapeChunkOverlap);
                 binary chunk = src.substr(start, end - start);
-                if (RestDiagnostics::escapedMatchPossible(RestDiagnostics::byteView(chunk), plan, views, hex_views,
-                        enc, width, le)) {
+                string view = RestDiagnostics::byteView(chunk);
+                if (RestDiagnostics::escapedMatchPossible(view, plan, views, hex_views, enc, width, le,
+                        RestDiagnostics::hasManyHighBytes(view.size(), chunk.size()))) {
                     RestDiagnostics::countEscapeDecode(chunk.size());
                     foreach list<int> r in (RestDiagnostics::findEscapedRanges(chunk, needles, hex_needles, width,
                             le, enc, \cache, 0)) {
@@ -2350,7 +2380,7 @@ throw body.err, body.desc, body.arg;
             if (ranges) {
                 src = RestDiagnostics::replaceRanges(src, ranges, mark);
                 work = RestDiagnostics::byteView(src);
-                if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le)) {
+                if (!RestDiagnostics::escapedMatchPossible(work, plan, views, hex_views, enc, width, le, many_high)) {
                     return work;
                 }
             }
@@ -2562,12 +2592,21 @@ throw body.err, body.desc, body.arg;
     # cannot be made: the approximation finds every match that the decoding of the escapes one by one finds
     # (qore#9564)
     private static bool escapedMatchPossible(string work, *hash<auto> plan, list<string> views,
-            list<string> hex_views, string enc, int width, bool le) {
+            list<string> hex_views, string enc, int width, bool le, bool many_high) {
         if (!plan) {
             return True;
         }
         try {
             string text = work;
+            # the runs are only looked for where this saves time: in a large value with many bytes from 0x80
+            if (many_high && work.size() > EscapeChunkSize) {
+                # a value without an escape has no text to search
+                if (!regex(work, plan.escape_pat)) {
+                    return False;
+                }
+                text = RestDiagnostics::getEscapeRuns(work, plan);
+            }
+            RestDiagnostics::countEscapeApproximation(text.size());
             for (int depth = 0; depth < MaxEscapeDepth; ++depth) {
                 if (text.find(plan.bs) < 0) {
                     return False;
@@ -2601,6 +2640,40 @@ throw body.err, body.desc, body.arg;
         }
     }
 
+    # returns True if a value has so many bytes from 0x80 that the runs of getEscapeRuns() are looked for: each is a
+    # character of two bytes in the byte view (qore#10291)
+    # - view_size: the size of the byte view
+    # - size: the number of bytes of the value, which is the number of characters of the byte view
+    private static bool hasManyHighBytes(int view_size, int size) {
+        return (view_size - size) * 100 >= size * MinRunHighBytePercent;
+    }
+
+    # returns the parts of a value with an escape that can hold a form of a secret in the text with its JSON escapes
+    # decoded, each followed by a byte that ends such a part, and an escape (qore#10291)
+    # If escapedMatchPossible() returns True for the value, it does so for the result:
+    # - an escape has only bytes of the tokens of the plan, which are the forms of the secrets and the nested escapes,
+    #   and so has a form that is not escaped: a form in the text of any level is held whole by a run of these bytes,
+    #   and no escape crosses the end of a run, so that the text of a run is decoded as it is in the value
+    # - no escape decodes to more bytes than it has, so that a run shorter than the shortest form holds none
+    # - the escape of a character that is left in the text is in a run, as the minimum length is not more than its
+    #   length
+    # - the text is only searched if it has an escape: the one at the end stands for any that is not in a run, and runs
+    #   without a backslash are kept
+    # What is between the runs is replaced at once, as a string for each run would take much memory for many short runs
+    private static string getEscapeRuns(string work, hash<auto> plan) {
+        if (!exists plan.run_gap_pat) {
+            return work;
+        }
+        return regex_subst(work, plan.run_gap_pat, RestDiagnostics::literalReplacement(plan.run_sep), RE_Global)
+            + plan.run_sep + plan.run_escape;
+    }
+
+    # counts a value or the parts of it whose decoded text is approximated (see escapeApproximationBytes; qore#10291)
+    private static countEscapeApproximation(int size) {
+        ++escapeApproximationCalls;
+        escapeApproximationBytes += size;
+    }
+
     # returns how the decoded text of a value is approximated (see escapedMatchPossible()), or nothing if it cannot be
     # (qore#9564):
     # - cps: the code points whose escapes are decoded exactly: those of the forms of the secrets and those that
@@ -2614,6 +2687,11 @@ throw body.err, body.desc, body.arg;
     # - delim, stuffed, open, close: the byte views of the delimiter byte, which no character that the approximation
     #   writes holds, and of that byte followed by EscapeStuffByte, EscapeOpenByte and EscapeCloseByte (see
     #   approximateDecoding()); open_re and close_re: the regexes of open and close
+    # - nb: the bytes of the tokens, as strings
+    # and with getEscapeRunPlan():
+    # - run_gap_pat, run_sep: the regex of what is between two runs of the bytes of the tokens that are not shorter than
+    #   the shortest form of a secret, and the byte view of a byte of no token (see getEscapeRuns()), if there is one;
+    #   run_escape: the byte view of an escape (qore#10291)
     private static *hash<auto> getEscapePlan(list<string> views, list<string> hex_views, string enc, int width,
             bool le) {
         try {
@@ -2786,6 +2864,7 @@ throw body.err, body.desc, body.arg;
             string short = RestDiagnostics::unitRegex("[\\x22\\x2f\\x5c\\x62\\x66\\x6e\\x72\\x74]", width, le);
             return {
                 "cps": keys cps,
+                "nb": nb,
                 "filler_body": alts ? "(?:" + alts.join("|") + ")" : NOTHING,
                 "escape_pat": "(" + RestDiagnostics::unitRegex("\\x5c", width, le) + "(?:" + short + "|"
                     + RestDiagnostics::unitRegex("\\x75", width, le) + "(?:" + pair + "|" + bmp + hex4 + ")))",
@@ -2800,6 +2879,43 @@ throw body.err, body.desc, body.arg;
             };
         } catch () {
             # the escapes are decoded one by one
+        }
+    }
+
+    # returns the run_* keys of a plan (see getEscapePlan()) for the forms of the secrets and the bytes of
+    # the tokens, or an empty hash if there is no byte that ends a run or they cannot be made: the value is then read
+    # whole (qore#10291)
+    private static hash<auto> getEscapeRunPlan(list<string> forms, hash<string, bool> nb, int width,
+            bool le) {
+        try {
+            *int sep;
+            string cls = "";
+            for (int b = 0; b < 256; ++b) {
+                if (nb{string(b)}) {
+                    cls += sprintf("\\x{%x}", b);
+                } else if (b && !exists sep) {
+                    sep = b;
+                }
+            }
+            # the length of a form in bytes, as the byte view has one character for each byte
+            *int shortest = min(map $1.length(), forms, $1.val());
+            if (!exists sep || !shortest) {
+                return {};
+            }
+            # the largest length of a stretch of the bytes of the tokens that is no run
+            int shorter = min(shortest, MaxEscapeRunMinimum) - 1;
+            return {
+                # bytes of no token, with the shorter stretches of the bytes of the tokens between them: a match starts
+                # and ends with bytes of no token, so that no byte of a run is in it; where it ends as it has the most
+                # stretches, the next stretch is kept
+                "run_gap_pat": shorter > 0 ? sprintf("[^%s]++(?:[%s]{1,%d}[^%s]++){0,%d}+", cls, cls, shorter, cls,
+                        MaxEscapeGapStretches)
+                    : "[^" + cls + "]++",
+                "run_sep": RestDiagnostics::byteView(parse_hex_string(sprintf("%02x", sep))),
+                "run_escape": RestDiagnostics::unitView(0x5c, width, le) + RestDiagnostics::unitView(0x6e, width, le),
+            };
+        } catch () {
+            return {};
         }
     }
 
@@ -3421,7 +3537,8 @@ throw body.err, body.desc, body.arg;
     private static data scrubData(data value, hash<auto> ctx, bool in_body) {
         if (value.typeCode() == NT_BINARY) {
             string orig = RestDiagnostics::byteView(value);
-            string work = RestDiagnostics::scrubBytes(orig, ctx, RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
+            string work = RestDiagnostics::scrubBytes(orig, value.size(), ctx,
+                RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
             # outside of message bodies, the user information of a URL anywhere in a value (qore#9392)
             if (!in_body) {
                 work = http_mask_text_url_user_info(work);
@@ -3445,7 +3562,8 @@ throw body.err, body.desc, body.arg;
             # UTF-16 charset, whose bytes are valid UTF-16: they are searched as those of binary data, and a string
             # that a marker makes invalid in its encoding is replaced whole (qore#9564)
             string orig = RestDiagnostics::byteView(str);
-            string work = RestDiagnostics::scrubBytes(orig, ctx, RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
+            string work = RestDiagnostics::scrubBytes(orig, str.size(), ctx,
+                RestDiagnostics::getNarrowViews(ctx, "ISO-8859-1"));
             if (work == orig) {
                 return str;
             }
@@ -3481,7 +3599,8 @@ throw body.err, body.desc, body.arg;
         # the text of a string can be in another encoding than its own, as JSON is always read as UTF-8 (RFC 8259)
         # and a server can send UTF-16 under any charset: its bytes are also searched for the UTF-16 and UTF-32 forms
         # of the secrets, as those of binary data (qore#9564)
-        string work = RestDiagnostics::scrubBytes(orig, ctx, RestDiagnostics::getNarrowViews(ctx, enc));
+        string work = RestDiagnostics::scrubBytes(orig, str.size(), ctx,
+            RestDiagnostics::getNarrowViews(ctx, enc));
         string result = str;
         if (work != orig) {
             result = binary_to_string(binary(convert_encoding(work, "ISO-8859-1")), enc);
@@ -3515,7 +3634,10 @@ throw body.err, body.desc, body.arg;
     }
 
     # replaces the secrets in the bytes of a value read one character per byte (qore#9536, qore#9564)
-    private static string scrubBytes(string work, hash<auto> ctx, list<string> views) {
+    # - size: the number of these bytes
+    private static string scrubBytes(string work, int size, hash<auto> ctx, list<string> views) {
+        # a marker that is written into the value changes this only a little, and it only changes the time (qore#10291)
+        bool many_high = RestDiagnostics::hasManyHighBytes(work.size(), size);
         # the forms of the secrets in UTF-16 and UTF-32 at any offset, with the marker in the same encoding (qore#9564)
         foreach hash<auto> w in (ctx.wide) {
             foreach string view in (w.views) {
@@ -3527,15 +3649,16 @@ throw body.err, body.desc, body.arg;
             # the forms in the text with its JSON escapes decoded, in which every character can be escaped
             if (work.find(w.backslash) >= 0) {
                 work = RestDiagnostics::scrubEscaped(work, w.views, w.hex_views, w.marker, w.encoding,
-                    ctx.escape_plans, w.encoding);
+                    ctx.escape_plans, w.encoding, many_high);
             }
         }
-        return RestDiagnostics::scrubView(work, ctx, views);
+        return RestDiagnostics::scrubView(work, ctx, views, many_high);
     }
 
     # replaces the given forms of the secrets, their hex forms and their JSON-escaped forms in the bytes of a value
     # read one character per byte (qore#9536, qore#9564)
-    private static string scrubView(string work, hash<auto> ctx, list<string> views) {
+    # - many_high: see scrubEscaped()
+    private static string scrubView(string work, hash<auto> ctx, list<string> views, bool many_high) {
         foreach string view in (views) {
             # replace() copies the value even when the form is not found (qore#9564)
             if (work.find(view) >= 0) {
@@ -3549,7 +3672,7 @@ throw body.err, body.desc, body.arg;
         if (work.find("\\") >= 0) {
             # the plan is cached for the forms of the secrets of the context, which most values are searched for
             work = RestDiagnostics::scrubEscaped(work, views, ctx.hex_views, "<redacted>", "UTF-8", ctx.escape_plans,
-                views == ctx.views ? "UTF-8" : NOTHING);
+                views == ctx.views ? "UTF-8" : NOTHING, many_high);
         }
         return work;
     }

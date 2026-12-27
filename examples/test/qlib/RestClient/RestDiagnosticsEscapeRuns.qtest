@@ -1,0 +1,400 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# RestDiagnostics::redact() searches a large value for the JSON-escaped forms of the secrets only in the runs of bytes
+# that can hold one (qore#10291).  The values are made of bytes with every value and of an escaped form at a known
+# place, so that the expected result is known without the search
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires json
+%requires RestClient
+
+%exec-class RestDiagnosticsEscapeRunsTest
+
+class RestDiagnosticsEscapeRunsTest inherits QUnit::Test {
+    private {
+        # the encodings whose escapes are decoded
+        const Encodings = ("UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE");
+
+        # the secrets by a description
+        const Secrets = {
+            "a token": "ya29.made-up_token/0123",
+            "the shortest secret": "k7#Q",
+            "eight characters": "zq3-Lm9x",
+            "characters of two and three bytes": "p\u00e4ss-\u043a\u043b\u044e\u0447-\u20ac",
+            "a character of four bytes": "ab\U0001F600-made-up",
+            "the characters of escapes": "u005cn\\\"/tb",
+            "one character repeated": "xxxxxxxxxxxx",
+        };
+
+        # the largest value that is always searched whole, and the size by which the chunks of a larger one in which a
+        # secret can be overlap (RestDiagnostics::EscapeChunkSize and EscapeChunkOverlap)
+        const ChunkSize = 16384;
+        const ChunkOverlap = 4096;
+
+        # larger than that
+        const LargeSize = 60000;
+
+        # more short stretches than the regex engine takes in one match
+        const StretchCount = 5600000;
+
+        # the state of the generator of the bytes
+        int state = 10291;
+        # bytes with every value
+        binary noise;
+        # RestDiagnostics, whose counters are read
+        Class diag;
+    }
+
+    constructor() : Test("RestDiagnosticsEscapeRuns", "1.0", \ARGV) {
+        diag = Class::forName("RestClient::RestDiagnostics");
+        noise = getNoise(LargeSize);
+        addTestCase("an escaped secret at each place of a large value", \placeTest());
+        addTestCase("escapes in escapes", \levelTest());
+        addTestCase("a secret of which one character is escaped", \oneEscapeTest());
+        addTestCase("bytes beside the secret", \neighbourTest());
+        addTestCase("an escaped hex form", \hexTest());
+        addTestCase("a hex form and an escape", \plainHexTest());
+        addTestCase("a multipart body with JSON and a file", \multipartTest());
+        addTestCase("a part of a secret is kept", \partTest());
+        addTestCase("values of the size where the search changes", \sizeTest());
+        addTestCase("a secret across the borders of the chunks", \chunkTest());
+        addTestCase("a secret in another encoding", \nativeTest());
+        addTestCase("a secret of control characters", \separatorTest());
+        addTestCase("a large value without an escape is not searched", \noEscapeTest());
+        addTestCase("values with few and many bytes from 0x80", \shareTest());
+        addTestCase("the search of a large binary value is limited to its runs", \costTest());
+        addTestCase("a body in which an escaped value is possible", \possibleTest());
+        addTestCase("a value with millions of short stretches", \manyStretchesTest());
+        set_return_value(main());
+    }
+
+    # an escaped secret at the start, in the middle at an odd offset, and at the end
+    placeTest() {
+        foreach hash<auto> s in (Secrets.pairIterator()) {
+            foreach string enc in (Encodings) {
+                binary esc = encode(escapeAll(s.value), enc);
+                binary mark = encode("<redacted>", enc);
+                string label = sprintf("%s, %s", s.key, enc);
+                check(label + ", at the start", mark + noise, esc + noise, s.value);
+                check(label + ", at the end", noise + mark, noise + esc, s.value);
+                binary head = noise.substr(0, 30001);
+                binary tail = noise.substr(30001);
+                check(label + ", in the middle", head + mark + tail, head + esc + tail, s.value);
+                check(label + ", two times", mark + noise + mark, esc + noise + esc, s.value);
+            }
+        }
+    }
+
+    # JSON text in strings of JSON text is found up to four levels
+    levelTest() {
+        string secret = Secrets."a token";
+        foreach string enc in (Encodings) {
+            string esc = secret;
+            for (int level = 1; level <= 5; ++level) {
+                esc = level == 1 ? escapeAll(esc) : replace(esc, "\\", "\\\\");
+                binary value = noise + encode(esc, enc) + noise;
+                binary expected = level < 5 ? noise + encode("<redacted>", enc) + noise : value;
+                check(sprintf("%s, level %d", enc, level), expected, value, secret);
+            }
+        }
+    }
+
+    # the other characters are in the value as they are
+    oneEscapeTest() {
+        foreach hash<auto> s in (Secrets.pairIterator()) {
+            foreach int pos in ((0, s.value.length() / 2, s.value.length() - 1)) {
+                # a backslash and a quote are always escaped in JSON text
+                string esc = (map $# == pos ? escape($1) : ($1 == "\\" || $1 == "\"" ? "\\" + $1 : $1),
+                    (map s.value[$1], xrange(0, s.value.length()))).join("");
+                foreach string enc in (Encodings) {
+                    check(sprintf("%s, %s, character %d", s.key, enc, pos), noise + encode("<redacted>", enc) + noise,
+                        noise + encode(esc, enc) + noise, s.value);
+                }
+            }
+        }
+    }
+
+    # the bytes beside the secret can be of the same run, end it, or be no text
+    neighbourTest() {
+        string secret = Secrets."eight characters";
+        foreach string enc in (Encodings) {
+            binary esc = encode(escapeAll(secret), enc);
+            binary mark = encode("<redacted>", enc);
+            foreach hash<auto> n in (({
+                "bytes of the run": encode("0123abcdef", enc),
+                "an escaped backslash": encode("\\\\", enc),
+                "other escapes": encode("\\n\\u0041\\/", enc),
+                "a byte that is not UTF-8": <ff>,
+                "the start of a character": <c3>,
+                "NUL": <00>,
+                "a space": encode(" ", enc),
+            }).pairIterator()) {
+                check(sprintf("%s, %s before", enc, n.key), noise + n.value + mark + noise,
+                    noise + n.value + esc + noise, secret);
+                check(sprintf("%s, %s after", enc, n.key), noise + mark + n.value + noise,
+                    noise + esc + n.value + noise, secret);
+            }
+        }
+    }
+
+    # hex digits are found in upper and lower case
+    hexTest() {
+        string secret = Secrets."a token";
+        string hex = make_hex_string(secret);
+        foreach string form in ((hex.lwr(), hex.upr(), hex.substr(0, 11).lwr() + hex.substr(11).upr())) {
+            foreach string enc in (Encodings) {
+                check(form + ", " + enc, noise + encode("<redacted>", enc) + noise,
+                    noise + encode(escapeAll(form), enc) + noise, secret);
+            }
+        }
+    }
+
+    # a hex form is found also if its runs have no backslash
+    plainHexTest() {
+        string secret = Secrets."a token";
+        string hex = make_hex_string(secret);
+        string mixed = hex.substr(0, 11).lwr() + hex.substr(11).upr();
+        foreach string enc in (Encodings) {
+            binary form = encode(mixed, enc);
+            binary mark = encode("<redacted>", enc);
+            foreach hash<auto> e in ({"an escape": "\\n", "an escaped backslash": "\\\\"}.pairIterator()) {
+                binary esc = encode(e.value, enc);
+                check(sprintf("%s, %s before", enc, e.key), <80> + esc + noise + mark + noise,
+                    <80> + esc + noise + form + noise, secret);
+                check(sprintf("%s, %s after", enc, e.key), noise + mark + noise + esc + <80>,
+                    noise + form + noise + esc + <80>, secret);
+            }
+        }
+    }
+
+    multipartTest() {
+        string secret = Secrets."characters of two and three bytes";
+        string start = "--b\r\nContent-Type: application/json\r\n\r\n{\"name\": \"line\\nof \\\"text\\\"\", \"t\": \"";
+        binary end = binary("\"}\r\n--b\r\nContent-Type: image/png\r\n\r\n") + noise + binary("\r\n--b--\r\n");
+        check("multipart", binary(start + "<redacted>") + end, binary(start + escapeAll(secret)) + end, secret);
+    }
+
+    # what is no secret stays
+    partTest() {
+        string secret = Secrets."a token";
+        foreach string enc in (Encodings) {
+            foreach string part in ((secret.substr(1), secret.substr(0, -1),
+                secret.substr(0, 9) + "\n" + secret.substr(9))) {
+                binary value = noise + encode(escapeAll(part), enc) + noise;
+                check(enc + ", " + part.length(), value, value, secret);
+            }
+        }
+    }
+
+    # a byte from 0x80 counts as two bytes for the size of a value
+    sizeTest() {
+        string secret = Secrets."a token";
+        binary esc = binary(escapeAll(secret));
+        binary mark = binary("<redacted>");
+        foreach int diff in ((-1, 0, 1, 2)) {
+            # the rest of the value: bytes that end a run, half of them counted as two
+            int rest = ChunkSize + diff - esc.size();
+            binary fill = binary(strmul("!", rest % 3)) + parse_hex_string(strmul("2180", rest / 3));
+            string label = sprintf("%d bytes from the border", diff);
+            int before = getCount();
+            check(label + ", at the start", mark + fill, esc + fill, secret);
+            if (diff <= 0) {
+                assertGe(ChunkSize + diff, getCount() - before, label + ": the value is searched whole");
+            }
+            check(label + ", at the end", fill + mark, fill + esc, secret);
+            check(label + ", in the middle", fill.substr(0, 4001) + mark + fill.substr(4001),
+                fill.substr(0, 4001) + esc + fill.substr(4001), secret);
+
+            before = getCount();
+            binary none = fill + binary(strmul("\\n!!!!", esc.size() / 6)) + binary(strmul("!", esc.size() % 6));
+            check(label + ", no secret", none, none, secret);
+            if (diff > 0) {
+                assertEq(4, getCount() - before, label
+                    + ": the value has no run, only two separators and the added escape are searched");
+            } else {
+                assertGe(ChunkSize + diff, getCount() - before, label + ": the value is searched whole");
+            }
+        }
+    }
+
+    # the escapes are decoded one by one in chunks that overlap: a secret can be cut by the end of one
+    chunkTest() {
+        string secret = Secrets."a token";
+        foreach string enc in (("UTF-8", "UTF-16LE", "UTF-32BE")) {
+            binary esc = encode(escapeAll(secret), enc);
+            binary mark = encode("<redacted>", enc);
+            foreach int border in ((ChunkSize, ChunkSize + ChunkOverlap, ChunkSize * 2)) {
+                foreach int cut in ((1, esc.size() / 2, esc.size() - 1)) {
+                    int pos = border - cut;
+                    check(sprintf("%s, %d bytes before byte %d", enc, cut, border),
+                        noise.substr(0, pos) + mark + noise.substr(pos), noise.substr(0, pos) + esc + noise.substr(pos),
+                        secret);
+                }
+            }
+        }
+    }
+
+    # the bytes of a secret that is not UTF-8, and those of a secret in the encoding of the value
+    nativeTest() {
+        foreach string enc in (("ISO-8859-1", "ISO-8859-15", "WINDOWS-1252")) {
+            string text = "p\u00e4ssw\u00f6rd-m\u00e4de-up";
+            string raw = convert_encoding(text, enc);
+            binary bytes = binary(raw);
+            # one character of it is escaped; the first bytes are kept as they are
+            binary esc = bytes.substr(0, 11) + binary("\\u0064") + bytes.substr(12);
+            check(enc + ", the bytes of the secret", noise + binary("<redacted>") + noise, noise + esc + noise, raw);
+
+            string body = binary_to_string(<80> + esc + noise, enc);
+            string result = RestDiagnostics::redact({"body": body}, NOTHING, NOTHING, NOTHING, text).body;
+            assertTrue(binary(result) == <80> + binary("<redacted>") + noise, enc + ", the encoding of the value");
+        }
+    }
+
+    # the byte between the runs is then one that has a meaning in the replacement text of a regex, or there is none
+    separatorTest() {
+        string low = (map chr($1), xrange(1, 0x24)).join("");
+        assertEq(0x23, low.size(), "premise: the first byte that is not in the secret is the dollar sign");
+        string all = (map chr($1), xrange(1, 0x80)).join("");
+        foreach hash<auto> s in ({"to the dollar sign": low, "all of ASCII": all}.pairIterator()) {
+            foreach string enc in (Encodings) {
+                check(s.key + ", " + enc, noise + encode("<redacted>", enc) + noise,
+                    noise + encode(escapeAll(s.value), enc) + noise, s.value);
+            }
+        }
+    }
+
+    noEscapeTest() {
+        string secret = Secrets."a token";
+        foreach string enc in (Encodings) {
+            # backslashes that start no escape
+            binary value = parse_hex_string(strmul("80", LargeSize)) + encode(strmul("\\x", 5000), enc) + <80>;
+            int searched = getCount();
+            int decoded = getCount("escapeDecodeBytes");
+            check(enc, value, value, secret);
+            assertEq(0, getCount() - searched, enc + ": nothing is searched");
+            assertEq(0, getCount("escapeDecodeBytes") - decoded, enc + ": nothing is decoded");
+        }
+    }
+
+    # the runs are looked for from 40 bytes from 0x80 for each 100 bytes
+    shareTest() {
+        string secret = Secrets."a token";
+        binary esc = binary(escapeAll(secret));
+        foreach int percent in ((1, 39, 40, 41, 50, 90)) {
+            binary fill = parse_hex_string(strmul(strmul("80", percent) + strmul("21", 100 - percent), 600));
+            # the same share in the rest of the value
+            binary rest = binary("\\n") + parse_hex_string(strmul("80", percent) + strmul("21", 98 - percent));
+            binary value = fill + rest;
+            int before = getCount();
+            check(sprintf("%d%%, no secret", percent), value, value, secret);
+            int count = getCount() - before;
+            if (percent < 40) {
+                assertGe(value.size(), count, sprintf("%d%%: the value is searched whole", percent));
+            } else {
+                assertEq(4, count, sprintf("%d%%: only two separators and the added escape are searched", percent));
+            }
+            check(sprintf("%d%%, a secret", percent), fill + binary("<redacted>") + fill, fill + esc + fill, secret);
+        }
+    }
+
+    # the number of bytes that are searched is counted, not the time
+    costTest() {
+        binary value = noise;
+        while (value.size() < 1000000) {
+            value += value;
+        }
+        assertGt(1000, regex_extract(binary_to_string(value, "ISO-8859-1"), "(\\\\)", RE_Global).size(),
+            "premise: the value has many backslashes");
+        int calls = getCount("escapeApproximationCalls");
+        int before = getCount();
+        check("no secret", value, value, Secrets."a token");
+        int count = getCount() - before;
+        assertGt(calls, getCount("escapeApproximationCalls"), "the search is counted");
+        assertLt(value.size() / 20, count, sprintf("%d bytes of %d are searched", count, value.size()));
+
+        # a value of ASCII characters only is searched whole, which takes little time
+        string text = strmul("{\"a\": \"b\\n\"}", 10000);
+        before = getCount();
+        check("ASCII text", binary(text), binary(text), Secrets."a token");
+        assertGe(text.size(), getCount() - before, "ASCII text is searched whole");
+    }
+
+    # a body in which an escaped value is possible: its escapes are decoded one by one
+    possibleTest() {
+        string secret = Secrets."a token";
+        binary esc = binary(escapeAll(secret));
+        int before = getCount("escapeDecodeBytes");
+        check("a secret", noise + binary("<redacted>") + noise, noise + esc + noise, secret);
+        int count = getCount("escapeDecodeBytes") - before;
+        assertGt(0, count, "the escapes are decoded one by one");
+        assertLe(2 * (ChunkSize + ChunkOverlap), count, "only in the chunks with the secret");
+    }
+
+    # a value with millions of short stretches of the bytes of the forms between other bytes: only the chunks that can
+    # hold an escaped secret are decoded one by one
+    manyStretchesTest() {
+        string secret = Secrets."a token";
+        binary chain = parse_hex_string(strmul("6180", StretchCount));
+        foreach string enc in (("UTF-8", "UTF-16LE")) {
+            binary escapes = parse_hex_string(strmul(make_hex_string(encode("\\n", enc)) + "8080", 10000));
+            binary esc = encode(escapeAll(secret), enc);
+            binary mark = encode("<redacted>", enc);
+
+            int before = getCount("escapeDecodeBytes");
+            check(enc + ", no secret", chain + escapes, chain + escapes, secret);
+            assertEq(0, getCount("escapeDecodeBytes") - before, enc + ", no secret: nothing is decoded one by one");
+
+            before = getCount("escapeDecodeBytes");
+            check(enc + ", a secret", chain + mark + escapes, chain + esc + escapes, secret);
+            int count = getCount("escapeDecodeBytes") - before;
+            assertGt(0, count, enc + ", a secret: the escapes are decoded one by one");
+            assertLe(2 * (ChunkSize + ChunkOverlap), count, enc + ", a secret: only in the chunks with the secret");
+        }
+    }
+
+    # checks the result for a binary value
+    private check(string label, binary expected, binary value, string secret) {
+        binary result = RestDiagnostics::redact({"body": value}, NOTHING, NOTHING, NOTHING, secret).body;
+        # the values are too large for the message of an assertion
+        assertTrue(expected == result, sprintf("%s: %d bytes expected, %d in the result", label, expected.size(),
+            result.size()));
+    }
+
+    private int getCount(string name = "escapeApproximationBytes") {
+        return diag.getStaticMember(name).getValue();
+    }
+
+    private static binary encode(string str, string enc) {
+        return binary(convert_encoding(str, enc));
+    }
+
+    # returns the escapes of all characters of a string
+    private static string escapeAll(string str) {
+        return (map RestDiagnosticsEscapeRunsTest::escape(str[$1]), xrange(0, str.length())).join("");
+    }
+
+    private static string escape(string c) {
+        int cp = c.getUnicode();
+        return cp > 0xffff
+            ? sprintf("\\u%04x\\u%04X", 0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff))
+            : sprintf("\\u%04x", cp);
+    }
+
+    # returns bytes that are the same in each run of the test, that start and end with a byte of no secret
+    private binary getNoise(int size) {
+        string hex = "80";
+        while (hex.size() < size * 2) {
+            state = (state * 1103515245 + 12345) & 0x7fffffffffff;
+            hex += sprintf("%06x", (state >> 16) & 0xffffff);
+        }
+        return parse_hex_string(hex + "80");
+    }
+}
