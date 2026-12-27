@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A transform processes one stream of data: data given to it after its end is refused
+
+%enable-debug
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TransformEndTest
+
+class TransformEndTest inherits QUnit::Test {
+    private {
+        const Data = strmul("transform ", 1000);
+        const Key = "01234567890123456789012345678901";
+        const Iv = <000102030405060708090a0b0c0d0e0f>;
+    }
+
+    constructor() : Test("TransformEndTest", "1.0", \ARGV) {
+        addTestCase("encryption", \encryptionTest());
+        addTestCase("compression", \compressionTest());
+        addTestCase("input streams", \inputTest());
+
+        set_return_value(main());
+    }
+
+    encryptionTest() {
+        foreach string alg in (("aes-256-cbc", "aes-256-ctr", "des-ede3-cbc")) {
+            binary encrypted = encrypt(alg, Data, Key, Iv);
+            checkEnd(get_encryptor(alg, Key, Iv), binary(Data), encrypted, "ENCRYPT-ERROR", alg);
+            checkEnd(get_decryptor(alg, Key, Iv), encrypted, binary(Data), "DECRYPT-ERROR", alg);
+        }
+        {
+            binary mac;
+            binary encrypted = encrypt("aes-256-gcm", Data, Key, DefaultIV, \mac, 16);
+            binary stream_mac;
+            checkEnd(get_encryptor("aes-256-gcm", Key, DefaultIV, \stream_mac, 16), binary(Data), encrypted,
+                "ENCRYPT-ERROR", "aes-256-gcm");
+            assertEq(mac, stream_mac);
+            checkEnd(get_decryptor("aes-256-gcm", Key, DefaultIV, mac), encrypted, binary(Data), "DECRYPT-ERROR",
+                "aes-256-gcm");
+        }
+    }
+
+    compressionTest() {
+        hash<string, string> errors = {
+            COMPRESSION_ALG_ZLIB: "ZLIB-ERROR",
+            COMPRESSION_ALG_GZIP: "ZLIB-ERROR",
+            COMPRESSION_ALG_BZIP2: "BZIP2-ERROR",
+            COMPRESSION_ALG_BROTLI: "BROTLI-ERROR",
+            COMPRESSION_ALG_ZSTD: "ZSTD-ERROR",
+            COMPRESSION_ALG_LZ4: "LZ4-ERROR",
+        };
+        foreach hash<auto> i in (errors.pairIterator()) {
+            binary compressed = checkEnd(get_compressor(i.key), binary(Data), NOTHING, i.value, i.key);
+            checkEnd(get_decompressor(i.key), compressed, binary(Data), i.value, i.key);
+        }
+    }
+
+    inputTest() {
+        Transform t = get_encryptor("aes-256-cbc", Key, Iv);
+        TransformInputStream first(new BinaryInputStream(binary(Data)), t);
+        binary encrypted;
+        while (*binary b = first.read(4096)) {
+            encrypted += b;
+        }
+        assertEq(Data, decrypt_to_string("aes-256-cbc", encrypted, Key, Iv));
+        assertEq(NOTHING, first.read(1), "the end of the data");
+
+        TransformInputStream second(new BinaryInputStream(<00>), t);
+        assertThrows("ENCRYPT-ERROR", "after the end", \second.read(), 1);
+
+        # no data after the end
+        t = get_encryptor("aes-256-cbc", Key, Iv);
+        new TransformOutputStream(new BinaryOutputStream(), t).close();
+        assertEq(NOTHING, new TransformInputStream(new BinaryInputStream(binary()), t).read(1));
+    }
+
+    #! Writes data to a stream, and then to another stream with the same transform; returns the output of the first
+    private binary checkEnd(Transform t, binary data, *binary expected, string err, string label) {
+        BinaryOutputStream out();
+        TransformOutputStream first(out, t);
+        first.write(data);
+        first.close();
+        binary rv = out.getData();
+        if (expected) {
+            assertTrue(expected == rv, label);
+        }
+
+        BinaryOutputStream more();
+        TransformOutputStream second(more, t);
+        # empty data is no data
+        second.write(binary());
+        assertThrows(err, \second.write(), <00>, label);
+        assertEq(0, more.size(), label);
+        return rv;
+    }
+}

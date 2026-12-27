@@ -274,10 +274,13 @@ public:
             return std::make_pair(0, 0);
         }
         if (state == STATE_END) {
+            if (src) {
+                xsink->raiseException("BZIP2-ERROR", "cannot write to a finished bzip2 compression stream");
+            }
             return std::make_pair(0, 0);
         }
         if (state != STATE_OK) {
-            xsink->raiseException("BZIP2-ERROR", "invalid zlib stream state");
+            xsink->raiseException("BZIP2-ERROR", "invalid bzip2 stream state");
             return std::make_pair(0, 0);
         }
         strm.next_in = static_cast<char *>(const_cast<void *>(src));

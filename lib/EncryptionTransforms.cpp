@@ -183,8 +183,13 @@ public:
 
     DLLLOCAL std::pair<int64, int64> apply(const void* src, int64 srcLen, void* dst, int64 dstLen,
             ExceptionSink* xsink) {
-        if (state == STATE_DONE)
+        if (state == STATE_DONE) {
+            if (src && srcLen) {
+                state = STATE_ERROR;
+                xsink->raiseException(err, "cannot process data after the end of the %s data", cipher.c_str());
+            }
             return std::make_pair(0, 0);
+        }
 
         if (state != STATE_OK) {
             xsink->raiseException(err, "invalid encryption stream state");
