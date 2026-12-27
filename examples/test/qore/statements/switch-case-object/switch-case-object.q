@@ -38,6 +38,18 @@ string sub outside(auto v) {
     return "none";
 }
 
+# returns the result of the parse of a case value that creates a closure, which is not called
+string sub check_closure(string value) {
+    # with PO_REQUIRE_OUR, an unknown variable is a parse error
+    Program p(PO_NEW_STYLE | PO_REQUIRE_OUR);
+    try {
+        p.parse(replace(ClosureClass, "VALUE", value), "code");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "parsed";
+}
+
 # returns the result of the parse of a case value in the body given; no object is current while the code is parsed
 string sub check(string body, string value) {
     Program p(PO_NEW_STYLE);
@@ -69,6 +81,9 @@ const Outside = "class B { int b() { return 1; } } class K inherits B { int m() 
 
 const ErrorText = "cannot %s non-static method '%s' in an expression that is evaluated without an object, such as the "
     "value of a switch case";
+
+const ClosureClass = "class B { int b() { return 1; } } class K inherits B { private { int x = 1; } "
+    "int m() { return 7; } static int s() { return 2; } int t(auto v, int other) { " + Statement + " } }";
 
 sub main() {
     Child c();
@@ -102,6 +117,12 @@ sub main() {
     # with the class in the code of another one that does not inherit it
     printf("other class, (1, K::m()): %s\n", check("class K { int m() { return 7; } } class O { int t(auto v) { "
         + Statement + " } }", "(1, K::m())"));
+    # the code of a closure in a case value has no object, and sees no variable of the method; it can call static
+    # methods
+    foreach string value in ("x", "self", "self.x", "m()", "K::m()", "b()", "\\m()", "\\K::m()", "other",
+            "(int sub () { return x; })", "s()", "K::s()", "(int sub () { return s(); })", "1") {
+        printf("closure with %s: %s\n", value, check_closure("(1, auto sub () { return " + value + "; })"));
+    }
 }
 
 main();

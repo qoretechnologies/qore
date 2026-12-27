@@ -1541,7 +1541,10 @@ bool SelfFunctionCallNode::tryEvalTmpArgs(QoreListNode* call_args, QoreValue& rv
     }
     RuntimeConfig& rc = rc_get_current_ref();
     QoreObject* self = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
-    assert(self);
+    if (!self) [[unlikely]] {
+        // the copy of the node raises the error (evalCommon())
+        return false;
+    }
     const qore_class_private* ctx = class_ctx ? class_ctx : (rc.getClass() ? rc.getClass() : runtime_get_class());
     assert(ctx);
     // execImpl(): the location of this call is the location of the call stack frame of the called code

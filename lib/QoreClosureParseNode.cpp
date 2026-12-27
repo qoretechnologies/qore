@@ -236,14 +236,16 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     // a closure in an expression that may not use user code is recorded (qore#9207); it is still deferred below, so
     // that it is removed from the Program's deferred code when it is released with the refused expression
     parse_context.recordUserCode("creates a closure");
-    if (!parse_context.oflag) {
+    // a constant expression (ex: the value of a switch case in a method) is evaluated without an object: its closures
+    // are parsed as those of a static method, so that a use of the object in their code is a parse error
+    const bool has_object = parse_context.oflag && !(parse_context.pflag & PF_CONST_EXPRESSION);
+    if (!has_object) {
         // a closure parsed in a class without an object context runs in the class context of its class, as the code
         // of a static method does, also when it is created by a call's default value in the caller's context
         // (issue #5907); one parsed outside a class runs in no class context, also when it is created in one, as is a
         // closure in a namespace constant whose value is first evaluated for a class constant (issue #5961)
         static_class = parse_get_class_priv();
-    }
-    if (parse_context.oflag) {
+    } else {
         in_method = true;
         uf->setClassType(parse_context.oflag->getTypeInfo());
         method_class = qore_closure_method_class(uf);
@@ -445,6 +447,35 @@ int qore_dbg_ut_fork_deferred_closure_init() {
 }
 #endif
 
+//! hides the local variables of the code being parsed, also the top-level ones, while a deferred closure is initialized
+/** The commit of the parse initializes the closures of constant expressions when no local variable is in scope; one
+    that is called before that is initialized while the code around it is parsed, and must see the same: the variables
+    of that code, also its self, do not exist when the closure is called there.
+*/
+class DeferredClosureParseScope {
+public:
+    DLLLOCAL DeferredClosureParseScope() : vstack(update_get_vstack(nullptr)), global_vnode(get_global_vnode()),
+            closure_parse_env(thread_get_closure_parse_env()) {
+        save_global_vnode(nullptr);
+        thread_set_closure_parse_env(nullptr);
+    }
+
+    DLLLOCAL ~DeferredClosureParseScope() {
+        assert(!getVStack());
+        thread_set_closure_parse_env(closure_parse_env);
+        save_global_vnode(global_vnode);
+        updateVStack(vstack);
+    }
+
+    DeferredClosureParseScope(const DeferredClosureParseScope&) = delete;
+    DeferredClosureParseScope& operator=(const DeferredClosureParseScope&) = delete;
+
+private:
+    VNode* vstack;
+    VNode* global_vnode;
+    ClosureParseEnvironment* closure_parse_env;
+};
+
 int QoreClosureParseNode::parseInitDeferred() {
     // a deferred closure (of a constant expression) is initialized out of the code that it is in, which can be the
     // parse of a generic function: it names no type parameters (qore#5733)
@@ -503,6 +534,7 @@ int QoreClosureParseNode::parseInitDeferred() {
         // the closure is initialized after the code of the Program: the functional operators in it decide which operands
         // are statements of their own when it has been initialized (qore#6288)
         QoreElementScopeParseHelper element_scope_helper;
+        DeferredClosureParseScope parse_scope;
         rc = uf->parseInitClosure();
         if (uf->defaultsNeedObject()) {
             defaults_need_object = true;

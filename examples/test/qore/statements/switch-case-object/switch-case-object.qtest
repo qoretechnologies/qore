@@ -61,6 +61,20 @@ reference: cannot take a reference to non-static method 'b' in an expression tha
 outside, (1, K::m()): PARSE-EXCEPTION
 outside, (1, \\K::m()): INVALID-METHOD
 other class, (1, K::m()): PARSE-EXCEPTION
+closure with x: PARSE-EXCEPTION
+closure with self: PARSE-EXCEPTION
+closure with self.x: PARSE-EXCEPTION
+closure with m(): PARSE-EXCEPTION
+closure with K::m(): PARSE-EXCEPTION
+closure with b(): PARSE-EXCEPTION
+closure with \\m(): PARSE-EXCEPTION
+closure with \\K::m(): INVALID-METHOD
+closure with other: PARSE-EXCEPTION
+closure with (int sub () { return x; }): PARSE-EXCEPTION
+closure with s(): parsed
+closure with K::s(): parsed
+closure with (int sub () { return s(); }): parsed
+closure with 1: parsed
 ";
     }
 
