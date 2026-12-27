@@ -1621,7 +1621,8 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         # a new option must be added here: does an update or a delete carry it out or refuse it?
         assertEq(("columns", "limit", "max_records", "offset", "requires_result"),
             sort(keys RestSchemaTableDataProvider::TableSearchOptions));
-        foreach hash<auto> opts in (({"limit": 0}, {"limit": 1}, {"offset": 1}, {"limit": 1, "offset": 0})) {
+        foreach hash<auto> opts in (({"limit": 0}, {"limit": 1}, {"limit": -1}, {"offset": 1}, {"offset": -1},
+            {"limit": 1, "offset": 0})) {
             string text = "SEARCH-OPTION-ERROR.*" + opts.firstKey() + ".*max_records";
             foreach hash<DataProviderExpression> cond in ((all, one)) {
                 assertThrows("UPDATE-RECORDS-ERROR", text, \notes.updateRecords(), ({"title": "x"}, cond, opts));

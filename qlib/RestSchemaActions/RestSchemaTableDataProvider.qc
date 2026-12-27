@@ -89,7 +89,8 @@ public namespace RestSchemaActions {
     changed before it.
 
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
-    and a write that has one of them is refused; use \c max_records to refuse a write to too many records.
+    and a write with a \c limit, or with an \c offset other than 0, is refused; use \c max_records to refuse a write to
+    too many records.
 */
 public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProvider {
     public {

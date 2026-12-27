@@ -152,6 +152,7 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         addTestCase("a filter of the service", \serviceFilterTest());
         addTestCase("comparisons with something else than a value", \otherFormTest());
         addTestCase("records without a value", \missingValueTest());
+        addTestCase("a search and an update with the same condition", \searchedAndChangedTest());
         addTestCase("a filter for a value inside of an object", \recordFieldTest());
         addTestCase("words with a meaning of their own", \specialWordTest());
         addTestCase("values of template references", \templateTest());
@@ -381,6 +382,29 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         }
         check("ac", parse('@status == "open"'), "without the key", NOTHING, NOTHING, records);
         check("bc", parse('@created > 2026-03-02T00:00:00Z'), "without the key: a date", NOTHING, NOTHING, records);
+    }
+
+    # a search can take a missing value as 0, as False or as empty text; an update and a delete do not
+    searchedAndChangedTest() {
+        # "d" has no values; "z" has 0, False and empty text
+        list<hash<auto>> records = Records + {"id": "z", "name": "z", "status": "",
+            "created": "2026-03-01T12:00:00Z", "changed": "2026-03-02T12:00:00Z", "count": 0, "ready": False};
+        hash<DataProviderFieldReference> changed = <DataProviderFieldReference>{"field": "changed"};
+        # the condition, the records that the search finds, and the ones that are changed
+        foreach list<auto> row in ((
+            (parse('@ready == false'), "bcdz", "bcz"),
+            (parse('@count == 0'), "dz", "z"),
+            (parse('@count < 10'), "adz", "az"),
+            (parse('"" == @status'), "dz", "z"),
+            (parse('@count != 0'), "abc", "abc"),
+            (parse('@changed != null'), "abcz", "abcz"),
+            (RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_NE, changed, NULL), "abcdz", "abcz"),
+        )) {
+            string label = sprintf("row %d", $# + 1);
+            RestSchemaTableDataProvider t = table(new StoreClient(records));
+            assertEq(row[1], (map $1.id, t.searchRecords(row[0])).join(""), label + ": search");
+            check(row[2], row[0], label, NOTHING, NOTHING, records);
+        }
     }
 
     recordFieldTest() {

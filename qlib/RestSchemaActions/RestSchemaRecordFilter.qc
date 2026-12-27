@@ -116,6 +116,11 @@ public hashdecl RestSchemaRecordFilterSplit {
     - A record without a value in a field does not fit a comparison of the field with a value, except \c != with a
       value.  It also fits the negation of a comparison with \c not, except the negation of \c in.  On which side of
       the comparison the field is makes no difference
+    - A search with the same condition can find more records than the update or the delete takes, as it can take a
+      missing value as 0, as @ref False or as empty text.  It can also find a record without a value in the field for
+      \c == with one of these values, for a comparison that 0 fits, such as <tt>&lt; 10</tt>, and for \c != with
+      @ref null in a condition built in %Qore.  The update or the delete does not change such a record.  A record that
+      the search does not find is not changed either, such as one without a value in the field for \c != with \c 0
     - A comparison of a field with another field or with a calculation is unknown for a record without a value in one of
       them, so that neither it nor its negation with \c not fits.  This is also so in a part of \c or; only operators
       and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, have a
