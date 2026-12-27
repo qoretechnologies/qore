@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.6.1";
+    version = "1.7";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,10 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_7 A2aClient v1.7
+    - agent cards, responses and events of the server are read with at most 224 nesting levels, as
+      \c json_peer_parse_options() of the json module returns; a deeper one is an error like other invalid JSON
 
     @subsection A2aClient_1_6_1 A2aClient v1.6.1
     - the options of @ref A2aClient::A2aClient::getTask() "A2aClient::getTask()" and the additional parameters of the

@@ -601,7 +601,7 @@ string ver = client.getVersion();
             throw "JSONRPCCLIENTIO-RESPONSE-ERROR", "empty response body from server";
         }
 
-        return parse_json(resp.body);
+        return parse_json(resp.body, json_peer_parse_options());
     }
 
     #! Internal: Sends a JSON-RPC request via HTTP POST, populates debug info, and returns the parsed response
@@ -632,7 +632,7 @@ string ver = client.getVersion();
             throw "JSONRPCCLIENTIO-RESPONSE-ERROR", "empty response body from server";
         }
 
-        return parse_json(resp.body);
+        return parse_json(resp.body, json_peer_parse_options());
     }
 
     #! Internal: Sends a JSON-RPC notification via HTTP POST (no response expected)

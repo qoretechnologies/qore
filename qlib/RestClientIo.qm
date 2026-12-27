@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.26";
+    version = "1.27";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,11 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_27 Version 1.27
+    - OAuth2 token responses and error bodies are read with at most 224 nesting levels, as
+      \c json_peer_parse_options() of the json module returns; a deeper token response is an error of the token server,
+      and a deeper error body is given as text
 
     @subsection restclientio_v1_26 Version 1.26
     - fixed logging in and refreshing a token at the server given with \c oauth2_alt_token_url with
@@ -8382,7 +8387,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
                 if (resp_body.typeCode() == NT_STRING && raw.headers."content-type" =~ /json/i) {
                     try {
-                        resp_body = parse_json(resp_body);
+                        resp_body = parse_json(resp_body, json_peer_parse_options());
                     } catch () {
                         # keep as string
                     }
@@ -8408,7 +8413,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 if (raw.headers."content-type" =~ /json/i) {
                     return signed_header
                         ? RestClient::RestDiagnostics::parseTokenResponseJson(resp_body)
-                        : parse_json(resp_body);
+                        : parse_json(resp_body, json_peer_parse_options());
                 }
                 if (raw.headers."content-type" =~ /form-urlencoded/i) {
                     return signed_header
@@ -8417,7 +8422,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
                 # Default: try JSON
                 try {
-                    return parse_json(resp_body);
+                    return parse_json(resp_body, json_peer_parse_options());
                 } catch () {
                     # fall through
                 }
@@ -8756,7 +8761,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                         || media_type =~ /^application\/[^\s\/;]+\+json$/;
                     if (is_json) {
                         try {
-                            deserialized_body = parse_json(raw_str);
+                            deserialized_body = parse_json(raw_str, json_peer_parse_options());
                             has_deserialized = True;
                             if (deserialized_body.typeCode() == NT_HASH
                                     && deserialized_body.message.typeCode() == NT_STRING
@@ -8804,7 +8809,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 # body-direct: deserialize JSON and expect a raw string token
                 auto parsed;
                 try {
-                    parsed = parse_json(raw.body.toString());
+                    parsed = parse_json(raw.body.toString(), json_peer_parse_options());
                 } catch (hash<ExceptionInfo> ex) {
                     throw "REST-TOKEN-ERROR",
                         sprintf("failed to parse custom token response body: %s: %s",

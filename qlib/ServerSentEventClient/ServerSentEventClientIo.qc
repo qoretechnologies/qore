@@ -1457,7 +1457,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     #! Deserializes SSE event data based on the serialization setting
     private auto deserializeData(string buf) {
         if (serialization == "json") {
-            return parse_json(buf);
+            return parse_json(buf, json_peer_parse_options());
         }
         return buf;
     }

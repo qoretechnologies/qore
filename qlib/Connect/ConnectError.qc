@@ -144,7 +144,7 @@ public class ConnectError {
     */
     static hash<ConnectErrorInfo> parseError(string json) {
         hash<auto> obj;
-        obj = parse_json(json);
+        obj = parse_json(json, json_peer_parse_options());
         if (!obj.code.val()) {
             throw "CONNECT-ERROR-PARSE-ERROR", sprintf("missing 'code' in error JSON: %y", json);
         }

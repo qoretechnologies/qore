@@ -803,7 +803,7 @@ public class A2aClient {
                 response_body = resp.body;
             }
 
-            hash<auto> card = parse_json(response_body);
+            hash<auto> card = parse_json(response_body, json_peer_parse_options());
 
             # Auto-detect protocol version from card structure
             if (card.supportedInterfaces) {
@@ -1250,7 +1250,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                     resp.status_code, method);
             }
 
-            hash<auto> result = parse_json(resp.body);
+            hash<auto> result = parse_json(resp.body, json_peer_parse_options());
 
             checkRpcError(result);
 
@@ -1312,7 +1312,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             *binary body = reader.readBody(MaxStreamErrorSize, timeout > 0 ? timeout : DefaultTimeout);
             auto response;
             try {
-                response = parse_json((body ?? binary()).toString("UTF-8"));
+                response = parse_json((body ?? binary()).toString("UTF-8"), json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 # a body that is not valid UTF-8 (parse_json() raises INVALID-ENCODING) or not valid JSON
                 # (JSON-PARSE-ERROR) is reported below, without the text of the document; any other error (for
@@ -1437,7 +1437,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                     continue;
                 }
                 try {
-                    hash<auto> data = parse_json(evt.data);
+                    hash<auto> data = parse_json(evt.data, json_peer_parse_options());
                     string event_type = evt.event ?? "message";
 
                     if (protocol_version == A2aVersionV10) {
