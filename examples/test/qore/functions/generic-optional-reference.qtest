@@ -1,0 +1,45 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class GenericOptionalReferenceTest
+
+# The reference itself can be omitted even when its target can be NOTHING (qore#10004).
+class OptionalArg<T> {
+    int take(*T x) { return 7; }
+    *T absent() { return NOTHING; }
+}
+
+int sub takeOptional<T>(T a, *T x) { return 8; }
+*T sub noValue<T>() { return NOTHING; }
+
+class GenericOptionalReferenceTest inherits QUnit::Test {
+    constructor() : Test("GenericOptionalReference", "1.0") {
+        addTestCase("optional method argument and return", \methodTest());
+        addTestCase("optional function argument and return", \functionTest());
+        set_return_value(main());
+    }
+
+    methodTest() {
+        OptionalArg<reference<*int>> c();
+        assertEq(7, c.take());
+        assertEq(7, c.take(NOTHING));
+        *int v = 4;
+        assertEq(7, c.take(\v));
+        assertEq(NOTHING, c.absent());
+        OptionalArg<reference<int>> requiredTarget();
+        assertEq(7, requiredTarget.take());
+        OptionalArg<*reference<*int>> alreadyOptional();
+        assertEq(7, alreadyOptional.take());
+    }
+
+    functionTest() {
+        *int v = 4;
+        assertEq(8, takeOptional<reference<*int>>(\v));
+        assertEq(8, takeOptional<reference<*int>>(\v, NOTHING));
+        assertEq(NOTHING, noValue<reference<*int>>());
+    }
+}

@@ -10163,6 +10163,11 @@ static const QoreTypeInfo* get_substituted_or_nothing_arg(const QoreTypeInfo* ar
         }
         return arg;
     }
+    // A reference can match NOTHING through its target, but *T makes the reference itself optional
+    // (qore#10004). An already optional reference has a second return spec and falls through.
+    if (const QoreTypeInfo* target = QoreTypeInfo::getUniqueReturnComplexReference(arg)) {
+        return qore_get_complex_reference_or_nothing_type(target);
+    }
     return get_or_nothing_type_check(arg);
 }
 
