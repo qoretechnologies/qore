@@ -3551,12 +3551,18 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
     return 0;
 }
 
-void qore_program_private::resumeParse() {
-    // the parse of an expression adds no code; if code is pending, nothing has been committed or rolled back
-    if (expression_mode || code_pending) {
-        return;
-    }
-    {
+qore_program_private::ParseMarks qore_program_private::holdParse() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+    std::lock_guard<std::mutex> rl(threadContainerLock());
+    ParseMarks marks{str_vec_hwm, pgmloc_hwm, str_vec.size(), pgmloc.size(), commit_serial};
+    str_vec_hwm = marks.held_str_vec_hwm;
+    pgmloc_hwm = marks.held_pgmloc_hwm;
+    return marks;
+}
+
+void qore_program_private::resumeParse(const ParseMarks& marks) {
+    // the parse of an expression adds no code; if code is pending, the marks are those of holdParse() or later ones
+    if (!expression_mode && !code_pending) {
         // as in beginParse(); the commit has cleared the mark, so that the code that ran could enter the Program: it is
         // refused again while the rest of the code is parsed and pending.  Threads that are in the Program are not
         // looked for: the parse has started already and goes on.  The commit or the rollback of the rest clears the
@@ -3567,8 +3573,16 @@ void qore_program_private::resumeParse() {
         std::lock_guard<std::mutex> rl(threadContainerLock());
         str_vec_hwm = str_vec.size();
         pgmloc_hwm = pgmloc.size();
+        code_pending = true;
     }
-    code_pending = true;
+    // the marks of the running parse are set again, unless there are committed strings and locations above them, or those
+    // of an expression that was created after a rollback, which has no code pending
+    std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+    if (commit_serial == marks.commit_serial && str_vec_hwm == marks.held_str_vec_hwm
+        && pgmloc_hwm == marks.held_pgmloc_hwm) {
+        str_vec_hwm = marks.str_vec_hwm;
+        pgmloc_hwm = marks.pgmloc_hwm;
+    }
 }
 
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {

@@ -1047,6 +1047,18 @@ public:
     size_t str_vec_hwm = 0;
     size_t pgmloc_hwm = 0;
 
+    //! The high water marks before and while the parser runs other code; see qore_program_private::holdParse()
+    struct ParseMarks {
+        //! the marks of the running parse
+        size_t str_vec_hwm;
+        size_t pgmloc_hwm;
+        //! the marks set for the code that the parser runs
+        size_t held_str_vec_hwm;
+        size_t held_pgmloc_hwm;
+        //! the commits of the Program so far (commit_serial)
+        uint64_t commit_serial;
+    };
+
     // to ensure unique strings in parsing; cleared when code is committed or rolled back, but not when an expression
     // has been parsed, so that the expressions of a Program share their strings and locations (qore#10015)
     typedef std::set<const char*, ltstr> str_set_t;
@@ -6058,8 +6070,21 @@ public:
         parse of its own.  The code that is parsed from now on is pending again, so the Program is marked as being
         parsed again and no thread can enter it (parsing_in_progress, see incThreadCount()), and the strings and
         locations that the Program holds now are not part of it, so that a rollback removes that code only.
+
+        If the code that ran has committed nothing and has left no strings or locations of its own, the strings and
+        locations of the code parsed before it belong to the running parse again.
+
+        @param marks the marks as returned by holdParse() before the other code ran
     */
-    DLLLOCAL void resumeParse();
+    DLLLOCAL void resumeParse(const ParseMarks& marks);
+
+    //! Called before the parser runs other code (see QoreParseResumeHelper)
+    /** The strings and locations that the Program holds now are in use by the running parse: a rollback of code that is
+        parsed until resumeParse() is called does not delete them.
+
+        @return the marks for resumeParse()
+    */
+    DLLLOCAL ParseMarks holdParse();
 
     //! Validates the IR/JIT/tiered execution mode requirements at parse completion
     /** These modes only support code accepted by qore_parse_options_support_ir() (\%modern); an explicitly requested
@@ -11316,11 +11341,12 @@ DLLLOCAL int qore_dbg_parse_start_gate(const QoreProgram* pgm, ExceptionSink* xs
 //! Made by the parser while it runs other code, such as a module that is loaded: the parse goes on when it ends
 class QoreParseResumeHelper {
 public:
-    DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm) {
+    DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm),
+            marks(qore_program_private::get(*pgm)->holdParse()) {
     }
 
     DLLLOCAL ~QoreParseResumeHelper() {
-        qore_program_private::get(*pgm)->resumeParse();
+        qore_program_private::get(*pgm)->resumeParse(marks);
     }
 
     QoreParseResumeHelper(const QoreParseResumeHelper&) = delete;
@@ -11328,6 +11354,7 @@ public:
 
 private:
     QoreProgram* pgm;
+    qore_program_private::ParseMarks marks;
 };
 
 //! Starts a callback in a new thread of a Program that no sandbox governs; see SandboxManager::createSystemThreadCall()
