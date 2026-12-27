@@ -223,7 +223,7 @@
     @par DataStreamRequestHandler Answers Data That Cannot Be Read With HTTP 400
     A DataStream v1 request with a record that cannot be decompressed or deserialized is answered with HTTP 400 instead
     of 409, and one of the Connect protocol with 400 instead of 500.  Errors of the handler's own code still give 409
-    and 500; see @ref datastreamrequesthandler_v1_7.
+    and 500; see @ref datastreamrequesthandler_v1_6.
 
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
@@ -3958,7 +3958,7 @@
     - @ref csvutilintro "CsvUtil" module
       - the write provider opens its output with the first record (see @ref csvutil_v1_16)
       - fixed the record type of CSV data with field definitions in a sandboxed Program that cannot use reflection
-        (see @ref csvutil_v1_16_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+        (see @ref csvutil_v1_17_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
         @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
         number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
@@ -4132,7 +4132,7 @@
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
       - fixed data types, fields and arguments of expressions in a sandboxed Program that cannot use reflection (see
-        @ref dataprovider_v3_40_1 and @ref dataprovider_v3_57;
+        @ref dataprovider_v3_40_1 and @ref dataprovider_v3_51;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
@@ -4389,9 +4389,9 @@
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - fixed the child providers of the HTTP, REST and FTP client data providers in a sandboxed Program that cannot use
-        reflection (see also @ref restclientdataprovider_v2_12_1 and @ref ftpclientdataprovider_v2_2_1;
+        reflection (see also @ref restclientdataprovider_v2_13_1 and @ref ftpclientdataprovider_v2_2_1;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
-      - see @ref httpclientdataprovider_v1_5_1, @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
+      - see @ref httpclientdataprovider_v1_6_1, @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
         @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
@@ -4899,7 +4899,7 @@
 
     - @ref sqlutilintro "SqlUtil" module
       - fixed the data types of columns in a sandboxed Program that cannot use reflection
-        (see @ref sqlutilv3_31_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+        (see @ref sqlutilv3_33; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - @ref sqlutilv3_31_0 "DPQL substr()" counts from zero in SQL and supports offsets from the end
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
         PostgreSQL logged and unlogged tables (issue #2975)

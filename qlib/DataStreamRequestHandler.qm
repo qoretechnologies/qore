@@ -560,7 +560,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         - \c 500 with the Connect protocol, \c 409 with DataStream v1: any other error, such as an exception of
           @ref recvDataImpl() or @ref checkRecord()
 
-        @since DataStreamRequestHandler 1.7 the status \c 400 for data that cannot be read
+        @since DataStreamRequestHandler 1.6 the status \c 400 for data that cannot be read
     */
     *hash<auto> getErrorResponse() {
         if (ex && (ex.err == "DATASTREAM-RECORD-SIZE-ERROR" || ex.err == "CONNECT-MESSAGE-SIZE-ERROR")) {

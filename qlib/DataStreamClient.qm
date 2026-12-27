@@ -205,8 +205,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
 
     @subsection datastreamclient_v1_19 DataStreamClient v1.19
     - Connect responses with a success status that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record
-      (except HTTP 204) now report @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking
-      complete
+      (except HTTP 204) now report
+      @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking complete
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
     - in \c "auto" protocol mode, requests are only retried with DataStream v1 when the server explicitly refuses
       Connect with HTTP 415, 406, or 501 (never on HTTP 2xx with a non-Connect or missing content type, or on
