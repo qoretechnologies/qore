@@ -1890,7 +1890,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
         string uh = Priv::get_described_identity(type);
-        if (*hash<SoftTypeMemoInfo> cached = smap{uh}) {
+        # publishSoftType() publishes a type for the one object that it is given
+        if (*hash<SoftTypeMemoInfo> cached = smap{uh} ?? smap{get_object_unique_hash(type)}) {
             return cached.soft;
         }
         AbstractDataProviderType rv = type.getSoftType();
@@ -1919,7 +1920,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Publishes the soft type of a composite type before its members are converted
-    /** A recursive edge back to \a src then resolves to \a soft instead of converting \a src again.
+    /** A recursive edge back to \a src then resolves to \a soft instead of converting \a src again.  It is used for the
+        object \a src only, not for other types of the same @ref hashdecl "hashdecl".
 
         @param src the source type being converted
         @param soft the soft type being built for \a src
@@ -1928,7 +1930,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     static publishSoftType(AbstractDataProviderType src, AbstractDataProviderType soft) {
         if (sdepth) {
-            smap{Priv::get_described_identity(src)} = <SoftTypeMemoInfo>{
+            smap{get_object_unique_hash(src)} = <SoftTypeMemoInfo>{
                 "src": src,
                 "soft": soft,
             };
@@ -3204,6 +3206,17 @@ hashdecl SoftTypeMemoInfo {
     fields, so that a recursive edge back to it resolves to the same object instead of recursing forever.
 */
 thread_local hash<string, hash<SoftTypeMemoInfo>> smap;
+
+#! Publishes the soft type that HashDeclDataType makes for a type before the fields are converted
+/** It is used for every type that only the declaration of the same hashdecl makes, as each member of the hashdecl gives
+    a new type object; only for the module's own conversion: see AbstractDataProviderType::publishSoftType()
+*/
+sub publish_hashdecl_soft_type(HashDeclDataType src, HashDataType soft) {
+    smap{get_described_identity(src)} = <SoftTypeMemoInfo>{
+        "src": src,
+        "soft": soft,
+    };
+}
 
 #! Tracks the nesting depth of getSoftType() conversions, so that the memo is released by the outermost call
 thread_local int sdepth;

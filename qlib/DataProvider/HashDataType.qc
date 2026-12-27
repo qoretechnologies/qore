@@ -1248,8 +1248,12 @@ bool sub open_type_comparison() {
     if (type_comparison) {
         return False;
     }
+    bool own_identities = open_type_identities();
+    on_error if (own_identities) {
+        remove type_identities;
+    }
     type_comparison = <TypeComparison>{
-        "own_identities": open_type_identities(),
+        "own_identities": own_identities,
     };
     return True;
 }
@@ -1290,25 +1294,32 @@ string sub get_type_identity(object type) {
     if (type instanceof HashDeclDataType && is_hashdecl_class(Class::getClass(type))) {
         HashDeclDataType hashdecl_type = cast<HashDeclDataType>(type);
         TypedHash hd = hashdecl_type.getTypedHash();
+        if (is_derived_typed_hash(hd)) {
+            # an object of a class derived from TypedHash answers for itself what it is equal to
+            return get_object_unique_hash(type);
+        }
         string path = hd.getPathName();
         list<TypedHash> known = type_identities.hashdecls{path} ?? ();
-        int i = 0;
-        while (i < known.size()) {
-            # a variable that always has a type; see assign_type_value()
-            TypedHash other = known[i];
+        foreach TypedHash other in (known) {
             if (hd.isEqual(other)) {
-                break;
+                # the string names the object and not its place: other identities can be opened while this one is in use
+                return get_object_unique_hash(other) + "#" + hashdecl_type.getName();
             }
-            ++i;
         }
-        if (i == known.size()) {
-            known += hd;
-            type_identities.hashdecls{path} = known;
-        }
-        return sprintf("%s#%d#%s", path, i, hashdecl_type.getName());
+        type_identities.hashdecls{path} = known + hd;
+        return get_object_unique_hash(hd) + "#" + hashdecl_type.getName();
     }
     # never used again for another object
     return get_object_unique_hash(type);
+}
+
+#! The path of the class TypedHash
+const TypedHashClassPath = Class::forName("Reflection::TypedHash").getPathName();
+
+#! Returns @ref True if the class of the object is derived from TypedHash
+bool sub is_derived_typed_hash(TypedHash hd) {
+    Class cls = Class::getClass(hd);
+    return cls.getPathName() != TypedHashClassPath;
 }
 
 #! Returns the members of a hashdecl, with those of the hashdecls that it inherits first

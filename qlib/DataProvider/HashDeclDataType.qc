@@ -47,14 +47,17 @@ public class HashDeclDataType inherits QoreDataType {
     constructor(TypedHash hd, *hash<auto> options, *hash<auto> tags, *hash<auto> default_value,
             *hash<NameDescInfo> attr) : QoreDataType(hd.getType(), options, tags, default_value, attr) {
         self.hd = hd;
-        declared_only = !options && !tags && !default_value && !attr;
+        # an object of a class derived from TypedHash can describe the hashdecl in another way
+        declared_only = !options && !exists tags && !exists default_value && !attr
+            && !Priv::is_derived_typed_hash(hd);
     }
 
     #! creates the object from a TypedHash Type
     constructor(Type type, *hash<auto> options, *hash<auto> tags, *hash<auto> default_value,
             *hash<NameDescInfo> attr) : QoreDataType(type, options, tags, default_value, attr) {
         hd = type.getTypedHash();
-        declared_only = !options && !tags && !default_value && !attr;
+        # isAsDeclared() looks at the class of the type itself
+        declared_only = !options && !exists tags && !exists default_value && !attr;
     }
 
     #! Returns the value if the value can be assigned to the type
@@ -224,7 +227,7 @@ public class HashDeclDataType inherits QoreDataType {
         @since DataProvider 3.63
     */
     bool isAsDeclared() {
-        return declared_only && !own_class && !options && !tags && !constraints && !path && !schema_identity;
+        return declared_only && !own_class && !options && !exists tags && !exists constraints && !path && !schema_identity;
     }
 
     #! Returns the TypedHash backing the type
@@ -242,7 +245,7 @@ public class HashDeclDataType inherits QoreDataType {
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
         HashDataType rv = getRecordType(or_nothing_type, getName());
-        AbstractDataProviderType::publishSoftType(self, rv);
+        Priv::publish_hashdecl_soft_type(self, rv);
         map rv.addField($1.getSoftType()), getFields().iterator();
         return rv;
     }
@@ -279,7 +282,10 @@ public class HashDeclDataType inherits QoreDataType {
 
     #! Returns a record type without fields that has the options, tags, default value and constraints of this type
     private HashDataType getRecordType(bool or_nothing, string name) {
-        HashDataType rv(or_nothing ? AutoHashOrNothingType : AutoHashType, name, options, tags, default_value);
+        # a type that is made optional supports no options: with options, a mandatory one is made and then converted
+        HashDataType rv = or_nothing && options
+            ? cast<HashDataType>((new HashDataType(AutoHashType, name, options, tags, default_value)).getOrNothingType())
+            : new HashDataType(or_nothing ? AutoHashOrNothingType : AutoHashType, name, options, tags, default_value);
         # the constraints are set on a copy
         return constraints ? cast<HashDataType>(rv.copyWithConstraints(constraints)) : rv;
     }
