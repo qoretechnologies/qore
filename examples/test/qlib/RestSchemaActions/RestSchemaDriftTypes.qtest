@@ -57,6 +57,9 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
         addTestCase("types that refer to themselves", \recursionTest());
         addTestCase("equal documents", \equalTest());
         addTestCase("several actions", \actionsTest());
+        addTestCase("types that share members", \sharedMembersTest());
+        addTestCase("one type at different places", \placesTest());
+        addTestCase("options with brackets in the name", \bracketNameTest());
         addTestCase("the report", \reportTest());
         set_return_value(main());
     }
@@ -458,6 +461,133 @@ class RestSchemaDriftTypesTest inherits QUnit::Test {
         assertEq(by_action.act0, by_action.act2);
         assertEq((), getDrift(getSchema(refTo("Node"), output, Recursive, paths),
             getSchema(refTo("Node"), output, Recursive, paths), NOTHING, paths));
+    }
+
+    #! returns the differences of actions with an option "opt" and an output of their own
+    /** @param old_types the types of the option and the output by path
+        @param new_types the same for the new document
+        @param old_schemas the schemas that the types refer to
+        @param new_schemas the same for the new document
+
+        @return the differences by action
+    */
+    private static hash<string, list<string>> getActionDrift(hash<string, hash<auto>> old_types,
+            hash<string, hash<auto>> new_types, hash<auto> old_schemas, hash<auto> new_schemas) {
+        code get_schema = OpenApi3Schema sub (hash<auto> types, hash<auto> schemas) {
+            hash<auto> paths = map {$1.key: {"post": {
+                "operationId": "op" + $#,
+                "requestBody": {"content": {"application/json": {
+                    "schema": RestSchemaDriftTypesTest::objectOf({"opt": $1.value.opt ?? Str}),
+                }}},
+                "responses": {"200": {"description": "done", "content": {"application/json": {
+                    "schema": $1.value.output ?? Str,
+                }}}},
+            }}}, types.pairIterator();
+            return OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "drift", "version": "1"},
+                "paths": paths,
+                "components": {"schemas": schemas},
+            }), True);
+        };
+        hash<string, list<string>> rv();
+        map rv{$1.action} += (($1.compatible ? "ok " : "BREAKING ") + $1.desc,),
+            RestSchemaDriftTypesTest::getDrift(get_schema(old_types, old_schemas), get_schema(new_types, new_schemas),
+                NOTHING, keys old_types);
+        return rv;
+    }
+
+    #! Two types with a common base have the same objects for its fields, and are different types all the same
+    private sharedMembersTest() {
+        code get_schemas = hash<auto> sub (hash<auto> y_member) {
+            return {
+                "Base": objectOf({"id": Str, "kind": Str}, "id"),
+                "X": {"allOf": (refTo("Base"), objectOf({"p": objectOf({"x": Str})}))},
+                "Y": {"allOf": (refTo("Base"), objectOf({"p": y_member}))},
+            };
+        };
+        hash<auto> old_schemas = get_schemas(objectOf({"x": Str}));
+        hash<auto> new_schemas = get_schemas(objectOf({"z": Str}, "z"));
+
+        # what the first action finds equal must not hide the difference in the second one
+        hash<string, hash<auto>> types = {
+            "/x": {"opt": refTo("X"), "output": objectOf({"n": refTo("X")})},
+            "/y": {"opt": refTo("Y"), "output": objectOf({"n": refTo("Y")})},
+        };
+        assertEq({"act1": ("BREAKING the member \"opt.p.z\" is new and required",
+            "BREAKING the output field \"n.p.x\" is no longer declared")},
+            getActionDrift(types, types, old_schemas, new_schemas), "two actions");
+
+        # nor in another member of the same option or output
+        hash<auto> both = objectOf({"a": refTo("X"), "b": refTo("Y")});
+        types = {"/x": {"opt": both, "output": both}};
+        assertEq({"act0": ("BREAKING the member \"opt.b.p.z\" is new and required",
+            "BREAKING the output field \"b.p.x\" is no longer declared")},
+            getActionDrift(types, types, old_schemas, new_schemas), "one action");
+        assertEq({"act0": ("BREAKING the output field \"b.p\" changed type from \"*softstring\" to \"*softint\"",)},
+            getActionDrift(types, types, get_schemas(Str), get_schemas(Int)), "a plain type");
+        assertEq({}, getActionDrift(types, types, old_schemas, old_schemas), "equal types");
+    }
+
+    #! what is compared in a type depends on its place, so a place must not hide another one
+    private placesTest() {
+        # an object of the output that is not the output itself
+        hash<auto> old_object = objectOf({"id": Str, "x": Str});
+        hash<auto> new_object = objectOf({"id": Str});
+        assertEq(("BREAKING the output field \"x\" is no longer declared",),
+            getOutputDrift(oneOf((old_object, Str)), oneOf((new_object, Str))), "the only object of a union");
+        list<string> drift = getOutputDrift(oneOf((old_object, Str)), new_object);
+        assertEq(2, drift.size());
+        assertRegex("^ok the output changed type", drift[0], "a union before");
+        assertEq("BREAKING the output field \"x\" is no longer declared", drift[1]);
+        drift = getOutputDrift(old_object, oneOf((new_object, Str)));
+        assertEq(2, drift.size());
+        assertRegex("^BREAKING the output changed type", drift[0], "a union now");
+        assertEq("BREAKING the output field \"x\" is no longer declared", drift[1]);
+        assertEq(1, getOutputDrift(old_object, new_object).size(), "the output itself is reported once");
+
+        # the output of one action is a part of the output of the others
+        hash<string, hash<auto>> types = {
+            "/a": {"output": refTo("Item")},
+            "/b": {"output": objectOf({"n": refTo("Item")})},
+            "/c": {"output": listOf(refTo("Item"))},
+        };
+        assertEq({
+            "act0": ("BREAKING the output fields changed; removed: [\"x\"], added: []",),
+            "act1": ("BREAKING the output field \"n.x\" is no longer declared",),
+            "act2": ("BREAKING the output field \"[].x\" is no longer declared",),
+        }, getActionDrift(types, types, {"Item": old_object}, {"Item": new_object}));
+
+        # the values of elements count for the list of an option, but not for a list in an object
+        types = {
+            "/a": {"opt": objectOf({"l": refTo("Events")})},
+            "/b": {"opt": refTo("Events")},
+        };
+        assertEq({"act1": (getValuesText(False, ("a", "b"), ("a",)),)}, getActionDrift(types, types,
+            {"Events": listOf(valuesOf(("a", "b")))}, {"Events": listOf(valuesOf("a"))}));
+    }
+
+    #! the name of an option, such as "events[]" in a form, says nothing about its type
+    private bracketNameTest() {
+        code get_schema = OpenApi3Schema sub (hash<auto> option) {
+            return OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "drift", "version": "1"},
+                "paths": {"/items": {"post": {
+                    "operationId": "op",
+                    "requestBody": {"content": {"application/json": {
+                        "schema": RestSchemaDriftTypesTest::objectOf({"events[]": option}),
+                    }}},
+                    "responses": {"200": {"description": "done"}},
+                }}},
+            }), True);
+        };
+        hash<auto> old_values = valuesOf(("a", "b"));
+        hash<auto> new_values = valuesOf("a");
+        assertEq(("BREAKING option \"events[]\" allowed values changed from [\"a\", \"b\"] to [\"a\"]",),
+            getTexts(getDrift(get_schema(old_values), get_schema(new_values))), "a plain option");
+        assertEq(("BREAKING option \"events[]\" allowed values of the list elements changed from [\"a\", \"b\"] to "
+            "[\"a\"]",), getTexts(getDrift(get_schema(listOf(old_values)), get_schema(listOf(new_values)))), "a list");
     }
 
     #! the format that scripts read: one line for each difference, and the same text in each run
