@@ -762,11 +762,11 @@ struct DLLLOCAL qore_fs_security_private {
         std::vector<std::string> rest;
         pushComponents(rest, probe);
 
-        // the number of symbolic links followed, to break symbolic link loops; the OS has such a limit as well
-        unsigned links = 0;
         // each round takes one component, and only the target of a link, which is counted, adds any
         size_t rounds = 0;
 #ifndef _Q_WINDOWS
+        // the number of symbolic links followed, to break symbolic link loops; the OS has such a limit as well
+        unsigned links = 0;
         // the directory "base"
         WalkDir dir;
         if ((err = dir.enter("/", true))) {
@@ -799,8 +799,18 @@ struct DLLLOCAL qore_fs_security_private {
                 if ((err = dir.get() < 0 ? ENOTDIR : dir.enter(".."))) {
                     return canonError(path, err, xsink, failure);
                 }
+#ifdef F_GETPATH
+                // macOS: the parent of a firmlink's directory is another one than its path says, ex: that of
+                // /System/Volumes/Data/Users is /
+                char parent[PATH_MAX];
+                if (fcntl(dir.get(), F_GETPATH, parent)) {
+                    return canonError(path, errno, xsink, failure);
+                }
+                base = parent;
+#else
                 size_t sep = base.rfind('/');
                 base.resize(sep ? sep : 1);
+#endif
                 continue;
             }
 
@@ -855,15 +865,21 @@ struct DLLLOCAL qore_fs_security_private {
                 continue;
             }
             if (!err) {
+                if (!S_ISDIR(sb.st_mode)) {
+                    dir.set(-1);
+                } else {
+                    // it is missing if it was removed meanwhile; what is a link now is refused
+                    err = dir.enter(comp.c_str());
+                    if (err && err != ENOENT) {
+                        return canonError(path, err, xsink, failure);
+                    }
+                }
+            }
+            if (!err) {
                 if (base != "/") {
                     base += '/';
                 }
                 base += comp;
-                if (!S_ISDIR(sb.st_mode)) {
-                    dir.set(-1);
-                } else if ((err = dir.enter(comp.c_str()))) {
-                    return canonError(path, err, xsink, failure);
-                }
                 continue;
             }
             if (err != ENOENT && err != ENOTDIR) {

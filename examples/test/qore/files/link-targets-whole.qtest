@@ -90,6 +90,8 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         addTestCase("a policy follows a link with a long relative name", \longRelativeNameTest());
         addTestCase("a policy follows a link after a missing directory and ..", \foldedLinkTest());
         addTestCase("a check in a deep directory", \deepDirectoryTest());
+        addTestCase("a check in a directory that comes and goes", \movingDirectoryTest());
+        addTestCase("the parent of a directory of a macOS data volume", \firmlinkTest());
         addTestCase("a check of a long name can be cancelled", \cancelTest());
         addTestCase("a check leaves no descriptor open", \openDescriptorTest());
         addTestCase("a check without free descriptors", \noDescriptorTest());
@@ -410,6 +412,46 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         assertTrue(sandbox.callFunction("may_create", deep + strmul("/..", 100) + "/m/n"), "up again");
         # each level costs the same: a look at all levels above for each one took many seconds here
         assertLt(10s, now_us() - start, sprintf("%d levels", levels));
+    }
+
+    movingDirectoryTest() {
+        string job = allowed + DirSep + "job";
+        bool stop;
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            while (!stop) {
+                mkdir(job);
+                rmdir(job);
+            }
+        }();
+        on_exit {
+            stop = True;
+            c.waitForZero();
+        }
+        # it is there or missing: the answer is the same
+        for (int i = 0; i < 20000; ++i) {
+            if (!sandbox.callFunction("may_create", job + "/new")) {
+                fail("check " + i);
+            }
+        }
+        assertFalse(sandbox.callFunction("may_create", outside + "/new"));
+    }
+
+    firmlinkTest() {
+        string volume = "/System/Volumes/Data";
+        if (!is_dir(volume + "/Users")) {
+            testSkip("only macOS has it");
+        }
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(volume, QSEC_ALL);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse(SandboxCode, "sandbox");
+        assertTrue(p.callFunction("may_create", volume + "/qore-missing"));
+        # the system looks this name up in the root directory
+        assertFalse(p.callFunction("may_create", volume + "/Users/../qore-missing"));
     }
 
     #! Checks a name in a scope that is cancelled already
