@@ -46,6 +46,27 @@ check(" x ");
 check("    ");
 check((" x ",));
 check({"a": " y "});
+# A one-element fold returns that element untouched, even though its combining expression is an integer.
+# Discarding the list after indexing it must deliver the destructor exception to this handler.
+class Drop {
+    destructor() { throw "DROP", "released"; }
+}
+Drop sub mk() { return new Drop(); }
+sub releaseList() {
+    try {
+        auto first = (1, (foldl 1, (mk(),)))[0];
+        printf("returned %y\n", first);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("foldl %s\n", ex.err);
+    }
+    try {
+        auto first = (1, (foldr 1, (mk(),)))[0];
+        printf("returned %y\n", first);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("foldr %s\n", ex.err);
+    }
+}
+releaseList();
 list<auto> sub values() {
     return (NOTHING, NULL, True, 2, 1.5, 2.5n, " 3 ", <4142>, 2026-01-02Z, (1, 2), {"a": 1}, new X(), sub () {});
 }
@@ -66,6 +87,8 @@ string 1 string string string
 string 2 string string string
 list 1 list list list
 hash 1 hash hash hash
+foldl DROP
+foldr DROP
 ';
 
         #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
