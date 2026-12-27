@@ -118,10 +118,6 @@ ALLOWED = {
      'stderr.printf("ERROR: error in QORE_DATA_PROVIDERS module %y %s registration function: "'): QdpLoadError,
     ("DataProvider/DataProvider.qc",
      'stderr.printf("ERROR: invalid QORE_DATA_PROVIDERS provider module %y %s: %s: %s\\n",'): QdpLoadError,
-    ("FileLocationHandler/FileLocationHandler.qc",
-     'stderr.printf("error loading FileLocationHandler module %y: %s\\n", handler,'):
-        "an error loading a location handler module named in the environment, written to the standard error stream; "
-        "not a log",
     ("DatasourceProvider.qm", 'stdout.printf("%s: %s\\n", ex.err, ex.desc);'):
         "the verbose output of get_ds_hash() that the caller asks for on its terminal, not a log; the module has no "
         "datasource string to mask with mask_ds_text() there",

@@ -871,7 +871,7 @@ class PipelineQueue {
         }
         shared.stopped_record_count += count;
         logErrorToPipeline(sprintf("queue %d: %d record%s not processed: the sandbox of the submitter stopped the "
-            "processing: %s: %s", id, count, count == 1 ? "" : "s", ex.err, ex.desc));
+            "processing: %s", id, count, count == 1 ? "" : "s", log_get_masked_exception_summary(ex)));
     }
 
     #! Starts the worker thread if it has not already been started
