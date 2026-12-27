@@ -152,9 +152,7 @@ public class LlamaParseUploadFileResponseDataType inherits HashDataType {
 }
 
 #! Uploads a document so that it can be parsed, extracted from, classified or split
-/** Hand-written because the operation takes a \c multipart/form-data body, which
-    @ref restschemaactionsintro "RestSchemaActions" does not generate: a generated action would send
-    JSON where the server expects a multipart body.
+/** This action accepts local file paths as well as in-memory data and checks the caller's file access.
 
     Uploading is worth doing on its own rather than passing a URL to every job: the document is stored
     once and then referred to by ID, so parsing, extracting and classifying the same document costs one
