@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Tests that a mapping that names an input field with the name of the output field is checked and converted like any
+# other mapping (qore#10333)
+
+%modern
+
+%prepend-module-path ${SCRIPT_DIR}/../../../../qlib
+
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+
+%exec-class MapperSameNameFieldsTest
+
+class MapperSameNameFieldsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MapperSameNameFieldsTest", "1.0", \ARGV) {
+        addTestCase("checks and conversions", \checksTest());
+        addTestCase("output definitions", \outputTest());
+        addTestCase("values that need no conversion", \directTest());
+        addTestCase("values of all types", \typesTest());
+        addTestCase("required and optional values", \requiredTest());
+        addTestCase("default values of many records", \bulkDefaultTest());
+        addTestCase("missing input", \missingInputTest());
+        addTestCase("fields with only a name", \plainTest());
+        addTestCase("keys of the mapping", \keysTest());
+        set_return_value(main());
+    }
+
+    #! Maps one record and many records with the same value; returns the value or the error
+    private list<auto> mapBoth(hash<auto> field, *hash<auto> opts, string input, auto value) {
+        list<auto> rv = ();
+        try {
+            Mapper m({"id": "id", "x": field}, opts);
+            auto x = m.mapData({"id": 1} + (exists value ? {input: value} : {})).x;
+            rv += (exists x ? x : "NOTHING",);
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err;
+        }
+        try {
+            Mapper m({"id": "id", "x": field}, opts);
+            auto x = m.mapBulk({"id": (1, 2), input: (value, value)}).x;
+            assertEq(x[0], x[1]);
+            rv += (exists x[0] ? x[0] : "NOTHING",);
+        } catch (hash<ExceptionInfo> ex) {
+            rv += ex.err;
+        }
+        return rv;
+    }
+
+    #! Checks a mapping with the same name, with another name and without a name
+    private check(auto expected, hash<auto> field, *hash<auto> opts, auto value) {
+        string desc = sprintf("%y: %y", field, value);
+        assertEq((expected, expected), mapBoth(field + {"name": "x"}, opts, "x", value), "same name: " + desc);
+        assertEq((expected, expected), mapBoth(field + {"name": "other"}, opts, "other", value), "other: " + desc);
+        assertEq((expected, expected), mapBoth(field, opts, "x", value), "no name: " + desc);
+    }
+
+    checksTest() {
+        check("TYPE-VALUE-ERROR", {"type": "int"}, NOTHING, "abc");
+        check(12, {"type": "int"}, NOTHING, "12");
+        check("12", {"type": "string"}, NOTHING, 12);
+        check("STRING-TOO-LONG", {"type": "string", "maxlen": 2}, NOTHING, "abc");
+        check("STRING-TOO-LONG", {"maxlen": 2}, NOTHING, "abc");
+        check("ab", {"type": "string", "maxlen": 2, "trunc": True}, NOTHING, "abc");
+        check("ab", {"type": "string", "maxlen": 2}, {"trunc_all": True}, "abc");
+        check("d", {"default": "d"});
+        check("d", {"type": "string", "default": "d"});
+        check("NOTHING", {"type_options": {"string.empty_to_nothing": True}}, NOTHING, "");
+        check("NOTHING", {"type": "string"}, {"empty_strings_to_nothing": True}, "");
+        check("NOTHING", {}, {"empty_strings_to_nothing": True}, "");
+        # an XML CDATA value is the value of the field
+        foreach hash<auto> field in (({"name": "x"}, {})) {
+            Mapper m({"x": field + {"type": "hash"}});
+            assertThrows("TYPE-VALUE-ERROR", \m.mapData(), {"x": {"^cdata^": "abc"}});
+        }
+        check("NOTHING", {"type": "string"}, NOTHING, NULL);
+        foreach string type in (("any", "string", "int", "number", "date", "float", "bool", "binary", "hash")) {
+            check("TYPE-VALUE-ERROR", {"type": type, "mand": True});
+            check("TYPE-VALUE-ERROR", {"type": type, "mand": True}, NOTHING, NULL);
+        }
+        check("TYPE-VALUE-ERROR", {"mand": True});
+        check(1.5n, {"type": "number"}, NOTHING, "1.5");
+        check(2026-01-02, {"type": "date", "date_format": "DD.MM.YYYY"}, NOTHING, "02.01.2026");
+    }
+
+    outputTest() {
+        foreach hash<auto> opts in (
+            ({"output": {"id": {"type": "int"}, "x": {"type": "string", "maxlen": 5, "mand": True}}},
+            {"output_provider": new SameNameProvider(), "output_provider_passive": True})) {
+            check("TYPE-VALUE-ERROR", {}, opts);
+            check("TYPE-VALUE-ERROR", {"mand": True}, opts);
+            check("1", {}, opts, 1);
+            check("abc", {}, opts, "abc");
+            check("STRING-TOO-LONG", {}, opts, "abcdef");
+        }
+        foreach AbstractDataProviderType type in ((AbstractDataProviderType::get(AutoType),
+            AbstractDataProviderType::get(StringOrNothingType))) {
+            check("d", {}, {"output": {"id": {}, "x": new QoreDataField("x", "x", type, "d")}});
+        }
+        # any value, but not no value, and any value that is not too long
+        check("TYPE-VALUE-ERROR", {}, {"output": {"id": {}, "x": {"type": "any", "mand": True}}});
+        check("STRING-TOO-LONG", {}, {"output": {"id": {}, "x": {"maxlen": 2}}}, "abc");
+        check("NOTHING", {}, {"output": {"id": {}, "x": {"maxlen": 2}}});
+    }
+
+    directTest() {
+        Mapper m({
+            "s": {"name": "s", "type": "string", "maxlen": 3},
+            "i": {"name": "i", "type": "int"},
+            "h": {"name": "h", "type": "hash"},
+        });
+        assertEq({"s": "abc", "i": 1, "h": {"a": 1}}, m.mapData({"s": "abc", "i": 1, "h": {"a": 1}}));
+        # an XML CDATA value
+        assertEq("abc", m.mapData({"s": {"^cdata^": "abc", "^attributes^": {"a": 1}}, "i": 1}).s);
+        # values of several types; the last one has to be converted or refused
+        assertEq(("a", "b", NOTHING, "4"), m.mapBulk({"s": ("a", "b", NOTHING, 4), "i": (1, 2, 3, 4)}).s);
+        assertEq((1, 2, NOTHING, 4), m.mapBulk({"s": ("a", "b", "c", "d"), "i": (1, 2, NULL, "4")}).i);
+        assertThrows("STRING-TOO-LONG", \m.mapBulk(), {"s": ("a", "b", "abcd"), "i": (1, 2, 3)});
+        assertThrows("STRING-TOO-LONG", \m.mapBulk(), {"s": ("a", NOTHING, "abcd"), "i": (1, 2, 3)});
+        # one value for all records
+        assertEq(("a", (1, 2)), m.mapBulk({"s": "a", "i": (1, 2)}){"s", "i"}.values());
+        assertThrows("TYPE-VALUE-ERROR", \m.mapBulk(), {"s": ("a", "b"), "i": "x"});
+    }
+
+    #! All forms of a mapping give the same result for every type and value, for one and for many records
+    typesTest() {
+        hash<auto> values = {
+            "string": ("a", "", "abcdef"),
+            "int": (1, 0),
+            "float": (1.5, 0.0),
+            "number": (1.5n, 0n),
+            "bool": (True, False),
+            "date": (2026-01-02, 1s),
+            "binary": (<ab>, binary()),
+            "hash": ({"a": 1}, {"^cdata^": "x"}),
+        };
+        list<auto> all = (foldl $1 + $2, values.iterator()) + (NOTHING, NULL, "7", 2, 2.5);
+        foreach string type in (keys values) {
+            # an output type that requires a value, also without the "mand" option
+            AbstractDataProviderType required = AbstractDataProviderType::get(type);
+            hash<auto> output = map {$1: new QoreDataField($1, $1, required)}, ("x", "y");
+            foreach hash<auto> options in (({}, {"mand": True}, {"maxlen": 5})) {
+                foreach hash<auto> opts in (({}, {"ignore_missing_input": True}, {"output": output},
+                    {"output": output, "ignore_missing_input": True})) {
+                    if (opts.output && options.maxlen) {
+                        # not allowed for an output type without a maximum length
+                        continue;
+                    }
+                    # a second field with a value that needs no processing
+                    hash<auto> field = opts.output ? {} : {"type": type};
+                    Mapper same({"x": {"name": "x"} + field + options, "y": {"name": "y"} + field}, opts);
+                    Mapper processed({"x": field + options, "y": field}, opts);
+                    foreach auto value in (all) {
+                        # one record, and the value at the end of an untyped and of a typed list
+                        hash<auto> rec = {"x": value, "y": values{type}[0]};
+                        string desc = sprintf("%s %y %y: %y", type, options, keys opts, value);
+                        assertEq(getResult(processed, rec), getResult(same, rec), desc);
+                        assertEq(getResult(processed, rec - "x"), getResult(same, rec - "x"), desc);
+                        if (opts.ignore_missing_input) {
+                            # not supported for many records
+                            continue;
+                        }
+                        foreach list<auto> l in (((1, "a", values{type}[0], value), (value, value), (value,))) {
+                            if (l.size() == 4) {
+                                splice l, 0, 2;
+                            }
+                            rec = {"x": l, "y": map values{type}[0], l};
+                            assertEq(getResult(processed, rec, True), getResult(same, rec, True),
+                                sprintf("%s: %s", desc, l.fullType()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! Fields of one type that require a value and that do not are checked on their own
+    requiredTest() {
+        hash<auto> output = {
+            "x": new QoreDataField("x", "x", AbstractDataProviderType::get("string")),
+            "y": new QoreDataField("y", "y", AbstractDataProviderType::get("*string")),
+        };
+        foreach list<string> names in ((("x", "y"), ("y", "x"))) {
+            # the order of the fields does not matter
+            Mapper same((map {$1: {"name": $1}}, names), {"output": output});
+            Mapper processed((map {$1: {}}, names), {"output": output});
+            foreach hash<auto> rec in (({"x": "a", "y": "b"}, {"x": "a"}, {"x": "a", "y": NULL}, {"y": "b"},
+                {"x": NULL, "y": "b"}, {})) {
+                assertEq(getResult(processed, rec), getResult(same, rec), sprintf("%y: %y", names, rec));
+                assertEq(!rec.x.val(), getResult(same, rec) === "TYPE-VALUE-ERROR", sprintf("%y: %y", names, rec));
+            }
+            # a list whose type allows no value
+            list<*string> gap = ("a", NOTHING);
+            assertEq("TYPE-VALUE-ERROR", getResult(processed, {"x": gap, "y": gap}, True));
+            assertEq("TYPE-VALUE-ERROR", getResult(same, {"x": gap, "y": gap}, True));
+            assertEq(gap, same.mapBulk({"x": ("a", "b"), "y": gap}).y);
+        }
+    }
+
+    #! Returns the output of a mapper with the types of its values, or the error
+    private auto getResult(Mapper m, hash<auto> rec, *bool bulk) {
+        try {
+            hash<auto> h = bulk ? m.mapBulk(rec) : m.mapData(rec);
+            return map {$1.key: (map (typename($1), $1), ($1.value.typeCode() == NT_LIST ? $1.value : ($1.value,)))},
+                h.pairIterator();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    bulkDefaultTest() {
+        foreach string input in (("x", "other")) {
+            hash<auto> field = {"name": input, "default": "d"};
+            Mapper m({"id": "id", "x": field});
+            assertEq(("d", "d"), m.mapBulk({"id": (1, 2), input: (NOTHING, NOTHING)}).x);
+            # the default value has another type than the values
+            assertEq((1, "d"), m.mapBulk({"id": (1, 2), input: (1, NOTHING)}).x);
+            assertEq((1, "d"), m.mapBulk({"id": (1, 2), input: (1, NULL)}).x);
+            assertEq((False, 0, "", "d"), m.mapBulk({"id": (1, 2, 3, 4), input: (False, 0, "", NOTHING)}).x);
+        }
+    }
+
+    missingInputTest() {
+        foreach string input in (("x", "other")) {
+            Mapper m({"id": "id", "x": {"name": input, "type": "string"}}, {"ignore_missing_input": True});
+            assertEq({"id": 1}, m.mapData({"id": 1}));
+            assertEq({"id": 1, "x": "a"}, m.mapData({"id": 1, input: "a"}));
+            hash<auto> h = m.mapData({"id": 1, input: NOTHING});
+            assertTrue(h.hasKey("x"));
+            assertEq(NOTHING, h.x);
+        }
+    }
+
+    plainTest() {
+        # the value is copied as it is, also NULL
+        foreach auto value in (("", NULL, 1, "a", {"a": 1})) {
+            assertEq((value, value), mapBoth({"name": "x"}, NOTHING, "x", value));
+            assertEq((value, value), mapBoth({"name": "x"}, {"output": {"id": {}, "x": {"type": "any"}}}, "x", value));
+        }
+        # so one call maps many plain fields
+        SameNameMapper plain(map {"f" + $1: "f" + $1}, xrange(50));
+        assertEq(50, plain.mapData(map {"f" + $1: $1}, xrange(50)).size());
+        assertEq(0, plain.calls);
+        # values with the right type don't need a call for each field either
+        SameNameMapper typed(map {"f" + $1: {"name": "f" + $1, "type": "int"}}, xrange(50));
+        hash<auto> rec = map {"f" + $1: $1}, xrange(50);
+        assertEq(rec, typed.mapData(rec));
+        assertEq(0, typed.calls);
+        assertEq(rec, typed.mapData(rec + {"f7": "7"}));
+        assertEq(1, typed.calls);
+    }
+
+    keysTest() {
+        # a key that the module does not know is processed
+        SameNameMapper m({"x": {"name": "x", "my-key": 1}});
+        assertEq({"x": "a"}, m.mapData({"x": "a"}));
+        assertEq(1, m.calls);
+        # a runtime key with a handler
+        foreach hash<auto> type in (({}, {"type": "string"})) {
+            keyHandlerTest(type);
+        }
+    }
+
+    private keyHandlerTest(hash<auto> type) {
+        Mapper h({"x": {"name": "x", "up": True} + type}, {"runtime_keys": {
+            "up": <MapperRuntimeKeyInfo>{
+                "desc": "upper case",
+                "value_type": "bool",
+                "requires_roles": "value",
+                "handler": auto sub (auto arg, auto value, hash<auto> ctx, *reference<bool> missing) { return value.upr(); },
+            },
+        }});
+        assertEq({"x": "ABC"}, h.mapData({"x": "abc"}));
+    }
+}
+
+class SameNameMapper inherits Mapper {
+    public {
+        #! the number of fields that were processed on their own
+        int calls = 0;
+    }
+
+    constructor(hash<auto> mapv, *hash<auto> opts) : Mapper(mapv, opts) {
+    }
+
+    hash<string, bool> validKeys() {
+        return Mapper::validKeys() + {"my-key": True};
+    }
+
+    private nothing mapFieldIntern(reference<hash<auto>> h, string key, hash<auto> rec, bool do_list, int list_size) {
+        ++calls;
+        Mapper::mapFieldIntern(\h, key, rec, do_list, list_size);
+    }
+}
+
+class SameNameProvider inherits AbstractDataProvider {
+    string getName() {
+        return "same-name";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "SameNameProvider",
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "id", new QoreIntDataType()),
+            "x": new QoreDataField("x", "x", new QoreSoftStringDataType({"string.max_size_chars": 5})),
+        };
+    }
+}

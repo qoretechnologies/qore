@@ -1,0 +1,60 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Tests that TableMapper checks a mapping that names an input field with the name of the column like any other mapping
+# (qore#10333); runs on SQLite
+
+%modern
+
+%prepend-module-path ${SCRIPT_DIR}/../../../../qlib
+
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class TableMapperSameNameFieldsTest
+
+class TableMapperSameNameFieldsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TableMapperSameNameFieldsTest", "1.0", \ARGV) {
+        addTestCase("one record and many records", \insertTest());
+        set_return_value(main());
+    }
+
+    insertTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-same-name");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table same_name (id integer primary key, n integer)");
+        ds.commit();
+        Table table(ds, "same_name");
+        foreach auto field in (("n", {"name": "n"}, True, "other")) {
+            string input = field === "other" ? "other" : "n";
+            InboundTableMapper mapper(table, {"id": "id", "n": field}, {"insert_block": 2});
+            on_exit {
+                mapper.discard();
+            }
+            mapper.insertRow({"id": 1, input: 5});
+            mapper.insertRow({"id": 2, input: "7"});
+            mapper.insertRow({"id": 3});
+            assertThrows("TYPE-VALUE-ERROR", \mapper.insertRow(), {"id": 4, input: "x"});
+            mapper.queueData({"id": (5, 6), input: (8, "9")});
+            assertThrows("TYPE-VALUE-ERROR", \mapper.queueData(), {"id": (7, 8), input: ("x", 8)});
+            mapper.flush();
+            assertEq({"id": (1, 2, 3, 5, 6), "n": (5, 7, NULL, 8, 9)},
+                ds.select("select id, n from same_name order by id"), sprintf("%y", field.type()));
+            ds.rollback();
+        }
+%endif
+    }
+}

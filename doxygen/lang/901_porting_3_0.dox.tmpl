@@ -1909,6 +1909,12 @@
     output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
     "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
 
+    @par Mapper Checks Fields That Name an Input Field With the Same Name
+    A mapping such as <tt>"count": {"name": "count", "type": "int"}</tt> or <tt>"count": "count"</tt> copied the value
+    without any check; now its type, length, default and \c mand apply as for every other field, and wrong data raises
+    \c TYPE-VALUE-ERROR (<tt>error in field "count" with value ...</tt>) or \c STRING-TOO-LONG (see
+    @ref mapperv1_13 "Mapper v1.13"; <a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>).
+
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),
