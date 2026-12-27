@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The record type of the write provider accepts the records that createRecord() writes and refuses the others
+# (qore#10260): all its fields were mandatory, although a record has only one of the forms, so that it refused every
+# valid record.  Each row is checked with both.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FsUtil
+%requires Hl7v2Util
+
+%exec-class Hl7v2WriteRecordTypeTest
+
+#! a single segment
+hashdecl SimpleSegment {
+    string tag;
+    list<auto> fields;
+}
+
+#! a message without delimiters
+hashdecl SegmentsOnly {
+    list<auto> segments;
+}
+
+#! a typed hash that is in none of the forms
+hashdecl OtherRecord {
+    string name;
+}
+
+public class Hl7v2WriteRecordTypeTest inherits QUnit::Test {
+    public {
+        const Message = "MSH|^~\\&|A|B\rPID|1||1^^^M\r";
+        const Custom = "MSH#*%!@#A#B\rPID#1##1***M\r";
+        const NoForm = "HL7V2-WRITE-ERROR: record must contain `message`, `segments`, or `tag` and `fields`";
+        const NoSegments = "HL7V2-WRITE-ERROR: `message` must contain `segments`";
+        const Single = {"tag": "ZZZ", "fields": ("a", ("b", 1))};
+        const SingleText = "ZZZ|a|b^1\r";
+    }
+
+    private {
+        TmpDir tmp();
+        string path = tmp.path + DirSep + "out.hl7";
+        hash<Hl7v2MessageInfo> message = new Hl7v2Message(Message).getMessage();
+        hash<Hl7v2MessageInfo> custom = new Hl7v2Message(Custom).getMessage();
+        hash<auto> delimiters = {} + custom.delimiters;
+    }
+
+    constructor() : Test("Hl7v2WriteRecordTypeTest", "1.0") {
+        addTestCase("a message", \messageTest());
+        addTestCase("segments", \segmentsTest());
+        addTestCase("a single segment", \singleTest());
+        addTestCase("several forms", \severalFormsTest());
+        addTestCase("none of the forms", \noFormTest());
+        addTestCase("values that cannot be written", \badValuesTest());
+        addTestCase("no hash", \noHashTest());
+        addTestCase("the fields of the type", \fieldsTest());
+        set_return_value(main());
+    }
+
+    #! Checks that the type accepts the record and that createRecord() writes the text, also with the accepted value
+    private checkAccepted(string name, string expected, hash<auto> rec) {
+        hash<auto> accepted = Hl7v2WriteRecordDataType.acceptsValue(rec);
+        assertEq({} + rec, accepted, name + ": accepted value");
+        assertEq("hash<auto>", accepted.fullType(), name + ": plain hash");
+        foreach hash<auto> r in ((rec, accepted)) {
+            new Hl7v2WriteDataProvider({"path": path}).createRecord(r);
+            assertEq(expected, ReadOnlyFile::readTextFile(path), name + ": text");
+        }
+    }
+
+    #! Checks that the type and createRecord() refuse the record for the same reason
+    private checkRefused(string name, string desc, hash<auto> rec) {
+        assertThrows("TYPE-VALUE-ERROR", desc, \Hl7v2WriteRecordDataType.acceptsValue(), rec, name + ": type");
+        assertThrows("CREATE-RECORD-ERROR", desc, \(new Hl7v2WriteDataProvider({"path": path})).createRecord(), rec,
+            name + ": createRecord()");
+    }
+
+    messageTest() {
+        checkAccepted("typed", Custom, {"message": custom});
+        checkAccepted("plain", Custom, {"message": {"delimiters": delimiters, "segments": custom.segments}});
+        checkAccepted("without delimiters", Message, {"message": {"segments": message.segments}});
+        checkAccepted("no segments", "", {"message": {"segments": ()}});
+        checkAccepted("another key", Message, {"message": {"segments": message.segments, "note": 1}});
+        checkAccepted("typed without delimiters", Message,
+            {"message": <SegmentsOnly>{"segments": message.segments}});
+        checkRefused("empty", NoSegments, {"message": {}});
+        checkRefused("typed without segments", NoSegments, {"message": <OtherRecord>{"name": "x"}});
+        checkRefused("only delimiters", NoSegments, {"message": {"delimiters": delimiters}});
+    }
+
+    segmentsTest() {
+        checkAccepted("typed message as the record", Custom, custom);
+        checkAccepted("with delimiters", Custom, {"delimiters": delimiters, "segments": custom.segments});
+        checkAccepted("without delimiters", Message, {"segments": message.segments});
+        checkAccepted("plain segments", "PID|1\r", {"segments": ({"tag": "PID", "index": 1, "raw": "PID|1",
+            "fields": ({"raw": "1", "repetitions": ()},)},)});
+        checkAccepted("no segments", "", {"segments": ()});
+        checkAccepted("delimiters without a value", Message, {"delimiters": NOTHING, "segments": message.segments});
+    }
+
+    singleTest() {
+        checkAccepted("simple", SingleText, Single);
+        checkAccepted("typed", SingleText, <SimpleSegment>{"tag": "ZZZ", "fields": ("a", ("b", 1))});
+        checkAccepted("no fields", "ZZZ\r", {"tag": "ZZZ", "fields": ()});
+        checkAccepted("another key", SingleText, Single + {"note": 1});
+        checkAccepted("parsed", "PID|1||1^^^M\r", message.segments[1]);
+        # the records of the read provider
+        AbstractDataProviderRecordIterator i = new Hl7v2ReadDataProvider({"data": Message}).searchRecords();
+        list<string> lines = Message.split("\r");
+        while (i.next()) {
+            hash<auto> rec = i.getValue();
+            checkAccepted("read " + rec.tag, lines[rec.index - 1] + "\r", rec);
+        }
+        # delimiters are for segments only
+        checkAccepted("delimiters", SingleText, Single + {"delimiters": delimiters});
+    }
+
+    severalFormsTest() {
+        # the first form counts, also if a later one could not be written
+        checkAccepted("all", Custom, Single + {"segments": message.segments, "message": custom});
+        checkAccepted("message and bad others", Custom, {"message": custom, "segments": "x", "tag": 1, "fields": 2});
+        checkAccepted("delimiters beside a message", "MSH|^~\\&|A|B\rPID|1||1^^^M\r",
+            {"message": {"segments": message.segments}, "delimiters": delimiters});
+        checkAccepted("segments and a single segment", Message, Single + {"segments": message.segments});
+        checkAccepted("segments and a bad segment", Message, {"tag": "zz", "segments": message.segments});
+        checkAccepted("keys without a value", SingleText, Single + {"message": NOTHING, "segments": NOTHING});
+        # a bad first form is not replaced by a good later one
+        checkRefused("bad message", NoSegments, Single + {"segments": message.segments, "message": {}});
+        checkRefused("bad segments", "RUNTIME-TYPE-ERROR", Single + {"segments": "x"});
+    }
+
+    noFormTest() {
+        checkRefused("empty", NoForm, {});
+        checkRefused("only the tag", NoForm, {"tag": "ZZZ"});
+        checkRefused("only the fields", NoForm, {"fields": ("a",)});
+        checkRefused("only delimiters", NoForm, {"delimiters": delimiters});
+        checkRefused("no values", NoForm, {"message": NOTHING, "segments": NOTHING, "tag": NOTHING});
+        checkRefused("typed", NoForm, <OtherRecord>{"name": "x"});
+    }
+
+    badValuesTest() {
+        checkRefused("message", "RUNTIME-TYPE-ERROR", {"message": "x"});
+        checkRefused("segments", "RUNTIME-TYPE-ERROR", {"segments": message.segments[0]});
+        checkRefused("simple segment in a list", "RUNTIME-TYPE-ERROR", {"segments": (Single,)});
+        checkRefused("delimiters", "RUNTIME-TYPE-ERROR", {"delimiters": "|", "segments": message.segments});
+        checkRefused("delimiter length", "HL7V2-DELIMITER-ERROR",
+            {"delimiters": delimiters + {"field_separator": "##"}, "segments": message.segments});
+        checkRefused("tag type", "RUNTIME-TYPE-ERROR", {"tag": 1, "fields": ()});
+        checkRefused("tag", "HL7V2-PARSE-ERROR: invalid HL7 v2 segment tag", {"tag": "zz", "fields": ()});
+        checkRefused("fields type", "RUNTIME-OVERLOAD-ERROR", {"tag": "ZZZ", "fields": "a"});
+        checkRefused("a hash as a field", "RUNTIME-OVERLOAD-ERROR", {"tag": "ZZZ", "fields": ({"a": 1},)});
+        checkRefused("raw with simple fields", "RUNTIME-OVERLOAD-ERROR", Single + {"raw": "ZZZ|a"});
+        checkRefused("MSH without encoding characters", "HL7V2-WRITE-ERROR", {"tag": "MSH", "fields": ()});
+    }
+
+    noHashTest() {
+        assertThrows("MISSING-VALUE-ERROR", "Hl7v2WriteRecord", \Hl7v2WriteRecordDataType.acceptsValue(), NOTHING);
+        assertThrows("TYPE-VALUE-ERROR", \Hl7v2WriteRecordDataType.acceptsValue(), "MSH|");
+        assertThrows("TYPE-VALUE-ERROR", \Hl7v2WriteRecordDataType.acceptsValue(), ((Single,),));
+        # the optional type
+        AbstractDataProviderType optional = Hl7v2WriteRecordDataType.getOrNothingType();
+        assertNothing(optional.acceptsValue(NOTHING));
+        assertEq(Single, optional.acceptsValue(Single));
+        assertThrows("TYPE-VALUE-ERROR", NoForm, \optional.acceptsValue(), {});
+    }
+
+    fieldsTest() {
+        # the record type of the create action is made from the fields: it accepts each form as well
+        hash<string, AbstractDataField> fields = new Hl7v2WriteDataProvider({"path": path}).getCreateRecordType();
+        HashDataType record_type(AutoHashType, "RecordInfo", fields);
+        foreach hash<auto> rec in (({"message": custom}, {"message": {"segments": message.segments}}, {} + custom,
+                {"segments": message.segments}, Single, {} + message.segments[1])) {
+            new Hl7v2WriteDataProvider({"path": path}).createRecord(rec);
+            string text = ReadOnlyFile::readTextFile(path);
+            new Hl7v2WriteDataProvider({"path": path}).createRecord(record_type.acceptsValue(rec));
+            assertEq(text, ReadOnlyFile::readTextFile(path), sprintf("%y", keys rec));
+        }
+        assertThrows("TYPE-VALUE-ERROR", "message", \record_type.acceptsValue(), {"message": "x"});
+        assertThrows("TYPE-VALUE-ERROR", "segments", \record_type.acceptsValue(), {"segments": "x"});
+    }
+}

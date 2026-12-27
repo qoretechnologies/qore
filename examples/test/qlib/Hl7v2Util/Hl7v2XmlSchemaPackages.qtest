@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# XML schema packages without named types or documentation (qore#10260): files with no top-level complexType or
+# simpleType raised RUNTIME-OVERLOAD-ERROR, and a field element without documentation raised RUNTIME-TYPE-ERROR.
+
+%try-module xml >= 1.3
+%define NoXml
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Hl7v2Util
+
+%exec-class Hl7v2XmlSchemaPackagesTest
+
+public class Hl7v2XmlSchemaPackagesTest inherits QUnit::Test {
+    public {
+        const Opts = {"version": "2.8"};
+
+        #! a segment with its type in the element, and two fields
+        const InlineSegment = "<xs:element name=\"ZZZ\"><xs:complexType><xs:sequence>"
+            "<xs:element ref=\"ZZZ.1\"/><xs:element ref=\"ZZZ.2\" minOccurs=\"0\"/>"
+            "</xs:sequence></xs:complexType></xs:element>";
+        #! the same with a named type
+        const NamedSegment = "<xs:element name=\"ZZZ\" type=\"ZZZ.CONTENT\"/>"
+            "<xs:complexType name=\"ZZZ.CONTENT\"><xs:sequence>"
+            "<xs:element ref=\"ZZZ.1\"/><xs:element ref=\"ZZZ.2\" minOccurs=\"0\"/>"
+            "</xs:sequence></xs:complexType>";
+        const NamedFieldType = "<xs:simpleType name=\"ST.4\"><xs:restriction base=\"ST\"><xs:maxLength value=\"4\"/>"
+            "</xs:restriction></xs:simpleType>";
+    }
+
+    constructor() : Test("Hl7v2XmlSchemaPackagesTest", "1.0") {
+%ifdef NoXml
+        addTestCase("XML schemas", sub () { testSkip("no XML module present"); });
+%else
+        addTestCase("named types", \namedTypesTest());
+        addTestCase("documentation", \documentationTest());
+        addTestCase("files that define no segment", \negativeTest());
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoXml
+    #! Returns the schema of the declarations
+    private static Hl7v2Schema generate(string declarations) {
+        return new Hl7v2XmlSchemaPackageGenerator().generateSchemaFromFiles({
+            "a.xsd": "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">" + declarations + "</xs:schema>",
+        }, Opts);
+    }
+
+    #! Returns an element for a field
+    private static string field(int num, string attributes, string contents = "") {
+        return sprintf("<xs:element name=\"ZZZ.%d\" %s>%s</xs:element>", num, attributes, contents);
+    }
+
+    #! Returns the documentation of an element
+    private static string doc(string text) {
+        return "<xs:annotation>" + text + "</xs:annotation>";
+    }
+
+    #! Returns the names, types and maximum lengths of the fields of the segment
+    private static list<auto> fields(string declarations) {
+        return map ($1.name, $1.datatype, $1.max_length),
+            Hl7v2XmlSchemaPackagesTest::generate(declarations).getSegmentDef("ZZZ").fields;
+    }
+
+    namedTypesTest() {
+        string doc1 = Hl7v2XmlSchemaPackagesTest::doc("<xs:documentation>One</xs:documentation>");
+        string doc2 = Hl7v2XmlSchemaPackagesTest::doc("<xs:documentation>Two</xs:documentation>");
+        string f2 = Hl7v2XmlSchemaPackagesTest::field(2, "type=\"CX\"", doc2);
+        string plain = Hl7v2XmlSchemaPackagesTest::field(1, "type=\"ST\"", doc1) + f2;
+        string inline_type = Hl7v2XmlSchemaPackagesTest::field(1, "", doc1
+            + "<xs:simpleType><xs:restriction base=\"ST\"><xs:maxLength value=\"4\"/></xs:restriction></xs:simpleType>")
+            + f2;
+        string named_type = Hl7v2XmlSchemaPackagesTest::field(1, "type=\"ST.4\"", doc1) + f2;
+        list<auto> two = ("Two", "CX", NOTHING);
+        # no named types
+        assertEq((("One", "ST", NOTHING), two), Hl7v2XmlSchemaPackagesTest::fields(InlineSegment + plain));
+        assertEq((("One", "ST", 4), two), Hl7v2XmlSchemaPackagesTest::fields(InlineSegment + inline_type));
+        # only a complexType, only a simpleType, and both
+        assertEq((("One", "ST", NOTHING), two), Hl7v2XmlSchemaPackagesTest::fields(NamedSegment + plain));
+        assertEq((("One", "ST", 4), two),
+            Hl7v2XmlSchemaPackagesTest::fields(InlineSegment + NamedFieldType + named_type));
+        assertEq((("One", "ST", 4), two),
+            Hl7v2XmlSchemaPackagesTest::fields(NamedSegment + NamedFieldType + named_type));
+        # no element for the fields
+        assertEq((("ZZZ-1", "-", NOTHING), ("ZZZ-2", "-", NOTHING)),
+            Hl7v2XmlSchemaPackagesTest::fields(InlineSegment));
+    }
+
+    documentationTest() {
+        string f2 = Hl7v2XmlSchemaPackagesTest::field(2, "type=\"CX\"",
+            Hl7v2XmlSchemaPackagesTest::doc("<xs:documentation>Two</xs:documentation>"));
+        # the number of the field is the default name
+        foreach string contents in (
+            "",
+            Hl7v2XmlSchemaPackagesTest::doc(""),
+            Hl7v2XmlSchemaPackagesTest::doc("<xs:appinfo>x</xs:appinfo>"),
+            Hl7v2XmlSchemaPackagesTest::doc("<xs:documentation/>"),
+            Hl7v2XmlSchemaPackagesTest::doc("<xs:documentation xml:lang=\"en\"/>"),
+        ) {
+            string declarations = InlineSegment + Hl7v2XmlSchemaPackagesTest::field(1, "type=\"ST\"", contents) + f2;
+            assertEq((("ZZZ-1", "ST", NOTHING), ("Two", "CX", NOTHING)),
+                Hl7v2XmlSchemaPackagesTest::fields(declarations), contents);
+            hash<Hl7v2SegmentDef> segment = Hl7v2XmlSchemaPackagesTest::generate(declarations).getSegmentDef("ZZZ");
+            assertEq(("ZZZ-1", 1, "R"), (segment.fields[0].desc, segment.fields[0].min, segment.fields[0].usage));
+            # a segment without documentation has its tag as the name
+            assertEq("ZZZ", segment.name);
+            assertNothing(segment.desc);
+        }
+        # documentation with an attribute
+        assertEq("One", Hl7v2XmlSchemaPackagesTest::fields(InlineSegment
+            + Hl7v2XmlSchemaPackagesTest::field(1, "type=\"ST\"", Hl7v2XmlSchemaPackagesTest::doc(
+                "<xs:documentation xml:lang=\"en\">One</xs:documentation>")) + f2)[0][0]);
+    }
+
+    negativeTest() {
+        # an element without a type, and one whose type is not declared
+        foreach string declaration in ("<xs:element name=\"ZZZ\"/>", "<xs:element name=\"ZZZ\" type=\"X\"/>") {
+            assertThrows("HL7V2-SCHEMA-GEN-ERROR", "no HL7 v2 segment definitions found",
+                \Hl7v2XmlSchemaPackagesTest::generate(), declaration);
+        }
+        assertThrows("HL7V2-SCHEMA-GEN-ERROR", "no top-level XML schema elements found",
+            \Hl7v2XmlSchemaPackagesTest::generate(), NamedFieldType);
+    }
+%endif
+}

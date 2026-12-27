@@ -60,14 +60,17 @@ public namespace Hl7v2Util {
 
         #! Creates the read provider from options
         constructor(*hash<auto> opts) {
+            # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
+            # exception (qore#10260)
+            hash<auto> h += opts;
             string data;
-            if (opts.data) {
-                data = opts.data;
-            } else if (opts.path) {
+            if (h.data) {
+                data = h.data;
+            } else if (h.path) {
                 # the path is the creator's input (qore#7806)
                 check_creator_file_access("the 'path' option of the HL7 v2 read data provider");
                 # HL7 v2 files are often in ISO-8859-1: "latin1" reads such a file that is not valid UTF-8
-                data = File::readTextFile(opts.path, encoding_errors: opts.encoding_errors);
+                data = File::readTextFile(h.path, encoding_errors: h.encoding_errors);
             } else {
                 throw "HL7V2-READ-ERROR", "one of `path` or `data` must be provided";
             }
@@ -105,6 +108,9 @@ public namespace Hl7v2Util {
         - \c segments: a list of parsed segments (@ref Hl7v2Segment), optionally with \c delimiters
           (@ref Hl7v2DelimiterInfo); a parsed message can therefore also be given as the record itself
         - \c tag and \c fields: a single segment, such as a record of the @ref Hl7v2ReadDataProvider
+
+        If a record has several of them, the first one in this order is written and the others are ignored; a record
+        with none of them is refused.  The record type (@ref Hl7v2WriteRecordDataType) accepts the same records.
 
         A message is written with its own delimiters; the default delimiters are used for segments without delimiters
         and for a single segment.
@@ -183,52 +189,16 @@ hash<auto> result = new Hl7v2WriteDataProvider({"path": "out.hl7"}).createRecord
         }
 
         private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-            Hl7v2Base base();
-            string text;
-            int segments;
-            # a plain copy without the hashdecl of the record, as reading a member that a typed hash does not declare
-            # raises an exception (qore#10245)
-            hash<auto> h += rec;
-            if (exists h.message || exists h.segments) {
-                hash<auto> msg = h.message ?? h;
-                hash<Hl7v2MessageInfo> message = Hl7v2WriteDataProvider::getMessageInfo(msg);
-                text = base.formatMessage(message);
-                segments = message.segments.size();
-            } else if (exists h.tag && exists h.fields) {
-                text = base.formatSegment(h) + "\r";
-                segments = 1;
-            } else {
-                throw "HL7V2-WRITE-ERROR", "record must contain `message`, `segments`, or `tag` and `fields`";
-            }
+            hash<Hl7v2WriteText> out = hl7v2_format_write_record(rec);
             # the path is the creator's input (qore#7806)
             check_creator_file_access("the 'path' option of the HL7 v2 write data provider");
             File f();
             f.open2(prepared_path == path ? output_path : path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(text);
+            f.write(out.text);
             return {
                 "path": path,
-                "characters": text.length(),
-                "segments": segments,
-            };
-        }
-
-        #! Returns the message to write from a typed or a plain hash with the segments and optionally the delimiters
-        /** @param msg the message; without \c delimiters, the default delimiters are used
-
-            @return the message with only the members of @ref Hl7v2MessageInfo
-
-            @throw HL7V2-WRITE-ERROR the message has no segments
-        */
-        private:internal static hash<Hl7v2MessageInfo> getMessageInfo(hash<auto> msg) {
-            # a plain copy: see createRecordImpl()
-            hash<auto> h += msg;
-            if (!exists h.segments) {
-                throw "HL7V2-WRITE-ERROR", "`message` must contain `segments`";
-            }
-            hash<auto> info = h.delimiters ?? (new Hl7v2Delimiters()).getInfo();
-            return <Hl7v2MessageInfo>{
-                "delimiters": new hash<Hl7v2DelimiterInfo>(info),
-                "segments": h.segments,
+                "characters": out.text.length(),
+                "segments": out.segments,
             };
         }
     }
