@@ -7592,6 +7592,9 @@ sock.setEventQueue(queue);
     @param argument an argument that will be included in each event hash in the \c "arg" key
     @param with_data if @ref True, then the actual raw data transferred / received is also included in the events
 
+    @note the queue receives the complete headers of every HTTP message sent and received with this object, logins
+    included: lend the object only to code that may see them
+
     @throw QUEUE-ERROR the Queue passed has a maximum size set
 
     @see @ref event_handling for more information

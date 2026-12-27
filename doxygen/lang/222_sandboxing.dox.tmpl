@@ -695,6 +695,10 @@ class Catalog {
     @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()" returns
     @ref False. A method that sets plain data needs no such check.
 
+    Observers are the exception: any borrower of a @ref DataProvider::Observable "DataProvider::Observable" can register
+    its own, which are called in the calls that send the events, also in those of other users. Lend such an object only
+    if the borrower's observers may run there; otherwise give the borrower a provider of its own.
+
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
     another domain cannot run in it (\c SANDBOX-ISOLATION-ERROR; see @ref sandbox_isolation_domains). This includes
