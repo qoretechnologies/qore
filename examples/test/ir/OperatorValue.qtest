@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - JIT compilation and linking and running qcc executables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class OperatorValueTest
+
+#! The result of trim, including operands it leaves unchanged (qore#10085)
+class OperatorValueTest inherits QUnit::Test {
+    private {
+        const Script = '%modern
+%disable-all-warnings
+class X {}
+string sub kind(auto x) {return x.type();}
+sub check(auto x) {
+    auto before = x;
+    auto assigned = trim x;
+    printf("%s %d %s %s %s\n", kind(before), (trim x) ? 1 : 2, kind(trim x), kind(assigned), kind(x));
+}
+sub typed() {
+    X x();
+    auto assigned = trim x;
+    printf("typed %d %s %s %s\n", (trim x) ? 1 : 2, kind(trim x), kind(assigned), kind(x));
+}
+typed();
+check(new X());
+check(1);
+check(1.5);
+check(1.5n);
+check(True);
+check(2026-01-02Z);
+check(<4142>);
+check(sub () {});
+check(NULL);
+check(NOTHING);
+check(" x ");
+check("    ");
+check((" x ",));
+check({"a": " y "});
+list<auto> sub values() {
+    return (NOTHING, NULL, True, 2, 1.5, 2.5n, " 3 ", <4142>, 2026-01-02Z, (1, 2), {"a": 1}, new X(), sub () {});
+}
+';
+
+        const Expected = 'typed 2 nothing nothing object
+object 2 nothing nothing object
+integer 2 nothing nothing integer
+float 2 nothing nothing float
+number 2 nothing nothing number
+bool 2 nothing nothing bool
+date 2 nothing nothing date
+binary 2 nothing nothing binary
+closure 2 nothing nothing closure
+NULL 2 nothing nothing NULL
+nothing 2 nothing nothing nothing
+string 1 string string string
+string 2 string string string
+list 1 list list list
+hash 1 hash hash hash
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("operator-value-");
+        string script;
+        string expected;
+        # Each operation gets a fresh copy of the same thirteen operands. Compare both the selected
+        # branch and the exception code for invalid operands with the AST interpreter.
+        const Operations = ("trim x", "chomp x", "shift x", "pop x", "++x", "--x", "x++", "x--",
+            "x = 1", "x += 1", "x -= 1", "x *= 1", "x /= 1", "x %= 1", "x |= 1", "x &= 1", "x ^= 1",
+            "x <<= 1", "x >>= 1");
+        const Operation = '
+sub op%d(auto x) {
+    printf("%%s %%s ", "%s", x.type());
+    try {
+        printf("%%d\n", (%s) ? 1 : 2);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%%s\n", ex.err);
+    }
+}
+foreach auto v%d in (values()) {
+    op%d(v%d);
+}
+';
+    }
+
+    constructor() : QUnit::Test("OperatorValueTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/operator-value.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        int i = 0;
+        foreach string op in (Operations) {
+            f.write(sprintf(Operation, i, op, op, i, i, i));
+            ++i;
+        }
+        f.close();
+
+        foreach string mode in (("ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        checkRun(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script), run_env, mode);
+    }
+
+    private checkRun(string command, string run_env, string label) {
+        if (!expected) {
+            hash<ExecModeHarness::ModeRunResult> ast = ExecModeHarness::run_command(
+                sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script), NOTHING, DefaultEnv);
+            assertEq(0, ast.rc, ast.stderr);
+            assertEq("", ast.stderr);
+            assertTrue(ast.stdout.startsWith(Expected));
+            assertEq(13 * Operations.size(), trim(ast.stdout.substr(Expected.size())).split("\n").size());
+            expected = ast.stdout;
+        }
+        hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(command, NOTHING, run_env);
+        assertEq(0, result.rc, label + ": " + result.stderr);
+        assertEq("", result.stderr, label);
+        assertEq(expected, result.stdout, label);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/operator-value-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertEq(0, r.rc, r.stderr);
+            assertTrue(is_file(exe), r.out);
+            checkRun(sprintf("%s %s", env, exe), DefaultEnv, sprintf("qcc -O%d", opt));
+        }
+    }
+}

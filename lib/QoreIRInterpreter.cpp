@@ -25058,6 +25058,9 @@ load_local_done:
                                             }
                                         }
                                     }
+                                } else {
+                                    // Like QoreTrimOperatorNode::evalImpl(), leave the lvalue alone and return NOTHING.
+                                    break;
                                 }
                                 res = lvh.getReferencedValue();
                                 break;
