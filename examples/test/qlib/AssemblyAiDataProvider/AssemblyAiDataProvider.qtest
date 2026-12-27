@@ -117,6 +117,7 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
         addTestCase("serialized contracts preserve structured choices and opaque labels", \serializationTest());
         addTestCase("temporary tokens name the product of their action", \tokenTest());
         addTestCase("a saved prompt needs no model", \savedPromptTest());
+        addTestCase("options that the vendor removed are refused before a request", \removedOptionsTest());
         addTestCase("submit and wait strips polling controls", \transcribeTest());
         set_return_value(main());
     }
@@ -330,6 +331,24 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
         root.getChildProvider("create-chat-completion").doRequest({"aai_prompt": "summary", "transcript_id": "id"});
         assertEq({"aai_prompt": "summary", "transcript_id": "id"},
             parse_json(FakeAssemblyAiClient::Log.calls[-1].raw.toString()));
+    }
+    private removedOptionsTest() {
+        FakeAssemblyAiClient client();
+        AssemblyAiDataProvider::AssemblyAiDataProvider root(client);
+        AbstractDataProvider action = root.getChildProviderEx("transcribe-live-upload");
+        FakeAssemblyAiClient::Log.calls = ();
+        hash<auto> request = {"model": "universal-3-6-pro", "audio": <00ff10>};
+        assertThrows("TYPE-VALUE-ERROR", "language_code\\b.*known fields:.*language_codes", sub () {
+            action.doRequest(request + {"config": {"language_code": "de"}});
+        });
+        assertEq(0, FakeAssemblyAiClient::Log.calls.size());
+        # the option that replaces it takes one code or a list
+        foreach auto codes in (("de", ("de", "en"))) {
+            action.doRequest(request + {"config": {"language_codes": codes}});
+            assertRegex("\"language_codes\"\\s*:\\s*" + (codes.typeCode() == NT_LIST ? "\\[" : "\""),
+                FakeAssemblyAiClient::Log.calls[-1].raw.toString("latin1"));
+        }
+        assertEq(2, FakeAssemblyAiClient::Log.calls.size());
     }
     private transcribeTest() {
         FakeAssemblyAiClient client();

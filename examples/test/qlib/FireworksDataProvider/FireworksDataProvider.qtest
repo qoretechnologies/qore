@@ -115,6 +115,7 @@ public class FireworksDataProviderTest inherits QUnit::Test {
         addTestCase("schema drift and action contracts", \contractTest());
         addTestCase("cascading resource dropdowns", \referenceDataTest());
         addTestCase("negative inputs fail before sending", \negativeTest());
+        addTestCase("options that the vendor removed are refused before a request", \removedOptionsTest());
         addTestCase("reranking and embedding options", \inferenceOptionsTest());
         addTestCase("lost inference responses are not retried", \lostResponseTest());
         addTestCase("all locales render complete action forms", \translationTest());
@@ -381,6 +382,32 @@ public class FireworksDataProviderTest inherits QUnit::Test {
         assertNothing(root.getChildProvider("get-dataset").getReferenceData("datasets", {"account_id": "acme"}));
     }
 
+    private removedOptionsTest() {
+        FakeFireworksRestClientIo fake();
+        FireworksDataProvider::FireworksDataProvider root(fake);
+        hash<auto> dataset = {"sourceDatasetId": "s"};
+        # action, error, the option that it names, request
+        foreach list<auto> test in ((
+            ("create-dataset", "TYPE-VALUE-ERROR", "filter",
+                {"dataset": {"displayName": "d", "transformed": dataset + {"filter": "x"}}, "datasetId": "i"}),
+            ("create-dataset", "REST-SCHEMA-ACTION-ERROR", "filter",
+                {"dataset": {"displayName": "d"}, "datasetId": "i", "filter": "x"}),
+            ("update-dataset", "TYPE-VALUE-ERROR", "filter",
+                {"dataset_id": "i", "transformed": dataset + {"filter": "x"}}),
+            ("create-deployment", "REST-SCHEMA-ACTION-ERROR", "expireTime",
+                {"baseModel": "m", "expireTime": 2026-12-31Z}),
+            ("create-supervised-fine-tuning-job", "REST-SCHEMA-ACTION-ERROR", "nodes", {"dataset": "d", "nodes": 1}),
+        )) {
+            assertThrows(test[1], test[2], sub () {
+                root.getChildProviderEx(test[0]).doRequest({"account_id": "a"} + test[3]);
+            });
+            assertEq(0, fake.requests, test[0] + " " + test[2]);
+        }
+        root.getChildProviderEx("update-dataset").doRequest({"account_id": "a", "dataset_id": "i",
+            "transformed": dataset});
+        assertEq(dataset, fake.last_request.transformed);
+        assertEq(1, fake.requests);
+    }
     private negativeTest() {
         assertThrows("CONSTRUCTOR-ERROR", sub() { new FireworksDataProvider::FireworksDataProvider({}); });
         FakeFireworksRestClientIo fake();
