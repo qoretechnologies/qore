@@ -497,13 +497,12 @@ public namespace CsvUtil {
             @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
          */
         writeLine(hash<auto> values) {
-            # a typed hash has no "type" or "record" member unless it declares one, and reading an undeclared member
-            # raises an exception; the hash made here has the same values without the hashdecl (qore#10245)
-            hash<auto> rec += values;
-            if (exists rec.type && exists rec.record) {
-                writeLine(rec.type, rec.record);
+            # a typed hash (hashdecl) has these members only if it declares them, and reading an undeclared member
+            # raises an exception (qore#10245)
+            if (values.hasKey("type") && values.hasKey("record") && exists values.type && exists values.record) {
+                writeLine(values.type, values.record);
             } else {
-                writeLine(CSV_TYPE_SINGLE, rec);
+                writeLine(CSV_TYPE_SINGLE, values);
             }
         }
 
