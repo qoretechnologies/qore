@@ -250,6 +250,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     constructor() : Test("DataStreamEndRecordTest", "1.0", \ARGV) {
         addTestCase("missing Connect end record rejected in both clients", \missingEndRecordTest());
         addTestCase("HTTP 204 without end record succeeds in both clients", \http204Test());
+        addTestCase("HTTP error status without end record gives the error of the response in both clients",
+            \httpErrorStatusTest());
         addTestCase("single-body DataStreamRequestHandler works over H1, H2, H3", \singleBodyHandlerTest());
         addTestCase("interactive stream recv error emits end record (first error wins)", \interactiveErrorTest());
         set_return_value(main());
@@ -296,6 +298,56 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(({"a": 1},), sync_items, "DataStreamClient received item before EOF");
         assertEq("the stream ended without an end-of-stream record", sync_err,
             "DataStreamClient reports missing end-of-stream record");
+    }
+
+    #! an HTTP error status tells more than the missing end record
+    httpErrorStatusTest() {
+        binary body = connect_frame_message(binary(make_yaml({"err": "ORDER-ERROR", "desc": "refused"})), 0);
+        binary resp = binary(sprintf("HTTP/1.1 422 Refused\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+            "Connection: close\r\n\r\n", ConnectStreamMimeTypeYaml, body.size())) + body;
+        FixedH1Server srv(resp);
+        on_exit srv.stop();
+
+        hash<auto> opts = {
+            "url": "http://127.0.0.1:" + srv.port,
+            "protocol": "connect",
+        };
+        DataStreamClientIo cio(opts + {"http_version": "1.1"});
+        # connects with the request: the server handles one connection at a time
+        DataStreamClient csync(opts, True);
+        foreach hash<auto> i in (
+            {"name": "DataStreamClientIo", "err": "CONNECT-HTTP-ERROR", "send": sub () {
+                cio.sendDataStream(auto sub () { return NOTHING; }, "POST", "/test", Guard);
+            }},
+            {"name": "DataStreamClient", "err": "ORDER-ERROR", "send": sub () {
+                csync.sendDataStream(auto sub () { return NOTHING; }, "POST", "/test", Guard);
+            }},
+        ) {
+            try {
+                i.send();
+                fail(i.name + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(i.err, ex.err, i.name + ": the error of the HTTP response");
+                assertEq(422, ex.arg.status_code, i.name + ": the HTTP status");
+            }
+        }
+
+        # the status decides
+        foreach hash<auto> i in (
+            {"status": 200, "error": ConnectMissingEndRecordError},
+            {"status": 299, "error": ConnectMissingEndRecordError},
+            {"status": 204},
+            {"status": 300},
+            {"status": 422},
+        ) {
+            list<*string> ends = ();
+            code recv = connect_get_recv(sub (auto data) {}, sub (*string err) { push ends, err; }, NOTHING, NOTHING,
+                0, 0, 0, True);
+            recv({"hdr": {"status_code": i.status, "content-type": ConnectStreamMimeTypeYaml}});
+            recv({"data": body});
+            recv({"hdr": {}});
+            assertEq((i.error,), ends, sprintf("status %d", i.status));
+        }
     }
 
     http204Test() {

@@ -332,7 +332,8 @@ message: "Hello, Hello, World!!"
     @section datastreamutil_v1_11 DataStreamUtil v1.11
     - added @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" and the optional
       \a require_end_record parameter to @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" so Connect
-      responses ending without a \c CONNECT_FLAG_END_STREAM frame (except HTTP 204) report an error
+      responses with a success status that end without a \c CONNECT_FLAG_END_STREAM frame (except HTTP 204) report an
+      error
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
     - added the optional \a err_check parameter to
       @ref DataStreamUtil::connect_get_send_interactive() "connect_get_send_interactive()" to emit an error
@@ -1807,12 +1808,13 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
                     # complete (qore#10016); a complete message is left only if an exception ended the reading;
-                    # a Connect response without an end-of-stream record (except HTTP 204) is also an error (qore#10139)
+                    # a Connect response without an end-of-stream record (except HTTP 204) is also an error (qore#10139);
+                    # with an HTTP error status, the server's own error is reported instead
                     *string end_err;
                     if (buf) {
                         end_err = connect_next_frame_size(buf.substr(pos)) < 0
                             ? ConnectTruncatedError : ConnectUnreadError;
-                    } else if (require_end_record && resp_status != 204) {
+                    } else if (require_end_record && resp_status < 300 && resp_status != 204) {
                         end_err = ConnectMissingEndRecordError;
                     }
                     eod_cb(end_err);
