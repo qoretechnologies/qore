@@ -67,8 +67,8 @@ public hashdecl KlaviyoSchemaProvenanceInfo {
 
 #! Loads and holds the vendored Klaviyo schema
 /** The schema is pruned to the exported operations and the transitive closure of everything they
-    reference.  That is not only a size reduction: Klaviyo's combined description is 3.0 MB, 238 paths and
-    1,295 component schemas, and parsing all of it is a cost not worth paying on every data provider
+    reference.  That is not only a size reduction: Klaviyo's combined description is 3.9 MB, 303 paths and
+    1,535 component schemas, and parsing all of it is a cost not worth paying on every data provider
     construction for an application exporting a few dozen operations.
 
     @section klaviyoschema_combined One Document, Not Per-Category Slices
@@ -86,8 +86,8 @@ public hashdecl KlaviyoSchemaProvenanceInfo {
     newer revision is therefore a re-import, run through \c tools/rest-schema-import.qr with
     \c qlib/KlaviyoDataProvider/klaviyo-import.yaml, and \c api_version below moves with it.
 
-    A revision is stable for a year and deprecated for a second, then removed - so \c 2026-07-15 is stable
-    until 2027-07-15 and gone on 2028-07-15.
+    A revision is stable for a year and deprecated for a second, then removed - so \c 2026-10-15 is stable
+    until 2027-10-15 and gone on 2028-10-15.
 
     @section klaviyoschema_repairs Nothing Was Repaired at Import Time
 
@@ -104,13 +104,13 @@ public class KlaviyoSchema {
     public {
         #! Where the vendored schema came from
         const Provenance = <KlaviyoSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/klaviyo/openapi/main/openapi/stable.json",
-            "source_sha256": "c7eae914d2d7b7c0955d90e545648a74a2e98ccda9d12773e0d26bf8373c9e12",
-            "source_size": 3063700,
-            "imported": 2026-08-13,
-            "source_paths": 238,
-            "source_operations": 345,
-            "source_schemas": 1295,
+            "source_url": "https://raw.githubusercontent.com/klaviyo/openapi/af8334d58420d03956329a7109f59fab93864456/openapi/stable.json",
+            "source_sha256": "ed3a9a9fd426f2bcb6db3f8e9fbdb8389ac950378dc8710649320d3d3d550520",
+            "source_size": 3880216,
+            "imported": 2026-12-27,
+            "source_paths": 303,
+            "source_operations": 436,
+            "source_schemas": 1535,
             "source_webhooks": 0,
             "api_version": KlaviyoRestClient::KlaviyoRestClientBase::ApiRevision,
         };

@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  KlaviyoRequests.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires DataProvider
+%requires QUnit
+%requires RestActionTestServer
+%requires KlaviyoDataProvider
+%requires KlaviyoRestClient
+%requires json
+
+%exec-class KlaviyoRequestsTest
+
+#! The requests of the campaign actions, as a server receives them (all values are made up)
+public class KlaviyoRequestsTest inherits QUnit::Test {
+    private {
+        RestActionServer server();
+        KlaviyoDataProvider klaviyo;
+
+        #! A campaign as the API returns it
+        const Campaign = {
+            "type": "campaign",
+            "id": "01CAMPAIGN",
+            "attributes": {
+                "definition": {
+                    "name": "Spring",
+                    "description": "the spring sale",
+                    "archived": False,
+                    "send_settings": {"send_strategy": "simple", "send_timezone": "Europe/Prague"},
+                },
+                "created_at": "2026-10-20T08:00:00+00:00",
+                "updated_at": "2026-10-21T08:00:00+00:00",
+            },
+            "links": {"self": "https://a.klaviyo.com/api/campaigns/01CAMPAIGN"},
+        };
+    }
+
+    constructor() : Test("KlaviyoRequestsTest", "1.0") {
+        klaviyo = new KlaviyoDataProvider(new KlaviyoRestClientIo({"token": "made-up", "url": server.url}));
+        addTestCase("the list of the campaigns", \listTest());
+        addTestCase("a new campaign", \createTest());
+        addTestCase("the change of a campaign", \updateTest());
+        addTestCase("the campaigns as records", \recordTest());
+        set_return_value(main());
+    }
+
+    private checkCampaign(*hash<auto> campaign) {
+        assertEq("01CAMPAIGN", campaign.id);
+        assertEq("Spring", campaign.name, "the definition is not a level of its own");
+        assertEq("the spring sale", campaign.description);
+        assertEq(False, campaign.archived);
+        assertEq("simple", campaign.send_settings.send_strategy);
+        assertEq("2026-10-20T08:00:00+00:00", campaign.created_at);
+        assertNothing(campaign.definition);
+        assertNothing(campaign.attributes);
+    }
+
+    private listTest() {
+        server.handler.setAnswer("GET /api/campaigns", {
+            "data": (Campaign,),
+            "links": {"self": "https://a.klaviyo.com/api/campaigns"},
+        });
+        AbstractDataProvider campaigns = klaviyo.getChildProviderEx("list_campaigns");
+        auto resp = campaigns.doRequest({});
+        assertEq(1, resp.data.size());
+        checkCampaign(resp.data[0]);
+        hash<ReceivedRequest> req = server.takeRequest();
+        assertNothing(req.query.filter, "all channels are listed without a filter");
+        assertEq("2026-10-15", req.hdr.revision);
+
+        list<hash<auto>> filters = (
+            {"options": {"name": "launch"}, "filter": "contains(name,\"launch\")"},
+            {"options": {"id": ("01A", "01B")}, "filter": "any(id,[\"01A\",\"01B\"])"},
+            {"options": {"archived": False}, "filter": "equals(archived,false)"},
+            {"options": {"archived": True, "name": "a, (b)"},
+                "filter": "contains(name,\"a, (b)\"),equals(archived,true)"},
+        );
+        foreach hash<auto> row in (filters) {
+            campaigns.doRequest(row.options);
+            assertEq(row."filter", server.takeRequest().query.filter, sprintf("%y", row.options));
+        }
+
+        # a campaign has no channel of its own any more: an option that would be ignored is refused
+        assertThrows("REST-SCHEMA-ACTION-ERROR", "has no option \"channel\"", \campaigns.doRequest(), {"channel": "email"});
+        assertEq((), server.handler.takeRequests(), "nothing is sent");
+    }
+
+    private createTest() {
+        server.handler.setAnswer("POST /api/campaigns", {"data": Campaign}, 201);
+        AbstractDataProvider create = klaviyo.getChildProviderEx("create_campaign");
+        list<auto> audiences = ({"temporary_id": "all", "included": ("LIST1",), "excluded": ("LIST2",)},);
+        list<auto> messages = ({
+            "audience_temporary_id": "all",
+            "name": "first",
+            "variations": ({"definition": {"name": "A"}},),
+        },);
+        checkCampaign(create.doRequest({
+            "name": "Spring",
+            "archived": False,
+            "send_settings": {"send_strategy": "simple"},
+            "audiences": audiences,
+            "messages": messages,
+        }));
+        assertEq({
+            "data": {
+                "type": "campaign",
+                "attributes": {
+                    "definition": {
+                        "name": "Spring",
+                        "archived": False,
+                        "send_settings": {"send_strategy": "simple"},
+                    },
+                    "audiences": audiences,
+                    "messages": messages,
+                },
+            },
+        }, parse_json(server.takeRequest().body));
+
+        # only the name: neither audiences nor messages are sent
+        create.doRequest({"name": "Draft"});
+        assertEq({"data": {"type": "campaign", "attributes": {"definition": {"name": "Draft"}}}},
+            parse_json(server.takeRequest().body));
+    }
+
+    private updateTest() {
+        server.handler.setAnswer("PATCH /api/campaigns/01CAMPAIGN", {"data": Campaign});
+        AbstractDataProvider update = klaviyo.getChildProviderEx("update_campaign");
+        checkCampaign(update.doRequest({"id": "01CAMPAIGN", "description": "the spring sale", "archived": False}));
+        assertEq({
+            "data": {
+                "type": "campaign",
+                "id": "01CAMPAIGN",
+                "attributes": {"definition": {"description": "the spring sale", "archived": False}},
+            },
+        }, parse_json(server.takeRequest().body), "only what was given is changed");
+    }
+
+    private recordTest() {
+        server.handler.setAnswer("GET /api/campaigns", {
+            "data": (Campaign,),
+            "links": {"self": "https://a.klaviyo.com/api/campaigns"},
+        });
+        server.handler.setAnswer("POST /api/campaigns", {"data": Campaign}, 201);
+        AbstractDataProvider table = klaviyo.getChildProviderEx(KlaviyoDataProvider::TablesChildName)
+            .getChildProviderEx("campaigns");
+        list<auto> found = map $1, table.searchRecords();
+        assertEq(1, found.size(), "no channel is needed for a search");
+        checkCampaign(found[0]);
+        assertNothing(server.takeRequest().query.filter);
+
+        table.createRecord({"name": "Spring", "send_settings": {"send_strategy": "simple"}});
+        assertEq({"name": "Spring", "send_settings": {"send_strategy": "simple"}},
+            parse_json(server.takeRequest().body).data.attributes.definition);
+    }
+}

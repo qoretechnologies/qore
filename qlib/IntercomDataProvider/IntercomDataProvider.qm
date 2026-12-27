@@ -39,7 +39,7 @@
 module IntercomDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Intercom";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -164,6 +164,12 @@ module IntercomDataProvider {
 /** @page intercomdataproviderrelnotes Release Notes
 
 
+    @section intercomdataproviderv1_2 IntercomDataProvider v1.2
+    - updated the module to the Intercom API description of 2026-12-27, still revision <tt>2.16</tt>;
+      \c createConversation has the option \c message_type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+    - fixed \c createConversation, which refused the ID of every contact, as the API description declares it as a UUID
+
     @section intercomdataproviderv1_1_1 IntercomDataProvider v1.1.1
     - the events are found again when the service returns more than one page of results
       (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
@@ -202,9 +208,9 @@ module IntercomDataProvider {
 
     |!Property|!Value
     |Source|https://github.com/intercom/Intercom-OpenAPI <tt>descriptions/2.16/api.intercom.io.yaml</tt>
-    |SHA-256|\c 57be9a3f321bfc3b67a073f5ed14d1920a9450f5eb11a43caed8dfcdda14a2dc
+    |SHA-256|\c 812c23ffe93f401b129595577f6562adad67279e116a8bf51eeda7f5fa800473
     |Revision|<tt>2.16</tt>
-    |Imported|2026-08-13
+    |Imported|2026-12-27
 
     A request that sends no revision header rides whichever revision the workspace's app package happens to
     name, which means the same integration can behave differently in two workspaces and can change
@@ -212,8 +218,8 @@ module IntercomDataProvider {
     @ref IntercomRestClient::IntercomRestClientBase "IntercomRestClientBase" always sends it, and sends the
     one this description describes.
 
-    The committed copy is pruned to the exported operations and everything they reference - 15 of 164 paths
-    and 83 of 338 component schemas, 227 KB of the upstream 1.3 MB.  See
+    The committed copy is pruned to the exported operations and everything they reference - 21 of 170 paths
+    and 103 of 342 component schemas, 322 KB of the upstream 1.4 MB.  See
     @ref IntercomDataProvider::IntercomSchema "IntercomSchema" for what was repaired at import time and why.
 
     @section intercomdataprovider_actions Actions

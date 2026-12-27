@@ -432,8 +432,8 @@
           "message": "Vrátí pouze transakce daného typu"
         },
         "app.U3RyaXBl.action.bGlzdC1iYWxhbmNlLXRyYW5zYWN0aW9ucw.option.dHlwZQ.desc": {
-          "source": "Only returns transactions of the given type. One of: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund`, or `fee_credit_funding`.",
-          "message": "Vrátí pouze transakce daného typu. Jedna z hodnot: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund` nebo `fee_credit_funding`."
+          "source": "Only returns transactions of the given type. One of: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_dispute_provisional_credit`, `issuing_dispute_provisional_credit_reversal`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund`, or `fee_credit_funding`.",
+          "message": "Vrátí pouze transakce zadaného typu. Jedna z hodnot: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_dispute_provisional_credit`, `issuing_dispute_provisional_credit_reversal`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund` nebo `fee_credit_funding`."
         },
         "app.U3RyaXBl.action.bGlzdC1iYWxhbmNlLXRyYW5zYWN0aW9ucw.option.Y3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -759,6 +759,10 @@
           "source": "Product description",
           "message": "Popis produktu"
         },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YnVzaW5lc3NfcHJvZmlsZQ.field.c3BlY2lmaWVkX2NvbW1lcmNpYWxfdHJhbnNhY3Rpb25zX2FjdF91cmw.display_name": {
+          "source": "Specified commercial transactions act URL",
+          "message": "URL aktu pro určené komerční transakce"
+        },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YnVzaW5lc3NfcHJvZmlsZQ.field.c3VwcG9ydF9hZGRyZXNz.display_name": {
           "source": "Support address",
           "message": "Adresa podpory"
@@ -820,12 +824,12 @@
           "message": "Account token"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudF90b2tlbg.short_desc": {
-          "source": "An [account token](https://api.stripe.com#create_account_token), used to…",
-          "message": "[Token účtu](https://api.stripe.com#create_account_token) použitý k…"
+          "source": "An [account token](https://docs.stripe.com/api#create_account_token), used to…",
+          "message": "[Token účtu](https://docs.stripe.com/api#create_account_token), který slouží k…"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudF90b2tlbg.desc": {
-          "source": "An [account token](https://api.stripe.com#create_account_token), used to securely provide details to the account.",
-          "message": "[Account token](https://api.stripe.com#create_account_token) sloužící k bezpečnému předání údajů k účtu."
+          "source": "An [account token](https://docs.stripe.com/api#create_account_token), used to securely provide details to the account.",
+          "message": "[Token účtu](https://docs.stripe.com/api#create_account_token), který slouží k bezpečnému poskytnutí údajů účtu."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YnVzaW5lc3NfdHlwZQ.display_name": {
           "source": "Business type",
@@ -968,6 +972,14 @@
           "message": "Blik Payments"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipibGlrX3BheW1lbnRzIzc1ODU0MmYwYTczNDdiNzExYzJlZjVkNzFhNDg4YWI3M2Q1YWFhYjI4YzFmYTBmMWNkM2MxZTNjY2I0ZmU2NmY.field.cmVxdWVzdGVk.display_name": {
+          "source": "Requested",
+          "message": "Požádáno"
+        },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.Ymxpa19yZWN1cnJpbmdfcGF5bWVudHM.display_name": {
+          "source": "Blik recurring payments",
+          "message": "Opakované platby Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipibGlrX3JlY3VycmluZ19wYXltZW50cyM0NWZkNzEwM2I0ODJlNTFjNGEzYTA3YWNhN2QzMmE1ZDc2ZmU2N2NkZTJlZDExNWVlYmY5OGMyNWY2MGQ5OGYw.field.cmVxdWVzdGVk.display_name": {
           "source": "Requested",
           "message": "Požádáno"
         },
@@ -1227,6 +1239,14 @@
           "source": "Requested",
           "message": "Požádáno"
         },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.cGF5cGF5X3BheW1lbnRz.display_name": {
+          "source": "Paypay payments",
+          "message": "Platby Paypay"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjNTEwZDdlNjZmZGJiMThjNDkzNWUxMDA4MjZkNzdmZDk3YzQyZDAyZDg1MDg0MTFlNjBlYzVhNzViMTZmNmFhOQ.field.cmVxdWVzdGVk.display_name": {
+          "source": "Requested",
+          "message": "Požádáno"
+        },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.cGF5dG9fcGF5bWVudHM.display_name": {
           "source": "Payto payments",
           "message": "Platby Payto"
@@ -1296,6 +1316,14 @@
           "message": "Platby debetem SEPA"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzZXBhX2RlYml0X3BheW1lbnRzIzcwMzAzYThhNGQ1MWY1NGVmNzEwYzkzZjk4MzRlZWQzMDdlNWM4NDYwNTg2ZWI5Y2MxMDQxMTg5YjljOTM0N2U.field.cmVxdWVzdGVk.display_name": {
+          "source": "Requested",
+          "message": "Požádáno"
+        },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.c2VxdXJhX3BheW1lbnRz.display_name": {
+          "source": "Sequra payments",
+          "message": "Platby Sequra"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzZXF1cmFfcGF5bWVudHMjZWY5OWM5ODU1ZGNmNWVlNGQ1MjQ1NjhiMWQzMTczNzI4MjBiNmNmM2JhZTgxY2M2MTQ4NGQ3YzQzYmVlNzI5Mw.field.cmVxdWVzdGVk.display_name": {
           "source": "Requested",
           "message": "Požádáno"
         },
@@ -2370,6 +2398,70 @@
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlvdXRzI2ZhM2ExODZlNDM0NzdiZjc1N2FlMDJhMDc3MGQzMWQzYTFkOWJkNjQwN2JhMmZkMDEyMWY3MTcyNmY3YjkxYjQ.field.c3RhdGVtZW50X2Rlc2NyaXB0b3I.display_name": {
           "source": "Statement descriptor",
           "message": "Popis na výpisu"
+        },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.c2V0dGluZ3M.field.cGF5cGF5X3BheW1lbnRz.display_name": {
+          "source": "Paypay payments",
+          "message": "Platby Paypay"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.YWRkaXRpb25hbF9maWxlcw.display_name": {
+          "source": "Additional files",
+          "message": "Další soubory"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.Z29vZHNfdHlwZQ.display_name": {
+          "source": "Goods type",
+          "message": "Typ zboží"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.Z29vZHNfdHlwZQ.allowed-value.c3RyaW5nOmRpZ2l0YWxfY29udGVudA.display_name": {
+          "source": "digital_content",
+          "message": "digital_content"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.Z29vZHNfdHlwZQ.allowed-value.c3RyaW5nOm90aGVy.display_name": {
+          "source": "other",
+          "message": "jiné"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.c2l0ZQ.display_name": {
+          "source": "Site",
+          "message": "Web"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.YWNjZXNzaWJsZQ.display_name": {
+          "source": "Accessible",
+          "message": "Dostupný"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.aW5fZGV2ZWxvcG1lbnQ.display_name": {
+          "source": "In development",
+          "message": "Ve vývoji"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbl9kZXZlbG9wbWVudCM0Y2U3M2VkNDBiNTU2YTk4YmVmODQ2NWIyOTU2MjQwMTFiMGYyMzZhMzFmZTJmNzFkNjc3YWU5Yzk4OTJmOTRl.field.cGFzc3dvcmQ.display_name": {
+          "source": "Password",
+          "message": "Heslo"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbl9kZXZlbG9wbWVudCM0Y2U3M2VkNDBiNTU2YTk4YmVmODQ2NWIyOTU2MjQwMTFiMGYyMzZhMzFmZTJmNzFkNjc3YWU5Yzk4OTJmOTRl.field.dXNlcm5hbWU.display_name": {
+          "source": "Username",
+          "message": "Uživatelské jméno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.cmVzdHJpY3RlZA.display_name": {
+          "source": "Restricted",
+          "message": "S omezeným přístupem"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipyZXN0cmljdGVkI2JjZjZjOTBkMDkzZDUwOGQ4OGI5NjcwYWNjMzBlYmQ0OGM3Njc1YWI0MzQyOWNiM2I1ZDA4OTU3MjU1NTQyNjQ.field.cGF5bWVudF9mbG93X2ZpbGU.display_name": {
+          "source": "Payment flow file",
+          "message": "Soubor platebního procesu"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFjY2Vzc2libGU.display_name": {
+          "source": "accessible",
+          "message": "dostupný"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.allowed-value.c3RyaW5nOmluX2RldmVsb3BtZW50.display_name": {
+          "source": "in_development",
+          "message": "in_development"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.allowed-value.c3RyaW5nOnJlc3RyaWN0ZWQ.display_name": {
+          "source": "restricted",
+          "message": "s omezeným přístupem"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.c2V0dGluZ3M.field.c2VwYV9kZWJpdF9wYXltZW50cw.display_name": {
           "source": "SEPA debit payments",
@@ -3788,8 +3880,8 @@
           "message": "Zda okamžitě zúčtovat platbu"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWNoYXJnZQ.option.Y2FwdHVyZQ.desc": {
-          "source": "Whether to immediately capture the charge. Defaults to `true`. When `false`, the charge issues an authorization (or pre-authorization), and will need to be [captured](https://api.stripe.com#capture_charge) later. Uncaptured charges expire after a set number of days (7 by default). For more information, see the [authorizing charges and settling later](https://docs.stripe.com/charges/placing-a-hold) documentation.",
-          "message": "Zda se má platba okamžitě zúčtovat (capture). Výchozí hodnota je `true`. Pokud je nastavena hodnota `false`, platba vytvoří autorizaci (nebo předautorizaci) a bude ji nutné [zúčtovat](https://api.stripe.com#capture_charge) později. Nezúčtované platby vyprší po stanoveném počtu dní (ve výchozím nastavení 7). Další informace naleznete v dokumentaci k [autorizaci plateb a pozdějšímu vyrovnání](https://docs.stripe.com/charges/placing-a-hold)."
+          "source": "Whether to immediately capture the charge. Defaults to `true`. When `false`, the charge issues an authorization (or pre-authorization), and will need to be [captured](https://docs.stripe.com/api#capture_charge) later. Uncaptured charges expire after a set number of days (7 by default). For more information, see the [authorizing charges and settling later](https://docs.stripe.com/charges/placing-a-hold) documentation.",
+          "message": "Zda platbu okamžitě strhnout. Výchozí hodnota je `true`. Při hodnotě `false` platba vytvoří autorizaci (nebo předautorizaci) a bude ji třeba později [strhnout](https://docs.stripe.com/api#capture_charge). Nestržené platby po stanoveném počtu dnů (standardně 7) vyprší. Další informace najdete v dokumentaci o [autorizaci plateb a pozdějším vypořádání](https://docs.stripe.com/charges/placing-a-hold)."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWNoYXJnZQ.option.Y2FyZA.display_name": {
           "source": "Card",
@@ -4572,8 +4664,8 @@
           "message": "Předpona zákazníka používaná ke generování jedinečných čísel faktur"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVy.option.aW52b2ljZV9wcmVmaXg.desc": {
-          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 3–12 uppercase letters or numbers.",
-          "message": "Předpona zákazníka používaná ke generování jedinečných čísel faktur. Musí obsahovat 3–12 velkých písmen nebo číslic."
+          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 1–12 uppercase letters or numbers.",
+          "message": "Předpona zákazníka používaná ke generování jedinečných čísel faktur. Musí obsahovat 1–12 velkých písmen nebo číslic."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVy.option.aW52b2ljZV9zZXR0aW5ncw.display_name": {
           "source": "Invoice settings",
@@ -5632,8 +5724,8 @@
           "message": "Předpona zákazníka používaná ke generování jedinečných čísel faktur"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWN1c3RvbWVy.option.aW52b2ljZV9wcmVmaXg.desc": {
-          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 3–12 uppercase letters or numbers.",
-          "message": "Předpona zákazníka používaná ke generování jedinečných čísel faktur. Musí obsahovat 3–12 velkých písmen nebo číslic."
+          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 1–12 uppercase letters or numbers.",
+          "message": "Předpona zákazníka používaná ke generování jedinečných čísel faktur. Musí obsahovat 1–12 velkých písmen nebo číslic."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWN1c3RvbWVy.option.aW52b2ljZV9zZXR0aW5ncw.display_name": {
           "source": "Invoice settings",
@@ -6403,6 +6495,14 @@
           "source": "Usage gte",
           "message": "Použít pro větší než nebo rovno"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aXRlbXM.field.Y3VycmVudF90cmlhbA.display_name": {
+          "source": "Current trial",
+          "message": "Aktuální zkušební období"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjdXJyZW50X3RyaWFsIzI3Yjc3YjZhYzM0ZTViMzRiNThkNmM5MzA2ZmFiNmY3Yjc2ZTY4M2VkZjQxYmVhMmJkOWFkOGJlZTlhNmQxYTc.field.dHJpYWxfb2ZmZXI.display_name": {
+          "source": "Trial offer",
+          "message": "Zkušební nabídka"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aXRlbXM.field.ZGlzY291bnRz.display_name": {
           "source": "Discounts",
           "message": "Slevy"
@@ -6540,8 +6640,8 @@
           "message": "Časová značka Unix představující konec zkušebního období zákazníka…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfZW5k.desc": {
-          "source": "Unix timestamp representing the end of the trial period the customer will get before being charged for the first time. If set, trial_end will override the default trial period of the plan the customer is being subscribed to. The special value `now` can be provided to end the customer's trial immediately. Can be at most two years from `billing_cycle_anchor`. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials) to learn more.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
-          "message": "Časové razítko Unix představující konec zkušebního období, které zákazník získá před prvním naúčtováním poplatku. Je-li nastaveno, trial_end přepíše výchozí zkušební období plánu, k němuž je zákazník přihlašován. Speciální hodnotu `now` lze zadat pro okamžité ukončení zkušebního období zákazníka. Může být nanejvýš dva roky od `billing_cycle_anchor`. Další informace naleznete v části [Používání zkušebních období u předplatných](https://docs.stripe.com/billing/subscriptions/trials).\n\nTato hodnota se odesílá jako celé číslo představující počet sekund od 1970-01-01Z."
+          "source": "Unix timestamp representing the end of the trial period the customer will get before being charged for the first time. If set, trial_end will override the default trial period of the plan the customer is being subscribed to. The special value `now` can be provided to end the customer's trial immediately. Can be at most two years from `billing_cycle_anchor`. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials/free-trials) to learn more.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
+          "message": "Unixové časové razítko představující konec zkušebního období, které zákazník dostane, než mu bude poprvé účtována platba. Je-li nastaveno, trial_end přepíše výchozí zkušební období tarifu, který si zákazník předplácí. Speciální hodnotou `now` lze zkušební období zákazníka ukončit okamžitě. Může být nejvýše dva roky od `billing_cycle_anchor`. Další informace najdete v článku [Používání zkušebních období u předplatných](https://docs.stripe.com/billing/subscriptions/trials/free-trials).\n\nTato hodnota se odesílá jako celé číslo udávající počet sekund od 1970-01-01Z."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.YmlsbGluZ19jeWNsZV9hbmNob3I.display_name": {
           "source": "Billing cycle anchor",
@@ -6987,7 +7087,7 @@
           "source": "Payment method options",
           "message": "Možnosti platební metody"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.YWNzc19kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.YWNzc19kZWJpdA.display_name": {
           "source": "Acss debit",
           "message": "Acss debet"
         },
@@ -7023,7 +7123,7 @@
           "source": "microdeposits",
           "message": "malé vklady"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.YmFuY29udGFjdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.YmFuY29udGFjdA.display_name": {
           "source": "Bancontact",
           "message": "Bancontact"
         },
@@ -7047,7 +7147,127 @@
           "source": "nl",
           "message": "nl"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.Y2FyZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.YmlsbGll.display_name": {
+          "source": "Billie",
+          "message": "Billie"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipiaWxsaWVBbnlPZiM1YWVkMGE4ZDU1MjA4ZWJkNjExOWFhNmY5NmJmNGZjODYyMmI5MDMxMGRkMWM0OGJkZTIzMDA0NjU3MDllMWZk.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "Údaje o společnosti"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "Registrovaná adresa"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Město"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Země"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "Řádek1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "Řádek2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "Poštovní směrovací číslo"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "Stát"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "Registrovaný název"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "Číslo registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "Typ registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "DPH"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.Ymxpaw.display_name": {
+          "source": "Blik",
+          "message": "Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipibGlrQW55T2YjMTE1ODhmZDIwNmNiOTQ5YTE4ZDNkMTNmMGJkYWEyMzNhY2RkZGQ2ODIwOTZkNWFlZDYzOWZiNDMyZDkyY2IxYg.field.bWFuZGF0ZV9vcHRpb25z.display_name": {
+          "source": "Mandate options",
+          "message": "Možnosti povinnosti"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOiptYW5kYXRlX29wdGlvbnMjNTU1ODRkZmM5ODkxZTFiZGU5ZThhMmVlNWRhNzQzNzI3ZmQyMDg0MzYwNmQxZGI3NDAwZmU4ZDFlYWUwYThlOQ.field.ZXhwaXJlc19hdA.display_name": {
+          "source": "Expires at",
+          "message": "Platnost do"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.Y2FyZA.display_name": {
           "source": "Card",
           "message": "Karta"
         },
@@ -7175,7 +7395,7 @@
           "source": "challenge",
           "message": "výzva"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
           "source": "Customer balance",
           "message": "Zůstatek zákazníka"
         },
@@ -7199,11 +7419,11 @@
           "source": "Funding type",
           "message": "Typ financování"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.a29uYmluaQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.a29uYmluaQ.display_name": {
           "source": "Konbini",
           "message": "Konbini"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.cGF5dG8.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
         },
@@ -7259,7 +7479,7 @@
           "source": "utility",
           "message": "služby"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.cGl4.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.cGl4.display_name": {
           "source": "Pix",
           "message": "Pix"
         },
@@ -7291,6 +7511,10 @@
           "source": "End date",
           "message": "Koncové datum"
         },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.dXNfYmFua19hY2NvdW50.display_name": {
+          "source": "Us bank account",
+          "message": "Bankovní účet Us"
+        },
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOiptYW5kYXRlX29wdGlvbnMjYzhkMGE5YmJkZDczYWVlOGY0ZDVkYTM3NmQxMTQ4YTMwNTg3MjBmODEzYzkyZjFhODY3MmYxZGVhMDM4ZTkxMw.field.cGF5bWVudF9zY2hlZHVsZQ.display_name": {
           "source": "Payment schedule",
           "message": "Plán platby"
@@ -7315,21 +7539,17 @@
           "source": "yearly",
           "message": "ročně"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.c2VwYV9kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.c2VwYV9kZWJpdA.display_name": {
           "source": "SEPA debit",
           "message": "Debet SEPA"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.dXBp.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.dXBp.display_name": {
           "source": "Upi",
           "message": "Upi"
         },
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOip1cGlBbnlPZiNhMGUxYTVmYzU4ZGI3NDljZjVjNWVmZDJkZDA0MDk0MDgyZmM4MmJhYjU2NTMzY2RkNGE5ODI0YWQyYjUzMzM3.field.bWFuZGF0ZV9vcHRpb25z.display_name": {
           "source": "Mandate options",
           "message": "Možnosti povinnosti"
-        },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.dXNfYmFua19hY2NvdW50.display_name": {
-          "source": "Us bank account",
-          "message": "Bankovní účet Us"
         },
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOip1c19iYW5rX2FjY291bnRBbnlPZiNhMTYxNDk1N2I1OTJiODlhMmVhMjg3MGQyOTU1ZmM3ODkwOTE2YWQ3NGFlN2ZjNjM3YzA5OWFhMDY1ODhlNzI2.field.ZmluYW5jaWFsX2Nvbm5lY3Rpb25z.display_name": {
           "source": "Financial connections",
@@ -7472,8 +7692,8 @@
           "message": "Udává, zda se má hodnota 'trial_period_days' plánu použít pro předplatné"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfZnJvbV9wbGFu.desc": {
-          "source": "Indicates if a plan's `trial_period_days` should be applied to the subscription. Setting `trial_end` per subscription is preferred, and this defaults to `false`. Setting this flag to `true` together with `trial_end` is not allowed. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials) to learn more.",
-          "message": "Určuje, zda se má na předplatné použít `trial_period_days` plánu. Preferuje se nastavení `trial_end` pro jednotlivá předplatná a výchozí hodnota je `false`. Nastavení tohoto příznaku na `true` společně s `trial_end` není povoleno. Další informace naleznete v části [Používání zkušebních období u předplatných](https://docs.stripe.com/billing/subscriptions/trials)."
+          "source": "Indicates if a plan's `trial_period_days` should be applied to the subscription. Setting `trial_end` per subscription is preferred, and this defaults to `false`. Setting this flag to `true` together with `trial_end` is not allowed. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials/free-trials) to learn more.",
+          "message": "Určuje, zda se na předplatné má použít `trial_period_days` tarifu. Upřednostňuje se nastavení `trial_end` u jednotlivých předplatných a výchozí hodnota je `false`. Nastavit tento příznak na `true` společně s `trial_end` není povoleno. Další informace najdete v článku [Používání zkušebních období u předplatných](https://docs.stripe.com/billing/subscriptions/trials/free-trials)."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfcGVyaW9kX2RheXM.display_name": {
           "source": "Trial period days",
@@ -7484,8 +7704,8 @@
           "message": "Celé číslo představující počet dní zkušebního období před účtováním…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfcGVyaW9kX2RheXM.desc": {
-          "source": "Integer representing the number of trial period days before the customer is charged for the first time. This will always overwrite any trials that might apply via a subscribed plan. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials) to learn more.",
-          "message": "Celé číslo představující počet dní zkušebního období, než bude zákazníkovi poprvé naúčtován poplatek. Toto vždy přepíše jakákoli zkušební období, která by mohla platit prostřednictvím předplaceného plánu. Další informace naleznete v části [Používání zkušebních období u předplatných](https://docs.stripe.com/billing/subscriptions/trials)."
+          "source": "Integer representing the number of trial period days before the customer is charged for the first time. This will always overwrite any trials that might apply via a subscribed plan. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials/free-trials) to learn more.",
+          "message": "Celé číslo udávající počet dnů zkušebního období, než bude zákazníkovi poprvé účtována platba. Vždy přepíše jakákoli zkušební období, která by mohla platit prostřednictvím předplaceného tarifu. Další informace najdete v článku [Používání zkušebních období u předplatných](https://docs.stripe.com/billing/subscriptions/trials/free-trials)."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfc2V0dGluZ3M.display_name": {
           "source": "Trial settings",
@@ -7503,19 +7723,31 @@
           "source": "End behavior",
           "message": "Chování konce"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.YmlsbGluZ19jeWNsZV9hbmNob3I.display_name": {
+          "source": "Billing cycle anchor",
+          "message": "Kotva zúčtovacího cyklu"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.YmlsbGluZ19jeWNsZV9hbmNob3I.allowed-value.c3RyaW5nOm5vdw.display_name": {
+          "source": "now",
+          "message": "nyní"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.YmlsbGluZ19jeWNsZV9hbmNob3I.allowed-value.c3RyaW5nOnVuY2hhbmdlZA.display_name": {
+          "source": "unchanged",
+          "message": "beze změny"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.display_name": {
           "source": "Missing payment method",
           "message": "Chybějící platební metoda"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNhbmNlbA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNhbmNlbA.display_name": {
           "source": "cancel",
           "message": "zrušit"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNyZWF0ZV9pbnZvaWNl.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNyZWF0ZV9pbnZvaWNl.display_name": {
           "source": "create_invoice",
           "message": "vytvořit_fakturu"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOnBhdXNl.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOnBhdXNl.display_name": {
           "source": "pause",
           "message": "pozastavit"
         },
@@ -8155,7 +8387,7 @@
           "source": "Payment method options",
           "message": "Možnosti platební metody"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YWNzc19kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YWNzc19kZWJpdA.display_name": {
           "source": "Acss debit",
           "message": "Acss debet"
         },
@@ -8191,7 +8423,7 @@
           "source": "microdeposits",
           "message": "malé vklady"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YmFuY29udGFjdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmFuY29udGFjdA.display_name": {
           "source": "Bancontact",
           "message": "Bancontact"
         },
@@ -8215,7 +8447,123 @@
           "source": "nl",
           "message": "nl"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y2FyZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmlsbGll.display_name": {
+          "source": "Billie",
+          "message": "Billie"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "Údaje o společnosti"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "Registrovaná adresa"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Město"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Země"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "Řádek1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "Řádek2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "Poštovní směrovací číslo"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "Stát"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "Registrovaný název"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "Číslo registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "Typ registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "DPH"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.cmVmZXJlbmNl.display_name": {
+          "source": "Reference",
+          "message": "Reference"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Ymxpaw.display_name": {
+          "source": "Blik",
+          "message": "Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y2FyZA.display_name": {
           "source": "Card",
           "message": "Karta"
         },
@@ -8275,7 +8623,7 @@
           "source": "challenge",
           "message": "výzva"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
           "source": "Customer balance",
           "message": "Zůstatek zákazníka"
         },
@@ -8299,11 +8647,11 @@
           "source": "Funding type",
           "message": "Typ financování"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.a29uYmluaQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.a29uYmluaQ.display_name": {
           "source": "Konbini",
           "message": "Konbini"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGF5dG8.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
         },
@@ -8367,7 +8715,7 @@
           "source": "utility",
           "message": "služby"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGl4.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGl4.display_name": {
           "source": "Pix",
           "message": "Pix"
         },
@@ -8387,11 +8735,11 @@
           "source": "Expires after seconds",
           "message": "Vyprší po sekundách"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.c2VwYV9kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.c2VwYV9kZWJpdA.display_name": {
           "source": "SEPA debit",
           "message": "Debet SEPA"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXBp.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXBp.display_name": {
           "source": "Upi",
           "message": "Upi"
         },
@@ -8419,7 +8767,7 @@
           "source": "End date",
           "message": "Koncové datum"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXNfYmFua19hY2NvdW50.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXNfYmFua19hY2NvdW50.display_name": {
           "source": "Us bank account",
           "message": "Bankovní účet Us"
         },
@@ -8488,12 +8836,12 @@
           "message": "Vykreslování"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.cmVuZGVyaW5n.short_desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on…",
-          "message": "Nastavení vykreslování řídící způsob zobrazení faktury na…"
+          "source": "The rendering-related settings that control how invoices render in…",
+          "message": "Nastavení související s vykreslováním, která určují, jak se faktury vykreslují v…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.cmVuZGVyaW5n.desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on customer-facing surfaces such as PDF and Hosted Invoice Page.",
-          "message": "Nastavení vykreslování, která určují, jak se faktura zobrazuje na plochách určených pro zákazníky, jako je PDF a stránka Hosted Invoice Page."
+          "source": "The rendering-related settings that control how invoices render in customer-facing interfaces such as the PDF or hosted invoice page.",
+          "message": "Nastavení související s vykreslováním, která určují, jak se faktury vykreslují v rozhraních pro zákazníky, například v PDF nebo na hostované stránce faktury."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.cmVuZGVyaW5n.field.YW1vdW50X3RheF9kaXNwbGF5.display_name": {
           "source": "Amount tax display",
@@ -9123,7 +9471,7 @@
           "source": "Payment method options",
           "message": "Možnosti platební metody"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YWNzc19kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YWNzc19kZWJpdA.display_name": {
           "source": "Acss debit",
           "message": "Acss debet"
         },
@@ -9159,7 +9507,7 @@
           "source": "microdeposits",
           "message": "malé vklady"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YmFuY29udGFjdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmFuY29udGFjdA.display_name": {
           "source": "Bancontact",
           "message": "Bancontact"
         },
@@ -9183,7 +9531,123 @@
           "source": "nl",
           "message": "nl"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y2FyZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmlsbGll.display_name": {
+          "source": "Billie",
+          "message": "Billie"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "Údaje o společnosti"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "Registrovaná adresa"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Město"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Země"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "Řádek1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "Řádek2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "Poštovní směrovací číslo"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "Stát"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "Registrovaný název"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "Číslo registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "Typ registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "DPH"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.cmVmZXJlbmNl.display_name": {
+          "source": "Reference",
+          "message": "Reference"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Ymxpaw.display_name": {
+          "source": "Blik",
+          "message": "Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y2FyZA.display_name": {
           "source": "Card",
           "message": "Karta"
         },
@@ -9243,7 +9707,7 @@
           "source": "challenge",
           "message": "výzva"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
           "source": "Customer balance",
           "message": "Zůstatek zákazníka"
         },
@@ -9267,11 +9731,11 @@
           "source": "Funding type",
           "message": "Typ financování"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.a29uYmluaQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.a29uYmluaQ.display_name": {
           "source": "Konbini",
           "message": "Konbini"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGF5dG8.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
         },
@@ -9335,7 +9799,7 @@
           "source": "utility",
           "message": "služby"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGl4.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGl4.display_name": {
           "source": "Pix",
           "message": "Pix"
         },
@@ -9355,11 +9819,11 @@
           "source": "Expires after seconds",
           "message": "Vyprší po sekundách"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.c2VwYV9kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.c2VwYV9kZWJpdA.display_name": {
           "source": "SEPA debit",
           "message": "Debet SEPA"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXBp.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXBp.display_name": {
           "source": "Upi",
           "message": "Upi"
         },
@@ -9387,7 +9851,7 @@
           "source": "End date",
           "message": "Koncové datum"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXNfYmFua19hY2NvdW50.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXNfYmFua19hY2NvdW50.display_name": {
           "source": "Us bank account",
           "message": "Bankovní účet Us"
         },
@@ -9436,12 +9900,12 @@
           "message": "Vykreslování"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.cmVuZGVyaW5n.short_desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on…",
-          "message": "Nastavení vykreslování řídící způsob zobrazení faktury na…"
+          "source": "The rendering-related settings that control how invoices render in…",
+          "message": "Nastavení související s vykreslováním, která určují, jak se faktury vykreslují v…"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.cmVuZGVyaW5n.desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on customer-facing surfaces such as PDF and Hosted Invoice Page.",
-          "message": "Nastavení vykreslování, která určují, jak se faktura zobrazuje na plochách určených pro zákazníky, jako je PDF a stránka Hosted Invoice Page."
+          "source": "The rendering-related settings that control how invoices render in customer-facing interfaces such as the PDF or hosted invoice page.",
+          "message": "Nastavení související s vykreslováním, která určují, jak se faktury vykreslují v rozhraních pro zákazníky, například v PDF nebo na hostované stránce faktury."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.cmVuZGVyaW5n.field.YW1vdW50X3RheF9kaXNwbGF5.display_name": {
           "source": "Amount tax display",
@@ -9876,8 +10340,8 @@
           "message": "ID zákazníka (Customer), kterému tento PaymentIntent patří, pokud existuje"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.Y3VzdG9tZXI.desc": {
-          "source": "ID of the Customer this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Customers cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Customer after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Customer instead.",
-          "message": "ID zákazníka (Customer), kterému tento PaymentIntent patří, pokud existuje.\n\nPlatební metody přiřazené k jiným zákazníkům nelze s tímto PaymentIntent použít.\n\nPokud je nastaveno [setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage) a platební metoda tohoto PaymentIntent není `card_present`, platební metoda se přiřadí k zákazníkovi poté, co byl PaymentIntent potvrzen a jsou dokončeny všechny požadované akce od uživatele. Pokud je platební metoda `card_present` a nejedná se o digitální peněženku, vytvoří se a přiřadí k zákazníkovi platební metoda [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) reprezentující kartu."
+          "source": "ID of the Customer this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Customers cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Customer after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Customer instead.",
+          "message": "ID zákazníka, ke kterému tento PaymentIntent patří, pokud existuje.\n\nPlatební metody přiřazené jiným zákazníkům nelze s tímto PaymentIntent použít.\n\nPokud je nastaveno [setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage) a platební metoda tohoto PaymentIntent není `card_present`, přiřadí se platební metoda zákazníkovi poté, co byl PaymentIntent potvrzen a byly dokončeny všechny požadované akce uživatele. Pokud je platební metoda `card_present` a nejde o digitální peněženku, vytvoří se místo toho platební metoda [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) představující kartu a přiřadí se zákazníkovi."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -10180,8 +10644,8 @@
           "message": "ID účtu zastupujícího zákazníka, kterému tento PaymentIntent patří…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.Y3VzdG9tZXJfYWNjb3VudA.desc": {
-          "source": "ID of the Account representing the customer that this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Accounts cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Account after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Account instead.",
-          "message": "ID účtu (Account) reprezentujícího zákazníka, kterému tento PaymentIntent patří, pokud existuje.\n\nPlatební metody přiřazené k jiným účtům nelze s tímto PaymentIntent použít.\n\nPokud je nastaveno [setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage) a platební metoda tohoto PaymentIntent není `card_present`, platební metoda se přiřadí k účtu poté, co byl PaymentIntent potvrzen a jsou dokončeny všechny požadované akce od uživatele. Pokud je platební metoda `card_present` a nejedná se o digitální peněženku, vytvoří se a přiřadí k účtu platební metoda [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) reprezentující kartu."
+          "source": "ID of the Account representing the customer that this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Accounts cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Account after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Account instead.",
+          "message": "ID účtu představujícího zákazníka, ke kterému tento PaymentIntent patří, pokud existuje.\n\nPlatební metody přiřazené jiným účtům nelze s tímto PaymentIntent použít.\n\nPokud je nastaveno [setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage) a platební metoda tohoto PaymentIntent není `card_present`, přiřadí se platební metoda k účtu poté, co byl PaymentIntent potvrzen a byly dokončeny všechny požadované akce uživatele. Pokud je platební metoda `card_present` a nejde o digitální peněženku, vytvoří se místo toho platební metoda [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) představující kartu a přiřadí se k účtu."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.ZXJyb3Jfb25fcmVxdWlyZXNfYWN0aW9u.display_name": {
           "source": "Error on requires action",
@@ -10356,8 +10820,8 @@
           "message": "ID platební metody…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Q.desc": {
-          "source": "ID of the payment method (a PaymentMethod, Card, or [compatible Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility) object) to attach to this PaymentIntent.\n\nIf you omit this parameter with `confirm=true`, `customer.default_source` attaches as this PaymentIntent's payment instrument to improve migration for users of the Charges API. We recommend that you explicitly provide the `payment_method` moving forward.\nIf the payment method is attached to a Customer, you must also provide the ID of that Customer as the [customer](https://api.stripe.com#create_payment_intent-customer) parameter of this PaymentIntent.",
-          "message": "ID platební metody (objekt PaymentMethod, Card nebo [kompatibilní Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility)), která se má připojit k tomuto objektu PaymentIntent.\n\nPokud tento parametr vynecháte s `confirm=true`, připojí se `customer.default_source` jako platební nástroj tohoto objektu PaymentIntent z důvodu snazší migrace pro uživatele rozhraní Charges API. Do budoucna doporučujeme explicitně uvádět `payment_method`.\nPokud je platební metoda připojena k zákazníkovi, musíte také uvést ID tohoto zákazníka jako parametr [customer](https://api.stripe.com#create_payment_intent-customer) tohoto objektu PaymentIntent."
+          "source": "ID of the payment method (a PaymentMethod, Card, or [compatible Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility) object) to attach to this PaymentIntent.\n\nIf you omit this parameter with `confirm=true`, `customer.default_source` attaches as this PaymentIntent's payment instrument to improve migration for users of the Charges API. We recommend that you explicitly provide the `payment_method` moving forward.\nIf the payment method is attached to a Customer, you must also provide the ID of that Customer as the [customer](https://docs.stripe.com/api#create_payment_intent-customer) parameter of this PaymentIntent.",
+          "message": "ID platební metody (objekt PaymentMethod, Card nebo [kompatibilní Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility)), která se má přiřadit k tomuto PaymentIntent.\n\nPokud tento parametr při `confirm=true` vynecháte, přiřadí se jako platební nástroj tohoto PaymentIntent `customer.default_source`, aby se uživatelům Charges API usnadnila migrace. Do budoucna doporučujeme `payment_method` uvádět výslovně.\nPokud je platební metoda přiřazena zákazníkovi, musíte také uvést ID tohoto zákazníka jako parametr [customer](https://docs.stripe.com/api#create_payment_intent-customer) tohoto PaymentIntent."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfY29uZmlndXJhdGlvbg.display_name": {
           "source": "Payment method configuration",
@@ -11099,6 +11563,10 @@
           "source": "PayPal",
           "message": "PayPal"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.cGF5cGF5.display_name": {
+          "source": "Paypay",
+          "message": "Paypay"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
@@ -11154,6 +11622,10 @@
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcGFfZGViaXQjMDY1M2U1NmFmODI5YmJlNjY0NjU1ODZjYWRmZjk0NDdkNGE5MDg4ODM5N2IwZTI5ZTBmZjViNDNlZWZlY2Y1NQ.field.aWJhbg.display_name": {
           "source": "IBAN",
           "message": "IBAN"
+        },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.c2VxdXJh.display_name": {
+          "source": "Sequra",
+          "message": "Sequra"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.c29mb3J0.display_name": {
           "source": "Sofort",
@@ -11351,6 +11823,10 @@
           "source": "paypal",
           "message": "paypal"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnBheXBheQ.display_name": {
+          "source": "paypay",
+          "message": "paypay"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnBheXRv.display_name": {
           "source": "payto",
           "message": "payto"
@@ -11382,6 +11858,10 @@
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNlcGFfZGViaXQ.display_name": {
           "source": "sepa_debit",
           "message": "SEPA debet"
+        },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNlcXVyYQ.display_name": {
+          "source": "sequra",
+          "message": "sequra"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNvZm9ydA.display_name": {
           "source": "sofort",
@@ -11879,13 +12359,121 @@
           "source": "Billie",
           "message": "Billie"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mI2ViZjFjMWRjNTQ4NDFmODM5NDYzMmVlZGYwMzk1MGM3NGI3NTUyNzA1YWE1MDVmOWExZWUxYWI4OTIzNmRlYmI.field.Y2FwdHVyZV9tZXRob2Q.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.Y2FwdHVyZV9tZXRob2Q.display_name": {
           "source": "Capture method",
           "message": "Způsob stržení"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mI2ViZjFjMWRjNTQ4NDFmODM5NDYzMmVlZGYwMzk1MGM3NGI3NTUyNzA1YWE1MDVmOWExZWUxYWI4OTIzNmRlYmI.field.Y2FwdHVyZV9tZXRob2Q.allowed-value.c3RyaW5nOm1hbnVhbA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.Y2FwdHVyZV9tZXRob2Q.allowed-value.c3RyaW5nOm1hbnVhbA.display_name": {
           "source": "manual",
           "message": "manual"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "Údaje o společnosti"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "Registrovaná adresa"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Město"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Země"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "Řádek1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "Řádek2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "Poštovní směrovací číslo"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "Stát"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "Registrovaný název"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "Číslo registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "Typ registrace"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "DPH"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.cmVmZXJlbmNl.display_name": {
+          "source": "Reference",
+          "message": "Reference"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.Yml6dW0.display_name": {
           "source": "Bizum",
@@ -11895,17 +12483,29 @@
           "source": "Blik",
           "message": "Blik"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiM5ZDk5ZWUzMTQ0YjY4NDgxOGFiZTkyMjNiNWJkNzkyMTQ0NTZmMjc1OWVkYjlhYmJjYWRjMjEyMTE3YjUyMzE1.field.Y29kZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.Y29kZQ.display_name": {
           "source": "Code",
           "message": "Kód"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiM5ZDk5ZWUzMTQ0YjY4NDgxOGFiZTkyMjNiNWJkNzkyMTQ0NTZmMjc1OWVkYjlhYmJjYWRjMjEyMTE3YjUyMzE1.field.c2V0dXBfZnV0dXJlX3VzYWdl.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.bWFuZGF0ZV9vcHRpb25z.display_name": {
+          "source": "Mandate options",
+          "message": "Možnosti povinnosti"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6Km1hbmRhdGVfb3B0aW9ucyNkMTYzYmQ4OTBiOWIyMWE3YjMzZDUxZGU4YjQ2NjljMDNiZTYwNWM5ZGNhNjM3NTBjMDdiNTFmNjc1ZmVhNDgx.field.ZXhwaXJlc19hdA.display_name": {
+          "source": "Expires at",
+          "message": "Platnost do"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.c2V0dXBfZnV0dXJlX3VzYWdl.display_name": {
           "source": "Setup future usage",
           "message": "Nastavit budoucí použití"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiM5ZDk5ZWUzMTQ0YjY4NDgxOGFiZTkyMjNiNWJkNzkyMTQ0NTZmMjc1OWVkYjlhYmJjYWRjMjEyMTE3YjUyMzE1.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
           "source": "none",
           "message": "none"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm9mZl9zZXNzaW9u.display_name": {
+          "source": "off_session",
+          "message": "off_session"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.Ym9sZXRv.display_name": {
           "source": "Boleto",
@@ -13231,6 +13831,10 @@
           "source": "off_session",
           "message": "off_session"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.cGF5cGF5.display_name": {
+          "source": "Paypay",
+          "message": "Paypay"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
@@ -13535,6 +14139,26 @@
           "source": "Target date",
           "message": "Cílové datum"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.c2VxdXJh.display_name": {
+          "source": "Sequra",
+          "message": "Sequra"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.Y2FwdHVyZV9tZXRob2Q.display_name": {
+          "source": "Capture method",
+          "message": "Způsob stržení"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.Y2FwdHVyZV9tZXRob2Q.allowed-value.c3RyaW5nOm1hbnVhbA.display_name": {
+          "source": "manual",
+          "message": "manual"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.c2V0dXBfZnV0dXJlX3VzYWdl.display_name": {
+          "source": "Setup future usage",
+          "message": "Nastavit budoucí použití"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
+          "source": "none",
+          "message": "none"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.c29mb3J0.display_name": {
           "source": "Sofort",
           "message": "Sofort"
@@ -13806,18 +14430,6 @@
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnppcEFueU9mIzg0OTAyYzRjZmI2MmQ2ZGNhODI5Y2RmY2RmMGI5MzRjNGQ2MjExZDZkNTZjNzVmOThkZTZmNWI4NTk2MDk2MGQ.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
           "source": "none",
           "message": "none"
-        },
-        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfdHlwZXM.display_name": {
-          "source": "Payment method types",
-          "message": "Typy platebních metod"
-        },
-        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfdHlwZXM.short_desc": {
-          "source": "The list of payment method types (for example, a card) that this PaymentIntent…",
-          "message": "Seznam typů platebních metod (např. karta), které tento PaymentIntent…"
-        },
-        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfdHlwZXM.desc": {
-          "source": "The list of payment method types (for example, a card) that this PaymentIntent can use. If you don't provide this, Stripe will dynamically show relevant payment methods from your [payment method settings](https://dashboard.stripe.com/settings/payment_methods). A list of valid payment method types can be found [here](https://docs.stripe.com/api/payment_methods/object#payment_method_object-type).",
-          "message": "Seznam typů platebních metod (například karta), které může tento PaymentIntent použít. Pokud jej nezadáte, Stripe bude dynamicky zobrazovat relevantní platební metody z vašeho [nastavení platebních metod](https://dashboard.stripe.com/settings/payment_methods). Seznam platných typů platebních metod naleznete [zde](https://docs.stripe.com/api/payment_methods/object#payment_method_object-type)."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cmFkYXJfb3B0aW9ucw.display_name": {
           "source": "Radar options",
