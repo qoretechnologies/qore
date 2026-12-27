@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.52";
+    version = "3.53";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2407,6 +2407,19 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_53 DataProvider v3.53
+    - restricted code gets the generic API call child
+      (@ref DataProvider::AbstractDataProvider::GenericApiCallChildName "__call__") of a provider that is lent to
+      it; its calls are made under the network policy and the limits of that code
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - @ref DataProvider::AbstractDataProvider::getRestClientForGenericCall() "getRestClientForGenericCall()" returns
+      @ref nothing to restricted code for every provider that it did not create, as it did already for the providers
+      whose client is found by reflection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - columnar filters, the group-by processor and processors that work on blocks give a DataFrame also for a DataFrame
+      that is lent to a sandboxed Program that cannot use reflection, instead of \c REFLECTION-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section dataprovider_v3_52 DataProvider v3.52
     - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",

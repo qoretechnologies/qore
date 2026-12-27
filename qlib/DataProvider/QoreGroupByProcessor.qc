@@ -146,9 +146,6 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         #! True if the pending output shape has been set for the current accumulation window
         bool pending_output_shape_set = False;
 
-        #! Runtime DataFrame class captured from DataFrameBlock input for shape-preserving flushes
-        *Class pending_dataframe_class;
-
         #! Native DataFrame aggregate input for simple single-block DataFrameBlock inputs
         *auto pending_dataframe_native_input;
 
@@ -461,7 +458,6 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         remove groups;
         pending_output_shape = cast<enum<DataProviderShape>>(DataProviderShape::RowRecords);
         pending_output_shape_set = False;
-        remove pending_dataframe_class;
         remove pending_dataframe_native_input;
     }
 
@@ -536,12 +532,11 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             return;
         }
         DataProviderShape output_shape = pending_output_shape;
-        *Class dataframe_class = pending_dataframe_class;
         clearAccumulatedState();
 
         switch (output_shape) {
             case DataProviderShape::DataFrameBlock:
-                enqueue(dataframe_class.newObject(results));
+                enqueue(AbstractDataProcessor::getDataFrameClass().newObject(results));
                 return;
             case DataProviderShape::BufferColumns:
                 enqueue(AbstractDataProcessor::getDataFrameClass().newObject(results).toColumnarResult());
@@ -575,7 +570,6 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         switch (shape) {
             case DataProviderShape::DataFrameBlock:
                 updatePendingOutputShape(DataProviderShape::DataFrameBlock);
-                pending_dataframe_class = Class::getClass(records);
                 if (!groups.size() && !exists pending_dataframe_native_input && canUseNativeDataFrameAggregate()) {
                     pending_dataframe_native_input = records;
                     return;
