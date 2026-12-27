@@ -463,7 +463,8 @@ public:
     QoreIRValue lowerContainerElement(const QoreValue& expr, std::string& error);
     QoreIRValue lowerParseHash(const QoreValue& expr, std::string& error);
     //! Returns true if a value can be NOTHING although its parse type does not accept NOTHING: a read of an lvalue
-    //! that may have no value, +, - or * of two such values (qore#5937), or ?: with such a value (qore#9961)
+    //! that may have no value, +, - or * of two such values (qore#5937), ?: with such a value (qore#9961), or
+    //! foldl or foldr over a list or an iterator
     DLLLOCAL bool valueMayBeNothingDespiteType(const QoreValue& value) const;
 
     //! Returns true if the typed operation (given by its int opcode) of the operands does not give the result of the

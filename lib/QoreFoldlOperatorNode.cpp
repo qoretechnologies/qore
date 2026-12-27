@@ -371,6 +371,7 @@ int QoreFoldlOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
     } else if (is_single_value_type(iteratorTypeInfo)) {
         // the fold of a value that is no list and no iterator is the value
         parse_context.typeInfo = iteratorTypeInfo;
+        single_source = QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_NOTHING) == QTI_NOT_EQUAL;
     } else if (QoreTypeInfo::hasType(iteratorTypeInfo)
             && QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL
             && QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL) {

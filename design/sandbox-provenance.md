@@ -629,10 +629,12 @@ the host's subclass that restricted code calls keeps its access. A non-library m
 Program-added module directory) that restricted code loads first takes that code's restrictions as its own options
 (`get_inherited_module_parse_options()` / `QoreModuleDependencyRestrictionHelper`), so its classes are restricted code
 too for `lentStateDenied()`, while library modules found on the process-wide module path keep their own options
-(`qore_module_load_has_own_options()`, qore#6874); in either case, `lent_state` propagation follows active lent-state
-receiver derivation (`qore_in_lent_state_method()`), not the module Program's inherited parse options, so host-lent
-objects of a restricted-first-loaded module still protect their derived objects and a restricted borrower's own objects
-of that module still do not get `lent_state`. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
+(`qore_module_load_has_own_options()`, qore#6874), also when trusted code added that directory to the Program's module
+path in another spelling, such as one with `..` or through a link (qore#10198); in either case, `lent_state`
+propagation follows active lent-state receiver derivation (`qore_in_lent_state_method()`), not the module Program's
+inherited parse options, so host-lent objects of a restricted-first-loaded module still protect their derived objects
+and a restricted borrower's own objects of that module still do not get `lent_state`. So the member reads, writes,
+lvalue operations, slices, whole-object reads and non-public method
 calls of every execution mode refuse it, through the paths that already check sandboxed classes;
 `QoreSerializationCaller::restricts()` does not exempt such a class's private access for an object with lent state
 either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads

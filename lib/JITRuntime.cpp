@@ -16946,15 +16946,27 @@ extern "C" DLLEXPORT void qore_rt_pop_native_function_context_v1(void* storage) 
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Raises the error of a run of the IR interpreter that failed without an exception
+/** As UserVariantBase::evalIntern() and TopLevelStatementBlock::execIR() raise it for the same failure: such a run is a
+    bug in the IR interpreter, which would otherwise be read as a call that returned no value (qore#9381)
+*/
+[[maybe_unused]] static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_rt_ir_silent_fail(ExceptionSink* xsink) {
+    xsink->raiseException("IR-EXECUTION-ERROR",
+        "IR interpreter execution of the body of a call failed without raising an exception; this is a bug in the IR "
+        "interpreter (silent AST fallback disabled)");
+}
+
 //! Returns the result of a body that the IR interpreter ran for a call
 /** QoreIRInterpreter::execute() fails only with an exception in the sink, so that a failed run is never followed by a
-    run of the body in the AST interpreter, which would do again what the failed run had done already
+    run of the body in the AST interpreter, which would do again what the failed run had done already; a run that fails
+    without one raises the error of qore_rt_ir_silent_fail()
 
     @param ok the return value of QoreIRInterpreter::execute()
 */
-[[maybe_unused]] static inline uint64_t qore_rt_ir_result([[maybe_unused]] bool ok, const QoreValue& rv,
-        [[maybe_unused]] ExceptionSink* xsink) {
-    assert(ok || *xsink);
+[[maybe_unused]] static inline uint64_t qore_rt_ir_result(bool ok, const QoreValue& rv, ExceptionSink* xsink) {
+    if (!ok && !*xsink) [[unlikely]] {
+        qore_rt_ir_silent_fail(xsink);
+    }
     return toBits(rv);
 }
 
@@ -18391,7 +18403,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
                 QoreValue ir_return_value;
                 bool ok = QoreIRInterpreter::execute(*ir, ir_return_value, xs, nullptr,
                     nullptr, nullptr, ir->cached_pre_instantiated, nullptr,
-                    uvb->getDebugEntryStatementBlock(), exec_pgm, false, &dp);
+                    uvb->getDebugEntryStatementBlock(), exec_pgm, &dp);
                 return qore_rt_ir_result(ok, ir_return_value, xs);
             }, val, xsink, frame_pgm, nullptr, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr,
@@ -20551,7 +20563,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
             QoreValue ir_return_value;
             bool ok = QoreIRInterpreter::execute(*body_ir, ir_return_value, xs, nullptr,
                 nullptr, nullptr, body_ir->cached_pre_instantiated, nullptr,
-                uvb->getDebugEntryStatementBlock(), exec_pgm, false, use_direct_params ? &dp : nullptr);
+                uvb->getDebugEntryStatementBlock(), exec_pgm, use_direct_params ? &dp : nullptr);
             return qore_rt_ir_result(ok, ir_return_value, xs);
         }, val, xsink, caller_pgm, nullptr, exec_pgm,
         CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
@@ -21551,7 +21563,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
                 QoreValue ir_return_value;
                 bool ok = QoreIRInterpreter::execute(*body_ir, ir_return_value, xs, nullptr,
                     nullptr, nullptr, body_ir->cached_pre_instantiated, nullptr,
-                    uvb->getDebugEntryStatementBlock(), exec_pgm, false, use_direct_params ? &dp : nullptr);
+                    uvb->getDebugEntryStatementBlock(), exec_pgm, use_direct_params ? &dp : nullptr);
                 return qore_rt_ir_result(ok, ir_return_value, xs);
             }, val, xsink, caller_pgm, receiver_type_info, exec_pgm,
             CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
@@ -29316,7 +29328,7 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
             QoreValue ir_return_value;
             bool ok = QoreIRInterpreter::execute(*ir, ir_return_value, xs, nullptr,
                 nullptr, nullptr, ir->cached_pre_instantiated, nullptr,
-                uvb->getDebugEntryStatementBlock(), exec_pgm, false, use_direct_params ? &dp : nullptr);
+                uvb->getDebugEntryStatementBlock(), exec_pgm, use_direct_params ? &dp : nullptr);
             return qore_rt_ir_result(ok, ir_return_value, xs);
         }, val, xsink, caller_pgm, receiver_type_info, exec_pgm,
         CONSUME ? release_in_frame : nullptr, CONSUME ? &release_given : nullptr);
@@ -34201,10 +34213,11 @@ QoreValue qore_run_background_helper(const QoreBackgroundHelperCode& code, Excep
     QoreValue rv;
     // the expression runs with the current Program, as in native code and with the AST interpreter (qore#9827); without
     // the block of a function, the frame makes no debugger events
-    [[maybe_unused]] bool ok = QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr,
+    bool ok = QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr,
         &code.ir->pre_instantiated_cache, nullptr, nullptr, getProgram());
-    // see qore_rt_ir_result()
-    assert(ok || *xsink);
+    if (!ok && !*xsink) [[unlikely]] {
+        qore_rt_ir_silent_fail(xsink);
+    }
     return rv;
 }
 
