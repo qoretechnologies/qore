@@ -3392,7 +3392,13 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         /** The connection manager that the client created for itself gets the logger too, whoever may change the
             client calls it (qore#9655).  A connection manager given to the constructor gets it only if the calling
             code may give it the logger (see @ref Logger::LoggerWrapper::mayGiveLoggerTo()
-            "LoggerWrapper::mayGiveLoggerTo()"); otherwise it keeps its logger.
+            "LoggerWrapper::mayGiveLoggerTo()"); otherwise it keeps its logger.  This applies to the host as well: when
+            the host sets the logger of a client that a sandbox created with a connection manager of the host, the
+            client gets the logger, and the manager keeps its own; set it on the manager itself.
+
+            The manager gets the logger first, so that a manager that refuses it leaves the client as it was.  When the
+            \c setLogger() method of the manager raises an exception after it stored the logger (such as an override in a
+            subclass), the manager has the new logger, and the client keeps its own until its logger is set again.
 
             The %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another %Program of
             the same manager that holds the client (a %Program next to the one that created it, or a child %Program),
@@ -7425,9 +7431,11 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             mask of a client that its sandbox did not create, or of a client whose connection manager its sandbox did
-            not create
+            not create; also raised to the host for a client that a sandbox created with a connection manager of the
+            host or of another owner; the mask is not changed then
             @throw PERMISSION-DENIED code that a sandbox restricts tried to set the mask of a client whose connection
-            manager it does not own; the mask is not changed then
+            manager it does not own; also raised to the host for a client that such code created with a connection
+            manager of another owner; the mask is not changed then
 
             @note the mask is registered with the connection manager that the client created for itself when the
             calling code may change the client and owns the manager (qore#9655): code that got the client from

@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The logger and the URL path mask of a REST client that uses a schema validator of the host (qore#9655): the schema is
+# shared by every Program, and code that is sandboxed or acts for sandboxed code cannot change its logger, so a change
+# of the client that also set the logger of the validator was refused after the client had been changed
+# (SHARED-OBJECT-ERROR or SANDBOX-OBJECT-ACCESS-ERROR).  The validator logs into the logger of the client in the
+# client's view of it, and keeps its own logger: the host and the owner of the client set the logger and the mask of
+# the client without an exception, and code of another sandbox is refused with the client unchanged.  The clients are
+# created by the host for the code, or by the code itself with the schema of the host.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires Swagger
+%requires reflection
+
+%exec-class LoggerHostSchemaClientTest
+
+#! the code of every kind of code
+const Code = "%modern
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+
+#! calls a closure of the host
+auto sub via(code c) {
+    return c();
+}
+
+#! a client of the code's own with the given schema
+object sub make_client(bool async, object schema, *object log) {
+    hash<auto> opts = {\"url\": \"http://127.0.0.1:1\", \"validator\": schema};
+    if (log) {
+        opts.logger = log;
+    }
+    return async ? new RestClientIo::RestClientIo(opts) : new RestClient::RestClient(opts, True);
+}
+
+object sub make_logger() {
+    return new Logger(\"code\");
+}
+
+#! sets the logger of a client; returns the error, if any
+*string sub set_logger(object c, *object l) {
+    try {
+        c.setLogger(l);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! sets a mask of the code's own; returns the error, if any
+*string sub set_mask(object c) {
+    try {
+        c.setUrlPathMask(string sub (string s) { return replace(s, \"secret\", \"CODEMASK\"); });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+const MinimalSwagger = {
+    "swagger": "2.0",
+    "info": {"title": "t", "version": "1"},
+    "paths": {"/x": {"get": {"responses": {"200": {"description": "ok"}}}}},
+};
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+#! who creates the client
+const Makers = ("host", "code");
+
+public class LoggerHostSchemaClientTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        #! the logger of the host's schema
+        Logger schema_logger("schema");
+        #! the host's schema
+        SwaggerSchema schema("doc", MinimalSwagger);
+        hash<string, Program> pgms;
+        #! other code of each kind
+        hash<string, Program> others;
+    }
+
+    constructor() : QUnit::Test("LoggerHostSchemaClient", "1.0", \ARGV) {
+        schema.setLogger(schema_logger);
+        pgms = programs("code");
+        others = programs("other");
+        foreach bool async in ((False, True)) {
+            string cls = async ? "RestClientIo" : "RestClient";
+            foreach string maker in (Makers) {
+                addTestCase(sprintf("%s: the host sets the logger of a client made by the %s", cls, maker),
+                    \hostLoggerTest(), (async, maker));
+                # not for a RestClientIo client that the host makes in a call of the code, whose mask the host cannot
+                # set (qore#10247)
+                if (!async || maker == "code") {
+                    addTestCase(sprintf("%s: the URL path mask of a client with a logger made by the %s", cls, maker),
+                        \maskTest(), (async, maker));
+                }
+            }
+            addTestCase(cls + ": the code sets the logger of its own client", \codeLoggerTest(), (async,));
+            addTestCase(cls + ": the code of another sandbox is refused", \refusedTest(), (async,));
+        }
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code that a sandbox governs
+    private hash<string, Program> programs(string name) {
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain(sprintf("logger-host-schema-group-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain(sprintf("logger-host-schema-tenant-%s-%d", name, gettid()));
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(Code, sprintf("code-%s-%s", name, i.key));
+        }
+        return rv;
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger that a logger logs with: the logger of a RestrictedLogger
+    private static auto logsWith(auto l) {
+        return l instanceof RestrictedLogger ? held(l, "Logger::RestrictedLogger", "logger") : l;
+    }
+
+    #! the logger that a client holds
+    private static auto clientLogger(object c) {
+        return logsWith(c instanceof RestClientIo
+            ? held(c, "RestClientIo::RestClientIo", "logger")
+            : held(c, "Logger::LoggerWrapper", "logger"));
+    }
+
+    #! the masking logger that a client logs with if it has a URL path mask
+    private static auto clientMasker(object c) {
+        return held(c, c instanceof RestClientIo ? "RestClientIo::RestClientIo" : "RestClient::RestClient",
+            "log_masker");
+    }
+
+    #! a client with the host's schema, made by the host for the code or by the code
+    private object client(string kind, bool async, string maker, *Logger log) {
+        if (maker == "code") {
+            return pgms{kind}.callFunction("make_client", async, schema, log);
+        }
+        return pgms{kind}.callFunction("via", object sub () {
+            hash<auto> opts = {"url": "http://127.0.0.1:1", "validator": schema} + (log ? {"logger": log} : {});
+            return async ? new RestClientIo(opts) : new RestClient(opts, True);
+        });
+    }
+
+    #! the error of a change, if any
+    private static *string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! the client uses the host's schema, which keeps its logger
+    private checkSchema(string label, object c) {
+        assertTrue(c.getValidator() === schema, label + ": the client uses the host's schema");
+        assertTrue(held(schema, "Logger::LoggerWrapper", "logger") === schema_logger,
+            label + ": the schema keeps its logger");
+    }
+
+    #! the host sets and clears the logger of a client with the host's schema
+    hostLoggerTest(bool async, string maker) {
+        foreach string kind in (Governed) {
+            object c = client(kind, async, maker);
+            assertEq(NOTHING, clientLogger(c), kind + ": no logger at first");
+            assertEq(NOTHING, errorOf(sub () { c.setLogger(logger); }), kind + ": setLogger()");
+            assertTrue(clientLogger(c) === logger, kind + ": the client has the host's logger");
+            checkSchema(kind, c);
+            assertEq(NOTHING, errorOf(sub () { c.setLogger(); }), kind + ": setLogger() with no logger");
+            assertEq(NOTHING, clientLogger(c), kind + ": the client's logger is cleared");
+            checkSchema(kind + ": cleared", c);
+        }
+    }
+
+    #! the host, and the code that made its client, set and clear the URL path mask of a client that has a logger
+    maskTest(bool async, string maker) {
+        foreach string kind in (Governed) {
+            foreach string who in (maker == "code" ? ("host", "code") : ("host",)) {
+                string label = sprintf("%s: mask set by the %s", kind, who);
+                object c = client(kind, async, maker, logger);
+                assertTrue(clientLogger(c) === logger, label + ": the logger at first");
+                assertFalse(c.hasUrlPathMask(), label + ": no mask at first");
+                *string err = who == "code"
+                    ? pgms{kind}.callFunction("set_mask", c)
+                    : errorOf(sub () {
+                        c.setUrlPathMask(string sub (string s) { return replace(s, "secret", "HOSTMASK"); });
+                    });
+                assertEq(NOTHING, err, label + ": setUrlPathMask()");
+                assertTrue(c.hasUrlPathMask(), label + ": the client has the mask");
+                auto masker = clientMasker(c);
+                assertTrue(masker instanceof MaskingLoggerWrapper, label + ": the client has a masking logger");
+                assertTrue(logsWith(held(masker, "Logger::LoggerWrapper", "logger")) === logger,
+                    label + ": the masking logger logs into the client's logger");
+                assertEq("/a/" + who.upr() + "MASK", c.maskDiagnosticPath("/a/secret"), label + ": a masked path");
+                checkSchema(label, c);
+                assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(); }), label + ": the host clears the mask");
+                assertFalse(c.hasUrlPathMask(), label + ": the mask is cleared");
+                assertEq(NOTHING, clientMasker(c), label + ": no masking logger is left");
+                assertTrue(clientLogger(c) === logger, label + ": the logger is kept");
+            }
+        }
+    }
+
+    #! the code sets the logger of its own client with the host's schema
+    codeLoggerTest(bool async) {
+        foreach string kind in (Governed) {
+            object c = client(kind, async, "code");
+            object l = pgms{kind}.callFunction("make_logger");
+            assertEq(NOTHING, pgms{kind}.callFunction("set_logger", c, l), kind + ": setLogger()");
+            assertTrue(clientLogger(c) === l, kind + ": the client has the code's logger");
+            checkSchema(kind, c);
+        }
+    }
+
+    #! the code of another sandbox changes neither the logger nor the mask
+    refusedTest(bool async) {
+        foreach string kind in (Governed) {
+            object c = client(kind, async, "code", logger);
+            object l = others{kind}.callFunction("make_logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{kind}.callFunction("set_logger", c, l),
+                kind + ": setLogger()");
+            assertTrue(clientLogger(c) === logger, kind + ": the client keeps its logger");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{kind}.callFunction("set_mask", c),
+                kind + ": setUrlPathMask()");
+            assertFalse(c.hasUrlPathMask(), kind + ": the client gets no mask");
+            assertEq(NOTHING, clientMasker(c), kind + ": the client gets no masking logger");
+            checkSchema(kind, c);
+        }
+    }
+}
