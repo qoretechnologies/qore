@@ -1657,7 +1657,7 @@ public:
             QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc,
             ExceptionSink* xsink, bool tmp_args = false) const;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const {
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
         return new ConstructorMethodFunction(*this, n_qc);
     }
 };
@@ -1679,7 +1679,7 @@ public:
     DLLLOCAL void evalDestructor(const QoreClass &thisclass, QoreObject* self, RuntimeConfig& rc,
             ExceptionSink* xsink) const;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const {
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
         return new DestructorMethodFunction(*this, n_qc);
     }
 };
@@ -1706,7 +1706,7 @@ public:
     DLLLOCAL void evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         QoreObject* old, BCList* scl, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const {
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
         return new CopyMethodFunction(*this, n_qc);
     }
 };
@@ -1725,7 +1725,7 @@ public:
     }
     DLLLOCAL virtual void eval(const QoreClass &thisclass, QoreObject* self, int code, va_list args) const = 0;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const = 0;
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override = 0;
 };
 
 #define BSYSCONB(f) (reinterpret_cast<BuiltinSystemConstructorBase* >(f))
