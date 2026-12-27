@@ -486,18 +486,6 @@
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
-      "module": "PaddleDataProvider",
-      "url": "https://raw.githubusercontent.com/PaddleHQ/paddle-openapi/HEAD/v1/openapi.yaml",
-      "sha256": "bbc0c72039c8235659bf536271952cde67be512f32a31e95873fccd49b9793ef",
-      "differences": [
-        "create_report: body: option \"body\" changed type from \"ReportAdjustmentsCreateModel|ReportTransactionsCreateModel|ReportProductsPricesCreateModel|ReportDiscountsCreateModel|ReportBalanceCreateModel|ReportPayoutReconciliationCreateModel|ReportCheckoutsCreateModel\" to \"ReportAdjustmentsCreateModel|ReportTransactionsCreateModel|ReportProductsPricesCreateModel|ReportDiscountsCreateModel|ReportBalanceCreateModel|ReportPayoutReconciliationCreateModel|ReportCheckoutsCreateModel|ReportSubscriptionsCreateModel\""
-      ],
-      "recorded": "e1ac347eb3c5ff208fdbd6af9c4b3f7e9e4e9212be881468ee4f97792058734b",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 1",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
       "module": "PineconeDataProvider",
       "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/db_data_2026-07.oas.yaml",
       "sha256": "6f3d0a87e4b4ec1629eddee8653fd3cea9b598ac036e9909a43771efafbd750a",

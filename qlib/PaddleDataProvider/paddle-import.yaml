@@ -15,7 +15,7 @@
 # Portugal in every country field.  The importer refuses to write a string enum with a value of another type.
 documents:
   - name: Paddle
-    source: https://raw.githubusercontent.com/PaddleHQ/paddle-openapi/540ea17369325ff866b65ecf6c5105592f16fb5d/v1/openapi.yaml
+    source: https://raw.githubusercontent.com/PaddleHQ/paddle-openapi/c8207382fa0fa660620a02a23a6a2806ae8894fb/v1/openapi.yaml
     output: paddle-openapi.yaml
     manifest: PaddleDataProvider:PaddleManifest::Manifest
     provenance: PaddleSchema.qc

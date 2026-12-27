@@ -359,9 +359,9 @@ public class PaddleDataProviderTest inherits QUnit::Test {
         assertRegex("^[0-9a-f]{64}$", p.source_sha256);
         assertRegex("PaddleHQ/paddle-openapi", p.source_url);
         assertTrue(p.imported >= p.source_updated, "the import cannot predate the upstream revision");
-        assertEq(70, p.source_paths);
-        assertEq(99, p.source_operations);
-        assertEq(519, p.source_schemas);
+        assertEq(87, p.source_paths);
+        assertEq(126, p.source_operations);
+        assertEq(607, p.source_schemas);
         assertEq(56, p.source_webhooks);
 
         OpenApi3Schema schema = PaddleSchema::getSchema();
