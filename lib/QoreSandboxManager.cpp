@@ -1174,6 +1174,18 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
             }
         }
     }
+#elif !defined(_Q_WINDOWS)
+    // a name that the system does not take (ex: too long as a whole) is refused with the system's error; a name that
+    // reaches nothing is not checked here
+    {
+        struct stat sbuf;
+        if (stat(path, &sbuf) && errno != ENOENT && errno != ENOTDIR) {
+            int err = errno;
+            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+                strerror(err));
+            return false;
+        }
+    }
 #endif
 
     // decided in the read, raised after it (see QoreSandboxRulesRead)
