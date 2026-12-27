@@ -81,6 +81,10 @@ object sub make_provider(object client) {
     return rv;
 }
 
+object sub make_provider_from_options() {
+    return new SmtpClient::SmtpClientSendEmailDataProvider({"url": "smtp://127.0.0.1:1"});
+}
+
 # a provider that library code makes from a URL; its parent is not kept here
 object sub make_factory_provider() {
     return DataProvider::getFactoryObject("smtpclient/send-email", {"url": "smtp://127.0.0.1:1"});
@@ -141,6 +145,7 @@ class LentSmtpClientLogTest inherits QUnit::Test {
         addTestCase("child of a provider that was lent", \lentParentTest());
         addTestCase("child of an own provider", \ownParentTest());
         addTestCase("the client of a provider that was lent", \replaceClientTest());
+        addTestCase("the client of a provider made from options that was lent", \replaceOptionsClientTest());
         set_return_value(main());
     }
 
@@ -278,17 +283,34 @@ class LentSmtpClientLogTest inherits QUnit::Test {
     replaceClientTest() {
         Program host = program();
         foreach bool uncontrolled in ((False, True)) {
-            string label = sprintf("uncontrolled: %y", uncontrolled);
             Program tenant = program(uncontrolled);
-            object client = host.callFunction("make_client");
-            object provider = host.callFunction("make_provider", client);
-            object other = tenant.callFunction("make_client");
-            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("replace_client", provider, other), label);
-            assertEq(client.uniqueHash(), provider.smtp.uniqueHash(), label);
-            # the owners replace the client
-            assertEq("set", host.callFunction("replace_client", provider, host.callFunction("make_client")), label);
-            assertEq("set", tenant.callFunction("replace_client", tenant.callFunction("make_provider", other),
-                tenant.callFunction("make_client")), label);
+            checkReplaceClient(host, tenant, host.callFunction("make_provider", host.callFunction("make_client")),
+                tenant.callFunction("make_provider", tenant.callFunction("make_client")),
+                sprintf("uncontrolled: %y", uncontrolled));
         }
+    }
+
+    #! The same for a provider that makes its client itself from its constructor options
+    replaceOptionsClientTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            checkReplaceClient(host, tenant, host.callFunction("make_provider_from_options"),
+                tenant.callFunction("make_provider_from_options"), sprintf("uncontrolled: %y", uncontrolled));
+        }
+    }
+
+    #! Only the owner of a provider replaces its client
+    /** @param lent a provider of the host
+        @param own a provider of the borrower
+    */
+    private checkReplaceClient(Program host, Program tenant, object lent, object own, string label) {
+        object client = lent.smtp;
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+            tenant.callFunction("replace_client", lent, tenant.callFunction("make_client")), label);
+        assertEq(client.uniqueHash(), lent.smtp.uniqueHash(), label);
+        # the owners replace the client
+        assertEq("set", host.callFunction("replace_client", lent, host.callFunction("make_client")), label);
+        assertEq("set", tenant.callFunction("replace_client", own, tenant.callFunction("make_client")), label);
     }
 }
