@@ -7,6 +7,8 @@
 # reading a key that a typed hash does not declare raised INVALID-MEMBER instead of giving the field its default, or
 # the line the error for a missing key.
 
+%modern
+
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider

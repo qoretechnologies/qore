@@ -7,6 +7,8 @@
 # looked for the members "type" and "record" of the form with several record types, and a typed hash that does not
 # declare them raised INVALID-MEMBER.
 
+%modern
+
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider

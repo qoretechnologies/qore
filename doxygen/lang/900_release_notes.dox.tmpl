@@ -92,7 +92,7 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par REST Request Headers Replace Defaults Regardless of Letter Case
     @ref restclientv2_44 "RestClient", @ref restclientio_v1_28 "RestClientIo" and
-    @ref datastreamclientiov1_15 "DataStreamClientIo" now send only the request value when a default has
+    @ref datastreamclientiov1_18 "DataStreamClientIo" now send only the request value when a default has
     different casing. To send both values, supply them together in the request
     (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>).
 
@@ -3892,7 +3892,7 @@
       override signatures for subclasses (see @ref restclientv2_29;
       <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
     - @ref datastreamclientintro "DataStreamClient" replaces default headers regardless of letter case in streamed
-      requests (see @ref datastreamclient_v1_18,
+      requests (see @ref datastreamclient_v1_20,
       <a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
     - @ref datastreamclientintro "DataStreamClient" omits a default header set to \c NOTHING in a streamed request
       regardless of letter case (see @ref datastreamclient_v1_16;
@@ -4175,9 +4175,9 @@
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
       - fixed data types, fields and arguments of expressions in a sandboxed Program that cannot use reflection (see
-        @ref dataprovider_v3_40_1, @ref dataprovider_v3_51 and @ref dataprovider_v3_59;
+        @ref dataprovider_v3_40_1, @ref dataprovider_v3_51 and @ref dataprovider_v3_53;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
-      - restricted code gets the generic API call child of a provider that is lent to it (see @ref dataprovider_v3_60;
+      - restricted code gets the generic API call child of a provider that is lent to it (see @ref dataprovider_v3_53;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
