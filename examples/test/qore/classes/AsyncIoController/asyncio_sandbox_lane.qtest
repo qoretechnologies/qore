@@ -1,0 +1,386 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Tests that the callbacks and the poll steps of sandboxed code run on workers of their own: a callback or a step of a
+    sandbox that takes long does not hold up those of the host, and vice versa, while flushes and the end of a Program
+    cover both.  The controller has one worker for the work of the host and one for that of sandboxes.
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoSandboxLaneTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! An operation whose steps call the code given
+const OperationCode = "
+class StepOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier n;
+        code step;
+        int left;
+    }
+
+    constructor(EventNotifier n, code step, int steps) {
+        self.n = n;
+        self.step = step;
+        left = steps;
+    }
+
+    string getGoal() {
+        return 'done';
+    }
+
+    string getState() {
+        return 'running';
+    }
+
+    bool goalReached() {
+        return left <= 0;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        step();
+        if (--left <= 0) {
+            return NOTHING;
+        }
+        n.notify();
+        return <SocketPollInfo>{'events': SOCK_POLLIN, 'socket': n};
+    }
+}
+
+auto sub submit_steps(string key, code step, int steps, *string owner) {
+    EventNotifier n();
+    return AsyncIoController::submit(<SocketPollOperationInfo>{
+        'sock': n,
+        'spop': new StepOperation(n, step, steps),
+        'owner': owner ?? key,
+        'key': key,
+        'to': 60s,
+    });
+}
+";
+
+#! The code of a sandbox: it uses only the queues that the host gives it
+const SandboxCode = OperationCode + "
+nothing sub start_timer(Queue entered, Queue release, Queue ended, string owner) {
+    AsyncIoController::addTimerDelay(0s, sub () {
+        entered.push('entered');
+        release.get();
+        ended.push('ended');
+    }, owner);
+}
+
+nothing sub call_it(code c) {
+    c();
+}
+
+nothing sub flush_by_owner(string owner) {
+    AsyncIoController::flushCallbacksByOwner(owner);
+}
+
+auto sub start_waiting_step(Queue entered, Queue release, string key, *string owner) {
+    return submit_steps(key, sub () {
+        entered.push('entered');
+        release.get();
+    }, 1, owner);
+}
+";
+
+#! The restrictions of a Program that runs a tenant's code, which may add timers of its own here
+const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_THREAD_CONTROL | PO_NO_NETWORK
+        | PO_NO_DATABASE))
+    | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_PROCESS_CONTROL
+    | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+    | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+class AsyncIoSandboxLaneTest inherits QUnit::Test {
+    private {
+        int serial;
+        Program host_code(PO_MODERN);
+    }
+
+    constructor() : Test("AsyncIoSandboxLaneTest", "1.0") {
+        # before the first callback: the workers' limit is read when the controller starts them
+        AsyncIoController::setMaxCallbackWorkers(1);
+        host_code.parse(OperationCode, "host operations");
+
+        addTestCase("a callback of a sandbox that waits does not hold up the host's", \sandboxCallbackTest());
+        addTestCase("a callback of shared code of the host is one of the host", \sharedCodeTest());
+        addTestCase("a callback of the host that waits does not hold up a sandbox's", \hostCallbackTest());
+        addTestCase("a step of a sandbox that waits does not hold up the host's", \sandboxStepTest());
+        addTestCase("a flush of the host waits for the callbacks of a sandbox", \flushTest());
+        addTestCase("a flush in a callback of the host waits for the callbacks of a sandbox", \flushInCallbackTest());
+        addTestCase("a flush by owner drops the queued callbacks of both", \flushByOwnerTest());
+        addTestCase("a flush by owner waits for a callback of a sandbox that runs", \flushByOwnerRunningTest());
+        addTestCase("a flush by owner of a sandbox waits for its callback that runs", \sandboxFlushByOwnerTest());
+        addTestCase("the end of a sandbox drops its queued callbacks", \programEndTest());
+        set_return_value(main());
+    }
+
+    private Program getSandbox() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setIsolationDomain("sandbox-lane-test");
+        p.setSandboxManager(sm);
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(SandboxCode, "sandbox");
+        return p;
+    }
+
+    private string getName(string test) {
+        return sprintf("%s-%d-%d", test, getpid(), ++serial);
+    }
+
+    sandboxCallbackTest() {
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        # released on every exit, so that the sandbox can end
+        on_exit release.push(True);
+        p.callFunction("start_timer", entered, release, ended, getName("callback"));
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's callback runs");
+        Queue host_done();
+        for (int i = 0; i < 3; ++i) {
+            AsyncIoController::addTimerDelay(0s, sub () { host_done.push("host"); });
+            assertEq("host", host_done.get(HangTimeout), "a callback of the host runs meanwhile");
+        }
+        assertEq(0, ended.size(), "the sandbox's callback still waits");
+        release.push(True);
+        assertEq("ended", ended.get(HangTimeout), "the sandbox's callback ends");
+    }
+
+    #! Code of the host that runs with the policy of a sandbox that calls it adds callbacks of the host
+    /** As the connections of a connection manager of the host do, which all of its users share
+    */
+    sharedCodeTest() {
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        on_exit release.push(True);
+        p.callFunction("start_timer", entered, release, ended, getName("shared"));
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's callback runs");
+        Queue done();
+        foreach bool policy in ((False, True)) {
+            code<nothing(code)> shared = SandboxManager::createTrustedBuildCall(nothing sub (code callback) {
+                AsyncIoController::addTimerDelay(0s, callback);
+            }, policy);
+            p.callFunction("call_it", sub () {
+                # not the sandbox's code, but called by it
+                shared(sub () { done.push("ran"); });
+            });
+            assertEq("ran", done.get(HangTimeout), sprintf("the callback runs (caller policy: %y)", policy));
+        }
+        assertEq(0, ended.size(), "the sandbox's callback still waits");
+    }
+
+    hostCallbackTest() {
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        on_exit release.push(True);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            entered.push("host");
+            release.get();
+        });
+        assertEq("host", entered.get(HangTimeout), "the host's callback runs");
+        Queue sandbox_entered();
+        Queue sandbox_release();
+        Queue sandbox_ended();
+        sandbox_release.push(True);
+        p.callFunction("start_timer", sandbox_entered, sandbox_release, sandbox_ended, getName("host-callback"));
+        assertEq("ended", sandbox_ended.get(HangTimeout), "a callback of the sandbox runs meanwhile");
+    }
+
+    sandboxStepTest() {
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        on_exit release.push(True);
+        string sandbox_key = getName("sandbox-step");
+        auto sandbox_result = p.callFunction("start_waiting_step", entered, release, sandbox_key);
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's step runs");
+        int steps = 0;
+        string key = getName("host-step");
+        Queue result = host_code.callFunction("submit_steps", key, sub () { ++steps; }, 5);
+        hash<auto> res = result.get(HangTimeout);
+        assertFalse(res.canceled ?? False, "the host's operation ends meanwhile");
+        assertEq(5, steps, "each of its steps ran");
+        assertEq(0, sandbox_result.size(), "the sandbox's step still waits");
+        release.push(True);
+        assertFalse(sandbox_result.get(HangTimeout).canceled ?? False, "the sandbox's operation ends");
+    }
+
+    private skipIfNoDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for its test hooks");
+        }
+    }
+
+    flushTest() {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        # joined after the callback was released (on_exit blocks run in reverse order)
+        Counter flusher_done();
+        on_exit flusher_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        p.callFunction("start_timer", entered, release, ended, getName("flush"));
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's callback runs");
+        Queue flushed();
+        flusher_done.inc();
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacks();
+            flushed.push(ended.size());
+        }();
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout), "the flush waits");
+        assertEq(0, flushed.size(), "the flush has not returned");
+        release.push(True);
+        assertEq(1, flushed.get(HangTimeout), "the flush returns after the sandbox's callback has ended");
+    }
+
+    flushInCallbackTest() {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        on_exit release.push(True);
+        p.callFunction("start_timer", entered, release, ended, getName("flush-in-callback"));
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's callback runs");
+        Queue flushed();
+        AsyncIoController::addTimerDelay(0s, sub () {
+            AsyncIoController::flushCallbacks();
+            flushed.push(ended.size());
+        });
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout), "the flush waits");
+        release.push(True);
+        assertEq(1, flushed.get(HangTimeout), "the flush returns after the sandbox's callback has ended");
+    }
+
+    flushByOwnerTest() {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        string owner = getName("owner");
+        Queue entered();
+        Queue release();
+        Queue ended();
+        Queue host_release();
+        on_exit {
+            release.push(True);
+            host_release.push(True);
+        }
+        # both workers are held by callbacks of other owners, so that the callbacks of the owner are queued
+        p.callFunction("start_timer", entered, release, ended, getName("other"));
+        AsyncIoController::addTimerDelay(0s, sub () {
+            entered.push("host");
+            host_release.get();
+        });
+        assertEq(("entered", "host"), sort((entered.get(HangTimeout), entered.get(HangTimeout))), "both callbacks run");
+        Queue late();
+        {
+            # both timers have fired and their callbacks are queued when the flush starts
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            on_exit call_function("dbg_async_io_hold_timer_callbacks", False);
+            p.callFunction("start_timer", late, release, late, owner);
+            AsyncIoController::addTimerDelay(0s, sub () { late.push("host"); }, owner);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 2, HangTimeout), "both timers fire");
+        }
+        # the call queues the callbacks and then waits for all callbacks, so that both are queued when it waits
+        Queue queued();
+        background sub () {
+            queued.push(call_function("dbg_async_io_release_held_timer_callbacks"));
+        }();
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout), "both callbacks are queued");
+        # the callbacks that are queued are dropped: the flush does not wait for a worker
+        AsyncIoController::flushCallbacksByOwner(owner);
+        release.push(True);
+        host_release.push(True);
+        assertEq("ended", ended.get(HangTimeout), "the other callback of the sandbox ends");
+        assertEq(2, queued.get(HangTimeout), "both callbacks were held");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, late.size(), "no callback of the owner ran after the flush");
+        # the flush refuses the callbacks of the owner only while it runs
+        p.callFunction("start_timer", late, release, late, owner);
+        assertEq("entered", late.get(HangTimeout), "a later callback of the sandbox with the owner runs");
+        release.push(True);
+        assertEq("ended", late.get(HangTimeout), "the later callback ends");
+    }
+
+    flushByOwnerRunningTest() {
+        string owner = getName("owner-running");
+        checkWaitForRunning(owner, sub (Program p) {
+            AsyncIoController::flushCallbacksByOwner(owner);
+        });
+    }
+
+    sandboxFlushByOwnerTest() {
+        string owner = getName("owner-sandbox");
+        checkWaitForRunning(owner, sub (Program p) {
+            p.callFunction("flush_by_owner", owner);
+        });
+    }
+
+    #! Checks that the call given returns only after a callback of a sandbox that runs has ended
+    private checkWaitForRunning(string owner, code<nothing(Program)> wait) {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        # joined after the callback was released (on_exit blocks run in reverse order)
+        Counter waiter_done();
+        on_exit waiter_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        p.callFunction("start_timer", entered, release, ended, owner);
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's callback runs");
+        Queue returned();
+        waiter_done.inc();
+        background sub () {
+            on_exit waiter_done.dec();
+            wait(p);
+            returned.push(ended.size());
+        }();
+        assertTrue(call_function("dbg_async_io_wait_owner_flush_blocked", HangTimeout), "the call waits");
+        assertEq(0, returned.size(), "the call has not returned");
+        release.push(True);
+        assertEq(1, returned.get(HangTimeout), "the call returns after the sandbox's callback has ended");
+    }
+
+    programEndTest() {
+        Queue entered();
+        Queue release();
+        Queue ended();
+        Queue late();
+        {
+            Program p = getSandbox();
+            Program other = getSandbox();
+            on_exit release.push(True);
+            # the worker for sandboxes is held by another sandbox
+            other.callFunction("start_timer", entered, release, ended, getName("end-other"));
+            assertEq("entered", entered.get(HangTimeout), "the other sandbox's callback runs");
+            p.callFunction("start_timer", late, release, late, getName("end"));
+            # returns although no worker is free
+            delete p;
+            assertEq(0, ended.size(), "the other sandbox's callback still waits");
+        }
+        assertEq("ended", ended.get(HangTimeout), "the other sandbox's callback ends");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, late.size(), "no callback of the deleted sandbox ran");
+    }
+}

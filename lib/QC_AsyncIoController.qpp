@@ -1717,6 +1717,10 @@ static nothing AsyncIoController::submitTask(code<nothing()> task, *code<nothing
 
     Takes effect when the dispatcher or submitTask() pool is next created.
 
+    The limit applies twice: the callbacks and the poll steps of code that a
+    @ref Qore::SandboxManager "SandboxManager" governs run on workers of their own, so that they do not hold up those
+    of other code, with at most \a max_workers workers for each of the two (since %Qore 3.0)
+
     A worker is started when the callbacks queued and running reach the number of workers running.  If a worker
     cannot be started (a thread or stack limit), the failure is logged (with the controller's or the async I/O logger,
     or else on the standard error output) and the callback stays queued: a running worker takes it when it is free; if

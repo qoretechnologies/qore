@@ -20766,7 +20766,9 @@ private:
        Program on a new dispatcher that was not marked;
     4. a destructor run by the clear that stopped the controller deleted the dispatcher that the clear was using.
 
-    The work items are put in the dispatcher's queue directly, so that no worker runs them; a debug hook runs code in
+    The dispatcher has a lane for the work of the host and one for that of governed code: a Program is marked in both.
+
+    The work items are put in the queue of a lane directly, so that no worker runs them; a debug hook runs code in
     releaseWorkItem() as the destructor that releasing an item runs would.
 */
 class AsyncIoDispatcherCancelTest {
@@ -20777,6 +20779,7 @@ public:
     static void run(UnitTestCounters& c) {
         parkedOnMarkCase(c);
         markAllocCase(c);
+        programWaitCase(c);
         remarkCase(c);
         clearStopCase(c);
         otherThreadCase(c);
@@ -20787,38 +20790,45 @@ public:
     }
 
 private:
-    //! queues a work item of the Program directly in the dispatcher's queue; counts its owner as enqueue() does
-    static void queueItem(Disp* cd, Disp::DispatchType type, QoreProgram* pgm, const char* owner = nullptr) {
+    //! queues a work item of the Program directly in the queue of a lane; counts its owner as enqueue() does
+    static void queueItem(Disp* cd, Disp::DispatchType type, QoreProgram* pgm, const char* owner = nullptr,
+            bool governed = false) {
+        QoreCallDispatchLane& lane = governed ? cd->governed : cd->host;
         Disp::AsyncWorkItem item{nullptr, nullptr, nullptr, nullptr, type, nullptr, std::string()};
         if (type == Disp::DT_RELEASE) {
             item.release = new AsyncIoDeferredRelease;
         }
         item.pgm = pgm;
         pgm->depRef();
-        AutoLocker al(cd->m);
+        AutoLocker al(lane.m);
         if (owner) {
             item.owner = owner;
-            ++cd->active_per_owner[owner];
+            ++lane.active_per_owner[owner];
         }
-        cd->async_queue.push_back(std::move(item));
+        lane.async_queue.push_back(std::move(item));
     }
 
     //! returns the number of queued items of the Program
     static size_t queued(Disp* cd, QoreProgram* pgm) {
-        AutoLocker al(cd->m);
         size_t n = 0;
-        for (const auto& i : cd->async_queue) {
-            if (i.pgm == pgm) {
-                ++n;
+        for (QoreCallDispatchLane* lane : {&cd->host, &cd->governed}) {
+            AutoLocker al(lane->m);
+            for (const auto& i : lane->async_queue) {
+                if (i.pgm == pgm) {
+                    ++n;
+                }
             }
         }
         return n;
     }
 
-    //! returns true if the Program is marked in the dispatcher
+    //! returns true if the Program is marked in one of the lanes, and requires that both are marked or neither is
     static bool marked(Disp* cd, QoreProgram* pgm) {
-        AutoLocker al(cd->m);
-        return cd->shutting_down_programs.count(pgm) > 0;
+        AutoLocker gl(cd->governed.m);
+        AutoLocker hl(cd->host.m);
+        const bool rv = cd->host.shutting_down_programs.count(pgm) > 0;
+        assert(rv == (cd->governed.shutting_down_programs.count(pgm) > 0));
+        return rv;
     }
 
     //! creates a controller that is not started, with its dispatcher
@@ -20947,7 +20957,10 @@ private:
         queueItem(cd, Disp::DT_RELEASE, pgm, "o7226");
         queueItem(cd, Disp::DT_NATIVE_TASK, pgm, "o7226");
         queueItem(cd, Disp::DT_RELEASE, pgm, "o7226");
-        for (int n : {1, 2}) {
+        queueItem(cd, Disp::DT_NATIVE_TASK, pgm, "o7226", true);
+        queueItem(cd, Disp::DT_RELEASE, pgm, "o7226", true);
+        // the items to release, and the parked items and the mark of each lane
+        for (int n : {1, 2, 3, 4, 5}) {
             Disp::dbgSetMarkAllocFailAt(n);
             bool thrown = false;
             try {
@@ -20958,21 +20971,88 @@ private:
             Disp::dbgSetMarkAllocFailAt(0);
             std::string what = "allocation " + std::to_string(n);
             UT_ASSERT(c, thrown, (what + ": the mark fails").c_str());
-            UT_ASSERT_EQ(c, 3, (int)queued(cd, pgm), (what + ": every item is still queued").c_str());
+            UT_ASSERT_EQ(c, 5, (int)queued(cd, pgm), (what + ": every item is still queued").c_str());
             {
-                AutoLocker al(cd->m);
-                auto i = cd->active_per_owner.find("o7226");
-                UT_ASSERT_EQ(c, 3, i == cd->active_per_owner.end() ? 0 : i->second,
+                AutoLocker al(cd->host.m);
+                auto i = cd->host.active_per_owner.find("o7226");
+                UT_ASSERT_EQ(c, 3, i == cd->host.active_per_owner.end() ? 0 : i->second,
                     (what + ": the owner count is unchanged").c_str());
+            }
+            {
+                AutoLocker al(cd->governed.m);
+                auto i = cd->governed.active_per_owner.find("o7226");
+                UT_ASSERT_EQ(c, 2, i == cd->governed.active_per_owner.end() ? 0 : i->second,
+                    (what + ": the owner count of the governed lane is unchanged").c_str());
             }
             UT_ASSERT(c, !marked(cd, pgm), (what + ": the Program is not marked").c_str());
             UT_ASSERT_EQ(c, 0, (int)cd->dbgParkedReleases(pgm), (what + ": nothing is parked").c_str());
+            for (QoreCallDispatchLane* lane : {&cd->host, &cd->governed}) {
+                AutoLocker al(lane->m);
+                UT_ASSERT(c, !lane->parked_program_releases.count(pgm),
+                    (what + ": no entry for parked items is left").c_str());
+            }
         }
         cd->markProgramShuttingDown(pgm, &xsink);
         UT_ASSERT_EQ(c, 0, (int)queued(cd, pgm), "the mark that succeeds takes every item");
-        UT_ASSERT_EQ(c, 2, (int)cd->dbgParkedReleases(pgm), "it parks the release items");
+        UT_ASSERT_EQ(c, 3, (int)cd->dbgParkedReleases(pgm), "it parks the release items");
+        UT_ASSERT(c, marked(cd, pgm), "it marks the Program");
         cd->clearProgramShuttingDown(pgm, &xsink);
+        UT_ASSERT(c, !marked(cd, pgm), "the clear takes both marks back");
+        UT_ASSERT_EQ(c, 0, (int)cd->dbgParkedReleases(pgm), "the clear releases the parked items of both lanes");
         UT_ASSERT(c, !xsink, "the marks and the clear raise no exception");
+    }
+
+    //! the shared state of programWaitCase()
+    struct ProgramWaitArg {
+        Disp* cd;
+        QoreProgram* pgm;
+        std::atomic<bool> returned{false};
+        AsyncIoPreservedSubmitTest::Signal done;
+    };
+
+    static void programWaitThread(ExceptionSink* xsink, void* p) {
+        ProgramWaitArg& arg = *static_cast<ProgramWaitArg*>(p);
+        arg.cd->waitForProgramIdle(arg.pgm);
+        arg.returned = true;
+        arg.done.post();
+    }
+
+    //! 2b: the wait at the end of a Program waits for its callbacks that run in either lane
+    /** A callback that runs holds a reference of its Program, so that the end of a Program made in Qore code finds
+        none; the count of a running callback is set here.
+    */
+    static void programWaitCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = newCtrl(xsink);
+        CtrlRelease cr{ctrl, xsink};
+        Disp* cd = ctrl->call_dispatcher.load();
+        QoreProgram* pgm = getProgram();
+        for (QoreCallDispatchLane* lane : {&cd->host, &cd->governed}) {
+            std::string what = lane == &cd->host ? "host" : "governed";
+            {
+                AutoLocker al(lane->m);
+                ++lane->active_per_program[pgm];
+            }
+            ProgramWaitArg arg{cd, pgm};
+            int tid = q_start_thread(&xsink, programWaitThread, &arg);
+            bool started = tid != -1 && !xsink;
+            UT_ASSERT(c, started, (what + ": the thread that waits starts").c_str());
+            if (started) {
+                UT_ASSERT(c, cd->dbgWaitOwnerIdleWaiter(10000), (what + ": the thread waits").c_str());
+                UT_ASSERT(c, !arg.returned, (what + ": the wait has not returned").c_str());
+            }
+            {
+                AutoLocker al(lane->m);
+                lane->active_per_program.erase(pgm);
+                lane->pgm_idle_cond.broadcast();
+            }
+            if (started) {
+                // without a time limit: the thread uses arg
+                while (!arg.done.wait(30000)) {
+                }
+            }
+            xsink.clear();
+        }
     }
 
     //! 3: a destructor that the re-mark runs stops the controller and makes a delivery: the new dispatcher is marked
@@ -21236,8 +21316,9 @@ private:
     dispatcher's stop) are released in the calling thread, which must mark the release of a counted item in the same
     way; the release of an uncounted item is not marked (unless the calling thread runs counted work itself).
 
-    The work items are put in the dispatcher's queue directly, so that no worker runs them; a debug hook in
-    releaseWorkItem() records whether the release runs as counted work, as a destructor that the release runs sees it.
+    The work items are put in the queue of the dispatcher's host lane directly, so that no worker runs them; a debug
+    hook in releaseWorkItem() records whether the release runs as counted work, as a destructor that the release runs
+    sees it.
 */
 class AsyncIoReleaseCountedScopeTest {
     typedef AsyncIoControllerPriv Ctrl;
@@ -21259,10 +21340,10 @@ private:
         item.module_cleanup_work = counted;
         item.pgm = pgm;
         pgm->depRef();
-        AutoLocker al(cd->m);
+        AutoLocker al(cd->host.m);
         item.owner = owner;
-        ++cd->active_per_owner[owner];
-        cd->async_queue.push_back(std::move(item));
+        ++cd->host.active_per_owner[owner];
+        cd->host.async_queue.push_back(std::move(item));
     }
 
     //! creates a controller that is not started, with its dispatcher
@@ -37914,11 +37995,12 @@ static QoreValue f_dbg_async_io_wait_callback_flush_held(const QoreListNode* par
     return ctrl->dbgWaitCallbackFlushHeld(static_cast<int>(timeout_ms));
 }
 
-//! Debug-only: waits until a thread waits in a flush of the callbacks of an owner of the global async I/O controller
+//! Debug-only: waits until a thread waits in a flush of the callbacks of an owner of the global async I/O controller, or
+//! at the end of a Program for its callbacks
 /** AsyncIoController::flushCallbacksByOwner() marks the owner, then waits for its callbacks; a test that checks what
     the mark does waits until it is set (qore#7010)
 
-    @return True if a thread waits in a flush of an owner, False if none did when the timeout elapsed
+    @return True if a thread waits there, False if none did when the timeout elapsed
 */
 static QoreValue f_dbg_async_io_wait_owner_flush_blocked(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
