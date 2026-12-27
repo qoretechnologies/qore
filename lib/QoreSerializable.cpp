@@ -183,6 +183,36 @@ ObjectIndexMap::~ObjectIndexMap() {
     }
 }
 
+//! Holds an object made for serialized data until the index of the objects takes it
+/** An object that is not taken was not filled, and is released without running the destructors of its classes, as the
+    objects of the index are when the data are refused (see ObjectIndexMap::~ObjectIndexMap())
+*/
+class UnfilledObjectHolder {
+public:
+    //! takes the reference of the object
+    DLLLOCAL UnfilledObjectHolder(QoreObject* obj, ExceptionSink* xsink) : obj(obj), xsink(xsink) {
+    }
+
+    DLLLOCAL ~UnfilledObjectHolder() {
+        if (obj) {
+            qore_object_private::get(*obj)->obliterateMembers(xsink);
+            obj->deref(xsink);
+        }
+    }
+
+    UnfilledObjectHolder(const UnfilledObjectHolder&) = delete;
+    UnfilledObjectHolder& operator=(const UnfilledObjectHolder&) = delete;
+
+    //! the reference was taken over
+    DLLLOCAL void release() {
+        obj = nullptr;
+    }
+
+private:
+    QoreObject* obj;
+    ExceptionSink* xsink;
+};
+
 static int stream_read_string(ExceptionSink* xsink, InputStream& stream, QoreString& str, int max_size = -1) {
     assert(max_size);
     str.clear();
@@ -1972,33 +2002,30 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 // Program only for a class without one
                 QoreProgram* obj_pgm = cls->getProgram();
                 QoreObject* obj = new QoreObject(cls, obj_pgm ? obj_pgm : pgm);
-                // held until the map of the objects takes it: a std::bad_alloc before then releases it (qore#8468)
-                ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+                // held until the map of the objects takes it: a refusal or a std::bad_alloc before then releases it
+                // (qore#8468)
+                UnfilledObjectHolder obj_holder(obj, xsink);
                 // an object with lent state, as a method of a lent object creates it, is refused as well to code
                 // restricted from a domain that it is lent for (qore#7983)
                 if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
                     && qore_object_private::get(*obj)->lent_state
                     && checkDeserializationRefused(context, *cls, obj, xsink)) {
-                    obj_holder.release()->deref(xsink);
                     return QoreValue();
                 }
                 QoreValue v = oh->getKeyValue("_object_type");
                 if (v) {
                     if (v.getType() != NT_STRING) {
-                        obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key for class '%s' has "
                             "invalid type '%s'; expecting 'string'", cname, v.getTypeName());
                         return QoreValue();
                     }
                     QoreStringValueHelper type_str(v);
                     if (qore_check_deserialized_name(**type_str, "object type name", xsink)) {
-                        obj_holder.release()->deref(xsink);
                         return QoreValue();
                     }
                     const QoreTypeInfo* object_type = qore_get_type_from_string_intern(type_str->c_str());
                     const QoreParameterizedClassTypeInfo* pcti = QoreTypeInfo::getParameterizedClassType(object_type);
                     if (!pcti || pcti->isOrNothing() || pcti->getBaseClass() != cls) {
-                        obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key has value '%s', which "
                             "is not a concrete parameterized object type for serialized class '%s'%s",
                             qore_get_type_text_shown(type_str->c_str()).c_str(), cname,

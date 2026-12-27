@@ -61,6 +61,7 @@ class PlainFailedGraph inherits Serializable {
 class FailedObjectGraphsTest inherits QUnit::Test {
     constructor() : Test("Failed object graph deserialization", "1.0") {
         addTestCase("Failed cyclic graphs are invalidated without user destructors", \failures());
+        addTestCase("An object refused when it is made runs no destructor", \refusedWhenMade());
         addTestCase("Successful graphs preserve shared references and cycles", \successes());
         addTestCase("Later failures clean already restored peers and native members", \lateFailures());
         addTestCase("Automatic member rejection cleans partially restored cycles", \memberFailure());
@@ -112,6 +113,18 @@ class FailedObjectGraphsTest inherits QUnit::Test {
             assertEq(False, original.reject);
         }
     }
+
+    #! The object is refused before it is in the index of the objects
+    private refusedWhenMade() {
+        hash<SerializationInfo> state = (new FailedGraphNode("root")).serializeToData();
+        state._index."0"._object_type = "NoSuchObjectType";
+        int destroyed = FailedGraphNode::destroyed;
+        int constructed = FailedGraphNode::constructed;
+        assertThrows("DESERIALIZATION-ERROR", "_object_type", \Serializable::deserialize(), state);
+        assertEq(constructed, FailedGraphNode::constructed);
+        assertEq(destroyed, FailedGraphNode::destroyed);
+    }
+
     private successes() {
         foreach string shape in ("self", "mutual", "list", "hash") {
             FailedGraphNode original = graph(shape);
