@@ -13,6 +13,9 @@
 #! the longest time that a test waits for an event; it is reached only when the event does not happen
 const HangGuard = 30s;
 
+#! the size of the stack of the threads whose own limit a test reaches
+const OwnStackSize = 512 * 1024;
+
 #! records what ran, and whether a sandbox governed it
 class Recorder {
     private {
@@ -449,7 +452,10 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
                     rec.errors[0] ?? "", label);
             }
             {
-                # no limit of a sandbox: the thread's own limit is an error of the processor
+                # no limit of a sandbox: the thread's own limit is an error of the processor; with a small stack, as an
+                # exception with the calls of a whole default stack takes long
+                int stack_size = set_default_thread_stack_size(OwnStackSize);
+                on_exit set_default_thread_stack_size(stack_size);
                 Recorder rec();
                 Tenant t();
                 DataProviderPipeline p = make_pipeline(rec, opts);
