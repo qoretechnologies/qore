@@ -624,6 +624,8 @@
         the return values of \c setSendTimeout() and \c setRecvTimeout() on HTTP/1.x request sockets and raises
         \c REST-STREAM-ERROR on failure (see @ref rh_1_18 "RestHandler v1.18"; <a
         href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
+      - only methods that are meant as REST actions are called: declare the return type of every action, for example
+        \c hash<HttpHandlerResponseInfo> (see @ref resthandler_actions "Methods That Are REST Actions")
     - @ref serversenteventclientintro "ServerSentEventClient" module
       - a host that can hold credentials is masked in the errors of the client and its connection error log
         (@ref serversenteventclient_v1_10 "ServerSentEventClient 1.10"; <a

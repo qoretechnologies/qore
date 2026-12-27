@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.21";
+    version = "1.22";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -267,6 +267,29 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
       (note that 420 = 0644)
     - <tt>&quot;PUT /files/info.txt?action=rename;newPath=old.txt HTTP/1.1&quot;</tt>: calls the putRename()
       method above
+
+    @subsection resthandler_actions Methods That Are REST Actions
+
+    Only methods that are meant as REST actions are called.  A method with a name of the form above is a REST action if:
+    - it is public; a public static method is an action like any other public method
+    - its declared return type can hold a response: \c hash<HttpHandlerResponseInfo>, \c hash<auto> or any other hash
+      without a hashdecl, a hashdecl with a \c code member, such as
+      @ref HttpServer::HttpResponseInfo "HttpResponseInfo", \c auto or \c any, or a union with one of these; for a
+      method that returns a stream handler (\c streamGet(), \c streamPostData() etc) an object type.
+      <b>Always declare the return type of an action</b>: a method declared without one returns @ref nothing
+    - no base class of the library declares a method of its name, such as
+      @ref RestHandler::RestHandler::getRestSchemaValidator() "getRestSchemaValidator()" in a subclass of
+      @ref RestHandler::RestHandler "RestHandler": a method of this name in your class reimplements the method of the
+      base class.  This does not apply to the methods of the table above and their stream forms (\c streamGet() etc)
+
+    A request that names any other method is answered as one that names no method, and the method is not listed in the
+    answer.  If the method is private or its return type cannot hold a response, a debug message of the handler (see
+    @ref RestHandler::RestHandler::logDebug() "RestHandler::logDebug()") names the method and the reason, for example:
+    @verbatim
+REST DBG: no REST action: the return type of method MyRestClass::putReset() can never be a response: nothing
+    @endverbatim
+
+    Declare helper methods of a REST class private or give them names that do not start with the name of an HTTP method.
 
     @section rest_context_argument REST Handler Context Argument
 
@@ -523,6 +546,13 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_22 RestHandler v1.22
+    - only methods that are meant as REST actions are called: not the methods of the library's base classes, private
+      methods or methods with a return type that can never be a response; requests that name one of these are answered
+      as requests for an unknown name, and a debug message gives the reason (see @ref resthandler_actions).
+      <b>Declare the return type of every action</b>, for example \c hash<HttpHandlerResponseInfo>: a method that is
+      declared without a return type returns @ref nothing and is no action
 
     @section rh_1_21 RestHandler v1.21
     - a REST method that does not catch the \c HTTP-BODY-INCOMPLETE error of an HTTP/3 request body that ended early is
@@ -847,6 +877,231 @@ nothing sub rest_invalidate_masked_args_cache() {
     if (rest_masked_args_cache) {
         int last = rest_masked_args_cache.size() - 1;
         rest_masked_args_cache[last] = {"handler": rest_masked_args_cache[last].handler, "valid": False};
+    }
+}
+
+/** Not public: the methods of one class whose names have the form of a REST action; see RestActions */
+hashdecl RestClassActionInfo {
+    #! method name -> True for a REST action, False for a method that is none
+    hash<string, bool> actions();
+    #! names of the REST actions that the class itself declares, in the order of their declaration
+    list<string> own();
+    #! method name -> why a method that the author of the class can have meant as an action is none, for a debug message
+    hash<string, string> reasons();
+}
+
+/** Not public: tells which methods of a class are meant as REST actions (see @ref resthandler_actions).
+
+    The methods of a class are examined once, with the first request for an object of it; a name that is not in the
+    result belongs to no method.  Names given by clients are never stored.
+*/
+class RestActions {
+    private:internal {
+        #! the modules of the library's base classes, whose methods are hooks and helpers, but no actions
+        const LibraryModules = {
+            "HttpServer": True,
+            "HttpServerUtil": True,
+            "Logger": True,
+            "logger_bin": True,
+            "RestHandler": True,
+            "RestSchemaValidator": True,
+        };
+
+        #! the most classes to remember; classes of deleted Program objects are not removed one by one
+        const MaxClasses = 4096;
+
+        #! class ID (unique in the process, never reused) -> information; replaced when changed, so read without a lock
+        static hash<string, hash<RestClassActionInfo>> info_cache();
+        static Mutex info_lock();
+    }
+
+    #! returns True if the class of the object has a REST action of the given name
+    /** If the name was requested, the handler is given, and a debug message of it gives the reason why a private method
+        or one with a return type that can never be a response is no action, so that the author of the class can find a
+        mistake in the declaration
+    */
+    static bool isAction(object obj, string name, *RestHandler rh) {
+        hash<RestClassActionInfo> info = RestActions::getInfo(obj);
+        if (info.actions{name} ?? False) {
+            return True;
+        }
+        if (rh && info.reasons{name} && rh.isLogDebugEnabled()) {
+            rh.logDebug("REST DBG: no REST action: %s", info.reasons{name});
+        }
+        return False;
+    }
+
+    #! raises the exception of a call of a missing method if the name is of a method that is no REST action
+    /** The request is then answered as one for an unknown name.  A name that no method has is left to the call, as the
+        class can have a methodGate() method
+    */
+    static checkCall(object obj, string name, RestHandler rh) {
+        if (exists RestActions::getInfo(obj).actions{name} && !RestActions::isAction(obj, name, rh)) {
+            throw "METHOD-DOES-NOT-EXIST", sprintf("class %s has no REST action method %s()", get_class_name(obj),
+                name);
+        }
+    }
+
+    #! returns the information for the class of the object
+    static hash<RestClassActionInfo> getInfo(object obj) {
+        Reflection::Class cls = Reflection::Class::getClass(obj);
+        string id = cls.getId().toString();
+        if (*hash<RestClassActionInfo> info = info_cache{id}) {
+            return info;
+        }
+        hash<RestClassActionInfo> info = RestActions::examine(obj, cls);
+        {
+            AutoLock al(info_lock);
+            if (info_cache.size() >= MaxClasses) {
+                info_cache = {};
+            }
+            info_cache{id} = info;
+        }
+        return info;
+    }
+
+    #! examines the methods of the class of the object
+    private:internal static hash<RestClassActionInfo> examine(object obj, Reflection::Class cls) {
+        # the plain methods of the interface: get(), put() etc and their stream forms
+        list<string> plain = map $1, RestHandler::Methods.iterator();
+        plain += map "stream" + $1[0].upr() + $1[1..], plain;
+        hash<string, bool> plain_set = map {$1: True}, plain;
+
+        # names that a base class of the library declares
+        hash<string, bool> library_names();
+        # name -> variants of the method in the class and its base classes
+        hash<string, list<auto>> variants();
+        # name -> the full name of the method in the most derived class
+        hash<string, string> full_names();
+        foreach Reflection::Class c in (cls.getClassHierarchy()) {
+            # not c.isBuiltin(): also classes in Python and other languages are builtin classes
+            bool library = LibraryModules{c.getModuleName() ?? ""} ?? False;
+            foreach Reflection::AbstractMethod method in (c.getMethods()) {
+                string name = method.getName();
+                if (!RestActions::hasActionName(name, plain)) {
+                    continue;
+                }
+                # private:internal methods exist only for their own class and clash with no method of another
+                list<auto> vl = map $1, method.getVariants(),
+                    $1.getAccessModifierString() != "private:internal";
+                if (!vl) {
+                    continue;
+                }
+                if (library && !plain_set{name}) {
+                    library_names{name} = True;
+                }
+                variants{name} = (variants{name} ?? ()) + vl;
+                full_names{name} = c.getName() + "::" + name;
+            }
+        }
+
+        hash<RestClassActionInfo> info();
+        foreach hash<auto> i in (variants.pairIterator()) {
+            bool action = False;
+            if (!library_names{i.key}) {
+                # asked without the context of a class: False for a private method
+                if (!has_callable_method(obj, i.key)) {
+                    info.reasons{i.key} = sprintf("method %s() is private", full_names{i.key});
+                } else if (RestActions::canRespond(i.value, i.key.equalPartial("stream"))) {
+                    action = True;
+                } else {
+                    info.reasons{i.key} = sprintf("the return type of method %s() can never be a response: %s",
+                        full_names{i.key}, (foldl $1 + ", " + $2, (map $1.getReturnTypeString(), i.value)));
+                }
+            }
+            info.actions{i.key} = action;
+        }
+        # the methods that every object has
+        foreach Reflection::AbstractMethod method in (Reflection::PseudoClass::forValue(obj).getMethods()) {
+            string name = method.getName();
+            if (!exists info.actions{name} && RestActions::hasActionName(name, plain)) {
+                info.actions{name} = False;
+            }
+        }
+        info.own = map $1.getName(), cls.getMethods(), info.actions{$1.getName()} ?? False;
+        return info;
+    }
+
+    #! returns True if a request can give the method name
+    private:internal static bool hasActionName(string name, list<string> plain) {
+        foreach string prefix in (plain) {
+            if (name.equalPartial(prefix)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns True if a variant that a request can call has a return type that can be the response
+    private:internal static bool canRespond(list<auto> variants, bool stream) {
+        list<auto> vl = map $1, variants, $1.getAccessModifierString() == "public";
+        # a call that matches no variant is refused by the call itself
+        vl = (map $1, vl, RestActions::takesRequest($1)) ?: vl;
+        foreach Reflection::AbstractVariant v in (vl) {
+            Reflection::Type t = v.getReturnType();
+            if (stream ? RestActions::canBeStreamHandler(t) : RestActions::canBeResponse(t)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns True if the parameters can take the request context and the arguments of a request
+    private:internal static bool takesRequest(Reflection::AbstractVariant v) {
+        foreach Reflection::Type t in (v.getParamTypes()) {
+            if ($# > 1) {
+                break;
+            }
+            hash<auto> arg = {};
+            # the arguments of a request can be missing
+            if (!t.isAssignableFrom(arg) && !($# == 1 && t.isOrNothingType())) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! returns True if a value of the type can be cast to HttpHandlerResponseInfo
+    private:internal static bool canBeResponse(Reflection::Type t) {
+        if (t.isUnion()) {
+            foreach Reflection::Type member in (t.getUnionMemberTypes()) {
+                if (RestActions::canBeResponse(member)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        if (!t.hasType()) {
+            return True;
+        }
+        if (t.getBaseTypeCode() != NT_HASH) {
+            return False;
+        }
+        *Reflection::TypedHash th = t.getTypedHash();
+        if (!th) {
+            return True;
+        }
+        # a response has a code: a hashdecl without it cannot be one
+        while (th) {
+            if (map True, th.getMembers(), $1.getName() == "code") {
+                return True;
+            }
+            th = th.getParentTypedHash();
+        }
+        return False;
+    }
+
+    #! returns True if a value of the type can be an AbstractRestStreamRequestHandler object
+    private:internal static bool canBeStreamHandler(Reflection::Type t) {
+        if (t.isUnion()) {
+            foreach Reflection::Type member in (t.getUnionMemberTypes()) {
+                if (RestActions::canBeStreamHandler(member)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        return !t.hasType() || t.getBaseTypeCode() == NT_OBJECT;
     }
 }
 
@@ -1426,7 +1681,7 @@ public namespace RestHandler {
                     # an action method instead
                     if (!cl && !args.action) {
                         string mname = (mn == "options" ? mn : sprintf("%s%s%s", mn, cname[0].upr(), cname[1..]));
-                        if (self.hasCallableMethod(mname)) {
+                        if (RestActions::isAction(self, mname, rh)) {
                             return cast<hash<HttpHandlerResponseInfo>>(dispatch(rh, mname, args, cx));
                         }
                     }
@@ -1626,6 +1881,7 @@ public namespace RestHandler {
             string sn = "stream" + mn[0].upr() + mn.substr(1);
             AbstractRestStreamRequestHandler rsh;
             try {
+                RestActions::checkCall(self, sn, rh);
                 # with the maximum size of a decompressed message for the handler
                 rsh = call_object_method_args(self, sn, (cx + {
                     "max-decoded-body-size": rh.getMaxDecodedBodySize(listener),
@@ -1750,6 +2006,7 @@ public namespace RestHandler {
         private hash<HttpServer::HttpHandlerResponseInfo> dispatch(RestHandler rh, string mn, *hash<auto> ah,
                 hash<auto> cx) {
             try {
+                RestActions::checkCall(self, mn, rh);
                 return cast<hash<HttpHandlerResponseInfo>>(call_object_method_args(self, mn, (cx, ah)));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "METHOD-DOES-NOT-EXIST") {
@@ -1764,7 +2021,7 @@ public namespace RestHandler {
                     bool brk;
                     foreach hash<auto> mh in (RestHandler::Methods.pairIterator()) {
                         string nmn = mh.value + cx.rest_method;
-                        if (self.hasCallableMethod(nmn)) {
+                        if (RestActions::isAction(self, nmn)) {
                             if (mh.key == cx.hdr.method) {
                                 brk = True;
                                 break;
@@ -1848,8 +2105,7 @@ public namespace RestHandler {
 
             # add any direct action methods for the HTTP method
             string http_method = cx.hdr.method.lwr();
-            foreach Reflection::AbstractMethod method in (Reflection::Class::getClass(self).getMethods()) {
-                string method_name = method.getName();
+            foreach string method_name in (RestActions::getInfo(self).own) {
                 # do not return basic method names as subclasses
                 if (!RestBasicMethodSet{method_name} && !method_name.comparePartial(http_method)) {
                     if (http_method.size() < method_name.size()) {
@@ -2224,7 +2480,7 @@ public namespace RestHandler {
                     # an action method instead
                     if (!cl && !args.action) {
                         string mname = sprintf("%s%s%s", mn, cls[0].upr(), cls[1..]);
-                        if (self.hasCallableMethod(mname)) {
+                        if (RestActions::isAction(self, mname, self)) {
                             c = self;
                             mn = mname;
                         }
@@ -2798,7 +3054,7 @@ public namespace RestHandler {
                     # an action method instead
                     if (!class_list && !args.action) {
                         string mname = sprintf("%s%s%s", method_name, cls[0].upr(), cls[1..]);
-                        if (self.hasCallableMethod(mname)) {
+                        if (RestActions::isAction(self, mname, self)) {
                             rcls = self;
                             method_name = mname;
                         }
