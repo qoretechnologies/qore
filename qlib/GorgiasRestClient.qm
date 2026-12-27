@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module GorgiasRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Gorgias REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -67,6 +67,12 @@ module GorgiasRestClient {
       @ref connectionproviderintro "ConnectionProvider" module)
 
     @section gorgiasrestclientrelnotes Release Notes
+
+    @subsection gorgiasrestclientv1_2 GorgiasRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client are used instead of being replaced by the defaults of
+      this module; a connection still builds the OAuth2 URLs from its domain
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - an empty value of such an option is replaced by the default
 
     @subsection gorgiasrestclientv1_1 GorgiasRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -192,6 +198,9 @@ public class GorgiasRestClientBase {
         # the options have values of different types, so the hash must not take the narrow type of the
         # defaults, which would prevent adding values of other types
         hash<auto!> rv = DefaultOptions + opts;
+        # an OAuth2 option with an empty value is not given (qore#10226)
+        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions,
+            $1 =~ /^oauth2_/ && !rv{$1} && rv{$1} !== False;
 
         # Build URL from subdomain if provided
         if (opts.subdomain) {
@@ -206,12 +215,14 @@ public class GorgiasRestClientBase {
         if (opts.oauth2_client_id) {
             # Build OAuth2 URLs from subdomain
             *string subdomain = opts.subdomain;
-            rv += {
+            hash<auto> oauth2_opts = {
                 "oauth2_auth_url": GorgiasRestClientBase::getAuthUrl(subdomain),
                 "oauth2_grant_type": DefaultGrantType,
                 "oauth2_token_url": GorgiasRestClientBase::getTokenUrl(subdomain),
                 "oauth2_scopes": DefaultScopes,
             };
+            # only for options that the caller did not give; an empty value is not given (qore#10226)
+            map rv{$1} = oauth2_opts{$1}, keys oauth2_opts, !rv{$1} && rv{$1} !== False;
         }
 
         # Ensure the /api path is set for RestClientIo which needs default_path

@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module FreshsalesRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling Freshsales REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -89,6 +89,12 @@ Freshworks organization|\c domain, \c oauth2_client_id, \c oauth2_client_secret,
     flow.
 
     @section freshsalesrestclientrelnotes Release Notes
+
+    @subsection freshsalesrestclientv1_3 FreshsalesRestClient v1.3
+    - the \c oauth2_* options that the caller gives to the client are used instead of being replaced by the defaults of
+      this module; a connection still builds the OAuth2 URLs from its domain
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - an empty value of such an option is replaced by the default
 
     @subsection freshsalesrestclientv1_2 FreshsalesRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -240,10 +246,14 @@ public class FreshsalesRestClientBase {
             # token and keeps its OAuth2 options so that the token can be refreshed
             rv -= OAuth2OptionNames;
         } else if (opts.oauth2_client_id.val()) {
-            # the OAuth2 endpoints are on the organization's domain
+            # the OAuth2 endpoints are on the organization's domain, if the caller did not give them (qore#10226)
             if (opts.domain) {
-                rv.oauth2_auth_url = getAuthUrl(opts.domain);
-                rv.oauth2_token_url = getTokenUrl(opts.domain);
+                if (!rv.oauth2_auth_url) {
+                    rv.oauth2_auth_url = getAuthUrl(opts.domain);
+                }
+                if (!rv.oauth2_token_url) {
+                    rv.oauth2_token_url = getTokenUrl(opts.domain);
+                }
             }
             if (!rv.oauth2_grant_type) {
                 rv.oauth2_grant_type = DefaultGrantType;
