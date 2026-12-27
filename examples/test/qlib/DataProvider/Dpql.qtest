@@ -11609,5 +11609,28 @@ public class DpqlTest inherits QUnit::Test {
             assertEq(("DPQL-W004",), (map $1.code, DataProvider::validateDpqlExpression(text, fields),
                 $1.code == "DPQL-W004"), text);
         }
+        # the columns of the warnings that stay, in their order; "nofunc" gives a warning of another kind, and the check
+        # of the whole expression, after the parser, gives its warnings for the first column
+        code columns = list<int> sub (string text) {
+            return cast<list<int>>(map $1.column, DataProvider::validateDpqlExpression(text, fields), $1.column > 1);
+        };
+        hash<auto> warnings = {
+            # each argument of "map" with a condition: the second one is of the record
+            "map abs(@value), split(abs(@value), \",\"), abs(@value) > 1": (28,),
+            "abs(@value) > 1 || (any abs(@value) > 1 || abs(@value) > 2, @scores) || abs(@value) > 3": (5, 77),
+            "(nofunc(1) || (any abs(@value) > 1 || nofunc(2) || abs(@value) > 2, @scores) || nofunc(3))": (2, 39, 81),
+            "any ((any abs(@value) > 1, split(abs(@value), \",\")) || abs(@value) > 1), split(abs(@value), \",\")":
+                (84,),
+        };
+        foreach hash<auto> i in (warnings.pairIterator()) {
+            assertEq(i.value, columns(i.key), i.key);
+        }
+        # many warnings in one argument, and many that stay beside many arguments
+        string many = foldl $1 + " || " + $2, (map "abs(@value) > " + $1, xrange(50));
+        assertEq(50, columns(many).size());
+        assertEq((), columns("any (" + many + "), @scores"));
+        string items = foldl $1 + " || " + $2, (map "(any abs(@value) > " + $1 + ", @scores)", xrange(50));
+        assertEq(columns(many), columns(many + " || " + items));
+        assertEq(50, columns(items + " || " + many).size());
     }
 }

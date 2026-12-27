@@ -259,8 +259,8 @@ public class DpqlParser {
         DpqlTokenizer tokenizer;
         #! Collected errors
         list<hash<DpqlDiagnostic>> errors = ();
-        #! The warnings of argument types that come from the types of the record's fields
-        list<hash<DpqlDiagnostic>> field_type_warnings = ();
+        #! The positions in "errors" of the warnings of argument types that come from the types of the record's fields
+        list<int> field_type_warnings = ();
         #! Token stream for result
         list<hash<DpqlTokenInfo>> tokens = ();
         #! Available expressions (for validation)
@@ -3864,7 +3864,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         addWarning(message, "DPQL-W004", tok);
         *AbstractDataProviderType known = ExpressionTypes::getType(arg, NOTHING, expressions);
         if (!known || AbstractDataProvider::isArgTypeCompatible(type, known)) {
-            field_type_warnings += errors.last();
+            field_type_warnings += errors.size() - 1;
         }
     }
 
@@ -3876,26 +3876,49 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @param arg_tokens the first token of each argument
     */
     private removeItemWarnings(hash<DataProviderExpression> exp, list<hash<DpqlTokenInfo>> arg_tokens) {
-        if (!field_type_warnings) {
+        if (!field_type_warnings || !(map True, exp.args, DpqlParser::isItemScopedArg(exp, $#))) {
             return;
         }
-        foreach hash<DpqlTokenInfo> start in (arg_tokens) {
-            if (!DpqlParser::isItemScopedArg(exp, $#)) {
-                continue;
-            }
-            *hash<DpqlTokenInfo> end = arg_tokens[$# + 1];
-            list<hash<DpqlDiagnostic>> removed = ();
-            foreach hash<DpqlDiagnostic> warning in (field_type_warnings) {
-                if (DpqlParser::isBefore(warning, start) || (end && !DpqlParser::isBefore(warning, end))) {
+        # arguments are parsed in the order of the text, so the warnings in these ones are the last ones
+        int first = field_type_warnings.size();
+        while (first && !DpqlParser::isBefore(errors[field_type_warnings[first - 1]], arg_tokens[0])) {
+            --first;
+        }
+        if (first == field_type_warnings.size()) {
+            return;
+        }
+        # only the end of each list is built again, and only once
+        list<int> positions = extract field_type_warnings, first;
+        int start = positions[0];
+        list<hash<DpqlDiagnostic>> last = extract errors, start;
+        int next = 0;
+        foreach hash<DpqlDiagnostic> diag in (last) {
+            if (positions[next] === start + $#) {
+                ++next;
+                if (DpqlParser::isInItemScope(diag, exp, arg_tokens)) {
                     continue;
                 }
-                removed += warning;
+                field_type_warnings += errors.size();
             }
-            foreach hash<DpqlDiagnostic> warning in (removed) {
-                errors = select errors, $1 != warning;
-                field_type_warnings = select field_type_warnings, $1 != warning;
+            errors += diag;
+        }
+    }
+
+    #! Returns @ref True if a diagnostic is in an argument that is evaluated for each item of a list
+    private static bool isInItemScope(hash<DpqlDiagnostic> diag, hash<DataProviderExpression> exp,
+            list<hash<DpqlTokenInfo>> arg_tokens) {
+        # the last argument that starts at the diagnostic or before it
+        int pos = 0;
+        int end = arg_tokens.size();
+        while (end - pos > 1) {
+            int middle = (pos + end) / 2;
+            if (DpqlParser::isBefore(diag, arg_tokens[middle])) {
+                end = middle;
+            } else {
+                pos = middle;
             }
         }
+        return DpqlParser::isItemScopedArg(exp, pos);
     }
 
     #! Returns @ref True if a diagnostic is before a token in the text
