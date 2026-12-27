@@ -129,26 +129,38 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Creates the object with options
+    /** The \c apikey option is only required if neither the \c mailgunrestclient option nor an API key in the
+        \c mailgunrestclient_options option is given.  The webhook signing key is the \c apikey option, if given, or the
+        API key of the REST client
+    */
     constructor(*hash<auto> options) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", BaseConstructorOptions, options);
+        hash<string, hash<DataProviderOptionInfo>> supported = BaseConstructorOptions;
+        if (options.mailgunrestclient || (options.mailgunrestclient_options.typeCode() == NT_HASH
+            && options.mailgunrestclient_options.apikey)) {
+            supported.apikey.required = False;
+        }
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", supported, options);
         if (copts.mailgunrestclient) {
             rest = copts.mailgunrestclient;
-        } else {
-            hash<auto> client_opts = copts.mailgunrestclient_options ?? {};
+            api_domain = copts.api_domain;
             if (copts.apikey) {
-                client_opts.apikey = copts.apikey;
-                # Store API key as webhook signing key (can be overridden)
                 webhook_signing_key = copts.apikey;
+            } else {
+                webhook_signing_key = rest.getConstructorOptions().password;
+                # the key is the client's: the provider has no owner of its own (qore#7945)
+                remove secret_owner;
             }
-            if (copts.api_region) {
-                client_opts.api_region = copts.api_region;
-            }
-            if (copts.api_domain) {
-                client_opts.api_domain = copts.api_domain;
-            }
-            rest = new MailgunRestClient::MailgunRestClientIo(client_opts);
+            return;
         }
-        api_domain = copts.api_domain;
+        hash<auto> client_opts = {} + copts.mailgunrestclient_options;
+        # the default region does not replace the region of the client's options
+        if (options.api_region || !client_opts.api_region) {
+            client_opts.api_region = copts.api_region;
+        }
+        client_opts += copts{"apikey", "api_domain"};
+        rest = new MailgunRestClient::MailgunRestClientIo(client_opts);
+        webhook_signing_key = client_opts.apikey;
+        api_domain = client_opts.api_domain;
     }
 
     #! Returns the REST client

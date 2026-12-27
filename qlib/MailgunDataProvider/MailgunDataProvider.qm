@@ -40,7 +40,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -633,6 +633,12 @@ printf("Sent: %s\n", result.id);
     @endcode
 
     @section mailgundataproviderrelnotes Release Notes
+
+    @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
+    - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the
+      webhook signing key from the client, and the domain and region from the client's options, unless they are given
+      as options of their own; \c apikey is only required if the client has no key
+      (<a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
 
     @subsection mailgundataproviderv1_5 MailgunDataProvider v1.5
     - pagination URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

@@ -6377,6 +6377,9 @@
     - @ref mewsrestdataproviderintro "MewsRestDataProvider" providers created from constructor options or through the
       factory have the \c api child and the tables and check their REST client, as those created from a REST client
       (<a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
+    - a @ref mailgundataproviderintro "MailgunDataProvider" provider created from options takes its keys, domain and
+      region from the given REST client or its options (see @ref mailgundataproviderv1_6;
+      <a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
     - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
       the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13)
       (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)

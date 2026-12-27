@@ -73,8 +73,11 @@ class MewsConstructorOptionsTest inherits QUnit::Test {
         foreach string name in (names) {
             AbstractDataProvider expected = tables.getChildProviderEx(name);
             Class cls = Class::forName("MewsRestDataProvider::" + expected.className());
-            AbstractDataProvider prov = cls.newObject({"restclient": client, "table": name});
-            checkTable(expected, prov, name);
+            checkTable(expected, cls.newObject({"restclient": client}), name);
+            # the name of the table is accepted, but not another one
+            checkTable(expected, cls.newObject({"restclient": client, "table": name}), name);
+            assertThrows("CONSTRUCTOR-ERROR", sprintf("table.*%s", name), \cls.newObject(),
+                ({"restclient": client, "table": name + "x"},), name);
         }
     }
 
@@ -104,12 +107,11 @@ class MewsConstructorOptionsTest inherits QUnit::Test {
         foreach string name in ("MewsRestDataProvider", "MewsRestTablesDataProvider",
                 "MewsRestRatesTableDataProvider") {
             Class cls = Class::forName("MewsRestDataProvider::" + name);
-            hash<auto> opts = name =~ /Rates/ ? {"table": "rates"} : {};
-            foreach auto arg in ((other, opts + {"restclient": other})) {
+            foreach auto arg in ((other, {"restclient": other})) {
                 string label = sprintf("%s: %s", name, $# ? "options" : "client");
                 assertThrows("MEWS-CLIENT-ERROR", "expected a MewsRestClient", \cls.newObject(), (arg,), label);
             }
-            foreach auto arg in ((no_schema, opts + {"restclient": no_schema})) {
+            foreach auto arg in ((no_schema, {"restclient": no_schema})) {
                 string label = sprintf("%s without a schema: %s", name, $# ? "options" : "client");
                 assertThrows("MEWS-CLIENT-ERROR", "no Swagger schema", \cls.newObject(), (arg,), label);
             }

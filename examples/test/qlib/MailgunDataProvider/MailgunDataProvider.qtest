@@ -138,6 +138,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
 
         # Webhook trigger tests (require MAILGUN_API_KEY and webhook infrastructure)
         addTestCase("webhook trigger tests", \webhookTriggerTests());
+        addTestCase("constructor options and the client form", \constructorOptionsTest());
 
         # Try to set up connection for integration tests
         try {
@@ -157,6 +158,46 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         local_server.setDefaultHandler("test", new FakeMailgunHandler());
         local_url = "http://127.0.0.1:" + port;
         set_return_value(main());
+    }
+
+    #! A provider made from options has the key, region and domain of its client, as one made from the client
+    private constructorOptionsTest() {
+        hash<auto> client_opts = {"apikey": "k1", "api_domain": "mg.example.com", "api_region": "EU"};
+        MailgunRestClient::MailgunRestClientIo rest(client_opts);
+        MailgunDataProvider::MailgunDataProvider expected(rest, "mg.example.com");
+        assertEq("k1", expected.getWebhookSigningKey());
+
+        MailgunDataProvider::MailgunDataProvider prov({"mailgunrestclient": rest, "api_domain": "mg.example.com"});
+        assertEq(rest, prov.getRestClient());
+        assertEq("k1", prov.getWebhookSigningKey());
+        assertEq("mg.example.com", prov.getApiDomain());
+
+        # the options of the client
+        prov = new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient_options": client_opts});
+        assertEq("k1", prov.getWebhookSigningKey());
+        assertEq("mg.example.com", prov.getApiDomain());
+        assertEq(rest.getUrl(), prov.getRestClient().getUrl(), "the region of the client's options");
+        assertRegex("api.eu.mailgun.net", prov.getRestClient().getUrl());
+
+        # an option of the provider comes before the one of the client
+        prov = new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient": rest, "apikey": "k2"});
+        assertEq("k2", prov.getWebhookSigningKey());
+        prov = new MailgunDataProvider::MailgunDataProvider({
+            "mailgunrestclient_options": client_opts,
+            "apikey": "k2",
+            "api_region": "US",
+            "api_domain": "other.example.com",
+        });
+        assertEq("k2", prov.getWebhookSigningKey());
+        assertEq("k2", prov.getRestClient().getConstructorOptions().password);
+        assertEq("other.example.com", prov.getApiDomain());
+        assertRegex("api.mailgun.net", prov.getRestClient().getUrl());
+
+        # the key is required if there is none
+        foreach hash<auto> opts in ({}, {"mailgunrestclient_options": {"api_region": "EU"}},
+                {"mailgunrestclient_options": {"apikey": ""}}) {
+            assertThrows("CONSTRUCTOR-ERROR", "apikey", sub () { new MailgunDataProvider::MailgunDataProvider(opts); });
+        }
     }
 
     private MailgunDataProvider::MailgunDataProvider createLocalProvider() {
