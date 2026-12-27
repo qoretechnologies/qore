@@ -43,6 +43,7 @@ class QoreProgram;
 class QoreHashNode;
 class QoreListNode;
 class ExceptionSink;
+class ThreadLocalVariableData;
 struct ThreadLocalProgramData;
 
 //! The most elements and keys in all that the value of a data breakpoint can have (qore#5565)
@@ -167,6 +168,13 @@ public:
     */
     DLLLOCAL void dropThread(ThreadLocalProgramData* tlpd);
 
+    //! moves the watches of the local variables of a thread whose entries move down by one on its stack
+    /** Called in the thread of \a tlpd before the entry at \a index of \a block is removed and those above it move
+        down (ThreadLocalVariableData::uninstantiateBelowTop()).  A watch of the variable that is removed gets no
+        position: it ends at the next comparison
+    */
+    DLLLOCAL void localEntryRemoved(ThreadLocalProgramData* tlpd, const void* block, int index);
+
     //! makes the registry usable in a child process created with fork(), where only the forking thread exists
     DLLLOCAL void fixupAfterFork();
 
@@ -245,5 +253,9 @@ DLLLOCAL void qore_dbg_data_watch_add_gate(int stage);
 //! Debug-only: returns the number of records of writes for the other Programs made so far in the process (tests)
 DLLLOCAL int64 qore_dbg_data_watch_foreign_records();
 #endif
+
+//! moves the watches of the local variables of the current thread when an entry of \a lvstack, its stack of local
+//! variables, is removed below the top; see QoreDataWatchRegistry::localEntryRemoved()
+DLLLOCAL void qore_data_watch_local_entry_removed(const ThreadLocalVariableData& lvstack, const void* block, int index);
 
 #endif

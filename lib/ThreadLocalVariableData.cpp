@@ -32,6 +32,55 @@
 #include "qore/Qore.h"
 #include "qore/intern/ThreadLocalVariableData.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/QoreDataBreakpoint.h"
+
+bool ThreadLocalVariableData::uninstantiateBelowTop(const LocalVar* local, ExceptionSink* xsink) {
+    Block* b = curr;
+    int p = b->pos;
+    while (true) {
+        while (!p) {
+            b = b->prev;
+            if (!b) {
+                assert(false);
+                return false;
+            }
+            p = b->pos;
+        }
+        --p;
+        const LocalVarValue& var = b->var[p];
+        if (var.frame_boundary) {
+            assert(false);
+            return false;
+        }
+        if (var.local_var == local) {
+            break;
+        }
+    }
+
+    // the data breakpoints of the variables whose entries move
+    qore_data_watch_local_entry_removed(*this, b, p);
+
+    // the value is released when the stack is complete again: its destructor can run code, which uses the stack
+    ValueHolder value(b->var[p].removeForUninstantiate(), xsink);
+    // no frame boundary is above the entry (see the search), so no record of a boundary marker changes; the lookup
+    // cache only gives an entry that holds the variable that is looked up (validCacheEntry())
+    while (true) {
+        Block* next_block = b;
+        int next = p + 1;
+        if (next == QORE_THREAD_STACK_BLOCK && b != curr) {
+            next_block = b->next;
+            next = 0;
+        }
+        if (next_block == curr && next >= curr->pos) {
+            break;
+        }
+        b->var[p].takeEntry(next_block->var[next]);
+        b = next_block;
+        p = next;
+    }
+    uninstantiateIntern();
+    return true;
+}
 
 int ThreadLocalVariableData::getFrame(int frame, Block*& w, int& p) {
     assert(frame >= 0);

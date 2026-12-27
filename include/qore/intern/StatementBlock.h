@@ -859,6 +859,9 @@ public:
     //! Restore assignment state to the saved state
     DLLLOCAL void restoreState();
 
+    //! Record current branch assignment state
+    DLLLOCAL void recordBranch();
+
     //! Record current branch assignment state and restore to saved state
     DLLLOCAL void recordBranchAndRestore();
 
@@ -909,6 +912,36 @@ public:
 
 private:
     AssignedStateHelper ash;
+};
+
+//! Merges the assignment state of local variables at each continue statement of a do statement into the state in which
+//! the condition of the statement is parsed
+/** The condition runs after the end of the body and after each continue statement that belongs to the statement; the
+    ones of a loop in the body belong to that loop (see ParseDeferredScopeHelper).  The effects of the on_exit,
+    on_success and on_error blocks that a continue statement leaves are not in its state: a variable that such a block
+    deletes and that the rest of the body assigns again counts as assigned in the condition, which then has no warning
+    (compiled code takes no variable that is ever deleted as assigned; see LocalVar::everDeleted())
+*/
+class ParseContinueStateHelper {
+public:
+    //! to be created directly before the body of the statement is parsed
+    DLLLOCAL ParseContinueStateHelper();
+
+    DLLLOCAL ~ParseContinueStateHelper();
+
+    //! Merges the recorded states into the current state; to be called when the body has been parsed
+    DLLLOCAL void finishBody();
+
+    //! Records the state at a continue statement for the do statement that it belongs to, if any
+    DLLLOCAL static void recordContinue();
+
+    ParseContinueStateHelper(const ParseContinueStateHelper&) = delete;
+    ParseContinueStateHelper& operator=(const ParseContinueStateHelper&) = delete;
+
+private:
+    AssignedStateHelper ash;
+    ParseContinueStateHelper* prev;
+    bool recorded = false;
 };
 
 #endif // _QORE_STATEMENT_BLOCK_H

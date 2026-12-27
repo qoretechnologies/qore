@@ -6789,6 +6789,11 @@ void thread_uninstantiate_lvar(ExceptionSink* xsink) {
     td->tlpd->lvstack.uninstantiate(xsink);
 }
 
+bool thread_uninstantiate_lvar(const LocalVar* local, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    return td->tlpd->lvstack.uninstantiate(local, xsink);
+}
+
 void thread_uninstantiate_self() {
     ThreadData* td = thread_data.get();
     td->tlpd->lvstack.uninstantiateSelf();
@@ -6900,6 +6905,10 @@ void thread_instantiate_closure_var(ClosureVarValue* cvar) {
 
 void thread_uninstantiate_closure_var(ExceptionSink* xsink) {
     thread_data.get()->tlpd->cvstack.uninstantiate(xsink);
+}
+
+void thread_uninstantiate_closure_var(const char* id, ExceptionSink* xsink) {
+    thread_data.get()->tlpd->cvstack.uninstantiate(id, xsink);
 }
 
 ClosureVarValue* thread_find_closure_var(const char* id) {

@@ -95,6 +95,10 @@ A target is a variable and a path of hash keys (strings) and list indices (integ
   (`ProgramThreadCountContextHelper::getContextFrame()`); the frame must be a frame of the Program.  The anchor is
   the thread's `ThreadLocalProgramData`, the position of the slot (block and index on the thread's stack of local
   variables), the declaration (`LocalVar*`) and the depth of the frame (the frame count of the stack in the frame).
+  When an entry below the top of the stack is removed, those above it move down, and
+  `ThreadLocalVariableData::uninstantiateBelowTop()` moves the positions of their watches with them
+  (`QoreDataWatchRegistry::localEntryRemoved()`); a search for the declaration would not do, as a frame can hold
+  several entries of one variable.
   The variables that AOT native code keeps in its own storage are refused.
 - **Closure-bound variable.**  A local variable whose slot holds a `ClosureVarValue` (a variable that a closure
   uses) is found as a local variable, and is watched as the `ClosureVarValue`, of which the watch holds a reference.

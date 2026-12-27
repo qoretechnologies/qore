@@ -4159,6 +4159,22 @@ static void qore_ir_release_block_locals(const std::vector<LocalVar*>& locals, c
     }
 }
 
+//! Uninstantiates a local of the frame at the end of its scope: its own entry of the stack, wherever it is (qore#9916)
+/** The entry is the top one unless a variable of an enclosing scope was used for the first time, and so instantiated,
+    after it, or an exception left a variable of a loop's head on the stack.  Out of line, so that it does not enlarge
+    the frame of QoreIRInterpreter::execute()
+*/
+static QORE_INTERN_NOINLINE void qore_ir_uninstantiate_own_local(IRCallFrame& frame,
+        const QoreIRLocalInstruction* inst, ExceptionSink* xsink) {
+    if (inst->slot_id < frame.locals_lvar_cache.size()) {
+        frame.locals_lvar_cache[inst->slot_id] = nullptr;
+    }
+    if (inst->local->uninstantiateOwn(xsink)) [[unlikely]] {
+        // the entries of other locals were moved
+        std::fill(frame.locals_lvar_cache.begin(), frame.locals_lvar_cache.end(), nullptr);
+    }
+}
+
 static void qore_ir_release_unwound_scope_locals(const IRScopeEntry& scope, ExceptionSink* xsink) {
     qore_ir_release_block_locals(scope.enter->locals, scope.enter->local_slots, *scope.frame, scope.func,
         scope.pre_instantiated, xsink);
@@ -6172,8 +6188,8 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         }
         // an on_block_exit handler owns every closure-bound local of a parent slot that is not pre-instantiated in it:
         // the variables that the handler declares (see qore_ir_scope_handler_closure_locals()), which the function
-        // has slots for as it lowers the handler inline: block locals, but also catch, foreach, for and switch
-        // variables, which have no InstantiateLocal; the handler has no body locals (qore#5653)
+        // has slots for as it lowers the handler inline: block locals and the variables of the heads of loops, but also
+        // catch variables, which have no InstantiateLocal; the handler has no body locals (qore#5653)
         if (func.parent_slot_count) {
             for (const auto& [lv, slot_id] : func.local_var_slots) {
                 if (lv && slot_id < func.parent_slot_count && lv->closureUse()
@@ -21539,7 +21555,7 @@ load_local_done:
                                     }
                                 }
                             }
-                            local_inst->local->uninstantiate(xsink);
+                            qore_ir_uninstantiate_own_local(frame, local_inst, xsink);
                         } else {
                             LocalVarValue* lvar = thread_try_find_lvar(local_inst->local);
                             if (lvar) {
@@ -21695,7 +21711,7 @@ load_local_done:
                                 }
                             }
                         }
-                        local_inst->local->uninstantiate(xsink);
+                        qore_ir_uninstantiate_own_local(frame, local_inst, xsink);
                         // Destructor runs in its own scope and cannot modify our locals
                         invalidateExternalCaches();
                     }

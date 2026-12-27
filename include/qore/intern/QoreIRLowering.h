@@ -689,9 +689,20 @@ private:
     QoreIRValue lowerLazyPipelineFused(const QoreValue& base_source,
         const std::vector<LazyPipelineStage>& source_stages, const LazyPipelineRoot& root, std::string& error);
 
+    //! The instantiation and the cleanups of the variables that the head of a loop declares (qore#9916)
+    class LoopHeadLocals;
+
     //! Native IR lowering for non-reference foreach over a lazy functional/streaming pipeline.
+    /** @param foreach_stmt the statement
+        @param base_source the source of the pipeline
+        @param source_stages the stages of the pipeline
+        @param head_locals releases the variables of the statement when a closure or a reference binds one of them
+        @param loop_lvars the variables of the statement that the loop itself releases otherwise, or nullptr
+        @param error the description of an error
+    */
     bool lowerForeachLazyPipelineFused(const ForEachStatement* foreach_stmt, const QoreValue& base_source,
-        const std::vector<LazyPipelineStage>& source_stages, std::string& error);
+        const std::vector<LazyPipelineStage>& source_stages, LoopHeadLocals& head_locals, const LVList* loop_lvars,
+        std::string& error);
 
     //! Fused native IR lowering for nested streaming and functional-operator chains
     QoreIRValue lowerStreamingFused(const QoreStreamingOperatorNode* op, const QoreValue& base_source,
@@ -794,6 +805,12 @@ private:
     bool markReferenceArgumentAssignmentsUnknown(const QoreParseListNode* parse_args,
         const QoreListNode* args, std::string& error);
     bool callArgumentMayBeRuntimeNothing(const QoreValue& arg) const;
+    //! Returns true if the parse has seen an assignment or another change of the variable \a expr before this read
+    /** An operator that changes a variable without a value can leave it without one (qore#9903).
+        QoreParseContext::isLocalDefinitelyAssigned() gives the state at the end of the variable's scope instead, which
+        an assignment after the read gives too
+    */
+    bool isAssignedAtRead(const QoreValue& expr) const;
     //! Returns true if evaluating an argument of a call can have an effect that the order of evaluation can show
     //! (issue #5784); conservative: only a value and a read of a local variable have none
     bool callArgsMayHaveSideEffects(const QoreParseListNode* parse_args, const QoreListNode* args) const;
@@ -1521,9 +1538,6 @@ private:
         //! when a ScopeExit runs them (qore#9860); otherwise nullptr
         QoreIRBasicBlock* after_scope_exit_target = nullptr;
     };
-    //! The cleanups of the variables that the head of a for, while or do statement declares (qore#9916)
-    class LoopHeadLocals;
-
     //! Unified cleanup stack tracking scope exits, block-scoped locals, and ref foreach state
     /** Entries are pushed in nesting order. Reverse iteration gives correct cleanup ordering.
      *  For reference foreach, the ordering is:
