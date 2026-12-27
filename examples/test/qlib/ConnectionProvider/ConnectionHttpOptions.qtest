@@ -220,7 +220,8 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
             },
             "ftp": {
                 "scheme": ConnectionProvider::FtpConnection::ConnectionScheme,
-                "expected": sort(("disable_automatic_pings", "password", "ssl_verify_cert", "timeout", "username")),
+                "expected": sort(("disable_automatic_pings", "password", "ssl_ca_cert_data", "ssl_ca_file",
+                    "ssl_verify_cert", "timeout", "username")),
             },
             "smtp": {
                 "scheme": SmtpClient::SmtpConnection::ConnectionScheme,
@@ -501,7 +502,7 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
             new FtpConnection("bad-ftp", "desc", "ftp://127.0.0.1:21/", {}, {"totally_unknown_opt": 1});
         });
         assertThrows("CONNECTION-OPTION-ERROR", sub () {
-            new FtpConnection("bad-ftp-ca", "desc", "ftp://127.0.0.1:21/", {}, {"ssl_ca_file": "/nonexistent"});
+            new FtpConnection("bad-ftp-capath", "desc", "ftp://127.0.0.1:21/", {}, {"ssl_ca_path": "/nonexistent"});
         });
         assertThrows("CONNECTION-OPTION-ERROR", sub () {
             new FtpConnection("bad-ftp-neg", "desc", "ftp://127.0.0.1:21/", {}, {"negotiate_auth": True});
