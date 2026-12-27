@@ -282,6 +282,10 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         }
         # forms of the path: the class of the session, the next path, if it is in the session, the code that answers
         foreach list<auto> row in (
+            ("h", "/a", False, "a"),
+            ("a", "/a", True, "a"),
+            ("a", "//a/", True, "a"),
+            ("h", "//a/", False, "a"),
             ("h", "///a", False, "a"),
             ("a", "///a", True, "a"),
             ("h", "///h2", True, "h2"),

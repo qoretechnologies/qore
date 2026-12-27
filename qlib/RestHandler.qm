@@ -3161,8 +3161,9 @@ public namespace RestHandler {
 
         #! Returns a key for the restricted Programs of the REST classes on the path of a request
         /** The classes are those registered with addClass(), of which no method is called: a class that a method of a
-            REST class returns (subClass(), subClassImpl()) counts as the code of the class that returns it, so a class
-            of the host that gives out the classes of different owners lets them share the thread of a session.
+            REST class returns (subClass(), subClassImpl()) counts as the code of the class registered under that name,
+            or of the class that returns it if none is registered, so a class of the host that gives out the classes of
+            different owners lets them share the thread of a session.
 
             The schema validator of a restricted %Program chooses the path that a request is dispatched with, so the
             classes are not known before: if the handler is of another %Program, its requests are never in a session.
