@@ -218,8 +218,3 @@ AbstractHttpRequestHandler sub make_handler(Queue closed) {
 AbstractHttpRequestHandler sub make_overriding_handler(Queue closed, Queue handed, AbstractRestClass other) {
     return new OverridingRestHandler(closed, handed, other);
 }
-
-#! the owner's code adds a class to another one
-sub add_class(AbstractRestClass parent, AbstractRestClass child) {
-    parent.addClass(child);
-}

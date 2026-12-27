@@ -260,7 +260,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
             ("a", "h", False, "a class of the host in a session of an owner"),
             ("h", "a", False, "an owner's class in a session of the host"),
             ("a", "a/b", False, "another owner's class below the class of the session"),
-            ("h", "h/added", False, "a class that an owner's code added below a class of the host"),
+            ("h", "h/added", False, "another class of an owner below a class of the host"),
             ("h", "//a", False, "an owner's class after an empty name in a session of the host"),
             ("a", "//b", False, "another owner's class after an empty name"),
             ("a", "//a", True, "the class of the session after an empty name"),
@@ -373,7 +373,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         AbstractRestClass h = host.callFunction("make_class", "h", calls);
         h.addClass(host.callFunction("make_class", "h3", calls));
         h.addClass(pa.callFunction("make_class", "a4", calls));
-        pa.callFunction("add_class", h, pa.callFunction("make_class", "added", calls));
+        h.addClass(pa.callFunction("make_class", "added", calls));
         handler.addClass(a);
         handler.addClass(pa.callFunction("make_class", "a2", calls));
         # names with a slash, which is percent-encoded in a path
