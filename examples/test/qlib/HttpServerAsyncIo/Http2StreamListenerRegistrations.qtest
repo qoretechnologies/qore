@@ -32,11 +32,105 @@
 %requires QUnit
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
+%requires ../../RawHttp2TestServer.qm
 
 %exec-class Http2StreamListenerRegistrationsTest
 
 #! the longest wait for an event that a correct server always produces
 const HangGuard = 60s;
+
+#! A header block for GET http://localhost/ (RFC 7541: the static table and one literal)
+const GetHeaders = <82868441096c6f63616c686f7374>;
+
+#! A header block for a WebSocket over HTTP/2 (RFC 8441): an extended CONNECT to http://localhost/
+const TunnelHeaders = <0207434f4e4e454354> + <00093a70726f746f636f6c09776562736f636b6574>
+    + <868441096c6f63616c686f7374>;
+
+#! The server's side of an HTTP/2 connection with a client that sends the frames of the test
+class RawClient {
+    public {
+        Socket server;
+        Http2PollOperation op;
+        RawHttp2Connection conn;
+    }
+
+    private {
+        Socket client();
+    }
+
+    constructor(bool headers_only) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        client.connect("127.0.0.1:" + listener.getPort());
+        server = listener.accept(HangGuard);
+        conn = new RawHttp2Connection(client);
+        client.send("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+        conn.sendFrame(FrameSettings, 0, 0);
+        op = new Http2PollOperation(server, headers_only);
+    }
+
+    #! Sends a request and returns it once the server has it
+    hash<auto> request(int stream_id, binary headers, int flags = FlagEndHeaders | FlagEndStream) {
+        if (op.goalReached()) {
+            op.startReadNextRequest();
+        }
+        conn.sendFrame(FrameHeaders, flags, stream_id, headers);
+        hash<auto> rv;
+        run(bool sub () {
+            if (!op.goalReached()) {
+                return False;
+            }
+            rv = op.getOutput();
+            return True;
+        });
+        return rv;
+    }
+
+    #! Resets a stream; the server has processed the reset when the call returns
+    reset(int stream_id) {
+        conn.sendFrame(FrameRstStream, 0, stream_id, <00000008>);
+        # the answer to a PING that was sent after the reset
+        conn.sendFrame(FramePing, 0, 0, <0102030405060708>);
+        bool done = False;
+        *hash<ExceptionInfo> error;
+        background sub () {
+            on_exit done = True;
+            try {
+                while (True) {
+                    hash<auto> f = conn.readFrame(HangGuard);
+                    if (f.type == FramePing && (f.flags & FlagAck)) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }();
+        run(bool sub () { return done; });
+        if (error) {
+            throw error.err, error.desc;
+        }
+    }
+
+    #! Runs the I/O of the server until the condition is met
+    private run(code<bool()> cond) {
+        date end = now_us() + HangGuard;
+        while (!cond()) {
+            if (now_us() > end) {
+                throw "TEST-ERROR", "the server has not processed the frames";
+            }
+            # the operation reaches its goal with every request
+            if (op.goalReached()) {
+                op.startReadNextRequest();
+            }
+            *hash<SocketPollInfo> p = op.continuePoll();
+            if (p && !op.goalReached() && !cond()) {
+                Socket::poll((p,), 10ms);
+            }
+        }
+    }
+}
 
 #! A listener whose destructor uses the operation that held it
 class OpListener {
@@ -93,6 +187,8 @@ class FailingListener {
 class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
     constructor() : Test("Http2StreamListenerRegistrationsTest", "1.0") {
         addTestCase("registrations of the streams", \registrationTest());
+        addTestCase("listeners of open and closed streams", \closedStreamTest());
+        addTestCase("the reset of a tunnel", \tunnelResetTest());
         set_return_value(main());
     }
 
@@ -104,7 +200,7 @@ class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
         Socket client();
         client.connect("127.0.0.1:" + listener.getPort());
         Http2PollOperation op(listener.accept(HangGuard));
-        assertEq({"listeners": 0}, op.getStreamRegistrationInfo());
+        assertEq({"listeners": 0, "peer_closed": 0}, op.getStreamRegistrationInfo());
 
         int destroyed = 0;
         # the destructor of a listener uses the operation: it must not run with the lock held
@@ -122,7 +218,7 @@ class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
         OpListener early(on_destroy);
         op.registerStreamListener(3, early);
         assertEq(1, early.notified, "a listener that is registered before any notification");
-        assertEq({"listeners": 2}, op.getStreamRegistrationInfo());
+        assertEq({"listeners": 2, "peer_closed": 0}, op.getStreamRegistrationInfo());
 
         # the later notifications go to the listener of the stream
         op.onStreamData("1");
@@ -134,7 +230,7 @@ class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
         op.deregisterStreamListener(1);
         op.onStreamData("1");
         assertEq(2, late.notified);
-        assertEq({"listeners": 1}, op.getStreamRegistrationInfo());
+        assertEq({"listeners": 1, "peer_closed": 0}, op.getStreamRegistrationInfo());
         delete late;
         op.deregisterStreamListener(3);
         delete early;
@@ -147,7 +243,7 @@ class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
         # a listener that replaces another
         op.registerStreamListener(7, new OpListener(on_destroy));
         op.registerStreamListener(7, new OpListener(on_destroy));
-        assertEq({"listeners": 1}, op.getStreamRegistrationInfo());
+        assertEq({"listeners": 1, "peer_closed": 0}, op.getStreamRegistrationInfo());
         assertEq(2, destroyed, "the replaced listener is released");
         op.deregisterStreamListener(7);
         assertEq(3, destroyed);
@@ -156,11 +252,66 @@ class Http2StreamListenerRegistrationsTest inherits QUnit::Test {
         SelfRemovingListener self_removing(op, 9);
         op.registerStreamListener(9, self_removing);
         assertEq(1, self_removing.notified);
-        assertEq({"listeners": 0}, op.getStreamRegistrationInfo());
+        assertEq({"listeners": 0, "peer_closed": 0}, op.getStreamRegistrationInfo());
 
         # an error of the listener is raised to the caller, which removes the listener
         assertThrows("TEST-ERROR", \op.registerStreamListener(), (11, new FailingListener()));
         op.deregisterStreamListener(11);
-        assertEq({"listeners": 0}, op.getStreamRegistrationInfo());
+        assertEq({"listeners": 0, "peer_closed": 0}, op.getStreamRegistrationInfo());
+    }
+
+    #! A listener learns of a stream that closed before, and of nothing for one whose response can still be sent
+    closedStreamTest() {
+        foreach bool headers_only in ((False, True)) {
+            string label = sprintf("headers_only: %y", headers_only);
+            RawClient c(headers_only);
+            OpListener l(sub () {});
+            assertEq(1, c.request(1, GetHeaders).stream_id, label);
+            c.op.registerStreamListener(1, l);
+            assertFalse(c.op.isStreamPeerClosed(1), label + ": the request waits for its response");
+            assertEq({"listeners": 1, "peer_closed": 0}, c.op.getStreamRegistrationInfo(), label);
+            c.reset(1);
+            if (headers_only) {
+                assertEq({"listeners": 1, "peer_closed": 1}, c.op.getStreamRegistrationInfo(), "the reset");
+                assertTrue(c.op.isStreamPeerClosed(1));
+            } else {
+                # a request that is handed over whole has no record in the session: its listener is not told, but one
+                # that is registered now is
+                c.op.deregisterStreamListener(1);
+                c.op.registerStreamListener(1, l);
+                assertTrue(c.op.isStreamPeerClosed(1), label);
+            }
+            c.op.deregisterStreamListener(1);
+
+            # the client resets the stream, and the application releases it, before the listener is registered
+            assertEq(3, c.request(3, GetHeaders).stream_id, label);
+            c.reset(3);
+            c.server.cleanupHttp2Stream(3);
+            c.op.registerStreamListener(3, l);
+            assertTrue(c.op.isStreamPeerClosed(3), label + ": the stream is closed already");
+            c.op.deregisterStreamListener(3);
+
+            # a stream that the client has not opened
+            c.op.registerStreamListener(5, l);
+            assertFalse(c.op.isStreamPeerClosed(5), label + ": the stream is not open yet");
+            c.op.deregisterStreamListener(5);
+        }
+    }
+
+    #! A send on a tunnel reports the reset by the client, also if the stream was released after the reset
+    tunnelResetTest() {
+        foreach bool headers_only in ((False, True)) {
+            foreach bool release in ((False, True)) {
+                string label = sprintf("headers_only: %y, release: %y", headers_only, release);
+                RawClient c(headers_only);
+                assertEq(1, c.request(1, TunnelHeaders, FlagEndHeaders).stream_id, label);
+                c.server.submitHttp2ConnectResponse(1, 200);
+                c.reset(1);
+                if (release) {
+                    c.server.cleanupHttp2Stream(1);
+                }
+                assertThrows("HTTP2-STREAM-RESET", \c.server.sendHttp2StreamData(), (1, binary("x")), label);
+            }
+        }
     }
 }

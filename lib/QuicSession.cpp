@@ -6224,6 +6224,7 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeHeadersReadyStreamCopy() {
             // Clear body on the COPY: any DATA that arrived with HEADERS stays
             // in the original for takeStreamData()/readQuicStreamDataBlock() to return.
             copy->body.clear();
+            dispatched_requests_.emplace(id, false);
             info->dispatched = true;
             // Pin the session in the socket's session map until the handler
             // calls cleanupStream (or the stream is otherwise erased).  See
@@ -6327,13 +6328,19 @@ void QuicSession::releaseCloseRecordLocked(int64_t stream_id) {
 }
 
 void QuicSession::releaseStreamRecordsLocked(int64_t stream_id) {
-    peer_reset_streams_.erase(stream_id);
     locally_cancelled_streams_.erase(stream_id);
     // a reset can still arrive while ngtcp2 has the stream open (a client's RESET_STREAM answering this server's
     // STOP_SENDING, for example): its record is released when ngtcp2 closes the stream
     if (open_bidi_streams_.count(stream_id)) {
         released_open_streams_.insert(stream_id);
+        // so is that of a reset by the client which has arrived already: ngtcp2 closes the stream only when the client
+        // acknowledges the server's own RESET_STREAM, and a listener registered until then learns of the reset here
+        auto pit = peer_reset_streams_.find(stream_id);
+        if (is_server_ && pit != peer_reset_streams_.end() && pit->second != NGHTTP3_H3_NO_ERROR) {
+            return;
+        }
     }
+    peer_reset_streams_.erase(stream_id);
 }
 
 void QuicSession::releaseStreamRecords(int64_t stream_id) {
@@ -6424,16 +6431,61 @@ void QuicSession::creditConnectionLocked(uint64_t bytes, [[maybe_unused]] BodyCr
 #endif
 }
 
+bool QuicSession::creditWaitingStream(int64_t stream_id) {
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    auto it = streams_.find(stream_id);
+    if (it == streams_.end() || !it->second->dispatched || it->second->conn_credit_on_arrival) {
+        return false;
+    }
+    QuicStreamInfo& stream = *it->second;
+    // the credit of what has arrived; the stream gets its own when the data is read
+    uint64_t credit = stream.uncredited.take();
+    stream.uncredited.add(credit);
+    stream.conn_credit_on_arrival = true;
+    if (!credit || !conn_ || ngtcp2_conn_in_closing_period(conn_) || ngtcp2_conn_in_draining_period(conn_)) {
+        return false;
+    }
+    creditConnectionLocked(credit, BodyCredit::Arrival);
+    // MAX_DATA is written on the next I/O cycle
+    pending_write_.store(true, std::memory_order_release);
+    return true;
+}
+
 bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
     uint64_t credit = stream.uncredited.take();
-    // a connection that is gone or ending sends no credit any more
-    if (!credit || !conn_ || ngtcp2_conn_in_closing_period(conn_) || ngtcp2_conn_in_draining_period(conn_)) {
+    // a connection that is gone or ending sends no credit any more, and one that got it when the data arrived has it
+    if (!credit || stream.conn_credit_on_arrival || !conn_ || ngtcp2_conn_in_closing_period(conn_)
+            || ngtcp2_conn_in_draining_period(conn_)) {
         return false;
     }
     creditConnectionLocked(credit, BodyCredit::Removal);
     // MAX_DATA is written on the next I/O cycle
     pending_write_.store(true, std::memory_order_release);
     return true;
+}
+
+void QuicSession::creditBidiStreamLocked() {
+    assert(is_server_);
+    if (!conn_ || ngtcp2_conn_in_closing_period(conn_) || ngtcp2_conn_in_draining_period(conn_)) {
+        return;
+    }
+    ngtcp2_conn_extend_max_streams_bidi(conn_, 1);
+    ++client_bidi_stream_limit_;
+    // MAX_STREAMS is written on the next I/O cycle
+    pending_write_.store(true, std::memory_order_release);
+}
+
+bool QuicSession::endRequestDispatchLocked(int64_t stream_id) {
+    auto it = dispatched_requests_.find(stream_id);
+    if (it == dispatched_requests_.end()) {
+        return false;
+    }
+    bool closed = it->second;
+    dispatched_requests_.erase(it);
+    if (closed) {
+        creditBidiStreamLocked();
+    }
+    return closed;
 }
 
 bool QuicSession::cleanupStream(int64_t stream_id) {
@@ -6446,7 +6498,8 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
 #endif
     // the dispatch of the stream has returned, also of one that the I/O thread cancelled meanwhile (qore#9740)
     engine_cancelled_streams_.erase(stream_id);
-    bool queued_frame = false;
+    // the client can have the next stream, if the request's stream has closed already
+    bool queued_frame = endRequestDispatchLocked(stream_id);
     // a tunnel that was cancelled or reset while its dispatch ran: what the dispatch registered since is ended too; the
     // caller wakes the I/O thread, which releases the poll operation's registrations
     if (auto ct = cancelled_server_tunnels_.find(stream_id);
@@ -6478,7 +6531,7 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
             ASYNC_IO_TRACE("QuicSession::cleanupStream ERASE_CLOSED_TUNNEL session=%lld stream_id=%lld\n",
                 (long long)getSessionId(), (long long)stream_id);
             eraseClosedServerTunnelLocked(it);
-            return false;
+            return queued_frame;
         }
         if (cta && is_server_) {
             it->second->tunnel_released = true;
@@ -6495,7 +6548,7 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
             // All of this is reclaimed later via streamCloseCallback /
             // h3EndStreamCallback / session destruction when the peer
             // actually closes the tunnel.
-            return false;
+            return queued_frame;
         }
         ASYNC_IO_TRACE("QuicSession::cleanupStream ERASE session=%lld stream_id=%lld is_connect=%d connect_tunnel_active=%d\n",
             (long long)getSessionId(), (long long)stream_id,
@@ -6603,7 +6656,7 @@ void QuicSession::releaseServerTunnelLocked(int64_t stream_id) {
     }
     // the stream's record of a reset by the peer is released as for every stream that the application is done with,
     // so that the session's records stay bounded by the streams it has open (qore#7750): a later send on the tunnel
-    // reports the stream as closed
+    // reports the reset as long as the stream is open, and the stream as closed after that
     releaseStream(stream_id);
     // the H3 server poll operation releases its registrations of the stream (qore#7802); a failure to record it only
     // leaves them to the close of the session, as before
@@ -6828,7 +6881,9 @@ QoreValue QuicSession::takeStreamData(int64_t stream_id, bool& complete, bool* c
         // credit for it would widen the connection's window for good (issue #9822)
         if (uint64_t credit = it->second->uncredited.take()) {
             ngtcp2_conn_extend_max_stream_offset(conn_, stream_id, credit);
-            creditConnectionLocked(credit, BodyCredit::Read);
+            if (!it->second->conn_credit_on_arrival) {
+                creditConnectionLocked(credit, BodyCredit::Read);
+            }
             // Signal that MAX_STREAM_DATA/MAX_DATA frames need to be sent so the peer
             // can continue sending. Without this, the window update is delayed until
             // the next natural I/O cycle (timer or incoming packet).
@@ -6960,6 +7015,46 @@ void qore_quic_test_silent_server_close(bool silent) {
     quic_test_silent_server_close_flag.store(silent, std::memory_order_release);
 }
 #endif
+
+void QuicSession::writeQueuedFrames(QuicPacketBatch& packets) {
+    assert(packets.empty());
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
+        return;
+    }
+#ifdef DEBUG
+    // see writeConnectionClose()
+    if (is_server_ && quic_test_silent_server_close_flag.load(std::memory_order_acquire)) {
+        return;
+    }
+#endif
+    // first, as for processTimerAndWrite()
+    packets.swap(unsent_);
+
+    // each packet holds the resets of many streams: the limit only ends the loop
+    constexpr int MaxPackets = 64;
+    ngtcp2_tstamp ts = nowLocked();
+    ngtcp2_path_storage ps;
+    ngtcp2_path_storage_zero(&ps);
+    ngtcp2_pkt_info pi{};
+    int written = 0;
+    while (written < MaxPackets) {
+        // stream -1: no data of a stream
+        ngtcp2_ssize nwrite = ngtcp2_conn_writev_stream(conn_, &ps.path, &pi, pkt_buf_, sizeof(pkt_buf_), nullptr,
+            NGTCP2_WRITE_STREAM_FLAG_NONE, -1, nullptr, 0, ts);
+        // nothing left, no room in the congestion window, too early for the pacing, or an error: the connection is
+        // closed in any case
+        if (nwrite <= 0) {
+            break;
+        }
+        addWrittenPacketLocked(packets, static_cast<size_t>(nwrite), ps.path);
+        ++written;
+    }
+    if (written) {
+        last_tx_ts_ = ts;
+        ngtcp2_conn_update_pkt_tx_time(conn_, ts);
+    }
+}
 
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
@@ -7250,6 +7345,10 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     ASYNC_IO_TRACE("QuicSession::cancelStream ERASE session=%lld stream_id=%lld app_error=%llu\n",
         (long long)getSessionId(), (long long)stream_id,
         (unsigned long long)app_error_code);
+    // a request that is refused has no dispatch that would return
+    if (is_server_ && app_error_code == NGHTTP3_H3_REQUEST_REJECTED) {
+        endRequestDispatchLocked(stream_id);
+    }
     // Remove from tracking
     bool tunnel = false;
     bool returned = false;
@@ -7265,7 +7364,8 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         }
         tunnel = is_server_ && sit->second->connect_tunnel_active;
         // see resetStream()
-        returned = sit->second->tunnel_released || !sit->second->dispatched;
+        returned = sit->second->tunnel_released || !sit->second->dispatched
+            || app_error_code == NGHTTP3_H3_REQUEST_REJECTED;
         streams_.erase(sit);
     }
     // Signal that packets need to be written (RESET_STREAM frame), also if the release below runs out of memory
@@ -7319,6 +7419,7 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
     set("cancelled_requests", cancelled_requests_.size());
     set("stop_sending_streams", stop_sending_streams_.size());
     set("peer_reset_streams", peer_reset_streams_.size());
+    set("dispatched_requests", dispatched_requests_.size());
     set("locally_cancelled_streams", locally_cancelled_streams_.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports_.size());
     set("response_send_watches", response_send_watches_.size());
@@ -7734,7 +7835,13 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // lost during connection migration.
         {
             std::lock_guard<QuicSessionMutex> lock(session->mtx_);
-            session->open_bidi_streams_.erase(stream_id);
+            if (auto oit = session->open_bidi_streams_.find(stream_id); oit != session->open_bidi_streams_.end()) {
+                // no request of the stream was handed over, so nobody releases the record of its reset
+                if (session->is_server_ && !oit->second) {
+                    session->peer_reset_streams_.erase(stream_id);
+                }
+                session->open_bidi_streams_.erase(oit);
+            }
             session->stop_sending_streams_.erase(stream_id);
             session->cancelled_requests_.erase(stream_id);
             // a cancelled tunnel whose dispatch still runs is released by cleanupStream()
@@ -7811,6 +7918,8 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             auto fit = session->streams_.find(stream_id);
             if (fit != session->streams_.end() && fit->second->fast_served) {
                 session->streams_.erase(fit);
+                std::lock_guard<QuicSessionMutex> lock(session->mtx_);
+                session->peer_reset_streams_.erase(stream_id);
             }
         }
 
@@ -7851,11 +7960,16 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         }
         session->updateKeepAliveAfterStreamStateChangeLocked();
 
-        // Extend max remote bidi streams so the peer can open new ones
-        if (session->is_server_) {
-            ngtcp2_conn_extend_max_streams_bidi(session->conn_, 1);
-            ++session->client_bidi_stream_limit_;
-            session->pending_write_.store(true, std::memory_order_release);
+        // Extend max remote bidi streams so the peer can open new ones: now, or when the dispatch of the request has
+        // returned (endRequestDispatchLocked()); only for a request stream, not for one of the client's
+        // unidirectional streams
+        if (session->is_server_ && !(stream_id & 3)) {
+            auto dit = session->dispatched_requests_.find(stream_id);
+            if (dit != session->dispatched_requests_.end()) {
+                dit->second = true;
+            } else {
+                session->creditBidiStreamLocked();
+            }
         }
     } catch (...) {
         // std::bad_alloc (e.g. from markStreamComplete → completed_streams_.push)
@@ -8463,6 +8577,9 @@ int QuicSession::h3BeginHeadersCallback(nghttp3_conn* /* conn */, int64_t stream
     try {
         auto* session = static_cast<QuicSession*>(conn_user_data);
         session->getOrCreateStream(stream_id)->header_list_size = 0;
+        if (auto oit = session->open_bidi_streams_.find(stream_id); oit != session->open_bidi_streams_.end()) {
+            oit->second = true;
+        }
     } catch (...) {
         return NGHTTP3_ERR_CALLBACK_FAILURE;
     }
@@ -8678,6 +8795,7 @@ int QuicSession::h3EndHeadersCallback(nghttp3_conn* /* conn */, int64_t stream_i
             session->completed_streams_.push(stream_id);
             session->has_completed_streams_.store(true, std::memory_order_release);
             if (session->is_server_) {
+                session->dispatched_requests_.emplace(stream_id, false);
                 stream->dispatched = true;
                 // Pin session in socket's map — same rationale as takeHeadersReadyStreamCopy
                 session->dispatched_stream_count_.fetch_add(1,
@@ -8889,6 +9007,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         if (stream->dispatched) {
             stream->body.insert(stream->body.end(), data, data + datalen);
             stream->uncredited.add(datalen);
+            if (stream->conn_credit_on_arrival) {
+                session->creditConnectionLocked(datalen, BodyCredit::Arrival);
+            }
             session->notifyStreamData();
             return 0;
         }
@@ -9131,6 +9252,7 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
         it->second->peer_stop_sending = true;
         it->second->peer_close_error_code = app_error_code;
         it->second->state = QuicStreamState::Closed;
+        it->second->peer_reset_reported = true;
     }
     // Report the abort exactly once: RESET_STREAM and STOP_SENDING routinely
     // arrive together for the same stream, and nghttp3 then asks us to mirror

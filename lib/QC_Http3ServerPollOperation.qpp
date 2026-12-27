@@ -163,6 +163,19 @@ void Http3QueueRef::push(QoreValue v) const {
     xsink.clear();
 }
 
+void Http3ServerPollOperationPriv::refuseStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    qore_socket_object_private(sock_obj).refuseQuicStreamAsync(session_id, stream_id, xsink);
+}
+
+int64_t Http3ServerPollOperationPriv::getHeldStreamCount(int64_t session_id) const {
+    return sock_obj ? qore_socket_object_private(sock_obj).getQuicHeldStreamCount(session_id) : 0;
+}
+
+void Http3ServerPollOperationPriv::creditWaitingStream(int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    qore_socket_object_private(sock_obj).creditQuicWaitingStream(session_id, stream_id, xsink);
+}
+
 Http3ServerPollOperationPriv::Http3ServerPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only)
     : SocketPollOperationBase(self), sock_obj(sock), headers_only(headers_only),
@@ -1234,31 +1247,19 @@ void Http3ServerPollOperationPriv::deliverSessionLifecycleEvents(Http3QueueRefLi
     // — would leave the stream registered on the server forever.
     for (auto& p : resets) {
         std::string skey = std::to_string(p.first) + ":" + std::to_string(p.second);
-        if (stream_queues.find(skey) != stream_queues.end()) {
-            // queue-backed: the NOTHING sentinel already reports the teardown on
-            // the Queue the owner is reading
-            continue;
-        }
-        // Record the reset whether or not a close-notify listener has registered yet.
-        // takeSessionLifecycleEvents() above drained the event and a reset stream produces
-        // no further ones, so requiring registration before recording dropped the reset
-        // permanently whenever it beat the listener: the SSE setup path registers its
-        // SseStreamCloseNotifier one step after the handler registers the connection, and a
-        // peer resetting in that window left the connection registered forever.  A listener
-        // that registers later now sees the truth via isStreamPeerClosed(), which
-        // registerStreamListener() consults to replay the notification.  Bounded by the
-        // number of non-queue-backed resets on the session (the same bound
-        // Http2PollOperationPriv accepts), and pruned by deregisterStreamCloseNotify().
-        peer_closed_streams.insert(skey);
-        // Only wake a stream that actually has a listener.  A wakeup for a stream nobody is
-        // listening to costs a controller worker dispatch and a pending_stream_data entry
-        // for nothing; the late-registration case is covered by the isStreamPeerClosed()
-        // replay above, not by a queued wakeup.
+        // Only a stream with a listener has an owner to wake, and only its reset is recorded, until the listener is
+        // removed.  A listener that registers later (the SSE setup registers its SseStreamCloseNotifier one step after
+        // the handler registers the connection) learns of the reset from the session, which keeps its record until the
+        // request's dispatch has ended (registerStreamCloseNotify()).  Every reset was recorded here before, so the
+        // set of a listener grew with each stream that a client reset, also after the end of its connection.
+        // A stream with a Queue also gets the NOTHING sentinel there, but the request can still wait for a handler, and
+        // then nobody reads the Queue; its record is erased with the tunnel (takeStreamRelease())
         bool listener_registered = close_notify_streams.find(skey) != close_notify_streams.end();
         ASYNC_IO_TRACE("Http3ServerPollOperationPriv::deliverSessionLifecycleEvents "
             "peer reset skey='%s' listener_registered=%d\n", skey.c_str(),
             (int)listener_registered);
         if (listener_registered) {
+            peer_closed_streams.insert(skey);
             data_ready_streams.push_back(skey);
         }
     }
@@ -2059,17 +2060,17 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
     // wakeup for this stream when its QUIC session dies (the QoreObject member
     // hash above is not reachable from closeSessionStreams()).
     // true if the session had closed when the listener registered (qore#7802)
-    bool closed_at_registration = priv->registerStreamCloseNotify(session_id, skey);
+    bool closed_at_registration = priv->registerStreamCloseNotify(session_id, stream_id, skey);
 
     // Replay a notification this listener was not yet registered to receive: either data
     // arrived / is queued (consumePendingOrQueueReady()), or the peer already reset the
     // stream, or its QUIC session closed.  The reset case is not covered by the pending flag — a
     // reset is a one-shot transport event with no further wakeups, so a listener registering
-    // afterwards would never hear about it; deliverSessionLifecycleEvents() records the reset for
-    // exactly this check, and registerStreamCloseNotify() records a session that closed before the
-    // listener registered (qore#6202).  Mirrors Http2PollOperation::registerStreamListener().
+    // afterwards would never hear about it; registerStreamCloseNotify() records a reset and a session
+    // that closed before the listener registered for exactly this check (qore#6202).  Mirrors
+    // Http2PollOperation::registerStreamListener().
     if (!*xsink && listener_obj
-            && (priv->consumePendingOrQueueReady(skey) || priv->isStreamPeerClosed(skey))) {
+            && (priv->consumePendingOrQueueReady(skey) || priv->isStreamPeerClosed(session_id, stream_id, skey))) {
         ASYNC_IO_TRACE("Http3ServerPollOperation::registerStreamListener REPLAY skey='%s' listener=%p\n",
             skey.c_str(), (void*)listener_obj);
         ValueHolder rv(listener_obj->evalMethod("notifyIo", nullptr, xsink), xsink);
@@ -2198,14 +2199,67 @@ nothing Http3ServerPollOperation::onStreamSendResult(string stream_key, bool sen
     @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
 
-    @return True if the stream was reset, its session closed, or the operation
-        is closed
+    @return True if the stream was reset, was closed already when its listener was
+        registered, its session closed, or the operation is closed
 
     @since %Qore 3.0
 */
 bool Http3ServerPollOperation::isStreamPeerClosed(int session_id, int stream_id) [flags=RET_VALUE_ONLY] {
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
-    return priv->isStreamPeerClosed(skey);
+    return priv->isStreamPeerClosed(session_id, stream_id, skey);
+}
+
+//! Ends the stream of a request that the server has not processed
+/** Sends \c RESET_STREAM and \c STOP_SENDING with \c H3_REQUEST_REJECTED, which tells the client that it can send the
+    request again (RFC 9114 section 4.1.1), and releases the stream as @ref Socket::cancelQuicStream().  Does nothing if
+    the session is gone.
+
+    @param session_id the QUIC session ID
+    @param stream_id the QUIC stream ID
+
+    @throw QUIC-ERROR the stream cannot be reset
+
+    @since %Qore 3.0
+*/
+nothing Http3ServerPollOperation::refuseStream(int session_id, int stream_id) {
+    priv->refuseStream(session_id, stream_id, xsink);
+}
+
+//! Returns the greatest number of request streams that a client can have open on a connection
+/** A stream counts until it has closed and its handler has returned (see @ref Socket::cleanupQuicStream()).
+
+    @since %Qore 3.0
+*/
+static int Http3ServerPollOperation::getMaxClientStreams() [flags=CONSTANT] {
+    return QuicSession::QUIC_INITIAL_MAX_STREAMS_BIDI;
+}
+
+//! Returns the number of streams of a connection that have closed while their handlers run
+/** They count against the streams that the client can have open (see getMaxClientStreams()).
+
+    @param session_id the QUIC session ID
+
+    @return the number of these streams; 0 if the session is gone
+
+    @since %Qore 3.0
+*/
+int Http3ServerPollOperation::getHeldStreamCount(int session_id) [flags=RET_VALUE_ONLY] {
+    return priv->getHeldStreamCount(session_id);
+}
+
+//! Lets the body data of a request that waits for a handler use only the flow control window of its own stream
+/** The session gives the connection's window back when data is read.  The data of requests that wait is not read, so
+    it would use that window, and the body of a request that a handler reads could not arrive.  After this call, the
+    connection's window is given back when data of this stream arrives; the stream's own window still limits how much
+    the client can send on it before it is read.  Does nothing if the session or the stream is gone.
+
+    @param session_id the QUIC session ID
+    @param stream_id the QUIC stream ID
+
+    @since %Qore 3.0
+*/
+nothing Http3ServerPollOperation::creditWaitingStream(int session_id, int stream_id) {
+    priv->creditWaitingStream(session_id, stream_id, xsink);
 }
 
 //! Called by the I/O controller on a worker thread when stream data is available

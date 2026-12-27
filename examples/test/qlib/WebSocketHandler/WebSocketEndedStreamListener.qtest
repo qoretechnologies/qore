@@ -525,6 +525,6 @@ class WebSocketEndedStreamListenerTest inherits QUnit::Test {
         echo(s);
         list<hash<string, int>> l = server.getHttpAsyncIo().getHttp2StreamRegistrationInfo();
         # the WebSocket of start() and the last one
-        assertEq(({"listeners": 2},), l);
+        assertEq((2,), (map $1.listeners, l));
     }
 }

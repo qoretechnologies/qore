@@ -12005,6 +12005,10 @@ bool Socket::isQuicStreamComplete(int session_id, int stream_id) [guard=none; fl
     per-stream notifier, completion flag) from the QuicSession and prevents
     stream-state accumulation on long-lived connections.
 
+    A request stream counts against the number of streams that the client can have open until it has closed and this
+    method has been called for it, also if the client resets it: a client whose streams are not released can open no
+    more of them.
+
     @par When to Call
     Call this method after @ref readQuicStreamDataBlock() returns @ref nothing
     (stream complete) or when the handler decides to stop reading (early return).

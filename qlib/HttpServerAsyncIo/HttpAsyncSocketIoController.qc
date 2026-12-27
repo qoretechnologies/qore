@@ -399,6 +399,14 @@ public class HttpAsyncSocketIoController {
         #! The memory that the bodies collected for requests that are not dispatched yet use
         Priv::DeferredBodySizes deferred_bodies();
 
+        #! The requests of each HTTP/2 and HTTP/3 connection that have a handler thread or wait for one
+        /** Kept when the controller is started again, as handlers of the previous run can still count
+        */
+        Priv::HttpConnectionPlaces places;
+
+        #! The most handler threads of an HTTP/2 or HTTP/3 connection whose listener has no limit of its own; 0 = none
+        int max_connection_handler_threads;
+
         #! The listeners that accept no new connection or session, as their stop has started: listener hash -> True
         /** Set by stopAccepting(), removed by removeListener(); their connections in progress are served (qore#7690)
         */
@@ -531,6 +539,10 @@ public class HttpAsyncSocketIoController {
         @param opts optional configuration options:
         - \c max_handler_threads: maximum number of handler threads (default 0 = unlimited); a thread taken out of
           the pool with detachHandlerThread() does not count against it
+        - \c max_connection_handler_threads: the most requests of one HTTP/2 or HTTP/3 connection that have a handler
+          thread at a time, for a listener without a value of its own; the next ones wait (default
+          @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads"); 0 means no limit;
+          see @ref httpserverasyncio_connection_threads
         - \c min_idle_handler_threads: minimum idle handler threads (default 0)
         - \c max_idle_handler_threads: maximum idle handler threads (default 0)
         - \c lingering_close_timeout: the maximum time to wait for an HTTP/1.x client to close its side of the
@@ -547,7 +559,8 @@ public class HttpAsyncSocketIoController {
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
 
-        @throw HTTP-SERVER-INIT-ERROR \c io_operation_timeout is not greater than zero
+        @throw HTTP-SERVER-INIT-ERROR \c io_operation_timeout is not greater than zero, or
+        \c max_connection_handler_threads is negative
     */
     constructor(AsyncSocketIoController controller, *LoggerInterface logger,
             hash<auto> opts = {}) {
@@ -575,6 +588,13 @@ public class HttpAsyncSocketIoController {
             throw "HTTP-SERVER-INIT-ERROR", sprintf("io_operation_timeout (%y) must be greater than zero",
                 io_operation_timeout);
         }
+        max_connection_handler_threads = opts.max_connection_handler_threads
+            ?? HttpServer::DefaultMaxConnectionHandlerThreads;
+        if (max_connection_handler_threads < 0) {
+            throw "HTTP-SERVER-INIT-ERROR", sprintf("max_connection_handler_threads (%d) must not be negative",
+                max_connection_handler_threads);
+        }
+        places = new Priv::HttpConnectionPlaces(controller);
         if (opts.request_query_log_mask) {
             query_log_mask = cast<HttpQueryLogMask>(opts.request_query_log_mask);
         }
@@ -646,6 +666,48 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_drain_snapshot_hook = hook;
+    }
+
+    #! Sets the test hook that is told about the requests that wait for a handler thread (debug builds only)
+    /** For tests: the hook is called for the requests of HTTP/2 and HTTP/3 connections:
+        - \c "arrive": a request above the limit has arrived
+        - \c "wait": a request starts to wait
+        - \c "prepared": a request that waits has been prepared, which can have given it to a persistent session; told
+          again each time a persistent session of the connection starts
+        - \c "ready": the request still waits after that
+        - \c "start": the task of a request that has waited has been submitted; the task can have begun already
+        - \c "run": the thread of a request is about to look whether the client has ended the stream
+        - \c "release": a request has given its place back, as its handler has returned or as it gets none
+        - \c "leave": a request has left the queue, as its client has ended the stream or as a persistent session has
+          taken it
+        - \c "gone": the client has ended the stream of a request that is being prepared; \c "leave" follows
+        - \c "refuse": a request that has waited is refused
+        - \c "session": a persistent session of the connection starts
+        - \c "swept": the requests that wait have been refused for a listener or a connection; one that is being
+          prepared is refused by the thread that prepares it, after that
+        - \c "close": the same for a stop of the controller
+
+        The hook is process-wide (it is called for the connections of every server in the process), so only trusted code
+        with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the event, the key of the connection, and the numbers of its requests with a
+        thread and of those that wait, or @ref nothing to remove it; an exception that it raises is ignored.  For
+        \c "swept" and \c "close", the key is the start of the keys of the connections, or empty for all, and the
+        numbers are not meaningful
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetRequestPlaceHook(*code<nothing(string, string, int, int)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the request place hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the request place hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        Priv::HttpConnectionPlaces::hook = hook;
     }
 
     #! Sets the test hook that the completion of a lingering close calls (debug builds of the library only)
@@ -1136,6 +1198,10 @@ public class HttpAsyncSocketIoController {
                 # a stop of the stopped controller kept the flag set (see stop(), qore#8088); not cleared while a
                 # stop runs in another thread, which sets pool_stopped last
                 stopping = False;
+                places.open();
+            } else if (!stop_running) {
+                # the pool of the previous run is kept, as it could not be stopped
+                places.open();
             }
         }
         if (!controller.running()) {
@@ -2253,6 +2319,9 @@ public class HttpAsyncSocketIoController {
         # released outside the lock: their destructors decrement the Counters of the drains
         h3_listener_tokens = ();
         logIntern(LoggerLevel::INFO, "Async HTTP controller stopping: closing %d connection(s)", conn_keys.size());
+        # the requests that still wait for a handler are refused while their connections can tell the clients; one that
+        # arrives later is refused at once
+        places.refuseWaiting(NOTHING, True);
         foreach int timer_id in (delayed_response_timer_ids) {
             try {
                 controller.cancelTimer(timer_id);
@@ -2501,8 +2570,8 @@ public class HttpAsyncSocketIoController {
         # the UDP socket of an HTTP/3 listener is closed here, as removeListener() does, now that no operation uses it
         # (an operation that holds the descriptor would only shut it down): otherwise it is closed only when its last
         # reference goes, an unknown time after stop() returns, and its port stays bound (qore#5812).  Its sessions
-        # were ended when their operation was aborted above: each client was sent an HTTP/3 GOAWAY and a QUIC
-        # CONNECTION_CLOSE (SocketQuicServerPollOperation::abort()).  A TCP listener is closed by its HttpListener.
+        # were ended when their operation was aborted above: each client was sent a QUIC CONNECTION_CLOSE
+        # (SocketQuicServerPollOperation::abort()).  A TCP listener is closed by its HttpListener.
         foreach Socket sock in (h3_sockets) {
             try {
                 sock.close();
@@ -3513,15 +3582,21 @@ public class HttpAsyncSocketIoController {
     bool registerPersistentAttemptQueue(string attempt, string key, Queue q, object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(pqm_pin);
-        if (pending_attempts_by_key{key} != attempt || session_attempts{attempt}.owner !== owner
-                || session_attempts{attempt}.done) {
-            return False;
-        }
-        remove pending_attempts_by_key{key};
-        session_attempts{attempt}.queue = q;
-        registerPersistentQueueIntern(key, q, NOTHING, owner, attempt);
-        return True;
+        # not canceled: the caller must learn that the queue is registered, as it removes it at the session's end
+        return defer_thread_cancel(bool sub () {
+            {
+                AutoLock pqm_al(pqm_pin);
+                if (pending_attempts_by_key{key} != attempt || session_attempts{attempt}.owner !== owner
+                        || session_attempts{attempt}.done) {
+                    return False;
+                }
+                remove pending_attempts_by_key{key};
+                session_attempts{attempt}.queue = q;
+                registerPersistentQueueIntern(key, q, NOTHING, owner, attempt);
+            }
+            places.sessionStarted(key);
+            return True;
+        });
     }
 
     #! Ends an attempt after its owner has finished cleanup, also on an exception or a nonpersistent response
@@ -3548,14 +3623,25 @@ public class HttpAsyncSocketIoController {
 
         @param key the socket unique hash identifying the connection
         @param q the Queue to receive subsequent request hashes
-        @param filter optional predicate selecting requests for this persistent session
+        @param filter optional predicate selecting requests for this persistent session; it must return at once, as
+        requests of the connection wait for it, and a cancellation of the thread does not end it
 
+        @note The code that takes an HTTP/2 or HTTP/3 request from the queue ends the request's stream when it is done
+        with the request, with @ref Qore::Socket::cleanupHttp2Stream() "Socket::cleanupHttp2Stream()" or
+        @ref Qore::Socket::cleanupQuicStream() "Socket::cleanupQuicStream()": an HTTP/3 stream counts as open for the
+        client until then; this includes the requests that are still in the queue when the session ends
     */
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(pqm_pin);
-        registerPersistentQueueIntern(key, q, filter, owner);
+        # not canceled: the caller must learn that the queue is registered, as it removes it at the session's end
+        defer_thread_cancel(sub () {
+            {
+                AutoLock pqm_al(pqm_pin);
+                registerPersistentQueueIntern(key, q, filter, owner);
+            }
+            places.sessionStarted(key);
+        });
     }
 
     private:internal registerPersistentQueueIntern(string key, Queue q, *code<bool(hash<auto>)> filter,
@@ -3636,7 +3722,14 @@ public class HttpAsyncSocketIoController {
             queue = persistent_queues{key}.queue;
         }
         # Invoke the filter outside the lock
-        if (filter && !filter(hdr)) {
+        try {
+            if (filter && !filter(hdr)) {
+                return False;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the request is handled as one that is not for the session: it must not be lost
+            logIntern(LoggerLevel::ERROR, "Error in the filter of a persistent session: %s",
+                log_get_masked_exception_summary(ex));
             return False;
         }
 
@@ -4536,6 +4629,15 @@ public class HttpAsyncSocketIoController {
         }
         logIntern(LoggerLevel::INFO, "Async HTTP listener %y: closing %d connection(s)", lhash, conns.size());
         bool h3 = (linfo.http_version == HttpVersionMode::H3);
+        # the requests that still wait for a handler are refused while their connections can tell the clients; the
+        # sessions of an HTTP/3 listener have keys that start with that of its entry
+        foreach string conn in (keys conns) {
+            places.refuseWaiting(conn);
+        }
+        if (linfo.http_version == HttpVersionMode::H3) {
+            # an entry whose listener object was deleted is not among them
+            places.refuseWaiting(lhash + ":quic:");
+        }
         # the operation of an HTTP/3 listener, which has its sessions
         if (h3 && linfo.h3op) {
             push stream_ops, linfo.h3op;
@@ -4842,6 +4944,15 @@ public class HttpAsyncSocketIoController {
                     conn_keys += uh;
                 }
             }
+        }
+        # the requests that still wait for a handler are refused while their connections can tell the clients; the
+        # sessions of an HTTP/3 listener have keys that start with that of its entry
+        foreach string uh in (conn_keys) {
+            places.refuseWaiting(uh);
+        }
+        if (linfo && linfo.http_version == HttpVersionMode::H3) {
+            # an entry whose listener object was deleted is not among them
+            places.refuseWaiting(lhash + ":quic:");
         }
         foreach string uh in (conn_keys) {
             try {
@@ -7040,12 +7151,6 @@ public class HttpAsyncSocketIoController {
             && request.headers.":protocol".val();
         bool is_websocket_connect = is_extended_connect
             && request.headers.":protocol" == "websocket";
-        # the session's record of a stream dispatched with its headers, and of an extended CONNECT stream (a tunnel,
-        # which is dispatched whole), is released once the request has been handled: the session keeps the record of
-        # a tunnel while its stream is open, so that the tunnel works after the dispatch has returned, and releases it
-        # when the stream closes; without this, a long-lived session kept the record of every tunnel that it served,
-        # and a drain or a GOAWAY never ended it (qore#7786)
-        bool cleanup_stream = request.hdr.toBool() || is_extended_connect;
         if (is_extended_connect) {
             logIntern(LoggerLevel::DEBUG, "HTTP/3 extended CONNECT (%s): session=%d stream=%d %s",
                 request.headers.":protocol", session_id, stream_id,
@@ -7225,18 +7330,22 @@ public class HttpAsyncSocketIoController {
                 resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3);
             };
         }
-        if (pushPersistentQueue(persistent_uh, hdr, {
-            "type": "request",
-            "conn_info": conn_info,
-            "stream_id": stream_id,
-            "body_streaming": body_streaming,
-            "resume_reading": resume_reading,
-        }, sub () {
-            logIntern(LoggerLevel::DEBUG, "HTTP/3 request routed to persistent queue: %y "
-                "session=%d stream=%d %s %s",
-                persistent_uh, session_id, stream_id, request.method,
-                getLogRequestPath(request.path));
-        })) {
+        # also called for a request that has waited for a handler thread
+        code<bool()> to_session = bool sub () {
+            return pushPersistentQueue(persistent_uh, hdr, {
+                "type": "request",
+                "conn_info": conn_info,
+                "stream_id": stream_id,
+                "body_streaming": body_streaming,
+                "resume_reading": resume_reading,
+            }, sub () {
+                logIntern(LoggerLevel::DEBUG, "HTTP/3 request routed to persistent queue: %y "
+                    "session=%d stream=%d %s %s",
+                    persistent_uh, session_id, stream_id, request.method,
+                    getLogRequestPath(request.path));
+            });
+        };
+        if (to_session()) {
             return;
         }
 
@@ -7262,22 +7371,23 @@ public class HttpAsyncSocketIoController {
             }, sub (Priv::Http3DeferredBody b) {
                 # nobody waits for the answer: the request is not handled
                 if (b.endAborted()) {
-                    if (cleanup_stream) {
+                    # also if the report to the target left the thread canceled
+                    defer_thread_cancel(sub () {
                         try {
                             listener.cleanupQuicStream(session_id, stream_id);
                         } catch () {}
-                    }
+                    });
                     return;
                 }
                 # a copy: the closure must not hold the body, which holds the closure
                 hash<HttpConnectionInfo> info = conn_info;
                 info.header_info.deferred_body = b;
-                ctrl.dispatchHttp3Request(new_cinfo, info, listener, uh, session_id, stream_id, cleanup_stream);
+                ctrl.dispatchHttp3Request(new_cinfo, info, listener, uh, session_id, stream_id);
             });
             body.start();
             return;
         }
-        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, cleanup_stream);
+        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, to_session);
     }
 
     #! Prepares an HTTP/3 request and submits it to the handler pool
@@ -7287,49 +7397,86 @@ public class HttpAsyncSocketIoController {
         @param uh the key of the listener's entry in \c connections
         @param session_id the request's QUIC session
         @param stream_id the request's stream
-        @param cleanup_stream @ref True if the session's record of the stream is released once the request has been
-        handled
+        @param to_session gives the request to the connection's persistent session, if there is one now; not for a
+        request whose body was collected
+        @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp3Request(hash<HttpActiveConnectionInfo> new_cinfo, hash<HttpConnectionInfo> conn_info,
-            Socket listener, string uh, int session_id, int stream_id, bool cleanup_stream) {
+            Socket listener, string uh, int session_id, int stream_id, *code<bool()> to_session,
+            *Priv::HttpRequestPlace place) {
         string base_uh = get_object_unique_hash(listener);
         *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
+        if (!place) {
+            if (int max = getMaxConnectionHandlerThreads(conn_info.listener)) {
+                string conn = base_uh + ":quic:" + session_id;
+                # the place is lost otherwise if this thread is canceled here
+                on_error if (place) {
+                    place.release();
+                }
+                place = places.take(conn, max, listener);
+                if (place) {
+                    # streams that the client has reset count until their handlers have returned, so that its next
+                    # requests can wait at the client, where this server does not see them
+                    if (place.number >= Http3ServerPollOperation::getMaxClientStreams()) {
+                        logStreamLimit(cast<Http3ServerPollOperation>(new_cinfo.stream_op), session_id, place);
+                    }
+                } else {
+                    # the operation holds this controller while the request waits
+                    HttpAsyncSocketIoController ctrl @= self;
+                    Http3ServerPollOperation h3op = cast<Http3ServerPollOperation>(new_cinfo.stream_op);
+                    waitForPlace(conn, max, listener,
+                            new Priv::Http3WaitingStream(h3op, listener, session_id, stream_id), deferred, to_session,
+                            sub (Priv::HttpRequestPlace p) {
+                        ctrl.dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id,
+                            NOTHING, p);
+                    });
+                    return;
+                }
+            }
+        }
         # the task releases the body of a request that was submitted
         bool submitted = False;
-        on_exit if (deferred && !submitted) {
-            deferred.release();
+        on_exit if (!submitted) {
+            on_exit if (place) {
+                place.release();
+            }
+            if (deferred) {
+                deferred.release();
+            }
         }
         # Give the target a protocol-independent admission point before the shared handler queue.
         try {
             *hash<HttpRequestResultInfo> prepared_result = new_cinfo.target.prepareHttpRequest(conn_info);
             if (prepared_result) {
-                on_exit if (cleanup_stream) {
+                # also in a canceled thread
+                on_exit defer_thread_cancel(sub () {
                     try {
                         listener.cleanupQuicStream(session_id, stream_id);
                     } catch () {}
-                }
+                });
                 handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id,
                     prepared_result);
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the target was deleted after the test above, by another thread (qore#8067)
-            if (!new_cinfo.target) {
-                refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id, cleanup_stream);
-                return;
-            }
-            logIntern(LoggerLevel::ERROR, "Error preparing HTTP/3 request session=%d stream=%d: %s",
-                session_id, stream_id, log_get_masked_exception_summary(ex));
-            try {
-                listener.submitQuicResponse(session_id, stream_id, 500,
-                    {"content-type": "text/plain"}, "Internal Server Error");
-            } catch () {}
-            wakeSocketIfPresent(listener, uh, "HTTP/3 preparation error response");
-            if (cleanup_stream) {
+            # also in a canceled thread: the client gets an answer, and the session releases the stream
+            defer_thread_cancel(sub () {
+                # the target was deleted after the test above, by another thread (qore#8067)
+                if (!new_cinfo.target) {
+                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id);
+                    return;
+                }
+                logIntern(LoggerLevel::ERROR, "Error preparing HTTP/3 request session=%d stream=%d: %s",
+                    session_id, stream_id, log_get_masked_exception_summary(ex));
+                try {
+                    listener.submitQuicResponse(session_id, stream_id, 500,
+                        {"content-type": "text/plain"}, "Internal Server Error");
+                } catch () {}
+                wakeSocketIfPresent(listener, uh, "HTTP/3 preparation error response");
                 try {
                     listener.cleanupQuicStream(session_id, stream_id);
                 } catch () {}
-            }
+            });
             return;
         }
 
@@ -7346,6 +7493,10 @@ public class HttpAsyncSocketIoController {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, new_cinfo.target, sub () {
+                # last, also if the end of the request raises an error: the next request of the connection can start
+                on_exit if (place) {
+                    place.release();
+                }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = uh;
@@ -7354,21 +7505,26 @@ public class HttpAsyncSocketIoController {
                 # the stop of a destructor of the server that the release runs does not wait for this request
                 # (qore#7509)
                 *object request_hold;
-                # Clean up dispatched stream state after handler completes
-                # (applies to all headers-only dispatched streams, not just body_streaming)
-                # NOTE: on_exit must be at closure scope (not inside if-block), otherwise
-                # the cleanup fires immediately when the if-block exits
+                # The session's record of the stream is released once the request has been handled, also of a request
+                # that was dispatched whole, whose reset by the client the session records.  The session keeps the
+                # record of a tunnel (an extended CONNECT stream) while its stream is open, so that the tunnel works
+                # after the dispatch has returned, and releases it when the stream closes; without this, a long-lived
+                # session kept the record of every tunnel that it served, and a drain or a GOAWAY never ended it
+                # (qore#7786)
+                # NOTE: on_exit must be at closure scope (not inside if-block), otherwise the cleanup fires immediately
+                # when the if-block exits
                 on_exit {
                     # the connection is cleared last, also when the release of the hold raises an error
                     on_exit Priv::running_stream_conn = NOTHING;
-                    if (deferred) {
-                        deferred.release();
-                    }
-                    if (cleanup_stream) {
+                    # also in a canceled thread
+                    defer_thread_cancel(sub () {
+                        if (deferred) {
+                            deferred.release();
+                        }
                         try {
                             listener.cleanupQuicStream(session_id, stream_id);
                         } catch () {}
-                    }
+                    });
                     remove request_hold;
                 }
                 if (Priv::aborting_task) {
@@ -7381,7 +7537,7 @@ public class HttpAsyncSocketIoController {
                     }
                     return;
                 }
-                if (deferred && !deferred.take()) {
+                if (deferred && !defer_thread_cancel(\deferred.take())) {
                     # the client is gone: only the preparation is to be canceled
                     HttpAsyncSocketIoController::abortMultiplexedRequest(new_cinfo.target, conn_info);
                     return;
@@ -7400,60 +7556,79 @@ public class HttpAsyncSocketIoController {
                     # of subsequent requests, causing lost requests and 30s timeouts.
                     handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id, result);
                 } catch (hash<ExceptionInfo> ex) {
-                    # a target that was deleted (no value) refuses the request, and the listener stops accepting; the
-                    # stream is cleaned up when the task ends (qore#8091)
-                    if (!new_cinfo.target) {
-                        refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, get_object_unique_hash(listener),
-                            session_id, stream_id, False);
-                        return;
-                    }
-                    logIntern(LoggerLevel::ERROR, "Error handling HTTP/3 request session=%d stream=%d: %s",
-                        session_id, stream_id, log_get_masked_exception_summary(ex));
-                    try {
-                        listener.submitQuicResponse(session_id, stream_id, 500,
-                            {"content-type": "text/plain"},
-                            "Internal Server Error");
-                    } catch (hash<ExceptionInfo> ex2) {
-                        logIntern(LoggerLevel::DEBUG, "failed to send 500 response for session=%d "
-                            "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
-                    }
-                    wakeSocketIfPresent(listener, uh, "HTTP/3 handler error response");
+                    # also in a canceled thread: the client gets an answer
+                    defer_thread_cancel(sub () {
+                        # a target that was deleted (no value) refuses the request; the listener stops accepting; the
+                        # stream is cleaned up when the task ends (qore#8091)
+                        if (!new_cinfo.target) {
+                            refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, get_object_unique_hash(listener),
+                                session_id, stream_id);
+                            return;
+                        }
+                        logIntern(LoggerLevel::ERROR, "Error handling HTTP/3 request session=%d stream=%d: %s",
+                            session_id, stream_id, log_get_masked_exception_summary(ex));
+                        try {
+                            listener.submitQuicResponse(session_id, stream_id, 500,
+                                {"content-type": "text/plain"},
+                                "Internal Server Error");
+                        } catch (hash<ExceptionInfo> ex2) {
+                            logIntern(LoggerLevel::DEBUG, "failed to send 500 response for session=%d "
+                                "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
+                        }
+                        wakeSocketIfPresent(listener, uh, "HTTP/3 handler error response");
+                    });
                 }
             });
             submitted = True;
         } catch (hash<ExceptionInfo> ex) {
-            # a target that was deleted (no value) cannot take the task: the request is refused, and the listener
-            # stops accepting (qore#8091)
-            if (!new_cinfo.target) {
-                refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id, cleanup_stream);
-                return;
-            }
-            logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/3 handler for session=%d stream=%d: %s",
-                session_id, stream_id, log_get_masked_exception_summary(ex));
-            try {
-                # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
-                Priv::HttpTaskHandoff::callTarget(new_cinfo.target,
-                    sub () { new_cinfo.target.cancelPreparedHttpRequest(conn_info); });
-            } catch (hash<ExceptionInfo> cancel_ex) {
-                logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/3 request preparation for session=%d "
-                    "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(cancel_ex));
-            }
-            try {
-                listener.submitQuicResponse(session_id, stream_id, 503,
-                    {"content-type": "text/plain"},
-                    "Service Unavailable");
-            } catch (hash<ExceptionInfo> ex2) {
-                logIntern(LoggerLevel::DEBUG, "failed to send 503 response for session=%d "
-                    "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
-            }
-            wakeSocketIfPresent(listener, uh, "HTTP/3 submit failure response");
-            # Clean up dispatched stream state for headers-only dispatch
-            if (cleanup_stream) {
+            # also in a canceled thread: the client gets an answer, and the session releases the stream
+            defer_thread_cancel(sub () {
+                # a target that was deleted (no value) cannot take the task: the request is refused, and the listener
+                # stops accepting (qore#8091)
+                if (!new_cinfo.target) {
+                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id);
+                    return;
+                }
+                logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/3 handler for session=%d stream=%d: %s",
+                    session_id, stream_id, log_get_masked_exception_summary(ex));
+                try {
+                    # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+                    Priv::HttpTaskHandoff::callTarget(new_cinfo.target,
+                        sub () { new_cinfo.target.cancelPreparedHttpRequest(conn_info); });
+                } catch (hash<ExceptionInfo> cancel_ex) {
+                    logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/3 request preparation for session=%d "
+                        "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(cancel_ex));
+                }
+                try {
+                    listener.submitQuicResponse(session_id, stream_id, 503,
+                        {"content-type": "text/plain"},
+                        "Service Unavailable");
+                } catch (hash<ExceptionInfo> ex2) {
+                    logIntern(LoggerLevel::DEBUG, "failed to send 503 response for session=%d "
+                        "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
+                }
+                wakeSocketIfPresent(listener, uh, "HTTP/3 submit failure response");
                 try {
                     listener.cleanupQuicStream(session_id, stream_id);
                 } catch () {}
-            }
+            });
         }
+    }
+
+    #! Logs that the client of an HTTP/3 connection can open no more streams, once for a connection
+    /** Raises no exception, also in a canceled thread: the request goes on
+    */
+    private:internal logStreamLimit(Http3ServerPollOperation h3op, int session_id, Priv::HttpRequestPlace place) {
+        defer_thread_cancel(sub () {
+            try {
+                if (h3op.getHeldStreamCount(session_id)) {
+                    if (*string msg = places.getStreamLimitMessage(place)) {
+                        logIntern(LoggerLevel::WARN, "%s", msg);
+                    }
+                }
+            } catch () {
+            }
+        });
     }
 
     #! Returns the connection entry of a request of an HTTP/3 listener whose target was deleted (qore#8016)
@@ -7481,12 +7656,10 @@ public class HttpAsyncSocketIoController {
         @param owner the hash that the listener is registered with
         @param session_id the request's QUIC session
         @param stream_id the request's stream
-        @param cleanup_stream @ref True if the session's record of the stream is released once the request has been
-        handled
     */
     private:internal refuseHttp3RequestOfDeletedTarget(string uh, hash<HttpActiveConnectionInfo> cinfo, string owner,
-            int session_id, int stream_id, bool cleanup_stream) {
-        on_exit if (cleanup_stream) {
+            int session_id, int stream_id) {
+        on_exit {
             try {
                 cinfo.sock.cleanupQuicStream(session_id, stream_id);
             } catch () {}
@@ -7506,8 +7679,18 @@ public class HttpAsyncSocketIoController {
         (priv->m) internally, so it is safe to call from handler
         threads while the I/O thread polls the same socket via
         continuePoll().
+
+        The answer is also sent if the thread was canceled after the handler returned it
     */
     private handleHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
+            int session_id, int stream_id, hash<HttpRequestResultInfo> result) {
+        defer_thread_cancel(sub () {
+            sendHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, result);
+        });
+    }
+
+    #! Implements handleHttp3MultiplexedResult(), which defers the cancellation of the thread
+    private:internal sendHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
             int session_id, int stream_id, hash<HttpRequestResultInfo> result) {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
@@ -11129,6 +11312,8 @@ public class HttpAsyncSocketIoController {
     /** Called right after the target's @ref HttpAsyncTarget::onHttpRequest() "onHttpRequest()" has returned a result
         with a \c persistent_request_end; the end of the connection is then reported to the target's
         @ref HttpAsyncTarget::onPersistentRequestEnd() "onPersistentRequestEnd()" on a thread of the handler pool.
+        A cancellation of the thread does not end this, as the notifier is told only once; if no thread can be started
+        for the report, it runs in the calling thread with the cancellation deferred.
 
         @param target the target that handled the request; no value if it was deleted (a deleted object is no value
         for a class type, qore#7760), as the request's handler can do (qore#7996): it is then not notified
@@ -11140,9 +11325,11 @@ public class HttpAsyncSocketIoController {
         if (!target) {
             return;
         }
-        pend.requestReturned(target, info, sub (code<nothing()> c) {
-            # the code is handed over (qore#7986)
-            runOnHandlerPool(target, remove c);
+        defer_thread_cancel(sub () {
+            pend.requestReturned(target, info, sub (code<nothing()> c) {
+                # the code is handed over (qore#7986)
+                runOnHandlerPool(target, remove c);
+            });
         });
     }
 
@@ -11496,11 +11683,14 @@ public class HttpAsyncSocketIoController {
                 body_resumed = True;
                 return True;
             };
+            # also in a canceled thread: nobody else resumes the reading once it has been claimed
             resume_body_once = sub () {
-                if (claim_body_resume()) {
-                    resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                        HttpConnectionState::Http2);
-                }
+                defer_thread_cancel(sub () {
+                    if (claim_body_resume()) {
+                        resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
+                            HttpConnectionState::Http2);
+                    }
+                });
             };
         }
 
@@ -11588,17 +11778,21 @@ public class HttpAsyncSocketIoController {
         # connection and the request matches the session filter, route the request
         # to the dedicated thread instead of the pool
         *code<nothing()> resume_reading = resume_body_once;
-        if (pushPersistentQueue(dispatch_uh, hdr, {
-            "type": "request",
-            "conn_info": conn_info,
-            "stream_id": dispatch_stream_id,
-            "body_streaming": body_streaming,
-            "resume_reading": resume_reading,
-        }, sub () {
-            logIntern(LoggerLevel::DEBUG, "HTTP/2 request routed to persistent queue: %y stream=%d %s %s",
-                dispatch_uh, dispatch_stream_id, request.method,
-                getLogRequestPath(request.path));
-        })) {
+        # also called for a request that has waited for a handler thread
+        code<bool()> to_session = bool sub () {
+            return pushPersistentQueue(dispatch_uh, hdr, {
+                "type": "request",
+                "conn_info": conn_info,
+                "stream_id": dispatch_stream_id,
+                "body_streaming": body_streaming,
+                "resume_reading": resume_reading,
+            }, sub () {
+                logIntern(LoggerLevel::DEBUG, "HTTP/2 request routed to persistent queue: %y stream=%d %s %s",
+                    dispatch_uh, dispatch_stream_id, request.method,
+                    getLogRequestPath(request.path));
+            });
+        };
+        if (to_session()) {
             return;
         }
 
@@ -11621,8 +11815,8 @@ public class HttpAsyncSocketIoController {
                 resume_body_once);
             return;
         }
-        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, request.hdr.toBool(),
-            claim_body_resume, resume_body_once);
+        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
+            resume_body_once, to_session);
     }
 
     #! Returns True if the body of the request can be collected before the request is dispatched
@@ -11663,9 +11857,12 @@ public class HttpAsyncSocketIoController {
         }, sub (Priv::Http2DeferredBody b) {
             # nobody waits for the answer: the request is not handled
             if (b.endAborted()) {
-                try {
-                    dispatch_cinfo.sock.cleanupHttp2Stream(dispatch_stream_id);
-                } catch () {}
+                # also if the report to the target left the thread canceled
+                defer_thread_cancel(sub () {
+                    try {
+                        dispatch_cinfo.sock.cleanupHttp2Stream(dispatch_stream_id);
+                    } catch () {}
+                });
                 return;
             }
             # a target that was deleted while the body arrived (no value) refuses the request (qore#8091)
@@ -11682,7 +11879,7 @@ public class HttpAsyncSocketIoController {
             # a copy: the closure must not hold the body, which holds the closure
             hash<HttpConnectionInfo> info = conn_info;
             info.header_info.deferred_body = b;
-            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id, True, claim_body_resume,
+            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id, claim_body_resume,
                 resume_body_once);
         });
         body.startTimer();
@@ -11691,19 +11888,49 @@ public class HttpAsyncSocketIoController {
         resume_body_once();
     }
 
+    #! Returns the most handler threads of one HTTP/2 or HTTP/3 connection of a listener; 0 = no limit
+    private:internal int getMaxConnectionHandlerThreads(*HttpServer::HttpListenerInterface listener) {
+        return (listener ? listener.getMaxConnectionHandlerThreads() : NOTHING) ?? max_connection_handler_threads;
+    }
+
+    #! Lets a request wait until its connection has a handler thread for it
+    /** The caller returns after this call: the request is dispatched when its turn comes, in the context of this call,
+        or its stream is ended without it
+
+        @param conn the key of the connection
+        @param max the most handler threads of the connection
+        @param conn_obj the object that the key was made from
+        @param stream the stream of the request
+        @param deferred the body of the request, if it was collected
+        @param to_session gives the request to the connection's persistent session, if there is one
+        @param dispatch dispatches the request; called once at most
+    */
+    private:internal waitForPlace(string conn, int max, Socket conn_obj, Priv::HttpWaitingStream stream,
+            *HttpServer::DeferredRequestBody deferred, *code<bool()> to_session,
+            code<nothing(Priv::HttpRequestPlace)> dispatch) {
+        Priv::HttpRequestPlace place(places, conn, conn_obj, max, stream, cast<*Priv::HttpDeferredBody>(deferred),
+            to_session, dispatch);
+        if (*string msg = places.wait(place)) {
+            logIntern(LoggerLevel::WARN, "%s", msg);
+        }
+    }
+
     #! Prepares an HTTP/2 request and submits it to the handler pool
     /** @param dispatch_cinfo the connection of the request
         @param conn_info the request
         @param dispatch_uh the key of the connection
         @param dispatch_stream_id the stream of the request
-        @param headers_only True if the request was given with its headers
         @param claim_body_resume returns True for the first resume of the connection's reads; only for a request with a
         body
         @param resume_body_once resumes the connection's reads once; only for a request with a body
+        @param to_session gives the request to the connection's persistent session, if there is one now; not for a
+        request whose body was collected
+        @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
-            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id, bool headers_only,
-            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once) {
+            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
+            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, *code<bool()> to_session,
+            *Priv::HttpRequestPlace place) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         Socket dispatch_sock = dispatch_cinfo.sock;
@@ -11711,20 +11938,58 @@ public class HttpAsyncSocketIoController {
         Http2PollOperation dispatch_h2op = cast<Http2PollOperation>(dispatch_cinfo.stream_op);
         bool body_streaming = conn_info.header_info.body_streaming;
         *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
-
-        # Releases the session's record of a stream dispatched with its headers once the request has been handled
-        # (all headers-only dispatched streams, not just body_streaming ones, as on HTTP/3): the session keeps a
-        # dispatched stream for the handler until then, so without this a long-lived connection would keep one
-        # record for every request it served
-        code<nothing()> cleanup_stream = sub () {
-            if (deferred) {
-                deferred.release();
+        if (!place) {
+            if (int max = getMaxConnectionHandlerThreads(conn_info.listener)) {
+                place = places.take(dispatch_uh, max, dispatch_sock);
+                if (!place) {
+                    # the connection's other streams go on while the request waits
+                    if (body_streaming) {
+                        resume_body_once();
+                    }
+                    # the operation holds this controller while the request waits
+                    HttpAsyncSocketIoController ctrl @= self;
+                    waitForPlace(dispatch_uh, max, dispatch_sock,
+                            new Priv::Http2WaitingStream(dispatch_h2op, dispatch_sock, dispatch_stream_id), deferred,
+                            to_session, sub (Priv::HttpRequestPlace p) {
+                        # a target that was deleted while the request waited (no value) refuses it (qore#8091)
+                        if (!dispatch_cinfo.target) {
+                            p.release();
+                            ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                                False, NOTHING, sub () {
+                                    if (deferred) {
+                                        deferred.release();
+                                    }
+                                    dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
+                                });
+                            return;
+                        }
+                        ctrl.dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
+                            claim_body_resume, resume_body_once, NOTHING, p);
+                    });
+                    return;
+                }
             }
-            if (headers_only) {
+        }
+        # the task gives the place of a request that was submitted back
+        bool submitted = False;
+        on_exit if (place && !submitted) {
+            place.release();
+        }
+
+        # Releases the session's record of the stream once the request has been handled (as on HTTP/3): the session
+        # keeps a stream that was dispatched with its headers for the handler until then, and the record of a reset by
+        # the client for every stream, so without this a long-lived connection would keep one record for every request
+        # it served
+        code<nothing()> cleanup_stream = sub () {
+            # also in a canceled thread
+            defer_thread_cancel(sub () {
+                if (deferred) {
+                    deferred.release();
+                }
                 try {
                     dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
                 } catch () {}
-            }
+            });
         };
 
         # Give the target a protocol-independent admission point before the shared handler queue.
@@ -11741,24 +12006,27 @@ public class HttpAsyncSocketIoController {
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # a target that was deleted (no value) refuses the request (qore#8091)
-            if (!dispatch_target) {
-                refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                    body_streaming && claim_body_resume(), dispatch_h2op, cleanup_stream);
-                return;
-            }
-            logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 request stream=%d on %y: %s",
-                dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
-            if (body_streaming) {
-                resume_body_once();
-            }
-            try {
-                dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
-                    {"content-type": "text/plain"}, "Internal Server Error");
-            } catch () {}
-            wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                "HTTP/2 preparation error response");
-            cleanup_stream();
+            # also in a canceled thread: the client gets an answer, and the session releases the stream
+            defer_thread_cancel(sub () {
+                # a target that was deleted (no value) refuses the request (qore#8091)
+                if (!dispatch_target) {
+                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                        body_streaming && claim_body_resume(), dispatch_h2op, cleanup_stream);
+                    return;
+                }
+                logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 request stream=%d on %y: %s",
+                    dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
+                if (body_streaming) {
+                    resume_body_once();
+                }
+                try {
+                    dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
+                        {"content-type": "text/plain"}, "Internal Server Error");
+                } catch () {}
+                wakeSocketIfPresent(dispatch_sock, dispatch_uh,
+                    "HTTP/2 preparation error response");
+                cleanup_stream();
+            });
             return;
         }
 
@@ -11777,6 +12045,10 @@ public class HttpAsyncSocketIoController {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
+                # last, also if the end of the request raises an error: the next request of the connection can start
+                on_exit if (place) {
+                    place.release();
+                }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = dispatch_uh;
@@ -11799,7 +12071,7 @@ public class HttpAsyncSocketIoController {
                     HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info, dispatch_sock);
                     return;
                 }
-                if (deferred && !deferred.take()) {
+                if (deferred && !defer_thread_cancel(\deferred.take())) {
                     # the client is gone: only the preparation is to be canceled
                     HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info);
                     return;
@@ -11816,78 +12088,87 @@ public class HttpAsyncSocketIoController {
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                         dispatch_stream_id, result);
                 } catch (hash<ExceptionInfo> ex) {
-                    # a target that was deleted (no value) refuses the request; the stream is cleaned up when the task
-                    # ends (qore#8091)
-                    if (!dispatch_target) {
-                        refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                            body_streaming && claim_body_resume(), dispatch_h2op);
-                        return;
-                    }
-                    logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s",
-                        dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
-                    if (body_streaming) {
-                        resume_body_once();
-                    }
-                    try {
-                        dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
-                            {"content-type": "text/plain"},
-                            "Internal Server Error");
-                    } catch (hash<ExceptionInfo> ex2) {
-                        logIntern(LoggerLevel::DEBUG, "submitHttp2Response 500 stream=%d failed: %s",
-                            dispatch_stream_id, log_get_masked_exception_summary(ex2));
-                    }
-                    wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                        "HTTP/2 multiplexed handler error response");
+                    # also in a canceled thread: the client gets an answer
+                    defer_thread_cancel(sub () {
+                        # a target that was deleted (no value) refuses the request; the stream is cleaned up when the
+                        # task ends (qore#8091)
+                        if (!dispatch_target) {
+                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                                body_streaming && claim_body_resume(), dispatch_h2op);
+                            return;
+                        }
+                        logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s",
+                            dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
+                        if (body_streaming) {
+                            resume_body_once();
+                        }
+                        try {
+                            dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
+                                {"content-type": "text/plain"},
+                                "Internal Server Error");
+                        } catch (hash<ExceptionInfo> ex2) {
+                            logIntern(LoggerLevel::DEBUG, "submitHttp2Response 500 stream=%d failed: %s",
+                                dispatch_stream_id, log_get_masked_exception_summary(ex2));
+                        }
+                        wakeSocketIfPresent(dispatch_sock, dispatch_uh,
+                            "HTTP/2 multiplexed handler error response");
+                    });
                 }
             });
+            submitted = True;
         } catch (hash<ExceptionInfo> ex) {
-            # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the request
-            # is refused below with the same response (qore#8091)
-            if (!dispatch_target) {
-                startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
-            } else {
-                logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/2 multiplexed handler for stream=%d "
-                    "on %y: %s", dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
-                try {
-                    # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
-                    Priv::HttpTaskHandoff::callTarget(dispatch_target,
-                        sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
-                } catch (hash<ExceptionInfo> cancel_ex) {
-                    logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/2 request preparation for stream=%d "
-                        "on %y: %s", dispatch_stream_id, dispatch_uh,
-                        log_get_masked_exception_summary(cancel_ex));
+            # also in a canceled thread: the client gets an answer, and the session releases the stream
+            defer_thread_cancel(sub () {
+                # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the
+                # request is refused below with the same response (qore#8091)
+                if (!dispatch_target) {
+                    startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
+                } else {
+                    logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/2 multiplexed handler for stream=%d "
+                        "on %y: %s", dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
+                    try {
+                        # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+                        Priv::HttpTaskHandoff::callTarget(dispatch_target,
+                            sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
+                    } catch (hash<ExceptionInfo> cancel_ex) {
+                        logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/2 request preparation for stream=%d "
+                            "on %y: %s", dispatch_stream_id, dispatch_uh,
+                            log_get_masked_exception_summary(cancel_ex));
+                    }
                 }
-            }
-            if (body_streaming && claim_body_resume()) {
-                # Resume h2op if prepareHttpRequest() did not already resume it
-                try {
-                    dispatch_h2op.continueReading();
-                    hash<HttpActiveConnectionInfo> resumed_cinfo;
-                    {
-                        AutoWriteLock al(m_pin);
-                        if (connections.hasKey(dispatch_uh)) {
-                            hash<HttpActiveConnectionInfo> conn_info_upd =
-                                cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
-                            conn_info_upd.stream_op = dispatch_h2op;
-                            conn_info_upd.state = HttpConnectionState::Http2;
-                            resumed_cinfo = (connections{dispatch_uh} @= (draining ? withDrainToken(dispatch_uh, conn_info_upd) : conn_info_upd));
+                if (body_streaming && claim_body_resume()) {
+                    # Resume h2op if prepareHttpRequest() did not already resume it
+                    try {
+                        dispatch_h2op.continueReading();
+                        hash<HttpActiveConnectionInfo> resumed_cinfo;
+                        {
+                            AutoWriteLock al(m_pin);
+                            if (connections.hasKey(dispatch_uh)) {
+                                hash<HttpActiveConnectionInfo> conn_info_upd =
+                                    cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
+                                conn_info_upd.stream_op = dispatch_h2op;
+                                conn_info_upd.state = HttpConnectionState::Http2;
+                                resumed_cinfo = (connections{dispatch_uh} @= (draining
+                                    ? withDrainToken(dispatch_uh, conn_info_upd)
+                                    : conn_info_upd));
+                            }
                         }
-                    }
-                    if (resumed_cinfo) {
-                        submitConnectionOp(dispatch_uh, resumed_cinfo);
-                        wakeSocketIfPresent(resumed_cinfo.sock, dispatch_uh,
-                            "HTTP/2 multiplexed submit failure resume");
-                    }
+                        if (resumed_cinfo) {
+                            submitConnectionOp(dispatch_uh, resumed_cinfo);
+                            wakeSocketIfPresent(resumed_cinfo.sock, dispatch_uh,
+                                "HTTP/2 multiplexed submit failure resume");
+                        }
+                    } catch () {}
+                }
+                # Send error response for this stream
+                try {
+                    dispatch_sock.submitHttp2Response(dispatch_stream_id, 503,
+                        {"content-type": "text/plain"},
+                        "Service Unavailable");
                 } catch () {}
-            }
-            # Send error response for this stream
-            try {
-                dispatch_sock.submitHttp2Response(dispatch_stream_id, 503,
-                    {"content-type": "text/plain"},
-                    "Service Unavailable");
-            } catch () {}
-            wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 submit failure response");
-            cleanup_stream();
+                wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 submit failure response");
+                cleanup_stream();
+            });
         }
     }
 
@@ -11918,9 +12199,12 @@ public class HttpAsyncSocketIoController {
         # also runs when the dispatch fails before it hands the request over
         Socket cleanup_sock = cinfo.sock;
         code<nothing()> cleanup_stream = sub () {
-            try {
-                cleanup_sock.cleanupHttp2Stream(stream_id);
-            } catch () {}
+            # also in a canceled thread
+            defer_thread_cancel(sub () {
+                try {
+                    cleanup_sock.cleanupHttp2Stream(stream_id);
+                } catch () {}
+            });
         };
         on_error cleanup_stream();
 
@@ -12077,6 +12361,52 @@ public class HttpAsyncSocketIoController {
         # the character sets and the media type of the request, as for HTTP/1.x (qore#6318, qore#6333)
         conn_info.header_info += Priv::http_request_header_info(hdr);
 
+        dispatchHttp2Connect(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, dispatch_h2op, cleanup_stream);
+    }
+
+    #! Prepares an extended CONNECT request over HTTP/2 and submits it to the handler pool
+    /** @param dispatch_cinfo the connection of the request
+        @param conn_info the request
+        @param dispatch_uh the key of the connection
+        @param dispatch_stream_id the stream of the request
+        @param dispatch_h2op the operation of the connection
+        @param cleanup_stream releases the session's record of the stream once the request has been handled
+        @param place the request's place among the handler threads of its connection, if it has waited for one
+    */
+    private:internal dispatchHttp2Connect(hash<HttpActiveConnectionInfo> dispatch_cinfo,
+            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
+            Http2PollOperation dispatch_h2op, code<nothing()> cleanup_stream, *Priv::HttpRequestPlace place) {
+        Socket dispatch_sock = dispatch_cinfo.sock;
+        HttpAsyncTarget dispatch_target = dispatch_cinfo.target;
+        if (!place) {
+            if (int max = getMaxConnectionHandlerThreads(conn_info.listener)) {
+                place = places.take(dispatch_uh, max, dispatch_sock);
+                if (!place) {
+                    # the operation holds this controller while the request waits
+                    HttpAsyncSocketIoController ctrl @= self;
+                    waitForPlace(dispatch_uh, max, dispatch_sock,
+                            new Priv::Http2WaitingStream(dispatch_h2op, dispatch_sock, dispatch_stream_id), NOTHING,
+                            NOTHING, sub (Priv::HttpRequestPlace p) {
+                        # as in dispatchHttp2Request()
+                        if (!dispatch_cinfo.target) {
+                            p.release();
+                            ctrl.refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                                False, NOTHING, cleanup_stream);
+                            return;
+                        }
+                        ctrl.dispatchHttp2Connect(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
+                            dispatch_h2op, cleanup_stream, p);
+                    });
+                    return;
+                }
+            }
+        }
+        # the task gives the place of a request that was submitted back
+        bool submitted = False;
+        on_exit if (place && !submitted) {
+            place.release();
+        }
+
         # Apply the same pre-dispatch admission contract to extended CONNECT requests.
         try {
             *hash<HttpRequestResultInfo> prepared_result =
@@ -12088,21 +12418,24 @@ public class HttpAsyncSocketIoController {
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # a target that was deleted (no value) refuses the request (qore#8091)
-            if (!dispatch_target) {
-                refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, False, NOTHING,
-                    cleanup_stream);
-                return;
-            }
-            logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 extended CONNECT stream=%d: %s",
-                dispatch_stream_id, log_get_masked_exception_summary(ex));
-            try {
-                dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
-                    {"content-type": "text/plain"}, "Internal Server Error");
-            } catch () {}
-            wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                "HTTP/2 extended CONNECT preparation error response");
-            cleanup_stream();
+            # also in a canceled thread: the client gets an answer, and the session releases the stream
+            defer_thread_cancel(sub () {
+                # a target that was deleted (no value) refuses the request (qore#8091)
+                if (!dispatch_target) {
+                    refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, False, NOTHING,
+                        cleanup_stream);
+                    return;
+                }
+                logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 extended CONNECT stream=%d: %s",
+                    dispatch_stream_id, log_get_masked_exception_summary(ex));
+                try {
+                    dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
+                        {"content-type": "text/plain"}, "Internal Server Error");
+                } catch () {}
+                wakeSocketIfPresent(dispatch_sock, dispatch_uh,
+                    "HTTP/2 extended CONNECT preparation error response");
+                cleanup_stream();
+            });
             return;
         }
 
@@ -12111,6 +12444,10 @@ public class HttpAsyncSocketIoController {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
+                # last, also if the end of the request raises an error: the next request of the connection can start
+                on_exit if (place) {
+                    place.release();
+                }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
                 Priv::running_stream_conn = dispatch_uh;
@@ -12136,53 +12473,60 @@ public class HttpAsyncSocketIoController {
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                         dispatch_stream_id, result);
                 } catch (hash<ExceptionInfo> ex) {
-                    # a target that was deleted (no value) refuses the request; the stream is cleaned up when the task
-                    # ends (qore#8091)
-                    if (!dispatch_target) {
-                        refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id);
-                        return;
-                    }
-                    logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 extended CONNECT stream=%d: "
-                        "%s", dispatch_stream_id, log_get_masked_exception_summary(ex));
-                    # NOTE: do NOT call cinfo.target.onError() here — that closes the shared
-                    # connection socket which breaks all other streams.  In HTTP/2 multiplexed
-                    # mode, a handler error affects only this stream; send a 500 response.
-                    try {
-                        dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
-                            {"content-type": "text/plain"},
-                            "Internal Server Error");
-                    } catch () {}
-                    wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                        "HTTP/2 extended CONNECT handler error response");
+                    # also in a canceled thread: the client gets an answer
+                    defer_thread_cancel(sub () {
+                        # a target that was deleted (no value) refuses the request; the stream is cleaned up when the
+                        # task ends (qore#8091)
+                        if (!dispatch_target) {
+                            refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id);
+                            return;
+                        }
+                        logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 extended CONNECT stream=%d: "
+                            "%s", dispatch_stream_id, log_get_masked_exception_summary(ex));
+                        # NOTE: do NOT call cinfo.target.onError() here — that closes the shared
+                        # connection socket which breaks all other streams.  In HTTP/2 multiplexed
+                        # mode, a handler error affects only this stream; send a 500 response.
+                        try {
+                            dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
+                                {"content-type": "text/plain"},
+                                "Internal Server Error");
+                        } catch () {}
+                        wakeSocketIfPresent(dispatch_sock, dispatch_uh,
+                            "HTTP/2 extended CONNECT handler error response");
+                    });
                 }
             });
+            submitted = True;
         } catch (hash<ExceptionInfo> ex) {
-            # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the request
-            # is refused below with the same response (qore#8091)
-            if (!dispatch_target) {
-                startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
-            } else {
-                logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/2 extended CONNECT handler for stream=%d "
-                    "on %y: %s", dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
-                try {
-                    # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
-                    Priv::HttpTaskHandoff::callTarget(dispatch_target,
-                        sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
-                } catch (hash<ExceptionInfo> cancel_ex) {
-                    logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/2 extended CONNECT preparation for stream=%d "
-                        "on %y: %s", dispatch_stream_id, dispatch_uh,
-                        log_get_masked_exception_summary(cancel_ex));
+            # also in a canceled thread: the client gets an answer, and the session releases the stream
+            defer_thread_cancel(sub () {
+                # a target that was deleted (no value) cannot take the task, and has no preparation to cancel: the
+                # request is refused below with the same response (qore#8091)
+                if (!dispatch_target) {
+                    startRefusalOfDeletedTarget(dispatch_uh, dispatch_stream_id);
+                } else {
+                    logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/2 extended CONNECT handler for stream=%d "
+                        "on %y: %s", dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
+                    try {
+                        # a deleted target has no preparation to cancel (see Priv::HttpTaskHandoff::callTarget())
+                        Priv::HttpTaskHandoff::callTarget(dispatch_target,
+                            sub () { dispatch_target.cancelPreparedHttpRequest(conn_info); });
+                    } catch (hash<ExceptionInfo> cancel_ex) {
+                        logIntern(LoggerLevel::ERROR, "Failed to cancel HTTP/2 extended CONNECT preparation for "
+                            "stream=%d on %y: %s", dispatch_stream_id, dispatch_uh,
+                            log_get_masked_exception_summary(cancel_ex));
+                    }
                 }
-            }
-            # Send error for this stream only — other streams continue
-            try {
-                dispatch_sock.submitHttp2Response(dispatch_stream_id, 503,
-                    {"content-type": "text/plain"},
-                    "Service Unavailable");
-            } catch () {}
-            wakeSocketIfPresent(dispatch_sock, dispatch_uh,
-                "HTTP/2 extended CONNECT submit failure response");
-            cleanup_stream();
+                # Send error for this stream only — other streams continue
+                try {
+                    dispatch_sock.submitHttp2Response(dispatch_stream_id, 503,
+                        {"content-type": "text/plain"},
+                        "Service Unavailable");
+                } catch () {}
+                wakeSocketIfPresent(dispatch_sock, dispatch_uh,
+                    "HTTP/2 extended CONNECT submit failure response");
+                cleanup_stream();
+            });
         }
     }
 
@@ -12319,8 +12663,18 @@ public class HttpAsyncSocketIoController {
         - Regular responses (with or without body)
         - InputStream responses (read on handler thread, submitted to nghttp2)
         - Streaming responses (SSE, WebSocket) via dedicated handlers
+
+        The answer is also sent if the thread was canceled after the handler returned it
     */
     private handleHttp2MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
+            int stream_id, hash<HttpRequestResultInfo> result) {
+        defer_thread_cancel(sub () {
+            sendHttp2MultiplexedResult(uh, cinfo, stream_id, result);
+        });
+    }
+
+    #! Implements handleHttp2MultiplexedResult(), which defers the cancellation of the thread
+    private:internal sendHttp2MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
             int stream_id, hash<HttpRequestResultInfo> result) {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
@@ -13295,6 +13649,772 @@ class DeferredBodySizes {
     }
 }
 
+#! The state of a request among the handler threads of its connection
+enum HttpRequestPlaceState : int {
+    #! the request waits
+    Waiting = 0,
+    #! the request has a handler thread, or is given one
+    Taken = 1,
+    #! the handler has returned, or the request was ended without one
+    Ended = 2,
+}
+
+#! The stream of a request that waits for a handler thread
+class HttpWaitingStream {
+    #! Calls notifyIo() of the object when the client ends the stream or the connection, also if it has done so already
+    abstract watch(object listener);
+
+    #! Lets the data that arrives for the stream take nothing of what the client can send on its other streams
+    abstract creditConnection();
+
+    #! Ends the calls; returns True if the client has ended the stream or the connection
+    abstract bool stopWatch();
+
+    #! Returns True if the client has ended the stream or the connection
+    abstract bool isGone();
+
+    #! Releases the session's data of a stream that the client has ended
+    abstract cleanup();
+
+    #! Ends the stream; the client learns that the request was not processed, so that it can send it again
+    abstract refuse();
+}
+
+class Http2WaitingStream inherits HttpWaitingStream {
+    private:internal {
+        Http2PollOperation h2op;
+        Socket sock;
+        int stream_id;
+    }
+
+    constructor(Http2PollOperation h2op, Socket sock, int stream_id) {
+        self.h2op = h2op;
+        self.sock = sock;
+        self.stream_id = stream_id;
+    }
+
+    watch(object listener) {
+        h2op.registerStreamListener(stream_id, listener);
+    }
+
+    creditConnection() {
+        # an HTTP/2 connection has its credit when the data arrives
+    }
+
+    bool stopWatch() {
+        h2op.deregisterStreamListener(stream_id);
+        return isGone();
+    }
+
+    bool isGone() {
+        return h2op.isStreamPeerClosed(stream_id);
+    }
+
+    cleanup() {
+        sock.cleanupHttp2Stream(stream_id);
+    }
+
+    refuse() {
+        h2op.refuseStream(stream_id);
+    }
+}
+
+class Http3WaitingStream inherits HttpWaitingStream {
+    private:internal {
+        Http3ServerPollOperation h3op;
+        Socket sock;
+        int session_id;
+        int stream_id;
+    }
+
+    constructor(Http3ServerPollOperation h3op, Socket sock, int session_id, int stream_id) {
+        self.h3op = h3op;
+        self.sock = sock;
+        self.session_id = session_id;
+        self.stream_id = stream_id;
+    }
+
+    watch(object listener) {
+        h3op.registerStreamListener(session_id, stream_id, listener);
+    }
+
+    creditConnection() {
+        h3op.creditWaitingStream(session_id, stream_id);
+    }
+
+    bool stopWatch() {
+        # the end that the operation reports is reported only once; the session knows it until the dispatch has ended
+        return h3op.deregisterStreamListener(session_id, stream_id) || isGone();
+    }
+
+    bool isGone() {
+        return h3op.isStreamPeerClosed(session_id, stream_id);
+    }
+
+    cleanup() {
+        sock.cleanupQuicStream(session_id, stream_id);
+    }
+
+    refuse() {
+        h3op.refuseStream(session_id, stream_id);
+    }
+}
+
+#! The place of a request among the handler threads of its connection
+class HttpRequestPlace {
+    public {
+        #! the key of the connection
+        string conn;
+        #! the most handler threads of the connection
+        int max;
+        #! the key among the waiting requests of the connection
+        string id;
+        #! changed only with the lock of the HttpConnectionPlaces object
+        HttpRequestPlaceState state = HttpRequestPlaceState::Waiting;
+        #! the number of requests with a place on the connection when this one got its place at its arrival
+        int number = 0;
+        #! True while a thread sets the waiting request up (see HttpConnectionPlaces::setUp()): only that thread uses
+        #! the request's stream, and does afterwards what the others have decided; changed as the state is
+        bool busy = False;
+        #! True if a persistent session of the connection has started while a thread set the request up
+        bool again = False;
+        #! True if the client has ended the stream while a thread set the request up
+        bool gone = False;
+    }
+
+    private:internal {
+        HttpConnectionPlaces places;
+        #! the object that the key of the connection was made from: no other connection gets the key while a handler of
+        #! this one runs
+        Socket conn_obj;
+        #! only for a request that waits
+        *HttpWaitingStream stream;
+        *HttpDeferredBody deferred;
+        *code<bool()> to_session;
+        *code<nothing(HttpRequestPlace)> dispatch;
+        #! True if this object has the calls for the end of the stream
+        bool watching = False;
+        #! the context in which the request arrived: it is dispatched in it, not in that of the handler that returned
+        *CallContext ctx;
+    }
+
+    constructor(HttpConnectionPlaces places, string conn, Socket conn_obj, int max, *HttpWaitingStream stream,
+            *HttpDeferredBody deferred, *code<bool()> to_session, *code<nothing(HttpRequestPlace)> dispatch) {
+        self.places = places;
+        self.conn = conn;
+        self.conn_obj = conn_obj;
+        self.max = max;
+        id = get_object_unique_hash(self);
+        if (stream) {
+            self.stream = stream;
+            self.deferred = deferred;
+            self.to_session = to_session;
+            self.dispatch = dispatch;
+            ctx = get_call_context();
+        }
+    }
+
+    #! Gives the place back; does nothing if this was done already
+    /** Runs with the cancellation of the thread deferred: each lock is a cancellation point, and a place that is not
+        given back is lost for the life of the connection
+    */
+    release() {
+        defer_thread_cancel(sub () {
+            places.release(self);
+        });
+    }
+
+    #! Prepares a request that waits: it leaves the others when the client ends the stream
+    /** Called by the thread that sets the request up
+
+        @return True if a persistent session of the connection has the request now
+    */
+    bool prepare() {
+        try {
+            if (to_session) {
+                # the session can register a listener for the stream, which must not be replaced or removed after that
+                if (watching) {
+                    watching = False;
+                    if (stream.stopWatch()) {
+                        clientGone();
+                        return False;
+                    }
+                }
+                if (giveToSession()) {
+                    return True;
+                }
+            }
+            stream.creditConnection();
+            if (deferred) {
+                # the body has the listener of the stream, and takes the data that arrives; it can have been discarded
+                # before it had this object
+                deferred.setPlace(self);
+                if (deferred.getAbortError() || stream.isGone()) {
+                    clientGone();
+                }
+            } else {
+                watching = True;
+                stream.watch(self);
+            }
+        } catch () {
+            # the operation is closed
+            clientGone();
+        }
+        return False;
+    }
+
+    #! Called when the client ends the stream or the connection
+    notifyIo() {
+        # no value if the request does not wait any more: a call can come late
+        *HttpWaitingStream s = stream;
+        if (s && s.isGone()) {
+            clientGone();
+        }
+    }
+
+    #! The client has ended the stream or the connection: a request that waits is not handled
+    clientGone() {
+        if (places.leave(self)) {
+            endUnstarted(True);
+        }
+    }
+
+    #! Gives the request to a callback thread, which dispatches it
+    start() {
+        with_call_context(ctx, sub () {
+            # holds the request: nothing else does once the client has ended the stream, and the connection would never
+            # get the place back
+            HttpRequestPlace place = self;
+            places.io.addTimerDelay(0ms, sub () { place.run(); });
+        });
+    }
+
+    #! Dispatches the request
+    run() {
+        on_error abandon();
+        if (begin()) {
+            dispatchRequest();
+        }
+    }
+
+    #! Decides what happens to a request that has its place now
+    /** Runs with the cancellation of the thread deferred: each lock is a cancellation point, and a cancellation must
+        not be taken for the end of the stream, or end the request without an answer
+
+        @return True if the request must be dispatched; False if it was ended or given to a persistent session, and the
+        connection has the place back
+    */
+    bool begin() {
+        bool rv = False;
+        defer_thread_cancel(sub () {
+            places.tell("run", conn);
+            # after this, a listener that the handler registers for the stream learns of its end; a collected body finds
+            # out itself
+            bool ended = False;
+            bool closed = False;
+            try {
+                closed = places.isClosed();
+                if (!closed) {
+                    ended = deferred
+                        ? (exists deferred.getAbortError() || stream.isGone())
+                        : stream.stopWatch();
+                }
+            } catch () {
+                # the operation is closed
+                ended = True;
+            }
+            if (ended || closed) {
+                # after a stop, no code of the request's target may run
+                endUnstarted(ended);
+                if (closed) {
+                    places.tell("refuse", conn);
+                }
+                release();
+                return;
+            }
+            # a persistent session of the connection can have started meanwhile
+            if (to_session && giveToSession()) {
+                release();
+                return;
+            }
+            remove to_session;
+            rv = True;
+        });
+        return rv;
+    }
+
+    #! Dispatches a request for which @ref begin() returned True; the caller calls @ref abandon() after an exception
+    dispatchRequest() {
+        code<nothing(HttpRequestPlace)> f = remove dispatch;
+        f(self);
+        remove stream;
+        remove deferred;
+    }
+
+    #! Gives the place back and refuses the stream of a request that has no handler, as its dispatch has failed
+    /** For example, the target was deleted by another thread at this moment, or this thread was canceled.  Without
+        effect for a stream that has ended, and when it is called again
+    */
+    abandon() {
+        defer_thread_cancel(sub () {
+            release();
+            remove dispatch;
+            remove to_session;
+            *HttpWaitingStream s = remove stream;
+            *HttpDeferredBody b = remove deferred;
+            try {
+                if (b) {
+                    b.release();
+                }
+                if (s) {
+                    s.refuse();
+                }
+            } catch () {
+                # the connection is closed
+            }
+        });
+    }
+
+    #! Returns True if the request can be given to a persistent session
+    bool hasSessionCode() {
+        return exists to_session;
+    }
+
+    private:internal bool giveToSession() {
+        bool rv;
+        try {
+            rv = to_session();
+        } catch () {
+            # the filter of the session raised an error: the request is handled as another one
+        }
+        if (rv) {
+            remove to_session;
+            remove dispatch;
+            remove stream;
+        }
+        return rv;
+    }
+
+    #! Ends the stream of a request whose handler does not run
+    /** @param gone True if the client has ended the stream or the connection
+    */
+    endUnstarted(bool gone) {
+        remove dispatch;
+        remove to_session;
+        *HttpWaitingStream s = remove stream;
+        *HttpDeferredBody b = remove deferred;
+        try {
+            if (b) {
+                b.release();
+            } else {
+                s.stopWatch();
+            }
+        } catch () {
+            # the operation is closed
+        }
+        try {
+            if (gone) {
+                s.cleanup();
+            } else {
+                s.refuse();
+            }
+        } catch () {
+            # the connection is closed
+        }
+    }
+}
+
+#! The requests of each HTTP/2 and HTTP/3 connection that have a handler thread or wait for one
+/** A client can reset the stream of a request and send the next one while the handler of the first runs on, so the
+    limit of the open streams of a connection does not limit its handler threads.  A request has its place until its
+    handler has returned, also after a reset.  A request without a place waits, in the order of arrival; it leaves when
+    the client ends its stream, so that no more requests can wait than the connection has open streams.
+
+    No other lock is taken and no code is called while the lock is held.
+*/
+class HttpConnectionPlaces {
+    public {
+        #! starts the requests that have waited
+        AsyncSocketIoController io;
+        #! the least time between two log messages
+        const LogInterval = 1s;
+
+        #! the test hook (see HttpAsyncSocketIoController::dbgSetRequestPlaceHook())
+        static *code<nothing(string, string, int, int)> hook;
+    }
+
+    private:internal {
+        #! starts a request for a thread that runs in a sandbox (see startNext())
+        static *code start_call = HttpConnectionPlaces::initStartCall();
+
+        Mutex lck();
+        #! the requests with a place, by connection
+        hash<string, int> taken;
+        #! the requests that wait, by connection, in the order of arrival
+        hash<string, hash<string, HttpRequestPlace>> waiting;
+        #! the connections with a request with a place for which a log message was made
+        hash<string, bool> logged;
+        #! the time of the last log message on the monotonic clock
+        int last_log = 0;
+        #! True while the controller is stopped
+        bool closed = False;
+    }
+
+    constructor(AsyncSocketIoController io) {
+        self.io = io;
+    }
+
+    #! Returns a place, or nothing if the request must wait
+    /** @param conn the key of the connection
+        @param max the most handler threads of the connection
+        @param conn_obj the object that the key was made from
+    */
+    *HttpRequestPlace take(string conn, int max, Socket conn_obj) {
+        HttpRequestPlace rv(self, conn, conn_obj, max);
+        AutoLock al(lck);
+        int n = taken{conn} ?? 0;
+        if (n >= max || waiting{conn}) {
+            return;
+        }
+        taken{conn} = n + 1;
+        rv.state = HttpRequestPlaceState::Taken;
+        rv.number = n + 1;
+        return rv;
+    }
+
+    #! Lets a request wait; returns a message for the log or nothing
+    /** @param place the request
+    */
+    *string wait(HttpRequestPlace place) {
+        *string msg;
+        bool start = False;
+        # this thread can be canceled before the request is dispatched
+        on_error if (start) {
+            place.abandon();
+        }
+        # not canceled: see setUp()
+        defer_thread_cancel(sub () {
+            tell("arrive", place.conn);
+            bool refuse = False;
+            {
+                AutoLock al(lck);
+                string conn = place.conn;
+                int n = taken{conn} ?? 0;
+                place.state = HttpRequestPlaceState::Waiting;
+                if (closed) {
+                    place.state = HttpRequestPlaceState::Ended;
+                    refuse = True;
+                } else if (n < place.max && !waiting{conn}) {
+                    # a handler has returned meanwhile
+                    taken{conn} = n + 1;
+                    place.state = HttpRequestPlaceState::Taken;
+                    start = True;
+                } else {
+                    place.busy = True;
+                    waiting{conn}{place.id} = place;
+                    msg = getLogMessage(conn, n, "max_connection_handler_threads");
+                }
+            }
+            if (refuse) {
+                place.endUnstarted(False);
+                tell("refuse", place.conn);
+            } else if (!start) {
+                tell("wait", place.conn);
+                setUp(place);
+            } else {
+                start = place.begin();
+            }
+        });
+        if (start) {
+            place.dispatchRequest();
+        }
+        return msg;
+    }
+
+    #! Prepares a request that waits, and does what other threads have decided about it meanwhile
+    /** A place that becomes free, the end of the stream, a stop and a new session of the connection can all come while
+        the request is prepared.  They only change its state then, as two threads must not use its stream at a time: a
+        handler that ran already could lose the listener that it has registered for the stream.  The request is busy
+        when this is called.
+    */
+    private:internal setUp(HttpRequestPlace place) {
+        # not canceled: a request that stays busy would never be started or ended
+        defer_thread_cancel(sub () {
+            while (True) {
+                bool given = place.prepare();
+                tell("prepared", place.conn);
+                HttpRequestPlaceState state;
+                {
+                    AutoLock al(lck);
+                    state = place.state;
+                    if (place.again && !given && state == HttpRequestPlaceState::Waiting) {
+                        place.again = False;
+                        continue;
+                    }
+                    place.busy = False;
+                    if (given && state == HttpRequestPlaceState::Waiting) {
+                        place.state = HttpRequestPlaceState::Ended;
+                        removeWaiting(place);
+                    }
+                }
+                if (given) {
+                    tell("leave", place.conn);
+                    # does nothing if the request has not got a place meanwhile
+                    release(place);
+                } else if (state == HttpRequestPlaceState::Taken) {
+                    startNext(place);
+                } else if (state == HttpRequestPlaceState::Ended) {
+                    place.endUnstarted(place.gone);
+                    tell(place.gone ? "leave" : "refuse", place.conn);
+                } else {
+                    tell("ready", place.conn);
+                }
+                return;
+            }
+        });
+    }
+
+    #! Gives a place back, and starts the next request of the connection
+    release(HttpRequestPlace place) {
+        *HttpRequestPlace next;
+        {
+            AutoLock al(lck);
+            if (place.state != HttpRequestPlaceState::Taken) {
+                return;
+            }
+            next = releaseIntern(place);
+        }
+        tell("release", place.conn);
+        startNext(next);
+    }
+
+    #! Starts a request that has a place now; one that cannot be started is refused and gives its place to the next one
+    /** @param next the request
+        @param task True if this is the task that @ref startInTask() submits
+    */
+    private:internal startNext(*HttpRequestPlace next, bool task = False) {
+        while (next) {
+            try {
+                next.start();
+                tell("start", next.conn);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED" && !task && start_call) {
+                    # the thread of a persistent session that runs in a sandbox cannot run code in the context in
+                    # which another request arrived
+                    try {
+                        start_call(self, next);
+                        return;
+                    } catch () {
+                        # refused
+                    }
+                }
+                # the I/O controller is shutting down, for example
+                next.endUnstarted(False);
+                tell("refuse", next.conn);
+            }
+            AutoLock al(lck);
+            next = releaseIntern(next);
+        }
+    }
+
+    #! Creates the capability with which a sandboxed thread hands a request over to a task
+    private:internal static *code initStartCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \HttpConnectionPlaces::startInTask());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Submits a task that starts a request; the task runs without the sandbox of the calling thread
+    /** The request then runs in the context in which it arrived; nothing of the caller is run or kept
+    */
+    private:internal static startInTask(HttpConnectionPlaces places, HttpRequestPlace next) {
+        Qore::AsyncIoController::submitTask(task: sub () {
+            defer_thread_cancel(sub () {
+                places.startNext(next, True);
+            });
+        });
+    }
+
+    #! Takes a request whose client has ended the stream out; returns True if the caller must end the request
+    /** Returns False if the request does not wait any more, or if the thread that sets it up ends it
+    */
+    bool leave(HttpRequestPlace place) {
+        bool busy = False;
+        {
+            AutoLock al(lck);
+            if (place.state != HttpRequestPlaceState::Waiting) {
+                return False;
+            }
+            place.state = HttpRequestPlaceState::Ended;
+            removeWaiting(place);
+            if (place.busy) {
+                place.gone = True;
+                busy = True;
+            }
+        }
+        tell(busy ? "gone" : "leave", place.conn);
+        return !busy;
+    }
+
+    #! Tells the test hook about an event
+    tell(string event, string conn) {
+        if (Option::HAVE_LIBRARY_DEBUGGING && hook) {
+            try {
+                int t;
+                int w;
+                {
+                    AutoLock al(lck);
+                    t = taken{conn} ?? 0;
+                    w = waiting{conn}.size();
+                }
+                hook(event, conn, t, w);
+            } catch () {
+                # ignored
+            }
+        }
+    }
+
+    #! Refuses the requests that wait
+    /** @param prefix only those of the connections whose key starts with this
+        @param close True if no request can wait after this until open() is called
+    */
+    refuseWaiting(*string prefix, bool close = False) {
+        # each client must be told, also when the calling thread is canceled
+        defer_thread_cancel(sub () {
+            list<HttpRequestPlace> l = ();
+            {
+                AutoLock al(lck);
+                if (close) {
+                    closed = True;
+                }
+                foreach string conn in (keys waiting) {
+                    if (prefix && !conn.startsWith(prefix)) {
+                        continue;
+                    }
+                    foreach HttpRequestPlace place in (waiting{conn}.iterator()) {
+                        place.state = HttpRequestPlaceState::Ended;
+                        # the thread that sets a request up ends it
+                        if (!place.busy) {
+                            push l, place;
+                        }
+                    }
+                    remove waiting{conn};
+                }
+            }
+            foreach HttpRequestPlace place in (l) {
+                place.endUnstarted(False);
+                tell("refuse", place.conn);
+            }
+            tell(close ? "close" : "swept", prefix ?? "");
+        });
+    }
+
+    #! A persistent session of a connection has started: the requests that wait and belong to it are given to it
+    /** The session's thread can wait for them, and it has a place itself
+    */
+    sessionStarted(string conn) {
+        # each request that is busy must be set up, also when the calling thread is canceled
+        defer_thread_cancel(sub () {
+            tell("session", conn);
+            list<HttpRequestPlace> l = ();
+            {
+                AutoLock al(lck);
+                if (waiting{conn}) {
+                    foreach HttpRequestPlace place in (waiting{conn}.iterator()) {
+                        if (place.busy) {
+                            place.again = True;
+                        } else if (place.hasSessionCode()) {
+                            place.busy = True;
+                            push l, place;
+                        }
+                    }
+                }
+            }
+            foreach HttpRequestPlace place in (l) {
+                setUp(place);
+            }
+        });
+    }
+
+    #! Returns True while the controller is stopped
+    bool isClosed() {
+        AutoLock al(lck);
+        return closed;
+    }
+
+    #! Requests can wait again
+    open() {
+        AutoLock al(lck);
+        closed = False;
+    }
+
+    #! Returns the numbers of requests with a place and of those that wait; for tests
+    hash<auto> getCounts() {
+        AutoLock al(lck);
+        return {
+            "taken": taken,
+            "waiting": map {$1.key: $1.value.size()}, waiting.pairIterator(),
+        };
+    }
+
+    #! Returns a message for the log if the client of a connection can open no more streams, once for a connection
+    *string getStreamLimitMessage(HttpRequestPlace place) {
+        AutoLock al(lck);
+        return getLogMessage(place.conn, place.number, "the streams that its client can have open");
+    }
+
+    #! Returns the message for the first request of a connection that waits, or nothing; called with the lock held
+    private:internal *string getLogMessage(string conn, int n, string limit) {
+        if (logged{conn}) {
+            return;
+        }
+        int now = clock_get_monotonic_us();
+        if (last_log && now - last_log < get_duration_microseconds(LogInterval)) {
+            # a later request of the connection makes the message
+            return;
+        }
+        logged{conn} = True;
+        last_log = now;
+        return sprintf("connection %y has %d requests in their handlers: its next requests wait until one of them "
+            "returns (%s)", conn, n, limit);
+    }
+
+    private:internal removeWaiting(HttpRequestPlace place) {
+        remove waiting{place.conn}{place.id};
+        if (!waiting{place.conn}) {
+            remove waiting{place.conn};
+        }
+    }
+
+    #! Gives a place to the first request that waits; returns it if the caller must start it; called with the lock held
+    private:internal *HttpRequestPlace takeWaiting(string conn) {
+        HttpRequestPlace next = waiting{conn}.firstValue();
+        removeWaiting(next);
+        next.state = HttpRequestPlaceState::Taken;
+        # the thread that sets a request up starts it
+        return next.busy ? NOTHING : next;
+    }
+
+    #! Gives a place back; returns the request that has it now if the caller must start it; called with the lock held
+    private:internal *HttpRequestPlace releaseIntern(HttpRequestPlace place) {
+        place.state = HttpRequestPlaceState::Ended;
+        string conn = place.conn;
+        if (waiting{conn}) {
+            return takeWaiting(conn);
+        }
+        if (!--taken{conn}) {
+            remove taken{conn};
+            remove logged{conn};
+        }
+    }
+}
+
 #! What the bodies of HTTP/2 and HTTP/3 requests that are collected before the dispatch have in common
 /** The collected part counts for the connection until a thread has the request.  If the client ends the stream or the
     connection before that, the body is discarded at once, and the request is not handled.
@@ -13311,6 +14431,8 @@ class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
         code<nothing(hash<auto>)> report;
         #! dispatches the request; removed when it is called
         *code<nothing(HttpDeferredBody)> cb;
+        #! the place of the request among the handler threads of its connection, if the request waits for it
+        *HttpRequestPlace place;
     }
 
     constructor(AsyncSocketIoController io, DeferredBodySizes sizes, string conn, HttpServer::HttpListenerInterface listener,
@@ -13320,6 +14442,11 @@ class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
         self.conn = conn;
         self.report = report;
         self.cb = cb;
+    }
+
+    #! Sets the place that the request waits for: it is told when the client is gone
+    setPlace(HttpRequestPlace place) {
+        self.place = place;
     }
 
     #! Adds a part that has arrived; returns True if the request is to be dispatched
@@ -13346,37 +14473,55 @@ class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
         return True;
     }
 
+    #! Releases the body when its request has ended
+    /** Runs with the cancellation of the thread deferred: each lock is a cancellation point, and the body would count
+        for the connection from then on
+    */
     release() {
-        if (isDispatched()) {
-            letGo();
-            discardRest();
-        }
+        defer_thread_cancel(sub () {
+            if (isDispatched()) {
+                letGo();
+                discardRest();
+            }
+        });
     }
 
     #! Ends a request whose client is gone; returns False if the request is to be dispatched
+    /** Runs with the cancellation of the thread deferred, as release()
+    */
     bool endAborted() {
-        *hash<auto> error = getAbortError();
-        if (!error) {
-            return False;
-        }
-        if (letGo()) {
-            discardRest();
-            report(error);
-        }
-        return True;
+        return defer_thread_cancel(bool sub () {
+            *hash<auto> error = getAbortError();
+            if (!error) {
+                return False;
+            }
+            if (letGo()) {
+                discardRest();
+                report(error);
+            }
+            return True;
+        });
     }
 
     #! Discards the body of a dispatched request that no thread has yet: the client has ended the stream or connection
+    /** Runs with the cancellation of the thread deferred, as release(): the report calls the target, which can leave
+        the thread canceled, and the request would go on waiting for a place
+    */
     private clientGone() {
-        hash<auto> error = {
-            "err": "HTTP-BODY-INCOMPLETE",
-            "desc": "the stream or the connection ended before a thread could handle the request",
-        };
-        if (letGo(error)) {
-            discardRest();
-            cleanupStream();
-            report(error);
-        }
+        defer_thread_cancel(sub () {
+            hash<auto> error = {
+                "err": "HTTP-BODY-INCOMPLETE",
+                "desc": "the stream or the connection ended before a thread could handle the request",
+            };
+            if (letGo(error)) {
+                discardRest();
+                cleanupStream();
+                report(error);
+            }
+            if (*HttpRequestPlace p = remove place) {
+                p.clientGone();
+            }
+        });
     }
 
     #! Discards the collected part if no thread has the request; returns True if this was done by this call

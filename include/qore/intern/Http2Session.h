@@ -44,6 +44,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -276,11 +277,14 @@ struct Http2Settings {
 };
 
 //! The records of the close frames of the WebSocket streams of an HTTP/2 session (#6077, qore#8476)
-/** The session adds a stream's record when the stream's WebSocket frame state is registered and keeps the records in
-    this object for its whole life; the socket that the session leaves keeps a reference to the object (see
-    H2SessionHolder), so that a stream context created after the session ended still gets its stream's record, also
-    when the session leaves the socket while the context is created.  Records are never removed: the object is
-    bounded by the WebSocket streams of one connection.
+/** The session adds a stream's record when the stream's WebSocket frame state is registered, and removes it when the
+    stream has closed and its dispatch, which creates the stream context, has returned: the context has its own
+    reference to the record then, and nothing looks the record up any more.  The object is therefore bounded by the
+    streams that the session may have open and the dispatches that are running; a client can open and close any number
+    of WebSocket streams on one connection.  The socket that the session leaves keeps a reference to the object (see
+    H2SessionHolder), so that a stream context created after the session ended still gets its stream's record, also when
+    the session leaves the socket while the context is created; the records that are left then go with the socket, or
+    when its next session leaves it.
 
     The lock is a leaf: nothing else is acquired while it is held, and nothing that it guards calls out.
 */
@@ -322,10 +326,29 @@ public:
         }
     }
 
+    //! Removes the record of a stream that has closed and whose dispatch has returned, if it has one
+    DLLLOCAL void remove(int32_t stream_id) {
+        // released after the lock
+        WebSocketCloseRecordRef rec;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            auto it = records.find(stream_id);
+            if (it != records.end()) {
+                rec = std::move(it->second);
+                records.erase(it);
+            }
+        }
+    }
+
+    //! Returns the number of records
+    DLLLOCAL size_t size() const {
+        std::lock_guard<std::mutex> lg(m);
+        return records.size();
+    }
+
 private:
     mutable std::mutex m;
-    // an ordered map: it keeps a record of each WebSocket stream of the session, whose stream IDs the peer chooses
-    // (qore#7750)
+    // an ordered map, as the peer chooses the stream IDs (qore#7750)
     std::map<int32_t, WebSocketCloseRecordRef> records;
 };
 
@@ -657,8 +680,9 @@ public:
     //! Returns the record of the close frame of a WebSocket stream (#6077)
     /** The record is created when the stream's WebSocket frame state is registered, before the stream can carry a
         close frame, and set when a close frame is buffered on the stream (sendStreamCloseFrame()).  The session keeps
-        it for its life, and the socket keeps the records of its session after that (see
-        getWebSocketCloseRecords()), so a stream context created after the stream ended still gets it.
+        it until the stream has closed and its dispatch has returned (cleanupStream()), and the socket keeps the
+        records of its session after the session has ended (see getWebSocketCloseRecords()), so a stream context
+        created after the stream ended still gets it.
 
         @param stream_id the stream ID
         @param create true to create the record if the stream has none (when the frame state is registered)
@@ -892,6 +916,26 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL bool isStreamClosed(int32_t stream_id) const;
+
+    //! Returns true if the client opened the stream and it is closed, so that nothing can be sent on it any more
+    /** Unlike isStreamClosed(), false for a request that the application has taken while its response can be sent.
+
+        @param stream_id the stream to check
+
+        @return false for a client session, for a stream that the client has not opened, and if there is no session
+    */
+    DLLLOCAL bool isRequestStreamGone(int32_t stream_id) const;
+
+    //! Returns true if the peer reset the stream of a request whose dispatch has not ended
+    /** Unlike the one-shot report (takePendingPeerResetReports()), the record is kept until the application releases
+        the stream (cleanupStream(), releaseStream()), and that of a server's tunnel after that (@ref tunnel_resets);
+        see @ref QuicSession::isStreamPeerReset().
+    */
+    DLLLOCAL bool isStreamPeerReset(int32_t stream_id) const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        auto it = streams.find(stream_id);
+        return (it != streams.end() && it->second->reset) || peer_reset_streams.count(stream_id);
+    }
 
     //! Check if the remote peer has closed their side of the stream (sent END_STREAM)
     /** Uses nghttp2_session_get_stream_remote_close() to check if the remote peer
@@ -1672,9 +1716,9 @@ private:
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int32_t> close_frame_streams;
 
-    //! The records of the close frames of the WebSocket streams (getWebSocketCloseRecord()), kept for the
-    //! session's life and, by the socket, after it, as a stream context can be created after its stream ended
-    //! (#6077, qore#8476); set in the constructor and never replaced
+    //! The records of the close frames of the WebSocket streams (getWebSocketCloseRecord()), each kept until its
+    //! stream has closed and its dispatch has returned, and by the socket after the session's end, as a stream context
+    //! can be created after its stream ended (#6077, qore#8476); set in the constructor and never replaced
     const std::shared_ptr<Http2WebSocketCloseRecords> ws_close_records;
 
     //! Returns true if the stream's send buffer, with \a pending bytes buffered, takes \a len more bytes
@@ -1693,10 +1737,24 @@ private:
         An entry is removed by the first send that reports it, or when the
         application is done with its stream (releaseStream(), cleanupStream()),
         so a long-lived session does not keep one for every stream the peer
-        reset.  Mirrors @ref QuicSession::peer_reset_streams_.
+        reset; those of a server's tunnels stay after cleanupStream(), up to
+        @ref MaxTunnelResets.  Mirrors @ref QuicSession::peer_reset_streams_.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, uint32_t> peer_reset_streams;
+
+    //! The most records in @ref peer_reset_streams of a server's tunnels whose dispatch has returned
+    static constexpr size_t MaxTunnelResets = 100;
+
+    //! The tunnels of a server that the peer has reset and whose stream records were removed, oldest first
+    /** A tunnel is served after its dispatch has returned, and its next send reports the reset and removes the record
+        in @ref peer_reset_streams; nothing can be sent on it any more, so only the last ones are kept
+        (boundTunnelResetLocked()).  Protected by m.
+    */
+    std::deque<int32_t> tunnel_resets;
+
+    //! Keeps the record of the reset of a server's tunnel whose stream record is removed, and drops the oldest one
+    DLLLOCAL void boundTunnelResetLocked(int32_t stream_id);
 
     //! the streams that the application has reset whose RST_STREAM nghttp2 has not sent yet: stream ID -> error code
     /** Their send state was released by releaseResetStream(); an entry is removed when nghttp2 closes the stream

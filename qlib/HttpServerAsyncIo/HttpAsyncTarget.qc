@@ -179,6 +179,9 @@ public class HttpAsyncTarget {
         The end of an HTTP/2 or HTTP/3 SSE stream that the server closes is reported when the close is started, which
         can be before the stream's last frame has been sent.
 
+        If no thread can be started for the call, the method runs in the thread that ends the connection or stream, with
+        the cancellation of the thread deferred: it must return promptly.
+
         The default implementation does nothing.
 
         @param info the information of the request as it was given to @ref onHttpRequest(): the same \c sock and
@@ -281,7 +284,7 @@ public class HttpAsyncTarget {
         @ref cancelPreparedHttpRequest() is called as well.  The default implementation does nothing.
 
         @warning This callback must be fast and non-blocking because it runs on an async callback dispatcher
-        worker.
+        worker, or on a handler thread whose cancellation is deferred until it returns.
 
         @param info connection and request information
         @param error a hash with the keys \c err and \c desc

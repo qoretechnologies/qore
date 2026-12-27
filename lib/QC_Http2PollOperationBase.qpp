@@ -59,6 +59,10 @@ extern QoreClass* QC_EVENTNOTIFIER;
 // Http2PollOperationPriv implementation
 // ============================================================
 
+void Http2PollOperationPriv::refuseStream(int32_t stream_id, ExceptionSink* xsink) {
+    qore_socket_object_private(sock).resetHttp2StreamAsync(stream_id, NGHTTP2_REFUSED_STREAM, xsink);
+}
+
 Http2PollOperationPriv::Http2PollOperationPriv(QoreObject* self, QoreSocketObject* sock,
         SocketPollOperationBase* initial_op, QoreObject* initial_op_obj, bool headers_only)
     : SocketPollOperationBase(self),
@@ -1034,8 +1038,13 @@ void Http2PollOperationPriv::deliverPersistentSessionClose(ReleasedRegistrations
     // stream ID in data_ready_streams makes the controller dispatch
     // onStreamData() for it on a worker, where the Qore-side listener consults
     // isStreamPeerClosed() and tears the stream down.  Without this the reset
-    // would be dropped whenever no persistent-session Queue is bound.
+    // would be dropped whenever no persistent-session Queue is bound.  Only a watched stream has an owner to wake; one
+    // that starts to watch later learns of the reset from the session, which keeps its record until the request's
+    // dispatch has ended (watchStream()).
     for (int32_t stream_id : resets) {
+        if (!watched_streams.count(stream_id)) {
+            continue;
+        }
         peer_closed_streams.insert(stream_id);
         if (std::find(data_ready_streams.begin(), data_ready_streams.end(), stream_id)
                 == data_ready_streams.end()) {
@@ -1604,14 +1613,69 @@ bool Http2PollOperationBase::isClosed() [flags=RET_VALUE_ONLY] {
     stream is gone.  They are notified through \c onStreamData() instead and use
     this predicate to distinguish a transport teardown from a data wakeup.
 
+    The connection keeps the record of a reset until the request on the stream has been handled; a caller that needs it
+    longer watches the stream (@ref watchStream()).
+
     @param stream_id the HTTP/2 stream ID
 
-    @return True if the stream was reset by the peer or the connection is closed
+    @return True if the stream was reset by the peer, if it is watched and was closed already when that began, or if the
+    connection is closed
 
     @since %Qore 3.0
 */
 bool Http2PollOperationBase::isStreamPeerClosed(int stream_id) [flags=RET_VALUE_ONLY] {
     return priv->isStreamPeerClosed((int32_t)stream_id);
+}
+
+//! Starts to watch a stream for a reset by the peer
+/** When the peer resets a watched stream, the stream is reported with the streams that have data (\c onStreamData()),
+    and @ref isStreamPeerClosed() returns @ref True for it until @ref unwatchStream() is called, also after the request
+    on the stream has been handled.  A reset that came before is recorded as well, and so is a stream that is closed
+    already.
+
+    Every watched stream must be released with @ref unwatchStream().
+
+    @param stream_id the HTTP/2 stream ID
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::watchStream(int stream_id) {
+    priv->watchStream((int32_t)stream_id);
+}
+
+//! Ends @ref watchStream() and removes the record of a reset of the stream
+/** Does nothing if the stream is not watched.
+
+    @param stream_id the HTTP/2 stream ID
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::unwatchStream(int stream_id) {
+    priv->unwatchStream((int32_t)stream_id);
+}
+
+//! Returns the number of the watched streams whose end has been recorded (for diagnostics)
+/** @return the number of the records that @ref unwatchStream() has not removed yet
+
+    @since %Qore 3.0
+*/
+int Http2PollOperationBase::getPeerClosedStreamCount() [flags=RET_VALUE_ONLY] {
+    return (int64)priv->getPeerClosedStreamCount();
+}
+
+//! Ends the stream of a request that the server has not processed
+/** Sends \c RST_STREAM with \c REFUSED_STREAM, which tells the client that it can send the request again (RFC 9113
+    section 8.7), and releases the stream as @ref Socket::resetHttp2Stream().  Does nothing if the stream or the
+    connection is gone.
+
+    @param stream_id the HTTP/2 stream ID
+
+    @throw HTTP2-ERROR the frame cannot be submitted
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::refuseStream(int stream_id) {
+    priv->refuseStream((int32_t)stream_id, xsink);
 }
 
 //! Returns True if no more data of the given stream can arrive

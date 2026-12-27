@@ -38287,6 +38287,15 @@ static QoreValue f_dbg_quic_silent_server_close(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: the poll operations of QUIC servers do not send what waits for their sessions while this is set
+/** See qore_quic_test_hold_server_output()
+*/
+static QoreValue f_dbg_quic_hold_server_output(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_quic_test_hold_server_output(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
 //! Debug-only: the path of the next migration of a QUIC client cannot be validated (qore#7847)
 /** See qore_quic_test_client_dead_next_migration()
 */
@@ -68791,6 +68800,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "silent");
+    qns.addBuiltinVariant("dbg_quic_hold_server_output", f_dbg_quic_hold_server_output,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_quic_client_dead_next_migration", f_dbg_quic_client_dead_next_migration,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "on");

@@ -54,7 +54,7 @@ checks a drain flag.
      with no active streams closes at once.
    - **HTTP/3:** `Http3ServerPollOperation::shutdown()` is reworked:
      - Every session gets a GOAWAY notice.
-     - Each session closes (final GOAWAY + CONNECTION_CLOSE) when its last request stream ends, and reports a session
+     - Each session closes (CONNECTION_CLOSE) when its last request stream ends, and reports a session
        close event.
      - The listener operation ends when its last session closes.
      - The time-based `drain_start` check in `handleDraining` is removed: the controller's deadline replaces it.
@@ -134,8 +134,8 @@ Tests whose expectations change:
 - `stopNoWait()` starts the same drain in the background. `waitStop(t)` bounds the caller's wait: it returns -1 if
   listeners are still running when the timeout expires, and the shutdown goes on. The Qorus shutdown (`stopNoWait()`
   + `waitStop(t)`) keeps working unchanged, verified with a Qorus-style shutdown test.
-- `stopImmediate()` is today's immediate stop (GOAWAY, then abort). A separate method is used rather than a boolean
-  argument, to match the existing stop()/stopNoWait()/waitStop() naming.
+- `stopImmediate()` is today's immediate stop (HTTP/2: GOAWAY; then abort). A separate method is used rather than a
+  boolean argument, to match the existing stop()/stopNoWait()/waitStop() naming.
 - `drain_timeout` replaces `quic_drain_timeout`; the old name stays as a deprecated alias.
 - Docs and a release note describe the behaviour change.
 

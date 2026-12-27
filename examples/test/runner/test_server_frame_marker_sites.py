@@ -148,6 +148,10 @@ SERVER_SOURCE_RE = re.compile(r"^qlib/(HttpServer\.qm|WebSocketHandler\.qm|HttpS
 
 #! dynamic calls of static methods
 DYNAMIC_CALL_RE = re.compile(r"\b(call_static_method(?:_args)?|callStaticMethod(?:Args)?)\s*\(")
+#! the arguments of a call that names the class and the method with string literals
+LITERAL_NAMES_RE = re.compile(r"""\s*(["'])[^"']*\1\s*,\s*(["'])[^"']*\2\s*[,)]""")
+#! the static methods that a dynamic call can name with string literals: they call no method by a name that they get
+LITERAL_CALLS = {("SandboxManager", "createTrustedBuildCall")}
 #! a class lookup by name; its argument must be a string literal
 FOR_NAME_RE = re.compile(r"\bforName\s*\(\s*(\S)")
 
@@ -312,12 +316,18 @@ def find_frame_references(rel, text):
 
 
 def find_dynamic_calls(rel, text):
-    """Returns the lines of the dynamic calls of static methods and of the class lookups by a name that is not a
-    string literal in a source of a server module."""
+    """Returns the lines of the dynamic calls of static methods and of the class lookups in a source of a server module
+    whose names are not string literals."""
     if not SERVER_SOURCE_RE.match(rel):
         return []
     code, strings = strip_code(text)
-    lines = [code.count("\n", 0, m.start()) + 1 for m in DYNAMIC_CALL_RE.finditer(code)]
+    literals = dict(strings)
+
+    def allowed(pos):
+        m = LITERAL_NAMES_RE.match(code, pos)
+        return bool(m) and (literals.get(m.start(1)), literals.get(m.start(2))) in LITERAL_CALLS
+
+    lines = [code.count("\n", 0, m.start()) + 1 for m in DYNAMIC_CALL_RE.finditer(code) if not allowed(m.end())]
     lines += [code.count("\n", 0, m.start()) + 1 for m in FOR_NAME_RE.finditer(code) if m.group(1) not in "\"'"]
     return sorted(lines)
 
@@ -667,6 +677,30 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         problems = check_sources(expected_sources("        call_static_method_args(n, m, args);\n"))
         self.assertEqual(1, len(problems), problems)
         self.assertIn("dynamic call of a static method", problems[0])
+
+    def test_flags_a_dynamic_static_call_with_one_computed_name(self):
+        for names in ("\"HttpServer\", m", "n, \"enter\"", "\"Server\" + n, \"enter\"", "\"HttpServer\", \"en\" + m"):
+            problems = check_sources(expected_sources("        call_static_method(%s, h);\n" % names))
+            self.assertEqual(1, len(problems), (names, problems))
+            self.assertIn("dynamic call of a static method", problems[0])
+
+    def test_a_static_call_by_literals_passes(self):
+        self.assertEqual([], check_sources(expected_sources(
+            "        call_static_method(\"SandboxManager\", \"createTrustedBuildCall\", c);\n")))
+
+    def test_flags_a_static_call_of_the_marker_by_literals(self):
+        problems = check_sources(expected_sources(
+            "        call_static_method(\"ServerFrameMarker\", \"enter\", h, \\d);\n"))
+        self.assertEqual(2, len(problems), problems)
+        self.assertTrue(any("dynamic reference" in p for p in problems), problems)
+
+    def test_flags_other_static_calls_by_literals(self):
+        # a method that looks a class up by name, and a name that an escape sequence hides
+        for names in ("\"Class\", \"forName\", n", "\"Server\\106rameMarker\", \"enter\"",
+                      "\"SandboxManager\", \"other\"", "\"Other\", \"createTrustedBuildCall\""):
+            problems = check_sources(expected_sources("        call_static_method(%s, h);\n" % names))
+            self.assertEqual(1, len(problems), (names, problems))
+            self.assertIn("dynamic call of a static method", problems[0])
 
     def test_flags_a_class_lookup_by_a_computed_name(self):
         problems = check_sources(expected_sources("        Class c = Class::forName(n);\n"))

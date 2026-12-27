@@ -1,0 +1,2503 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 streams that the client resets while their handler threads run
+/*  HttpConnectionHandlerThreads.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    The handler threads of one HTTP/2 or HTTP/3 connection are limited (max_connection_handler_threads): a request has
+    its place until its handler has returned, also when the client resets its stream before, and the next requests of
+    the connection wait in the order of arrival.  Every way in which a request can end gives its place back, once, and
+    a request that waits leaves when its client ends it.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires reflection
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpConnectionHandlerThreadsTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 60s;
+
+#! the limit of most of the servers in this test
+const Limit = 4;
+#! the size of the answer to a request on /late/collect/prepared, more than a client takes at once
+const LateAnswerSize = 3000000;
+#! the most streams that a client can have open on a connection
+const MaxStreams = 100;
+
+#! the size of a request body that the server collects before the request waits
+/** A smaller body can be complete when the server takes the request; it is not collected then, but stays with its
+    stream.  On HTTP/3, a client can send two stream windows (256 KiB each) before the server reads the body, as data
+    that arrives before the server takes the request is credited at once.  On HTTP/2, the server reads no more of the
+    connection from the headers until it takes the body.  Less than HttpServer::DeferredRequestBodySize, so that the
+    whole body is collected
+*/
+const CollectedBodySize = 1000000;
+
+#! Collects the warnings about connections whose requests wait
+class WaitRecorder inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> warnings = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("waits", new LoggerLayoutPattern("%p: %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /its next requests wait until/) {
+            AutoLock al(m);
+            warnings += params;
+        }
+    }
+
+    list<string> getWarnings() {
+        AutoLock al(m);
+        return warnings;
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        send("ECHO:" + msg);
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+#! An event source that sends one event and then stays idle
+class IdleSource inherits AbstractSseEventSource {
+    private {
+        *Queue ended;
+    }
+
+    #! @param ended gets an entry when the event stream ends
+    constructor(*Queue ended) {
+        self.ended = ended;
+    }
+
+    start(AbstractSseConnection conn) {
+        conn.queueRawString("data: hello\n\n");
+    }
+
+    stop() {
+        if (ended) {
+            ended.push(True);
+        }
+    }
+}
+
+#! Answers each request with an event stream that stays open
+class SseHandler inherits AbstractHttpRequestHandler {
+    private {
+        *Queue ended;
+    }
+
+    constructor(*Queue ended) {
+        self.ended = ended;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return {"code": 200, "hdr": {"Content-Type": "text/event-stream"}, "sse_source": new IdleSource(ended)};
+    }
+}
+
+class EmptyHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Calls its code for each request
+class CodeHandler inherits AbstractHttpRequestHandler {
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        c();
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! A listener of a stream that puts its notifications in a queue
+class QueueListener {
+    public {
+        Queue q();
+    }
+
+    notifyIo() {
+        q.push(True);
+    }
+}
+
+#! Forwards to the server's target; the requests of the test wait in their handler
+class GateTarget inherits HttpAsyncTarget {
+    public {
+        HttpAsyncTarget d;
+        #! receives what the second listener of a stream on /release has got
+        Queue released();
+        #! receives the path of each request in its handler
+        Queue entered();
+        #! receives the thread of each request on /gate/N
+        Queue tids();
+        #! the next dispatch context cannot be saved
+        bool fail_next_save = False;
+        #! the next preparation of a request raises an exception
+        bool fail_next_prepare = False;
+        #! called by the thread before that
+        *code<nothing()> at_fail;
+        #! called last by the target for a request on /late/...
+        *code<nothing()> at_return;
+        #! receives the path of each request on /late/upload/... or /late/collect/... when it is prepared
+        Queue late_prepared();
+        #! reports the end of the last request on /late/persistent
+        *HttpPersistentRequestEnd persistent_end;
+        #! receives the path of each request whose end was reported
+        Queue persistent_ended();
+        #! the number of requests whose preparation has begun
+        int prepared = 0;
+        #! called by the handler of /call
+        *code<nothing()> call;
+        #! the queues that the requests on /gate/N wait for
+        hash<string, Queue> gates;
+        #! the largest number of handlers that ran at a time
+        int most = 0;
+        #! the requests that the next persistent session serves
+        int session_requests = Limit;
+        #! selects the requests of the next persistent session
+        *code<bool(hash<auto>)> session_filter;
+        #! registers the queue of the next persistent session with the call that it gets
+        *code session_register;
+        #! gets an entry when a persistent session has registered its queue
+        Queue registered();
+        #! gets an entry for each request whose collected body was discarded
+        Queue aborted();
+        #! the socket and the session of the last request
+        *Socket conn_sock;
+        int conn_session = 0;
+        #! the streams of the first and the last tunnel
+        *int first_tunnel;
+        int tunnel_stream = 0;
+        #! the listener of the last request
+        *HttpServer::HttpListenerInterface conn_listener;
+    }
+
+    private {
+        Mutex m();
+        int running = 0;
+        #! the peer ports of the requests
+        hash<string, bool> ports;
+    }
+
+    constructor(HttpAsyncTarget d) {
+        self.d = d;
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        {
+            AutoLock al(m);
+            ports{info.cx.peer.port} = True;
+        }
+        ++prepared;
+        if (fail_next_prepare) {
+            fail_next_prepare = False;
+            if (*code<nothing()> c = remove at_fail) {
+                c();
+            }
+            throw "TEST-ERROR", "the request cannot be prepared";
+        }
+        if (info.hdr.path =~ /^\/late\/(upload|collect)/) {
+            late_prepared.push(info.hdr.path);
+        }
+        if (info.hdr.path =~ /^\/late.*\/prepared$/) {
+            hash<HttpRequestResultInfo> rv({
+                "code": 201,
+                "hdr": {"content-type": "text/plain"},
+                "body": info.hdr.path =~ /collect/ ? strmul("p", LateAnswerSize) : "p",
+            });
+            at_return();
+            return rv;
+        }
+        return d.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        d.cancelPreparedHttpRequest(info);
+    }
+
+    bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
+        # the handler of an upload runs while the body arrives
+        return info.hdr.path !~ /^\/late\/upload/ && d.canDeferRequestBody(info);
+    }
+
+    requestBodyAborted(hash<HttpConnectionInfo> info, hash<auto> error) {
+        d.requestBodyAborted(info, error);
+        if (info.hdr.path =~ /^\/late\/collect/) {
+            at_return();
+        }
+        aborted.push(info.hdr.path);
+    }
+
+    onPersistentRequestEnd(hash<HttpConnectionInfo> info) {
+        persistent_ended.push(info.hdr.path);
+    }
+
+    Queue getGate(string path) {
+        AutoLock al(m);
+        return gates{path} ?? (gates{path} = new Queue());
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        # runs last
+        on_exit if (info.hdr.path =~ /^\/late/) {
+            at_return();
+        }
+        {
+            AutoLock al(m);
+            most = max(most, ++running);
+            conn_sock = info.sock;
+            conn_session = info.header_info.session_id ?? 0;
+            conn_listener = info.listener;
+        }
+        # the target can be deleted while its handler runs
+        Mutex lck = m;
+        on_exit if (self.val()) {
+            AutoLock al(lck);
+            --running;
+        }
+        string path = info.hdr.path;
+        if (path =~ /^\/gate/) {
+            Queue g = getGate(path);
+            tids.push(gettid());
+            entered.push(path);
+            g.get(HangGuard);
+            if (path =~ /throw/) {
+                on_exit throw "TEST-ERROR", "the cleanup of the handler fails";
+                throw "TEST-ERROR", "the handler fails";
+            }
+            return d.onHttpRequest(info);
+        }
+        switch (path) {
+            case "/call": {
+                call();
+                break;
+            }
+            case "/session": {
+                return session(info);
+            }
+            case "/answered": {
+                return answered(info);
+            }
+            case "/tunnel": {
+                return tunnel(info);
+            }
+            case "/release": {
+                return releasedStream(info);
+            }
+            case "/late/close": {
+                return <HttpRequestResultInfo>{"close": True, "code": 400, "hdr": {"content-type": "text/plain"},
+                    "body": "c"};
+            }
+            case "/late/stream": {
+                return <HttpRequestResultInfo>{"code": 202, "hdr": {"content-type": "text/plain"},
+                    "input_stream": new StringInputStream("s")};
+            }
+            case "/late/answer":
+            case "/late/upload/answer": {
+                return d.onHttpRequest(info);
+            }
+            case "/late/persistent": {
+                hash<HttpRequestResultInfo> rv = d.onHttpRequest(info);
+                rv.persistent_request_end = persistent_end = new HttpPersistentRequestEnd();
+                return rv;
+            }
+            case "/late/tunnel": {
+                throw "TEST-ERROR", "the tunnel cannot be opened";
+            }
+        }
+        entered.push(path);
+        return d.onHttpRequest(info);
+    }
+
+    #! Sends the whole answer and works on
+    private hash<HttpRequestResultInfo> answered(hash<HttpConnectionInfo> info) {
+        hash<auto> h = info.header_info;
+        if (h.http3) {
+            info.sock.submitQuicResponse(h.session_id, h.stream_id, 200, {"content-type": "text/plain"}, "a");
+        } else {
+            info.sock.submitHttp2Response(h.stream_id, 200, {"content-type": "text/plain"}, "a");
+        }
+        h.io_wake();
+        entered.push("/answered");
+        getGate("/answered").get(HangGuard);
+        return <HttpRequestResultInfo>{"dedicated": True};
+    }
+
+    #! Releases the stream after the client has reset it, and registers another listener then
+    private hash<HttpRequestResultInfo> releasedStream(hash<HttpConnectionInfo> info) {
+        hash<auto> h = info.header_info;
+        info.sock.submitQuicResponseStreaming(h.session_id, h.stream_id, 200, {"content-type": "text/plain"});
+        h.io_wake();
+        QueueListener first();
+        h.register_stream_listener(first);
+        entered.push(info.hdr.path);
+        first.q.get(HangGuard);
+        h.deregister_stream_listener();
+        info.sock.cleanupQuicStream(h.session_id, h.stream_id);
+        QueueListener second();
+        h.register_stream_listener(second);
+        try {
+            second.q.get(HangGuard);
+            released.push("notified");
+        } catch (hash<ExceptionInfo> ex) {
+            released.push(ex.err);
+        }
+        h.deregister_stream_listener();
+        return <HttpRequestResultInfo>{"dedicated": True};
+    }
+
+    #! Opens a tunnel on which nothing is ever sent
+    private hash<HttpRequestResultInfo> tunnel(hash<HttpConnectionInfo> info) {
+        hash<auto> h = info.header_info;
+        tunnel_stream = h.stream_id;
+        first_tunnel = first_tunnel ?? tunnel_stream;
+        if (h.http3) {
+            info.sock.submitQuicConnectResponse(h.session_id, h.stream_id, 200);
+        } else {
+            info.sock.submitHttp2ConnectResponse(h.stream_id, 200);
+        }
+        h.io_wake();
+        return <HttpRequestResultInfo>{"dedicated": True};
+    }
+
+    #! Serves the next requests of the connection in this thread
+    private hash<HttpRequestResultInfo> session(hash<HttpConnectionInfo> info) {
+        hash<auto> h = info.header_info;
+        string key = get_object_unique_hash(info.sock) + (h.http3 ? ":quic:" + h.session_id : "");
+        Queue q();
+        entered.push(info.hdr.path);
+        # requests of the connection wait already when the session starts
+        getGate("/session").get(HangGuard);
+        if (session_register) {
+            session_register(h.register_persistent_queue, key, q, session_filter);
+        } else {
+            h.register_persistent_queue(key, q, session_filter);
+        }
+        # canceledSessionTest() cancels the thread in the registration
+        clear_thread_cancel();
+        registered.push(True);
+        for (int i = 0; i < session_requests; ++i) {
+            hash<auto> msg = q.get(HangGuard);
+            hash<auto> rh = msg.conn_info.header_info;
+            if (h.http3) {
+                info.sock.submitQuicResponse(rh.session_id, rh.stream_id, 200, {"content-type": "text/plain"}, "s");
+                info.sock.cleanupQuicStream(rh.session_id, rh.stream_id);
+            } else {
+                info.sock.submitHttp2Response(rh.stream_id, 200, {"content-type": "text/plain"}, "s");
+                info.sock.cleanupHttp2Stream(rh.stream_id);
+            }
+            h.io_wake();
+        }
+        h.deregister_persistent_queue(key);
+        return <HttpRequestResultInfo>{"code": 200, "hdr": {"content-type": "text/plain"}, "body": "end"};
+    }
+
+    int getPortCount() {
+        AutoLock al(m);
+        return ports.size();
+    }
+
+    auto saveDispatchContext() {
+        if (fail_next_save) {
+            fail_next_save = False;
+            throw "TEST-ERROR", "the dispatch context cannot be saved";
+        }
+        return d.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        d.restoreDispatchContext(save_data);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        d.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+}
+
+#! Fails submissions to the handler pool, and gives the test the pool and the state of the limit
+class GateController inherits HttpAsyncSocketIoController {
+    public {
+        #! the next submission fails before its task is submitted
+        bool fail_before;
+        #! called by the thread before that
+        *code<nothing()> at_fail;
+        #! the next submission fails after its task was submitted
+        bool fail_after;
+        #! gets an entry for each task that was submitted
+        Queue submitted();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        if (fail_before) {
+            fail_before = False;
+            if (*code<nothing()> c = remove at_fail) {
+                c();
+            }
+            throw "TEST-ERROR", "the task cannot be submitted";
+        }
+        HttpAsyncSocketIoController::submitToHandlerPool(target, remove body);
+        submitted.push(True);
+        if (fail_after) {
+            fail_after = False;
+            throw "TEST-ERROR", "the submission fails after the task was submitted";
+        }
+    }
+
+    Counter getActive() {
+        return handler_pool.active;
+    }
+
+    ThreadPool getPool() {
+        return handler_pool;
+    }
+
+    #! Refuses all requests that wait
+    refuseWaiting() {
+        object places = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember("places")
+            .getValue(self);
+        places.refuseWaiting();
+    }
+
+    #! Returns the requests that have a place and those that wait, for all connections
+    hash<auto> getPlaces() {
+        object places = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember("places")
+            .getValue(self);
+        hash<auto> h = places.getCounts();
+        return {
+            "taken": (foldl $1 + $2, h.taken.iterator()) ?? 0,
+            "waiting": (foldl $1 + $2, h.waiting.iterator()) ?? 0,
+        };
+    }
+
+    #! Returns the number of resets that the poll operations of the connections remember
+    int getResets() {
+        return (foldl $1 + $2, (map $1.peer_closed, getHttp2StreamRegistrationInfo() + getQuicStreamRegistrationInfo()))
+            ?? 0;
+    }
+
+    #! Returns the bytes counted for the bodies of requests that no thread has
+    int getBodyBytes() {
+        object sizes = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember(
+            "deferred_bodies").getValue(self);
+        hash<auto> h = Class::getClass(sizes).getNormalMember("sizes").getValue(sizes) ?? {};
+        return (foldl $1 + $2, h.iterator()) ?? 0;
+    }
+}
+
+class GateServer inherits HttpServer {
+    public {
+        GateTarget gate;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, hash<auto> ctrl_opts) : HttpServer(opts) {
+        gate = new GateTarget(asyncTarget);
+        asyncTarget = gate;
+        asyncIo.stop();
+        asyncIo = new GateController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger, ctrl_opts);
+        asyncIo.start();
+    }
+
+    GateController getController() {
+        return cast<GateController>(asyncIo);
+    }
+}
+
+class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        WaitRecorder recorder;
+        GateServer server;
+        *GateTarget gate;
+        GateController ctrl;
+        int port;
+        string protocol;
+        HttpClientIo::HttpClientConnectionManager mgr;
+        #! the events of requests that wait, by the name of the event
+        hash<string, Queue> events;
+        #! called once with the next event of this name, in the thread that causes the event
+        *string hook_event;
+        #! Errors of the code of the hook
+        Queue hook_errors;
+        *code<nothing()> hook;
+        #! the number of the next request on /gate/N
+        int seq = 0;
+        #! gets an entry when an event stream of /gate/sse ends
+        Queue events_ended;
+    }
+
+    constructor() : Test("HttpConnectionHandlerThreadsTest", "1.0") {
+        hash<auto> o = {"max_connection_handler_threads": Limit};
+        foreach string p in ("h2", "h3") {
+            addTestCase(p + ": no more handlers than the limit", \run(), (p, o, \mostTest()));
+            addTestCase(p + ": no limit", \run(), (p, {"max_connection_handler_threads": 0}, \noLimitTest()));
+            addTestCase(p + ": the default limit", \run(), (p, {}, \defaultLimitTest()));
+            addTestCase(p + ": 100 open streams never wait with the default limit", \run(),
+                (p, {}, \honestClientTest()));
+            addTestCase(p + ": handlers that raise an exception, also in their cleanup", \run(), (p, o, \throwTest()));
+            addTestCase(p + ": a target that its handler deletes", \run(), (p, o, \deletedTargetTest()));
+            addTestCase(p + ": idle WebSockets and event streams have no place", \run(), (p, o, \idleTest()));
+            addTestCase(p + ": resets at the return of the handler", \run(), (p, o, \resetAtReturnTest()));
+            if (p == "h3") {
+                addTestCase("h3: the next stream when a handler has returned", \run(), (p, {}, \streamCreditTest()));
+            }
+            addTestCase(p + ": more requests in a persistent session than a connection can have streams", \run(),
+                (p, {}, \longSessionTest()));
+            addTestCase(p + ": handlers with and without a sandbox on one connection", \runDbg(),
+                (p, {"max_connection_handler_threads": 1}, \sandboxTest()));
+            addTestCase(p + ": the records of streams that were reset", \runDbg(), (p, o, \resetRecordsTest()));
+            addTestCase(p + ": the records of WebSockets that were closed", \runDbg(), (p, o, \closeRecordsTest()));
+            addTestCase(p + ": the records of silent tunnels that were reset", \runDbg(),
+                (p, o, \tunnelRecordsTest()));
+            addTestCase(p + ": tunnels that wait and are refused", \runDbg(), (p, o, \refusedTunnelsTest()));
+            addTestCase(p + ": an event stream that was reset before it began", \run(), (p, o, \resetEventsTest()));
+            addTestCase(p + ": event streams whose connection ends", \run(), (p, o, \closedEventsTest()));
+            addTestCase(p + ": the options of the server and its listeners", \optionTest(), (p,));
+            # the next ones see the requests that wait, with a hook of a debug library
+            addTestCase(p + ": reset streams count until their handlers return", \runDbg(), (p, o, \resetTest()));
+            addTestCase(p + ": one log message for a connection", \runDbg(), (p, o, \logTest()));
+            addTestCase(p + ": requests wait in the order of arrival", \runDbg(), (p, o, \orderTest()));
+            addTestCase(p + ": requests queued for the handler pool count", \runDbg(),
+                (p, o + {"max_handler_threads": 1}, \queuedTest()));
+            addTestCase(p + ": a request with a body that waits and is reset", \runDbg(), (p, o, \resetBodyTest()));
+            addTestCase(p + ": bodies that wait do not stop the body that a handler reads", \runDbg(),
+                (p, o, \largeBodiesTest()));
+            addTestCase(p + ": a WebSocket that waits", \runDbg(), (p, o, \webSocketTest()));
+            addTestCase(p + ": a handler that works on after its answer", \runDbg(), (p, o, \answeredTest()));
+            addTestCase(p + ": a request that cannot be prepared", \runDbg(), (p, o, \failedPrepareTest()));
+            addTestCase(p + ": a dispatch context that cannot be saved", \runDbg(), (p, o, \failedSaveTest()));
+            addTestCase(p + ": a submission that fails", \runDbg(), (p, o, \failedSubmitTest()));
+            addTestCase(p + ": handlers whose thread is canceled", \runDbg(), (p, o, \canceledThreadTest()));
+            addTestCase(p + ": the clients of handlers whose thread is canceled", \runDbg(),
+                (p, o, \canceledHandlerTest()));
+            addTestCase(p + ": answers of handlers whose thread is canceled when they return", \runDbg(),
+                (p, o, \canceledReturnTest()));
+            addTestCase(p + ": prepared answers to collected bodies when the thread is canceled", \runDbg(),
+                (p, o, \canceledCollectTest()));
+            addTestCase(p + ": a client that leaves before its body is complete when the thread is canceled", \runDbg(),
+                (p, o, \canceledAbortTest()));
+            addTestCase(p + ": a waiting request whose client leaves when the thread is canceled", \runDbg(),
+                (p, o, \canceledLeaveTest()));
+            addTestCase(p + ": connections count separately", \runDbg(), (p, o, \twoConnectionsTest()));
+            addTestCase(p + ": a closed connection", \runDbg(), (p, o, \closedConnectionTest()));
+            addTestCase(p + ": requests that wait for a persistent session", \runDbg(),
+                (p, {"max_connection_handler_threads": 1}, \persistentSessionTest()));
+            addTestCase(p + ": a place that becomes free while a request begins to wait", \runDbg(),
+                (p, o, \freePlaceTest()));
+            addTestCase(p + ": a request that is reset when it has its place", \runDbg(),
+                (p, o, \resetAtStartTest()));
+            addTestCase(p + ": a request whose thread is canceled when it arrives", \runDbg(),
+                (p, o, \canceledArrivalTest()));
+            addTestCase(p + ": a request whose thread is canceled when it has its place", \runDbg(),
+                (p, o, \canceledStartTest()));
+            addTestCase(p + ": a request with a collected body that is reset when it has its place", \runDbg(),
+                (p, o, \resetCollectedTest()));
+            addTestCase(p + ": a stop while a request begins to wait", \runDbg(), (p, o, \stopAtWaitTest()));
+            addTestCase(p + ": a listener that is removed while a request begins to wait", \runDbg(),
+                (p, o, \removeAtWaitTest(), {"drain_timeout": 500ms}));
+            addTestCase(p + ": a request that is reset while it begins to wait", \runDbg(),
+                (p, o, \resetAtWaitTest()));
+            addTestCase(p + ": a body that is discarded while its request begins to wait", \runDbg(),
+                (p, o, \discardedBodyTest()));
+            addTestCase(p + ": a persistent session that starts while a request arrives", \runDbg(),
+                (p, {"max_connection_handler_threads": 1}, \sessionAtArrivalTest()));
+            addTestCase(p + ": a persistent session that starts while a request begins to wait", \runDbg(),
+                (p, {"max_connection_handler_threads": 1}, \sessionAtWaitTest()));
+            addTestCase(p + ": a persistent session whose thread is canceled when it starts", \runDbg(),
+                (p, {"max_connection_handler_threads": 1}, \canceledSessionTest()));
+            addTestCase(p + ": a sandboxed session that starts a request", \runDbg(),
+                (p, {"max_connection_handler_threads": 3}, \sessionContextTest()));
+            addTestCase(p + ": requests reset while a persistent session starts", \runDbg(),
+                (p, {"max_connection_handler_threads": 10}, \resetAtSessionTest()));
+            addTestCase(p + ": a stop when a request has its place", \runDbg(), (p, o, \stopAtStartTest()));
+            addTestCase(p + ": a stop when a request with a collected body has its place", \runDbg(),
+                (p, o, \stopCollectedTest()));
+            addTestCase(p + ": the filter of a persistent session", \runDbg(),
+                (p, {"max_connection_handler_threads": 1}, \sessionFilterTest()));
+            addTestCase(p + ": a target deleted while a request waits", \runDbg(), (p, o, \deletedWaitingTest()));
+            addTestCase(p + ": a stop serves the requests that wait", \runDbg(), (p, o, \stopTest()));
+            addTestCase(p + ": a stop refuses the requests that wait at its deadline", \runDbg(),
+                (p, o, \stopDeadlineTest(), {"drain_timeout": 500ms}));
+            addTestCase(p + ": an immediate stop refuses the requests that wait", \runDbg(),
+                (p, o, \stopImmediateTest()));
+            addTestCase(p + ": an immediate stop with requests queued for the handler pool", \runDbg(),
+                (p, o + {"max_handler_threads": 1}, \stopQueuedTest()));
+            addTestCase(p + ": the stop of one of two listeners", \runDbg(),
+                (p, o, \stopListenerTest(), {"drain_timeout": 500ms}));
+            if (p == "h3") {
+                addTestCase("h3: a stop before the refusals of the requests that wait are sent", \runDbg(),
+                    (p, o, \stopUnsentTest()));
+            }
+            addTestCase(p + ": a listener that is removed from the controller", \runDbg(),
+                (p, o, \removedListenerTest(), {"drain_timeout": 500ms}));
+            addTestCase(p + ": a listener that is deleted", \runDbg(),
+                (p, o, \deletedListenerTest(), {"drain_timeout": 500ms}));
+        }
+        addTestCase("h3: a listener that is registered after a reset stream was released", \runDbg(),
+            ("h3", o, \releasedListenerTest()));
+        # requests that are dispatched whole
+        hash<auto> whole = {"quic_headers_only": False};
+        addTestCase("h3, whole requests: no more handlers than the limit", \run(), ("h3", o, \mostTest(), whole));
+        addTestCase("h3, whole requests: reset streams count until their handlers return", \runDbg(),
+            ("h3", o, \resetTest(), whole));
+        addTestCase("a controller that is started again", \restartTest());
+        addTestCase("values that are not valid", \negativeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("connection-handler-threads", LoggerLevel::getLevelWarn());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+    }
+
+    private HttpClientIo::HttpClientConnectionManager getManager() {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_connections_per_host": 1,
+            "max_streams_per_connection": 0,
+        });
+    }
+
+    private int addListener(HttpServer s, *hash<auto> opts) {
+        int rv = s.addListener(cast<hash<HttpListenerOptionInfo>>({
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        } + opts)).port;
+        s.waitForAsyncIo();
+        return rv;
+    }
+
+    private addHandlers(HttpServer s) {
+        s.setHandler("ws", "/ws", NOTHING, new EchoHandler({"logger": logger}), NOTHING, False);
+        s.setHandler("sse", "/sse", NOTHING, new SseHandler(), NOTHING, False);
+        events_ended = new Queue();
+        s.setHandler("gate-sse", "/gate/sse", NOTHING, new SseHandler(events_ended), NOTHING, False);
+        s.setDefaultHandler("empty", new EmptyHandler());
+    }
+
+    #! Runs a test case with its server and with the hook for the requests that wait
+    private runDbg(string p, hash<auto> opts, code test, *hash<auto> server_opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see the requests that wait");
+        }
+        events = map {$1: new Queue()}, ("wait", "start", "leave", "refuse", "release", "arrive", "session",
+            "ready", "run", "close", "prepared", "gone", "swept");
+        hash<string, Queue> ev = events;
+        HttpAsyncSocketIoController::dbgSetRequestPlaceHook(sub (string event, string conn, int taken, int waiting) {
+            ev{event}.push({"taken": taken, "waiting": waiting});
+            if (event === hook_event) {
+                remove hook_event;
+                try {
+                    hook();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the server ignores errors of its hook
+                    hook_errors.push(ex.err + ": " + ex.desc);
+                }
+            }
+        });
+        on_exit HttpAsyncSocketIoController::dbgSetRequestPlaceHook();
+        hook_errors = new Queue();
+        {
+            # the reason if the test then waits for an event in vain
+            on_error printf("errors of the hook: %y\n", getHookErrors());
+            run(p, opts, test, server_opts);
+        }
+        assertEq((), getHookErrors(), "the code of the hook and its checks succeed");
+    }
+
+    private list<auto> getHookErrors() {
+        list<auto> rv = ();
+        while (!hook_errors.empty()) {
+            rv += hook_errors.get();
+        }
+        return rv;
+    }
+
+    #! Runs a test case with its server; no request has a place or waits at its end
+    private run(string p, hash<auto> opts, code test, *hash<auto> server_opts) {
+        protocol = p;
+        seq = 0;
+        recorder = new WaitRecorder();
+        logger.addAppender(recorder);
+        on_exit logger.removeAppender(recorder);
+        server = new GateServer(cast<hash<HttpServerOptionInfo>>({"logger": logger} + server_opts), opts);
+        gate = server.gate;
+        ctrl = server.getController();
+        on_exit {
+            # a test case that failed can have left requests in their handlers
+            openAll();
+            delete mgr;
+            server.stop();
+            delete server;
+        }
+        addHandlers(server);
+        port = addListener(server);
+        mgr = getManager();
+        test();
+        openAll();
+        delete mgr;
+        server.stop();
+        assertEq({"taken": 0, "waiting": 0}, ctrl.getPlaces(), "no request has a place or waits");
+        assertEq(0, ctrl.getBodyBytes(), "no body counts");
+    }
+
+    private openAll() {
+        if (gate.val()) {
+            foreach Queue q in (gate.gates.iterator()) {
+                q.push(True);
+            }
+        }
+    }
+
+    #! Waits for events of the requests that wait; returns the last one
+    private hash<auto> expect(string event, int n = 1) {
+        hash<auto> rv;
+        for (int i = 0; i < n; ++i) {
+            rv = events{event}.get(HangGuard);
+        }
+        return rv;
+    }
+
+    private HttpClientIo::HttpClientStreamHandle start(string method, string path, *hash<auto> hdr,
+            *HttpClientIo::HttpClientConnectionManager m, bool keep_open = False, *data body) {
+        HttpClientIo::HttpClientStreamHandle s
+            = (m ?? mgr).acquireStream(sprintf("https://127.0.0.1:%d%s", port, path));
+        s.startStreaming(method, path, hdr, keep_open, body);
+        return s;
+    }
+
+    #! Starts requests on the next gates; returns the streams by path
+    private hash<string, HttpClientIo::HttpClientStreamHandle> startGated(int n,
+            *HttpClientIo::HttpClientConnectionManager m, string method = "GET", *data body, string prefix = "/gate/") {
+        hash<string, HttpClientIo::HttpClientStreamHandle> rv;
+        for (int i = 0; i < n; ++i) {
+            string path = prefix + ++seq;
+            rv{path} = start(method, path, NOTHING, m, False, body);
+        }
+        return rv;
+    }
+
+    #! Starts requests and waits until they are in their handlers
+    private hash<string, HttpClientIo::HttpClientStreamHandle> startRunning(int n,
+            *HttpClientIo::HttpClientConnectionManager m) {
+        hash<string, HttpClientIo::HttpClientStreamHandle> rv = startGated(n, m);
+        for (int i = 0; i < n; ++i) {
+            gate.entered.get(HangGuard);
+        }
+        return rv;
+    }
+
+    #! Starts requests and waits until they wait for a place
+    private hash<string, HttpClientIo::HttpClientStreamHandle> startWaiting(int n,
+            *HttpClientIo::HttpClientConnectionManager m, string method = "GET", *data body) {
+        hash<string, HttpClientIo::HttpClientStreamHandle> rv = startGated(n, m, method, body);
+        expect("wait", n);
+        return rv;
+    }
+
+    #! Lets handlers return
+    private open(hash<string, HttpClientIo::HttpClientStreamHandle> streams) {
+        foreach string path in (keys streams) {
+            gate.getGate(path).push(True);
+        }
+    }
+
+    #! Lets requests return and reads their responses
+    private finish(hash<string, HttpClientIo::HttpClientStreamHandle> streams, int code = 200) {
+        open(streams);
+        foreach HttpClientIo::HttpClientStreamHandle s in (streams.iterator()) {
+            assertEq(code, readStatus(s), "a request is answered");
+        }
+    }
+
+    private cancel(hash<string, HttpClientIo::HttpClientStreamHandle> streams) {
+        foreach HttpClientIo::HttpClientStreamHandle s in (streams.iterator()) {
+            s.cancel();
+        }
+    }
+
+    #! Reads a response to its end and returns its status, or the error of the stream
+    private auto readStatus(HttpClientIo::HttpClientStreamHandle s) {
+        *int rv;
+        try {
+            while (True) {
+                auto d = s.readData(HangGuard);
+                if (!exists d) {
+                    break;
+                }
+                if (d.typeCode() == NT_HASH) {
+                    if (d.error) {
+                        return d.error.err;
+                    }
+                    rv = rv ?? d.status_code;
+                    if (d.end_stream) {
+                        break;
+                    }
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        # the head of a response that came with its end is in the stream's response only
+        return rv ?? s.getResponse().status_code ?? -1;
+    }
+
+    #! Checks that the client is told of the end of a request that was not served; -1 means that it was told nothing
+    private assertNotServed(HttpClientIo::HttpClientStreamHandle s) {
+        auto status = readStatus(s);
+        assertEq(NT_STRING, status.typeCode(), sprintf("the request is refused or its connection ends: %y", status));
+    }
+
+    #! Reads the status of a response
+    private int readHead(HttpClientIo::HttpClientStreamHandle s) {
+        auto d = s.readData(HangGuard);
+        return (d.typeCode() == NT_HASH ? d.status_code : NOTHING) ?? s.getResponse().status_code ?? -1;
+    }
+
+    private int request(string method, string path, *data body, *HttpClientIo::HttpClientConnectionManager m) {
+        return (m ?? mgr).request(sprintf("https://127.0.0.1:%d", port), method, path, NOTHING, body).status_code;
+    }
+
+    private checkServed(*HttpClientIo::HttpClientConnectionManager m) {
+        assertEq(200, request("GET", "/ok", NOTHING, m), "the request is served");
+        assertEq("/ok", gate.entered.get(HangGuard));
+    }
+
+    private checkPlaces(int taken, int waiting, string msg = "the requests with a place and those that wait") {
+        assertEq({"taken": taken, "waiting": waiting}, ctrl.getPlaces(), msg);
+    }
+
+    #! The error that a client gets for a request that was not processed
+    private string getRefusal() {
+        return protocol == "h2" ? "HTTP2-STREAM-REFUSED" : "HTTP3-REQUEST-REJECTED";
+    }
+
+    private mostTest() {
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < 10; ++i) {
+            hash<string, HttpClientIo::HttpClientStreamHandle> h = startGated(2 * Limit);
+            open(h);
+            # half of the requests are abandoned
+            for (int j = 0; j < Limit; ++j) {
+                (remove h{h.firstKey()}).cancel();
+            }
+            streams += h.values();
+        }
+        foreach HttpClientIo::HttpClientStreamHandle s in (streams) {
+            assertEq(200, readStatus(s), "a request that waited is answered");
+        }
+        assertLe(Limit, gate.most, "no more handlers than the limit run at a time");
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    private noLimitTest() {
+        # with HTTP/3, a stream counts as open until its handler has returned
+        int n = protocol == "h2" ? 140 : MaxStreams;
+        startAndCancel(n);
+        assertEq(n, ctrl.getActive().getCount(), "the handler threads of the connection");
+        assertEq((), recorder.getWarnings(), "no request waits");
+    }
+
+    #! HTTP/3: a client can open the next stream when a handler has returned
+    private streamCreditTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h;
+        for (int i = 0; i < MaxStreams; ++i) {
+            assertEq((), recorder.getWarnings());
+            hash<string, HttpClientIo::HttpClientStreamHandle> h0 = startRunning(1);
+            h += h0;
+            cancel(h0);
+        }
+        # the connection has no traffic but what the return of a handler causes
+        for (int i = 0; i < 3; ++i) {
+            Queue started();
+            background sub () {
+                try {
+                    started.push(startGated(1));
+                } catch (hash<ExceptionInfo> ex) {
+                    started.push(ex);
+                }
+            }();
+            assertEq(MaxStreams, ctrl.getActive().getCount(), "all streams have a handler");
+            assertEq(0, gate.entered.size(), "the next request has no handler");
+            string path = h.firstKey();
+            remove h{path};
+            gate.getGate(path).push(True);
+            hash<auto> next = started.get(HangGuard);
+            assertEq(next.firstKey(), gate.entered.get(HangGuard), "the next request has its handler");
+            h += next;
+            cancel(cast<hash<string, HttpClientIo::HttpClientStreamHandle>>(next));
+        }
+        assertEq(MaxStreams, gate.most, "the handlers that ran at a time");
+        assertEq(1, recorder.getWarnings().size(), "one message for the connection");
+        # streams that never get a handler count until they close
+        openAll();
+        for (int i = 0; i < 2 * MaxStreams; ++i) {
+            gate.fail_next_prepare = True;
+            assertEq(500, request("GET", "/none"));
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    private defaultLimitTest() {
+        assertEq(128, HttpServer::DefaultMaxConnectionHandlerThreads);
+        if (protocol == "h3") {
+            # the client can open no more streams
+            startAndCancel(MaxStreams);
+            assertEq(MaxStreams, gate.most);
+            openAll();
+            return;
+        }
+        startAndCancel(128);
+        hash<string, HttpClientIo::HttpClientStreamHandle> more = startGated(10);
+        hash<string, HttpClientIo::HttpClientStreamHandle> next = startGated(1);
+        openAll();
+        finish(more);
+        finish(next);
+        assertEq(128, gate.most, "the handlers that ran at a time");
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! Opens streams and resets them when their handlers run
+    private startAndCancel(int n) {
+        for (int i = 0; i < n; ++i) {
+            cancel(startRunning(1));
+        }
+    }
+
+    private honestClientTest() {
+        for (int i = 0; i < 3; ++i) {
+            finish(startRunning(MaxStreams));
+        }
+        assertEq((), recorder.getWarnings(), "no request waits");
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    private throwTest() {
+        for (int i = 0; i < 3; ++i) {
+            finish(startGated(Limit, NOTHING, "GET", NOTHING, "/gate/throw/"), 500);
+        }
+        for (int i = 0; i < 3 * Limit; ++i) {
+            gate.entered.get(HangGuard);
+        }
+        finish(startRunning(Limit));
+    }
+
+    private deletedTargetTest() {
+        gate.call = sub () {
+            delete gate;
+        };
+        assertEq(503, request("GET", "/call"), "a request whose target was deleted is refused");
+    }
+
+    private resetAtReturnTest() {
+        for (int i = 0; i < 50; ++i) {
+            hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+            Counter c(1);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                c.waitForZero();
+                cancel(h);
+            }();
+            c.dec();
+            open(h);
+            assertEq(0, done.waitForZero(HangGuard));
+        }
+        # all places can be used again
+        finish(startRunning(Limit));
+        checkServed();
+        assertEq(Limit, gate.most, "the handlers that ran at a time");
+    }
+
+    private HttpClientIo::HttpClientStreamHandle openWebSocket() {
+        return openTunnel("/ws");
+    }
+
+    private HttpClientIo::HttpClientStreamHandle openTunnel(string path) {
+        return start("CONNECT", path, {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, NOTHING, True);
+    }
+
+    private echo(HttpClientIo::HttpClientStreamHandle s) {
+        s.sendData(ws_encode_message("ping", WSOP_Text, True));
+        binary b = binary();
+        while (!b.size()) {
+            auto d = s.readData(HangGuard);
+            if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.err))) {
+                break;
+            }
+            b = d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
+        }
+        assertGt(0, b.size(), "the WebSocket is open");
+        assertEq("ECHO:ping", ws_parse_frame(b).msg);
+    }
+
+    private idleTest() {
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < 3 * Limit; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = openWebSocket();
+            assertEq(200, readHead(s), "a WebSocket is opened");
+            echo(s);
+            streams += s;
+            s = start("GET", "/sse");
+            assertEq(200, readHead(s), "an event stream is opened");
+            streams += s;
+            gate.entered.get(HangGuard);
+            gate.entered.get(HangGuard);
+        }
+        assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
+        checkPlaces(0, 0, "an idle stream has no place");
+        finish(startRunning(Limit));
+        foreach HttpClientIo::HttpClientStreamHandle s in (streams) {
+            s.cancel();
+        }
+    }
+
+    private optionTest(string p) {
+        protocol = p;
+        # the value of the server, of the listener, and the most handlers
+        foreach hash<auto> i in (({"server": 3, "most": 3}, {"server": 3, "listener": 2, "most": 2},
+                {"server": 2, "listener": 0, "most": 6})) {
+            HttpServer s(cast<hash<HttpServerOptionInfo>>({"logger": logger,
+                "max_connection_handler_threads": i.server}));
+            on_exit s.stop();
+            Mutex m();
+            int running = 0;
+            int most = 0;
+            Queue entered();
+            Queue go();
+            s.setDefaultHandler("gate", new CodeHandler(sub () {
+                {
+                    AutoLock al(m);
+                    most = max(most, ++running);
+                }
+                on_exit {
+                    AutoLock al(m);
+                    --running;
+                }
+                entered.push(True);
+                go.get(HangGuard);
+            }));
+            port = addListener(s, i.listener.typeCode() == NT_INT
+                ? {"max_connection_handler_threads": i.listener} : NOTHING);
+            HttpClientIo::HttpClientConnectionManager m1 = getManager();
+            on_exit delete m1;
+            list<HttpClientIo::HttpClientStreamHandle> streams = ();
+            for (int j = 0; j < 6; ++j) {
+                streams += start("GET", "/", NOTHING, m1);
+            }
+            for (int j = 0; j < i.most; ++j) {
+                entered.get(HangGuard);
+            }
+            for (int j = 0; j < 6; ++j) {
+                go.push(True);
+            }
+            foreach HttpClientIo::HttpClientStreamHandle h in (streams) {
+                assertEq(200, readStatus(h), "a request is answered");
+            }
+            assertEq(i.most, most, sprintf("the handlers that ran at a time with %y", i));
+        }
+    }
+
+    private resetTest() {
+        cancel(startRunning(Limit));
+        # the client goes on opening streams; those that it resets leave, and the others wait
+        hash<string, HttpClientIo::HttpClientStreamHandle> gone = startWaiting(2 * Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> kept = startWaiting(Limit);
+        cancel(gone);
+        expect("leave", 2 * Limit);
+        checkPlaces(Limit, Limit, "a request that was reset while it waited is gone; one that runs has its place");
+        assertEq(0, gate.entered.size(), "no other request is in a handler");
+        openAll();
+        finish(kept);
+        for (int i = 0; i < Limit; ++i) {
+            assertTrue(kept.hasKey(gate.entered.get(HangGuard)), "only the kept requests are handled");
+        }
+        assertEq(0, gate.entered.size());
+        finish(startRunning(Limit));
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+        list<string> warnings = recorder.getWarnings();
+        assertEq(1, warnings.size(), "a client cannot flood the log");
+        assertRegex("^WARN: connection .* has 4 requests in their handlers: its next requests wait", warnings[0]);
+    }
+
+    #! There is one message for a connection, also after the time in which no connection makes another one
+    private logTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit) + startWaiting(1);
+        # longer than HttpConnectionPlaces::LogInterval
+        usleep(1100ms);
+        h += startWaiting(1);
+        finish(h);
+        # those that waited
+        gate.entered.clear();
+        # the thread that logs takes the next request after that
+        checkServed();
+        assertEq(1, recorder.getWarnings().size(), "the connection makes one message");
+    }
+
+    private orderTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting;
+        for (int i = 0; i < 2 * Limit; ++i) {
+            waiting += startWaiting(1);
+        }
+        list<string> paths = keys running;
+        foreach string path in (keys waiting) {
+            gate.getGate(shift paths).push(True);
+            assertEq(path, gate.entered.get(HangGuard), "the request that has waited longest is next");
+            paths += path;
+        }
+        finish(running + waiting);
+    }
+
+    private queuedTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(1);
+        ctrl.submitted.get(HangGuard);
+        for (int i = 1; i < Limit; ++i) {
+            h += startGated(1);
+            ctrl.submitted.get(HangGuard);
+        }
+        h += startWaiting(1);
+        checkPlaces(Limit, 1, "the queued requests have a place");
+        finish(h);
+    }
+
+    private resetBodyTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3, NOTHING, "POST",
+            strmul("x", CollectedBodySize));
+        assertGe(3 * CollectedBodySize, ctrl.getBodyBytes(), "the bodies are collected");
+        cancel(waiting);
+        expect("leave", 3);
+        checkPlaces(Limit, 0);
+        assertEq(0, ctrl.getBodyBytes(), "the bodies are gone at once");
+        waiting = startWaiting(1, NOTHING, "POST", strmul("x", 100000));
+        finish(running + waiting);
+    }
+
+    private largeBodiesTest() {
+        # the body of a request that runs is not complete
+        HttpClientIo::HttpClientStreamHandle upload = start("POST", "/gate/upload", NOTHING, NOTHING, True);
+        string part = strmul("x", 256 * 1024);
+        Counter sent(1);
+        Queue send();
+        Queue result();
+        background sub () {
+            on_exit sent.dec();
+            try {
+                while (*int n = send.get(HangGuard)) {
+                    for (int i = 0; i < n; ++i) {
+                        upload.sendData(part);
+                    }
+                }
+                upload.sendData("", True);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        send.push(8);
+        assertEq("/gate/upload", gate.entered.get(HangGuard), "the upload is in its handler");
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit - 1);
+        # more data than the window of the connection
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(24, NOTHING, "POST",
+            strmul("y", 1024 * 1024));
+        checkPlaces(Limit, 24);
+        gate.getGate("/gate/upload").push(True);
+        send.push(24);
+        send.push(0);
+        assertEq(200, readStatus(upload), "the handler reads the whole body");
+        assertEq(0, sent.waitForZero(HangGuard));
+        assertEq(0, result.size(), "the whole body is sent");
+        finish(running + waiting);
+    }
+
+    private webSocketTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        HttpClientIo::HttpClientStreamHandle gone = openWebSocket();
+        expect("wait");
+        HttpClientIo::HttpClientStreamHandle s = openWebSocket();
+        expect("wait");
+        gone.cancel();
+        expect("leave");
+        checkPlaces(Limit, 1);
+        finish(running);
+        assertEq(200, readHead(s), "the WebSocket is opened when a handler has returned");
+        echo(s);
+        s.cancel();
+    }
+
+    private answeredTest() {
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < Limit; ++i) {
+            streams += start("GET", "/answered");
+        }
+        for (int i = 0; i < Limit; ++i) {
+            assertEq("/answered", gate.entered.get(HangGuard));
+            assertEq(200, readStatus(streams[i]), "the answer is complete");
+        }
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startWaiting(1);
+        checkPlaces(Limit, 1, "the handlers work on");
+        for (int i = 0; i < Limit; ++i) {
+            gate.getGate("/answered").push(True);
+        }
+        finish(h);
+    }
+
+    private failedPrepareTest() {
+        for (int i = 0; i < 3; ++i) {
+            armed(sub () { gate.fail_next_prepare = True; }, 500);
+        }
+        # the thread that prepares the request is canceled
+        for (int i = 0; i < 20; ++i) {
+            armed(sub () {
+                gate.at_fail = \cancelThis();
+                gate.fail_next_prepare = True;
+            }, 500);
+        }
+        checkNoRecords();
+    }
+
+    private failedSaveTest() {
+        for (int i = 0; i < 3; ++i) {
+            hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+            hash<string, HttpClientIo::HttpClientStreamHandle> fails = startWaiting(1);
+            gate.fail_next_save = True;
+            open({running.firstKey(): running.firstValue()});
+            # the request that returned and the one that has waited
+            expect("release", 2);
+            checkPlaces(Limit - 1, 0, "the request that could not run has given its place back");
+            cancel(fails);
+            # an HTTP/2 connection is closed after such an error
+            open(running);
+            expect("release", Limit - 1);
+            finish(startRunning(Limit));
+            expect("release", Limit);
+        }
+    }
+
+    private failedSubmitTest() {
+        for (int i = 0; i < 3; ++i) {
+            armed(sub () { ctrl.fail_before = True; }, 503);
+        }
+        # the thread that submits the request is canceled
+        for (int i = 0; i < 20; ++i) {
+            armed(sub () {
+                ctrl.at_fail = \cancelThis();
+                ctrl.fail_before = True;
+            }, 503);
+        }
+        checkNoRecords();
+        # the submission fails after the task was submitted: the place is given back once
+        hash<string, HttpClientIo::HttpClientStreamHandle> h;
+        ctrl.fail_after = True;
+        h = startRunning(1);
+        readStatus(h.firstValue());
+        open(h);
+        finish(startRunning(Limit));
+    }
+
+    #! A request that has waited fails: it gives its place to the next one
+    private armed(code arm, int status) {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> fails = startWaiting(1);
+        hash<string, HttpClientIo::HttpClientStreamHandle> next = startWaiting(1);
+        arm();
+        string first = running.firstKey();
+        gate.getGate(first).push(True);
+        assertEq(next.firstKey(), gate.entered.get(HangGuard), "the next request gets the place");
+        assertEq(status, readStatus(fails.firstValue()), "the request fails");
+        finish(running + next);
+        # a client can have the answer before the handler has returned
+        expect("release", Limit + 2);
+        checkPlaces(0, 0);
+    }
+
+    private canceledThreadTest() {
+        for (int i = 0; i < 3; ++i) {
+            hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+            hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(Limit);
+            for (int j = 0; j < Limit; ++j) {
+                assertTrue(cancel_thread(gate.tids.get(HangGuard)), "the thread is canceled");
+            }
+            for (int j = 0; j < Limit; ++j) {
+                assertTrue(waiting.hasKey(gate.entered.get(HangGuard)), "a request that has waited gets the place");
+                gate.tids.get(HangGuard);
+            }
+            cancel(running);
+            finish(waiting);
+        }
+    }
+
+    private twoConnectionsTest() {
+        HttpClientIo::HttpClientConnectionManager mgr2 = getManager();
+        on_exit delete mgr2;
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit) + startWaiting(1);
+        h += startRunning(Limit, mgr2) + startWaiting(1, mgr2);
+        checkPlaces(2 * Limit, 2, "each connection has its own places");
+        finish(h);
+    }
+
+    private closedConnectionTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        startWaiting(3);
+        delete mgr;
+        expect("leave", 3);
+        checkPlaces(Limit, 0, "the handlers of the closed connection run on");
+        mgr = getManager();
+        hash<string, HttpClientIo::HttpClientStreamHandle> h2 = startRunning(Limit);
+        checkPlaces(2 * Limit, 0, "a new connection has its own places");
+        open(h);
+        finish(h2);
+    }
+
+    private persistentSessionTest() {
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        # the handler of the session has the only place: these would wait for it, and it waits for them
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < Limit - 1; ++i) {
+            streams += start("GET", "/in-session");
+            expect("wait");
+        }
+        gate.getGate("/session").push(True);
+        foreach HttpClientIo::HttpClientStreamHandle i in (streams) {
+            assertEq(200, readStatus(i), "a request that waited is served in the session");
+        }
+        # one that arrives in the session does not wait
+        assertEq(200, request("GET", "/in-session"), "a request in the session is served");
+        assertEq(0, events.wait.size());
+        assertEq(200, readStatus(s), "the session ends");
+        checkServed();
+    }
+
+    #! Sets the code that the next event of a name calls
+    private setHook(string event, code<nothing()> c) {
+        hook = c;
+        hook_event = event;
+    }
+
+    #! The handler of the request that gets the place registers its own listener for the stream
+    private freePlaceTest() {
+        gate.getGate("/gate/sse").push(True);
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        *string early;
+        setHook("wait", sub () {
+            open({h.firstKey(): h.firstValue()});
+            events.release.get(HangGuard);
+            try {
+                early = gate.entered.get(500ms);
+                # it registers its listener now
+                usleep(200ms);
+            } catch () {
+                # the request is started when this thread has prepared it
+            }
+        });
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/sse");
+        assertEq(200, readHead(s), "the request that began to wait is served");
+        assertNothing(early, "the request is not started before it is prepared");
+        assertEq("/gate/sse", gate.entered.get(HangGuard));
+        expect("start");
+        assertEq(200, readStatus(remove h{h.firstKey()}));
+        s.cancel();
+        assertTrue(events_ended.get(HangGuard), "the code that serves the stream learns of its end");
+        # the one that freed the place was taken by the hook
+        expect("release");
+        checkPlaces(Limit - 1, 0);
+        finish(h);
+        assertEq(0, ctrl.getResets(), "the operation remembers no reset");
+    }
+
+    private resetAtStartTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> s = startWaiting(1);
+        *int status;
+        setHook("run", sub () {
+            cancel(s);
+            # the server has the reset before this request, which gets the place of the second handler
+            status = request("GET", "/ok");
+        });
+        open(map {$1: h{$1}}, keys h, $# < 2);
+        # those of the two handlers, of the request that is reset, and of the one after it
+        expect("release", 4);
+        assertEq(200, status, "the request after the reset is served");
+        assertEq("/ok", gate.entered.get(HangGuard));
+        assertEq(0, events.leave.size(), "the request did not wait any more");
+        assertEq(0, gate.entered.size(), "a request that was reset has no handler");
+        checkPlaces(Limit - 2, 0, "the request has given its place back");
+        assertEq(0, getRecords().peer_reset_streams, "the connection remembers no reset");
+        finish(h);
+    }
+
+    #! Starts handlers that take all places, and a request that waits and whose body was collected before
+    /** @param h the requests of the handlers
+    */
+    private hash<string, HttpClientIo::HttpClientStreamHandle> startCollected(
+            reference<hash<string, HttpClientIo::HttpClientStreamHandle>> h) {
+        string path = "/gate/" + ++seq;
+        HttpClientIo::HttpClientStreamHandle s = start("POST", path, NOTHING, NOTHING, True);
+        # the server has the header section of that request before these, so that it collects the body
+        h = startRunning(Limit);
+        s.sendData(strmul("x", 1000), True);
+        expect("wait");
+        return {path: s};
+    }
+
+    #! The client of a handler whose thread is canceled gets an answer, and the connection keeps no record of it
+    private canceledHandlerTest() {
+        foreach *data body in (NOTHING, strmul("x", 200000)) {
+            for (int i = 0; i < 3; ++i) {
+                gate.tids.clear();
+                hash<string, HttpClientIo::HttpClientStreamHandle> h
+                    = startGated(Limit, NOTHING, body ? "POST" : "GET", body);
+                for (int j = 0; j < Limit; ++j) {
+                    gate.entered.get(HangGuard);
+                    assertTrue(cancel_thread(gate.tids.get(HangGuard)), "the thread is canceled");
+                }
+                foreach HttpClientIo::HttpClientStreamHandle s in (h.iterator()) {
+                    assertEq(500, readStatus(s), "the client of a canceled handler gets an answer");
+                }
+                expect("release", Limit);
+                checkPlaces(0, 0);
+            }
+        }
+        checkNoRecords();
+    }
+
+    #! The client gets the answer that the handler or the preparation returned, also if the thread is canceled then
+    private canceledReturnTest() {
+        gate.at_return = \cancelThis();
+        # some calls in a canceled thread fail only if they have to wait
+        for (int i = 0; i < 20; ++i) {
+            foreach hash<auto> t in ({
+                "/late/upload/answer": 200,
+                "/late/upload/prepared": 201,
+            }.pairIterator()) {
+                # the end of the body arrives after the request has been dispatched
+                HttpClientIo::HttpClientStreamHandle s = start("POST", t.key, NOTHING, NOTHING, True);
+                try {
+                    s.sendData(strmul("x", 100000));
+                    assertEq(t.key, gate.late_prepared.get(HangGuard));
+                    s.sendData(strmul("x", 100000), True);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the answer of the preparation can have ended the stream
+                    assertEq(201, t.value, ex.err);
+                }
+                assertEq(t.value, readStatus(s), t.key);
+                gate.late_prepared.clear();
+            }
+            assertEq(200, request("GET", "/late/persistent"), "a request whose stream stays with its handler");
+            assertEq("no exception", endInCanceledThread(gate.persistent_end));
+            assertEq("/late/persistent", gate.persistent_ended.get(HangGuard), "the end is reported");
+            foreach hash<auto> t in ({
+                "/late/answer": 200,
+                "/late/prepared": 201,
+                "/late/stream": 202,
+                "/late/close": 400,
+            }.pairIterator()) {
+                assertEq(t.value, request("GET", t.key), t.key);
+            }
+            HttpClientIo::HttpClientStreamHandle s = openTunnel("/late/tunnel");
+            assertEq(500, readStatus(s), "a tunnel that cannot be opened");
+        }
+        checkNoRecords();
+    }
+
+    #! Reports the end of a stream in a canceled thread; returns the error, if any
+    private string endInCanceledThread(HttpPersistentRequestEnd pend) {
+        Queue q();
+        background sub () {
+            string rv = "no exception";
+            try {
+                cancelThis();
+                pend.setEnded();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            # this thread is still canceled
+            defer_thread_cancel(sub () { q.push(rv); });
+        }();
+        return q.get(HangGuard);
+    }
+
+    #! The whole answer of a preparation arrives, also if the thread is canceled then, and the body is released
+    private canceledCollectTest() {
+        gate.at_return = \cancelThis();
+        for (int i = 0; i < 5; ++i) {
+            foreach bool wait in (False, True) {
+                HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect/prepared", NOTHING, NOTHING,
+                    True);
+                s.sendData(strmul("x", 1000));
+                hash<string, HttpClientIo::HttpClientStreamHandle> h;
+                if (wait) {
+                    # the request waits for a place when its body is complete
+                    h = startRunning(Limit);
+                }
+                s.sendData(strmul("x", 1000), True);
+                if (wait) {
+                    expect("wait");
+                    finish(h);
+                }
+                assertEq({"status": 201, "size": LateAnswerSize}, readAnswer(s), "the answer is complete");
+                assertEq("/late/collect/prepared", gate.late_prepared.get(HangGuard));
+            }
+        }
+        # run() checks that no body counts, after the stop: a body is released after its answer has been sent
+        checkNoRecords();
+    }
+
+    #! A request whose client leaves before its body is complete ends also if the report leaves the thread canceled
+    private canceledAbortTest() {
+        gate.at_return = \cancelThis();
+        for (int i = 0; i < 5; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect", NOTHING, NOTHING, True);
+            s.sendData(strmul("x", 1000));
+            checkServed();
+            s.cancel();
+            # the end of the stream is reported here; the dispatch callback runs after that in the canceled thread
+            assertEq("/late/collect", gate.aborted.get(HangGuard));
+        }
+        checkPlaces(0, 0);
+        # run() checks that no body counts, after the stop
+        checkNoRecords();
+    }
+
+    #! A waiting request with a complete body leaves also if the report of its end leaves the thread canceled
+    private canceledLeaveTest() {
+        gate.at_return = \cancelThis();
+        HttpClientIo::HttpClientStreamHandle s = start("POST", "/late/collect", NOTHING, NOTHING, True);
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        s.sendData(strmul("x", 1000), True);
+        expect("wait");
+        expect("ready");
+        s.cancel();
+        expect("leave");
+        assertEq("/late/collect", gate.aborted.get(HangGuard));
+        assertEq({"taken": Limit, "waiting": 0}, ctrl.getPlaces(), "the request does not wait any more");
+        finish(h);
+        checkNoRecords();
+    }
+
+    #! Reads a response to its end and returns its status and the size of its body, or the error of the stream
+    private hash<auto> readAnswer(HttpClientIo::HttpClientStreamHandle s) {
+        *int status;
+        int size = 0;
+        while (True) {
+            auto d = s.readData(HangGuard);
+            if (!exists d) {
+                break;
+            }
+            if (d.typeCode() != NT_HASH) {
+                size += d.size();
+                continue;
+            }
+            if (d.error) {
+                return {"status": status, "size": size, "error": d.error.err};
+            }
+            status = status ?? d.status_code;
+            size += d.data.size() + d.body.size();
+            if (d.end_stream) {
+                break;
+            }
+        }
+        return {"status": status ?? s.getResponse().status_code, "size": size};
+    }
+
+    #! Checks that the one connection of the test has no record of the requests that have ended
+    private checkNoRecords() {
+        assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
+        # the server has processed the end of the streams before this request
+        checkServed();
+        assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handler has returned");
+        hash<auto> rec = getRecords();
+        assertEq(0, rec.dispatched_requests ?? 0, "no dispatch is recorded");
+        # that of the last request can still be there
+        assertLe(1, rec.streams ?? 0, "the connection has no record of the streams");
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! A request that has its place gets an answer or its stream is refused, also if the thread is canceled then
+    private canceledStartTest() {
+        foreach *data body in (NOTHING, strmul("x", 1000)) {
+            hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+            string first = h.firstKey();
+            # a place becomes free before the request is one of those that wait
+            setHook("arrive", sub () {
+                gate.getGate(first).push(True);
+                events.release.get(HangGuard);
+                cancelThis();
+            });
+            checkAnswered(startGated(1, NOTHING, body ? "POST" : "GET", body));
+            assertEq(200, readStatus(remove h{first}));
+            expect("release");
+            checkPlaces(Limit - 1, 0);
+
+            # the request has waited
+            h += startRunning(1);
+            hash<string, HttpClientIo::HttpClientStreamHandle> s
+                = startWaiting(1, NOTHING, body ? "POST" : "GET", body);
+            expect("ready");
+            setHook("run", \cancelThis());
+            first = h.firstKey();
+            gate.getGate(first).push(True);
+            checkAnswered(s);
+            assertEq(200, readStatus(remove h{first}));
+            finish(h);
+            expect("release", Limit + 1);
+            checkPlaces(0, 0);
+        }
+        gate.entered.clear();
+        checkServed();
+    }
+
+    #! The request is served, or the client learns that it is not
+    private checkAnswered(hash<string, HttpClientIo::HttpClientStreamHandle> s) {
+        open(s);
+        assertNeq(-1, readStatus(s.firstValue()), "the client gets an answer or the end of its stream");
+    }
+
+    private resetCollectedTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h;
+        hash<string, HttpClientIo::HttpClientStreamHandle> s = startCollected(\h);
+        expect("ready");
+        int prepared = gate.prepared;
+        *int status;
+        setHook("run", sub () {
+            cancel(s);
+            # the server has the reset before this request, which gets the place of the second handler
+            status = request("GET", "/ok");
+        });
+        open(map {$1: h{$1}}, keys h, $# < 2);
+        expect("release", 4);
+        assertEq(200, status, "the request after the reset is served");
+        assertEq("/ok", gate.entered.get(HangGuard));
+        assertEq(0, gate.entered.size(), "a request that was reset has no handler");
+        assertEq(prepared + 1, gate.prepared, "the target is not asked about a request that was reset");
+        checkPlaces(Limit - 2, 0);
+        assertEq(0, ctrl.getBodyBytes(), "the body does not count");
+        finish(h);
+    }
+
+    private stopAtStartTest() {
+        stopAtStart(False);
+    }
+
+    private stopCollectedTest() {
+        stopAtStart(True);
+    }
+
+    #! No code of a target runs for a request that gets its place just before the server stops
+    private stopAtStart(bool collected) {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h;
+        hash<string, HttpClientIo::HttpClientStreamHandle> s;
+        if (collected) {
+            s = startCollected(\h);
+        } else {
+            h = startRunning(Limit);
+            s = startWaiting(1, NOTHING, "POST", strmul("x", 1000));
+        }
+        Queue stopped();
+        # another controller can have stopped when the server was started
+        events.close.clear();
+        setHook("run", sub () {
+            background sub () {
+                on_exit stopped.push(True);
+                ctrl.stop();
+            }();
+            # the stop closes the queue before it waits for this callback
+            events.close.get(HangGuard);
+        });
+        open(h);
+        expect("refuse");
+        assertNotServed(s.firstValue());
+        stopped.get(HangGuard);
+        assertEq(0, gate.entered.size(), "the request has no handler");
+    }
+
+    private stopAtWaitTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        Queue stopped();
+        setHook("wait", sub () {
+            background sub () {
+                on_exit stopped.push(True);
+                server.stopImmediate();
+            }();
+            # the stop does not see this request, as it is not prepared
+            usleep(300ms);
+        });
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/none");
+        expect("refuse");
+        assertNotServed(s);
+        assertEq(0, ctrl.getPlaces().waiting);
+        open(h);
+        stopped.get(HangGuard);
+        assertEq(0, gate.entered.size(), "the request has no handler");
+        assertEq(0, events.refuse.size(), "the request is refused once");
+    }
+
+    #! The request is ended once, by the thread that prepares it, if its listener is removed at that moment
+    private removeAtWaitTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        Counter done(1);
+        setHook("prepared", sub () {
+            # only the removal below counts
+            events.swept.clear();
+            string lhash = get_object_unique_hash(gate.conn_listener);
+            background sub () {
+                on_exit done.dec();
+                ctrl.removeListener(lhash);
+            }();
+            expect("swept");
+            assertHook(0, ctrl.getPlaces().waiting, "the removal has taken the request from those that wait");
+            assertHook(0, events.refuse.size(), "the other thread leaves the request to this one");
+        });
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/none");
+        expect("refuse");
+        assertNotServed(s);
+        open(h);
+        assertEq(0, done.waitForZero(HangGuard), "the listener is removed");
+        assertEq(0, gate.entered.size(), "the request has no handler");
+        assertEq(0, events.refuse.size(), "the request is refused once");
+    }
+
+    #! A request whose client leaves while it is prepared is ended once, by the thread that prepares it
+    private resetAtWaitTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        Queue streams();
+        setHook("prepared", sub () {
+            streams.get(HangGuard).cancel();
+            expect("gone");
+            assertHook(0, events.leave.size(), "the other thread leaves the request to this one");
+        });
+        streams.push(start("GET", "/gate/none"));
+        expect("leave");
+        checkPlaces(Limit, 0, "the request has left the others");
+        assertEq(0, events.refuse.size(), "a request that its client has left is not refused");
+        finish(h);
+        checkServed();
+        assertEq(0, events.leave.size(), "the request leaves once");
+    }
+
+    #! Checks a value in the code of the hook, which runs in a thread of the server
+    private assertHook(auto expected, auto value, string msg) {
+        if (value !== expected) {
+            hook_errors.push(sprintf("%s: expected %y, got %y", msg, expected, value));
+        }
+    }
+
+    private discardedBodyTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        Queue streams();
+        setHook("wait", sub () {
+            streams.get(HangGuard).cancel();
+            gate.aborted.get(HangGuard);
+            # the body has looked for the request that waits, which it does not have yet
+            usleep(100ms);
+        });
+        streams.push(start("POST", "/gate/none", NOTHING, NOTHING, False, strmul("x", CollectedBodySize)));
+        expect("leave");
+        checkPlaces(Limit, 0, "the request has left the others");
+        assertEq(0, ctrl.getBodyBytes(), "the body does not count");
+        finish(h);
+        checkServed();
+    }
+
+    private sessionAtArrivalTest() {
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        setHook("arrive", sub () {
+            # after the request was not given to a session
+            gate.getGate("/session").push(True);
+            gate.registered.get(HangGuard);
+        });
+        for (int i = 0; i < Limit; ++i) {
+            assertEq(200, request("GET", "/in-session"), "a request is served in the session");
+            if (!i) {
+                expect("leave");
+                checkPlaces(1, 0, "the request that the session has got does not wait any more");
+            }
+        }
+        assertEq(200, readStatus(s), "the session ends");
+        assertEq(0, gate.entered.size(), "no request had a handler of its own");
+        checkServed();
+    }
+
+    #! A session that starts while a request is prepared gets it: the session has the only place and waits for it
+    private sessionAtWaitTest() {
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        setHook("prepared", sub () {
+            # after the request was not given to a session
+            gate.getGate("/session").push(True);
+            gate.registered.get(HangGuard);
+        });
+        for (int i = 0; i < Limit; ++i) {
+            assertEq(200, request("GET", "/in-session"), "a request is served in the session");
+        }
+        assertEq(200, readStatus(s), "the session ends");
+        assertEq(0, gate.entered.size(), "no request had a handler of its own");
+        checkServed();
+    }
+
+    #! Cancels the calling thread, which cannot do that itself
+    private static cancelThis() {
+        int tid = gettid();
+        Counter canceled(1);
+        background sub () {
+            on_exit canceled.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(\canceled.waitForZero());
+    }
+
+    #! A request waits and is served, also if the thread that takes it is canceled then
+    private canceledArrivalTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        setHook("arrive", \cancelThis());
+        # with a body, which is discarded if the request is lost
+        hash<string, HttpClientIo::HttpClientStreamHandle> s = startWaiting(1, NOTHING, "POST", strmul("x", 1000));
+        expect("ready");
+        checkPlaces(Limit, 1);
+        finish(h);
+        assertEq(s.firstKey(), gate.entered.get(HangGuard), "the request that waited is started");
+        finish(s);
+        checkServed();
+    }
+
+    #! The requests that wait are given to the session, also if its thread is canceled then
+    private canceledSessionTest() {
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < Limit; ++i) {
+            streams += start("GET", "/in-session");
+            expect("wait");
+        }
+        setHook("session", \cancelThis());
+        gate.getGate("/session").push(True);
+        foreach HttpClientIo::HttpClientStreamHandle i in (streams) {
+            assertEq(200, readStatus(i), "a request that waited is served in the session");
+        }
+        assertEq(200, readStatus(s), "the session ends");
+        assertEq(0, gate.entered.size(), "no request had a handler of its own");
+        checkServed();
+    }
+
+    #! The requests that a session does not take keep their order
+    private sessionFilterTest() {
+        gate.session_filter = bool sub (hash<auto> hdr) {
+            if (hdr.path == "/gate/throw") {
+                throw "TEST-ERROR", "the filter fails";
+            }
+            return hdr.path == "/in-session";
+        };
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        list<HttpClientIo::HttpClientStreamHandle> own = ();
+        own += start("GET", "/in-session");
+        expect("wait");
+        list<HttpClientIo::HttpClientStreamHandle> others = ();
+        # the second one has a body that was collected: it is never given to a session
+        list<string> paths = ("/gate/a", "/gate/b", "/gate/throw", "/gate/c");
+        foreach string path in (paths) {
+            others += start(path == "/gate/b" ? "POST" : "GET", path, NOTHING, NOTHING, False,
+                path == "/gate/b" ? strmul("x", CollectedBodySize) : NOTHING);
+            expect("wait");
+        }
+        gate.getGate("/session").push(True);
+        assertEq(200, readStatus(own[0]), "a request that waited is served in the session");
+        # one that arrives in the session, and that the filter fails for
+        others += start("GET", "/gate/throw");
+        paths += "/gate/throw";
+        expect("wait");
+        for (int i = 1; i < Limit; ++i) {
+            assertEq(200, request("GET", "/in-session"), "a request in the session is served");
+        }
+        assertEq(200, readStatus(s), "the session ends");
+        foreach string path in (paths) {
+            assertEq(path, gate.entered.get(HangGuard), "the requests have kept their order");
+            gate.getGate(path).push(True);
+        }
+        foreach HttpClientIo::HttpClientStreamHandle i in (others) {
+            # the handler of /gate/throw raises an exception itself
+            assertEq(($# == 2 || $# == 4) ? 500 : 200, readStatus(i), "a request is answered");
+        }
+        checkServed();
+    }
+
+    #! A request that a sandboxed session starts has the rights of its own handler
+    private sessionContextTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string file = dir + "/file";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY);
+        f.close();
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(False);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("%modern
+bool sub register(code reg, string key, Queue q, code filter, string file) {
+    bool denied;
+    try { new File().open2(file); } catch () { denied = True; }
+    reg(key, q, filter);
+    return denied;
+}
+", "sandboxed-session");
+        p.setSandboxManager(sm);
+        server.setHandler("host", "/gate/host", NOTHING, new CodeHandler(sub () {
+            new File().open2(file);
+        }));
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(2);
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        hash<string, HttpClientIo::HttpClientStreamHandle> next
+            = startGated(1, NOTHING, "GET", NOTHING, "/gate/host/");
+        expect("wait");
+        # the thread that brought the request is done with it
+        expect("ready");
+        # more than one can get a place while the session goes through the requests that wait
+        next += startWaiting(1);
+        expect("ready");
+        gate.session_requests = 1;
+        bool denied = False;
+        gate.session_register = sub (code reg, string key, Queue q, code filter) {
+            denied = p.callFunction("register", reg, key, q, filter, file);
+        };
+        bool released = False;
+        gate.session_filter = bool sub (hash<auto> hdr) {
+            # the other handlers return while the thread of the session sets the requests up
+            if (!released) {
+                released = True;
+                events.release.clear();
+                open(h);
+                expect("release", h.size());
+            }
+            return hdr.path == "/in-session";
+        };
+        gate.getGate("/session").push(True);
+        gate.registered.get(HangGuard);
+        assertTrue(denied, "the code of the session cannot open the file");
+        # the thread of the session cannot start the requests itself
+        # both get their places without another request; the handler of the first one opens the file
+        hash<string, bool> entered = map {gate.entered.get(HangGuard): True}, xrange(0, next.size());
+        assertEq(sort(keys next), sort(keys entered));
+        assertTrue(released, "the places were free while the requests were set up");
+        finish(next);
+        foreach HttpClientIo::HttpClientStreamHandle hs in (h.iterator()) {
+            assertEq(200, readStatus(hs));
+        }
+        assertEq(200, request("GET", "/in-session"));
+        assertEq(200, readStatus(s), "the session ends");
+        assertEq(0, events.refuse.size(), "no request is refused");
+        checkServed();
+    }
+
+    #! The client ends requests that have got their places while the thread of a session sets the requests up
+    private resetAtSessionTest() {
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(9);
+        hash<string, HttpClientIo::HttpClientStreamHandle> first = startWaiting(1);
+        hash<string, HttpClientIo::HttpClientStreamHandle> second = startWaiting(7);
+        expect("ready", 8);
+        gate.session_requests = 1;
+        bool released = False;
+        *int status;
+        gate.session_filter = bool sub (hash<auto> hdr) {
+            if (!released) {
+                released = True;
+                events.release.clear();
+                open(h);
+                expect("release", 9);
+                # all have a place now
+                cancel(second);
+                # the server has the reset before this request
+                status = request("GET", "/ok");
+            }
+            return hdr.path == "/in-session";
+        };
+        gate.getGate("/session").push(True);
+        gate.registered.get(HangGuard);
+        assertEq(200, status, "the request after the reset is served");
+        hash<string, bool> entered = map {gate.entered.get(HangGuard): True}, xrange(0, 2);
+        assertEq(sort(("/ok", first.firstKey())), sort(keys entered));
+        # those of the request after the resets and of the seven that were reset
+        expect("release", 8);
+        checkPlaces(2, 0, "the requests that were reset have given their places back");
+        assertEq(0, gate.entered.size(), "the requests that were reset have no handler");
+        finish(first);
+        foreach HttpClientIo::HttpClientStreamHandle hs in (h.iterator()) {
+            assertEq(200, readStatus(hs));
+        }
+        assertEq(200, request("GET", "/in-session"));
+        assertEq(200, readStatus(s), "the session ends");
+        checkServed();
+        assertEq(0, getRecords().peer_reset_streams, "the connection remembers no reset");
+    }
+
+    private longSessionTest() {
+        gate.session_requests = MaxStreams + 20;
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/session");
+        assertEq("/session", gate.entered.get(HangGuard));
+        gate.getGate("/session").push(True);
+        # a request that arrives before that is not served in the session
+        gate.registered.get(HangGuard);
+        for (int i = 0; i < gate.session_requests; ++i) {
+            assertEq(200, request("GET", "/in-session"), "a request in the session is served");
+        }
+        assertEq(200, readStatus(s), "the session ends");
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! A request runs in the context in which it arrived, not in that of the handler whose place it gets
+    private sandboxTest() {
+        # the code of the handler cannot open the file, unlike the code of the server
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string file = dir + "/file";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY);
+        f.close();
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(False);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("%modern
+%requires HttpServerUtil
+class SandboxedHandler inherits AbstractHttpRequestHandler {
+    private { string file; }
+    constructor(string file) { self.file = file; }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        bool ok;
+        try { new File().open2(file); ok = True; } catch () {}
+        return makeResponse(ok ? 500 : 200, \"ok\", {});
+    }
+}
+AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(file); }
+", "sandboxed-handler");
+        p.setSandboxManager(sm);
+        server.setHandler("sandboxed", "/gate/sandboxed", NOTHING, p.callFunction("get", file));
+        server.setHandler("host", "/gate/host", NOTHING, new CodeHandler(sub () {
+            new File().open2(file);
+        }));
+        hash<string, HttpClientIo::HttpClientStreamHandle> h
+            = startGated(1, NOTHING, "GET", NOTHING, "/gate/sandboxed/");
+        list<string> paths = (gate.entered.get(HangGuard),);
+        foreach string t in ("host", "sandboxed", "sandboxed", "host", "host") {
+            hash<string, HttpClientIo::HttpClientStreamHandle> next
+                = startGated(1, NOTHING, "GET", NOTHING, "/gate/" + t + "/");
+            expect("wait");
+            paths += next.firstKey();
+            h += next;
+        }
+        foreach string path in (paths) {
+            if ($#) {
+                assertEq(path, gate.entered.get(HangGuard));
+            }
+            gate.getGate(path).push(True);
+            assertEq(200, readStatus(h{path}), path + " has the rights of its own code");
+        }
+    }
+
+    #! Returns the numbers of the records that the server has for the streams of the connection
+    private hash<auto> getRecords() {
+        # debug-builtin-guard: runDbg() skips the cases that call this in a release build
+        return call_function("dbg_socket_stream_records", gate.conn_sock, gate.conn_session);
+    }
+
+    #! The session tells a listener of the reset as long as the stream is open, also after the stream was released
+    private releasedListenerTest() {
+        for (int i = 0; i < 5; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/release");
+            assertEq("/release", gate.entered.get(HangGuard));
+            assertEq(200, readHead(s));
+            s.cancel();
+            assertEq("notified", gate.released.get(HangGuard * 2), "the second listener is notified");
+        }
+        checkServed();
+        # the last ones can still be open
+        assertLe(1, getRecords().peer_reset_streams, "the records end with the streams");
+    }
+
+    private resetRecordsTest() {
+        foreach int n in (3, 30) {
+            for (int i = 0; i < n; ++i) {
+                hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(1);
+                cancel(h);
+                # the server has the reset before the next request, while the handler runs
+                checkServed();
+                open(h);
+                assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
+            }
+            assertEq(0, ctrl.getResets(), sprintf("the operation remembers none of %d resets", n));
+            hash<auto> rec = getRecords();
+            # an HTTP/3 stream closes when the client has acknowledged the server's reset: the last one can be open
+            assertLe(protocol == "h3" ? 1 : 0, rec.peer_reset_streams,
+                sprintf("the connection remembers none of %d resets", n));
+            assertEq(0, rec.dispatched_requests ?? 0);
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    private closeRecordsTest() {
+        foreach int n in (3, 30) {
+            for (int i = 0; i < n; ++i) {
+                HttpClientIo::HttpClientStreamHandle s = openWebSocket();
+                assertEq(200, readHead(s));
+                echo(s);
+                s.cancel();
+                gate.entered.get(HangGuard);
+                checkServed();
+            }
+            hash<auto> rec = getRecords();
+            # the end of the last ones can still run
+            assertLe(3, rec.ws_close_records, sprintf("the close records of %d WebSockets", n));
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! HTTP/2 keeps the last 100 resets of tunnels, as the next send on a tunnel reports its reset
+    private tunnelRecordsTest() {
+        foreach int n in (3, 130) {
+            for (int i = 0; i < n; ++i) {
+                HttpClientIo::HttpClientStreamHandle s = openTunnel("/tunnel");
+                assertEq(200, readHead(s), "a tunnel is opened");
+                # its dispatch has returned
+                expect("release");
+                s.cancel();
+                checkServed();
+                expect("release");
+            }
+            hash<auto> rec = getRecords();
+            if (protocol == "h2") {
+                assertEq(min(n, 100), rec.peer_reset_streams, sprintf("the resets of %d tunnels", n));
+            } else {
+                assertLe(1, rec.peer_reset_streams, sprintf("the resets of %d tunnels", n));
+            }
+        }
+        if (protocol == "h2") {
+            assertThrows("HTTP2-STREAM-RESET", \gate.conn_sock.sendHttp2StreamData(),
+                (gate.tunnel_stream, binary("x")), "a send on the last tunnel reports its reset");
+            assertThrows("HTTP2-STREAM-CLOSED", \gate.conn_sock.sendHttp2StreamData(),
+                (gate.first_tunnel, binary("x")), "a send on the first tunnel reports its end");
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! A tunnel that is refused has no dispatch that would release its records
+    private refusedTunnelsTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        for (int i = 0; i < 5; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = openTunnel("/tunnel");
+            expect("wait");
+            # refuses the requests that wait, as a stop does; the connection lives on
+            ctrl.refuseWaiting();
+            expect("refuse");
+            assertEq(getRefusal(), readStatus(s), "the tunnel is refused");
+        }
+        finish(h);
+        checkServed();
+        checkServed();
+        hash<auto> rec = getRecords();
+        # the last ones can still be open
+        if (protocol == "h2") {
+            assertLe(1, rec.streams ?? 0, "the session remembers no tunnel that was refused");
+            assertEq(0, rec.peer_reset_streams);
+            assertEq(0, rec.ws_close_records);
+        } else {
+            assertLe(1, rec.cancelled_server_tunnels, "the session remembers no tunnel that was refused");
+            assertLe(1, rec.dispatched_requests);
+        }
+    }
+
+    #! The code that serves the event stream learns of a reset that arrived before it asked for one
+    private resetEventsTest() {
+        for (int i = 0; i < 10; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/sse");
+            assertEq("/gate/sse", gate.entered.get(HangGuard));
+            s.cancel();
+            checkServed();
+            gate.getGate("/gate/sse").push(True);
+            events_ended.get(HangGuard);
+        }
+        assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
+        assertEq(0, ctrl.getResets(), "the operation remembers no reset");
+    }
+
+    #! An HTTP/3 listener has one operation for all its connections: it keeps nothing of one that has ended
+    private closedEventsTest() {
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/sse");
+                assertEq("/gate/sse", gate.entered.get(HangGuard));
+                gate.getGate("/gate/sse").push(True);
+                assertEq(200, readHead(s), "an event stream is opened");
+            }
+            delete mgr;
+            for (int j = 0; j < 3; ++j) {
+                events_ended.get(HangGuard);
+            }
+            mgr = getManager();
+            checkServed();
+            assertEq(0, ctrl.getResets(), "the operation remembers no reset");
+        }
+    }
+
+    private deletedWaitingTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(2);
+        list<Queue> gates = map gate.getGate($1), keys running;
+        delete gate;
+        foreach Queue q in (gates) {
+            q.push(True);
+        }
+        foreach HttpClientIo::HttpClientStreamHandle s in (waiting.iterator()) {
+            assertEq(503, readStatus(s), "a request whose target was deleted is refused");
+        }
+    }
+
+    #! Stops something in another thread
+    private Counter inBackground(code stop) {
+        Counter rv(1);
+        background sub () {
+            on_exit rv.dec();
+            stop();
+        }();
+        return rv;
+    }
+
+    private stopTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit) + startWaiting(Limit);
+        Queue draining();
+        HttpAsyncSocketIoController::dbgSetDrainSnapshotHook(sub (HttpAsyncSocketIoController c) {
+            draining.push(True);
+        });
+        on_exit HttpAsyncSocketIoController::dbgSetDrainSnapshotHook();
+        Counter done = inBackground(sub () { server.stop(); });
+        draining.get(HangGuard);
+        finish(h);
+        assertEq(0, done.waitForZero(HangGuard), "the server stops");
+    }
+
+    private stopDeadlineTest() {
+        stopRefuses(sub () { server.stop(); });
+    }
+
+    private stopImmediateTest() {
+        stopRefuses(sub () { server.stopImmediate(); });
+    }
+
+    #! The refusals of the requests are sent before the connection is closed
+    private stopUnsentTest() {
+        # debug-builtin-guard: runDbg() skips the cases that call this in a release build
+        on_exit call_function("dbg_quic_hold_server_output", False);
+        stopRefuses(sub () {
+            # the I/O thread sends nothing from here on
+            call_function("dbg_quic_hold_server_output", True);
+            server.stopImmediate();
+        });
+    }
+
+    private stopQueuedTest() {
+        # one request runs, the others with a place are queued for the only thread
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(1);
+        ctrl.submitted.get(HangGuard);
+        for (int i = 1; i < Limit; ++i) {
+            running += startGated(1);
+            ctrl.submitted.get(HangGuard);
+        }
+        startWaiting(2);
+        checkPlaces(Limit, 2);
+        Counter done = inBackground(sub () { server.stopImmediate(); });
+        expect("refuse", 2);
+        open(running);
+        assertEq(0, done.waitForZero(HangGuard), "the server stops");
+        checkPlaces(0, 0, "each queued request has given its place back");
+    }
+
+    #! Stops the server while requests wait and their handlers do not return
+    private stopRefuses(code stop) {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3);
+        Counter done = inBackground(stop);
+        expect("refuse", 3);
+        foreach HttpClientIo::HttpClientStreamHandle s in (waiting.iterator()) {
+            assertEq(getRefusal(), readStatus(s), "the client learns that the request was not processed");
+        }
+        assertEq(0, gate.entered.size(), "a request that was refused has no handler");
+        open(running);
+        assertEq(0, done.waitForZero(HangGuard), "the server stops");
+    }
+
+    private stopListenerTest() {
+        int port1 = port;
+        int lid1 = (map $1.id, server.getListeners().iterator(), $1.port == port1).first();
+        port = addListener(server);
+        HttpClientIo::HttpClientConnectionManager mgr2 = getManager();
+        on_exit delete mgr2;
+        hash<string, HttpClientIo::HttpClientStreamHandle> other = startRunning(Limit, mgr2) + startWaiting(2, mgr2);
+        port = port1;
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3);
+        Counter done = inBackground(sub () { server.stopListenerID(lid1); });
+        expect("refuse", 3);
+        foreach HttpClientIo::HttpClientStreamHandle s in (waiting.iterator()) {
+            assertEq(getRefusal(), readStatus(s), "the client learns that the request was not processed");
+        }
+        # the requests of the other listener go on
+        finish(other);
+        open(running);
+        assertEq(0, done.waitForZero(HangGuard), "the listener stops");
+        assertEq(0, events.refuse.size(), "no request of the other listener was refused");
+    }
+
+    #! With HTTP/3, the listener of the TCP connections is removed, and the requests end with their connection
+    private removedListenerTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3);
+        string lhash = get_object_unique_hash(gate.conn_listener);
+        Counter done = inBackground(sub () { ctrl.removeListener(lhash); });
+        # a request whose connection ends first would leave
+        expect("refuse", 3);
+        foreach HttpClientIo::HttpClientStreamHandle s in (waiting.iterator()) {
+            assertNotServed(s);
+        }
+        assertEq(0, gate.entered.size(), "a request that was refused has no handler");
+        open(running);
+        assertEq(0, done.waitForZero(HangGuard), "the listener is removed");
+    }
+
+    private deletedListenerTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> running = startRunning(Limit);
+        hash<string, HttpClientIo::HttpClientStreamHandle> waiting = startWaiting(3);
+        Counter done = inBackground(sub () { delete gate.conn_listener; });
+        expect("refuse", 3);
+        foreach HttpClientIo::HttpClientStreamHandle s in (waiting.iterator()) {
+            assertEq(getRefusal(), readStatus(s), "the client learns that the request was not processed");
+        }
+        assertEq(0, gate.entered.size(), "a request that was refused has no handler");
+        open(running);
+        assertEq(0, done.waitForZero(HangGuard), "the listener is deleted");
+    }
+
+    private restartTest() {
+        HttpAsyncSocketIoController c(AsyncSocketIo::getGlobalAsyncIoController(), logger,
+            {"max_connection_handler_threads": 3});
+        c.start();
+        c.stop();
+        object places = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember("places")
+            .getValue(c);
+        auto closed = Class::getClass(places).getNormalMember("closed");
+        assertTrue(closed.getValue(places), "no request can wait after the stop");
+        c.start();
+        on_exit c.stop();
+        assertFalse(closed.getValue(places), "requests can wait again");
+    }
+
+    private negativeTest() {
+        assertThrows("HTTP-SERVER-INIT-ERROR", "max_connection_handler_threads \\(-1\\) must not be negative", sub () {
+            new HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(), logger,
+                {"max_connection_handler_threads": -1});
+        });
+        assertThrows("HTTP-SERVER-INIT-ERROR", sub () {
+            new HttpServer(<HttpServerOptionInfo>{"logger": logger, "max_connection_handler_threads": -1});
+        });
+        HttpServer s(<HttpServerOptionInfo>{"logger": logger});
+        on_exit s.stop();
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", sub () {
+            addListener(s, {"max_connection_handler_threads": -1});
+        });
+    }
+}
