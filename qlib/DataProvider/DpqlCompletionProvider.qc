@@ -968,7 +968,6 @@ public class DpqlCompletionProvider {
         foreach string field_name in (keys fields) {
             if (!prefix || index(field_name.lwr(), lwr_prefix) == 0) {
                 AbstractDataField field = fields{field_name};
-                *hash<DataFieldInfo> info = field.getInfo();
 
                 # a field of the record is one key: a name with a dot is quoted, with the dot escaped, as a dot in a
                 # field reference separates the parts of a path
@@ -979,7 +978,7 @@ public class DpqlCompletionProvider {
                     "kind": "field",
                     "insert_text": insert_text,
                     "detail": getTypeDetail(field.getType()),
-                    "documentation": info.short_desc ?? info.desc,
+                    "documentation": field.getShortDescription() ?? field.getDescription(),
                     "sort_priority": 1,
                 };
             }
@@ -1034,13 +1033,12 @@ public class DpqlCompletionProvider {
                 continue;
             }
             AbstractDataField key_field = i.value;
-            *hash<DataFieldInfo> info = key_field.getInfo();
             items += <DpqlCompletionItem>{
                 "label": i.key,
                 "kind": "field",
                 "insert_text": DpqlSerializer::fieldReferenceForPath(parts + (i.key,)),
                 "detail": getTypeDetail(key_field.getType()),
-                "documentation": info.short_desc ?? info.desc,
+                "documentation": key_field.getShortDescription() ?? key_field.getDescription(),
                 "sort_priority": 1,
             };
         }
@@ -1083,13 +1081,12 @@ public class DpqlCompletionProvider {
                 continue;
             }
             AbstractDataField key_field = i.value;
-            *hash<DataFieldInfo> info = key_field.getInfo();
             items += <DpqlCompletionItem>{
                 "label": i.key,
                 "kind": "field",
                 "insert_text": DpqlSerializer::memberNameForKey(i.key),
                 "detail": getTypeDetail(key_field.getType()),
-                "documentation": info.short_desc ?? info.desc,
+                "documentation": key_field.getShortDescription() ?? key_field.getDescription(),
                 "sort_priority": 1,
             };
         }

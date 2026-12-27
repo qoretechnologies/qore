@@ -2449,6 +2449,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
       of an optional UNIX timestamp type in milliseconds returns the type itself; it returned the type for seconds, so
       a date gave a value in seconds (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
+    - the completion of expressions reads the texts of a field from the field, and no longer describes the whole type of
+      the field for them
 
     @section dataprovider_v3_63 DataProvider v3.63
     - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:

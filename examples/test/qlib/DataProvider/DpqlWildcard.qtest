@@ -75,6 +75,16 @@ const Rec = {
     "with_null": ({"b": 1}, {"b": NOTHING}, {"b": 3}),
 };
 
+#! A type whose complete description is not available: the completions of its fields must not ask for it
+class UndescribedType inherits HashDataType {
+    constructor(string name, hash<string, AbstractDataField> fields) : HashDataType(name, fields) {
+    }
+
+    hash<DataTypeInfo> getInfo(*bool simple) {
+        throw "UNDESCRIBED-TYPE", getName();
+    }
+}
+
 class DpqlWildcardTest inherits QUnit::Test {
     constructor() : Test("DpqlWildcard", "1.0") {
         addTestCase("tokenizer", \tokenizerTests());
@@ -91,6 +101,7 @@ class DpqlWildcardTest inherits QUnit::Test {
         addTestCase("types", \typeTests());
         addTestCase("validation", \validationTests());
         addTestCase("completion", \completionTests());
+        addTestCase("completion: the texts of the fields", \completionTextTests());
         addTestCase("editor token spans", \tokenSpanTests());
         addTestCase("catalog: the wildcard item is internal", \catalogInternalTests());
         addTestCase("catalog: the internal flag changes no parse, evaluation or serialization",
@@ -699,6 +710,33 @@ class DpqlWildcardTest inherits QUnit::Test {
         assertEq(("Unknown field 'nosuch'",), errors('first @nosuch'));
         assertEq(("Unknown field 'nosuch'",), errors('count @nosuch'));
         assertEq(("Unknown field 'nosuch'",), errors('take @nosuch, @orders'));
+    }
+
+    #! The documentation of a field is its own text; the type of the field is not described for it
+    completionTextTests() {
+        # with a short description of its own, with a description alone and with none
+        AbstractDataField leaf = new QoreDataField({
+            "name": "leaf",
+            "short_desc": "The leaf",
+            "desc": "More about the leaf",
+            "type": new UndescribedType("leaf_t", {}),
+        });
+        AbstractDataField plain = new QoreDataField("plain", NOTHING, AbstractDataProviderType::get("string"));
+        UndescribedType rec_t("rec_t", {"leaf": leaf, "plain": plain});
+        hash<string, AbstractDataField> fields = {
+            "rec": new QoreDataField("rec", "The record", rec_t),
+            "recs": new QoreDataField("recs", "The records", new ListDataType(rec_t)),
+        };
+        code<hash<auto>(string)> texts = hash<auto> sub (string text) {
+            hash<auto> rv = map {$1.label: $1.documentation},
+                DataProvider::getDpqlCompletions(text, text.size(), fields), $1.kind == "field";
+            return rv;
+        };
+        # the fields of the record
+        assertEq({"rec": "The record", "recs": "The records"}, texts('@'));
+        # the keys of a field path, and the keys after an accessor
+        assertEq({"leaf": "The leaf", "plain": NOTHING}, texts('@rec.'));
+        assertEq({"leaf": "The leaf", "plain": NOTHING}, texts('@recs[0].'));
     }
 
     completionTests() {
