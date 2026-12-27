@@ -4368,6 +4368,17 @@ void QoreIRToLLVM::collectLocals(const QoreIRFunction& func) {
             }
         }
     }
+    // a closure-bound local of a block that was removed as unreachable is still one of the body locals, but its scope
+    // instructions were removed with the block, so it is taken for a local of the function's own scope, which is
+    // instantiated at the function's entry; no instruction uses it, so the slot map walk gives it no slot, and it is
+    // not instantiated or popped anywhere, as any other block-scoped local whose block does not run
+    if (aot_mode && aot_slots) {
+        for (const LocalVar* lv : func.all_body_locals) {
+            if (lv && lv->closureUse() && !aot_slots->hasLocalSlot(lv)) {
+                block_scoped_locals.insert(reinterpret_cast<const void*>(lv));
+            }
+        }
+    }
 
     // the locals that the handlers of the function (and their nested handlers) declare in a scope of their own
     {

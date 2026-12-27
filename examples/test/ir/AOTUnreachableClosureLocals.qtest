@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class AOTUnreachableClosureLocalsTest
+
+#! Closure-bound locals of unreachable code in programs compiled with qcc
+/** A block that is removed because its condition is a constant takes the instructions of its locals with it.  qcc
+    instantiated the closure-bound ones at the entry of the function, for which they had no slot, and refused the
+    program with "internal AOT error: ... the AOT slot map walk did not assign".
+
+    AOTUnreachableClosureLocals.qr must print the same in every execution mode and compiled with qcc.
+*/
+class AOTUnreachableClosureLocalsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string fixture = realpath(get_script_dir()) + "/AOTUnreachableClosureLocals.qr";
+
+        const Expected = "after_return: 1
+after_return: 2
+after_return: 3
+in_the_middle: 128374655
+with_handlers: {n: 5}
+with_handlers: FAIL {n: 5}
+method: 7
+closure: 5 7
+calls: 2
+";
+    }
+
+    constructor() : QUnit::Test("closure-bound locals of unreachable code", "1.0", \ARGV) {
+        foreach string exec_mode in (ExecModeHarness::ExecModes) {
+            string m = exec_mode;
+            addTestCase(m, sub () {
+                assertEq(Expected, ExecModeHarness::run(sprintf("%s --exec-mode=%s %s", shellQuote(qore_bin), m,
+                    shellQuote(fixture))));
+            });
+        }
+        addTestCase("qcc", \checkQcc());
+        set_return_value(main());
+    }
+
+    #! qcc compiles the fixture, and the program prints the same as in the interpreter
+    private checkQcc() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string program = tmp + "/fixture";
+        foreach int opt in ((0, 3)) {
+            string label = sprintf("-O%d", opt);
+            string out = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
+                shellQuote(fixture)));
+            assertTrue(is_file(program), label + ": compiled: " + out);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
+            assertEq(0, r.rc, label + ": exit code: " + r.out);
+            assertEq(Expected, r.stdout, label);
+            unlink(program);
+        }
+    }
+
+    #! quotes a value for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
