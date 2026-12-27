@@ -2623,8 +2623,6 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
 
     // the code making the call runs in the current Program, which the call has not changed yet
     caller_runtime_po = runtime_take_call_caller_parse_options(td, caller_code);
-    // decided when the frame took the location of the call, before the arguments were evaluated
-    caller_code.written = call_site_taken;
 
     // set the program context if necessary
     QoreProgram* old_pgm = pgm_ctx ? qore_get_call_program_context(td) : nullptr;
@@ -3006,7 +3004,7 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         // argument is evaluated (qore#5741), and the restrictions of the code making the call are checked as for a
         // variant found at run time
         auto fixed = [this] () -> QoreFixedCallCaller {
-            return {&caller_runtime_po, call_ref_po, &caller_code, &caller_code};
+            return {&caller_runtime_po, call_ref_po, getCallerCode(), getCallerCode()};
         };
         if (check_sandbox_uncontrolled_api(func, variant, fixed, xsink)) {
             return {};
@@ -3197,8 +3195,8 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::takeConvertedArguments
     // policy that the code runs with
     QoreProgram* current_pgm = ::getProgram();
     if (runtime_resolved && current_pgm && qore_check_found_variant_domains(func, variant, 0,
-            runtime_get_parse_options(), &caller_runtime_po, &caller_code, &caller_code, call_ref_po, current_pgm,
-            xsink)) {
+            runtime_get_parse_options(), &caller_runtime_po, getCallerCode(), getCallerCode(), call_ref_po,
+            current_pgm, xsink)) {
         assert(*xsink);
         return -1;
     }
@@ -3217,7 +3215,7 @@ __attribute__((noinline, cold)) CodeEvaluationHelper::PreparedCall CodeEvaluatio
         }
     } else {
         auto fixed = [this] () -> QoreFixedCallCaller {
-            return {&caller_runtime_po, call_ref_po, &caller_code, &caller_code};
+            return {&caller_runtime_po, call_ref_po, getCallerCode(), getCallerCode()};
         };
         if (check_sandbox_uncontrolled_api(func, variant, fixed, xsink)) {
             return {};
@@ -3244,7 +3242,7 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::findVariantNamed(const
     // the variant filter and the domain check as for a call with positional arguments (see findVariantImpl())
     variant = func->runtimeFindVariantNamed(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx,
         receiver_type_info, &type_param_instantiation, explicit_type_param_instantiation,
-        &variant_content_dependent, invocation_policy, &caller_runtime_po, &caller_code, &caller_code,
+        &variant_content_dependent, invocation_policy, &caller_runtime_po, getCallerCode(), getCallerCode(),
         *arg_names, &bound_args, call_ref_po, self);
     if (!variant) {
         assert(*xsink);
@@ -3280,7 +3278,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
     } else if constexpr (LexicalInvocation) {
         variant = func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
             &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
-            invocation_policy, &caller_runtime_po, &caller_code, &caller_code, call_ref_po, self);
+            invocation_policy, &caller_runtime_po, getCallerCode(), getCallerCode(), call_ref_po, self);
     } else {
         // Keep the ordinary unfiltered search separate from the cold filtered search; the search without named
         // arguments is called directly so that the compiler can specialize it for this hot call
@@ -3288,7 +3286,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
             ? findFilteredVariant(func, class_ctx, self)
             : func->runtimeFindVariantImpl<false, false>(xsink, getArgs(), 0, class_ctx, receiver_type_info,
                 &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent, {},
-                &caller_runtime_po, &caller_code, &caller_code, nullptr, nullptr, call_ref_po, self);
+                &caller_runtime_po, getCallerCode(), getCallerCode(), nullptr, nullptr, call_ref_po, self);
     }
     if (!variant) {
         assert(*xsink);
@@ -3322,7 +3320,7 @@ const AbstractQoreFunctionVariant* CodeEvaluationHelper::findFilteredVariant(con
         const qore_class_private* class_ctx, const QoreObject* self) {
     return func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
         &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
-        &caller_runtime_po, &caller_code, &caller_code, nullptr, nullptr, call_ref_po, self);
+        &caller_runtime_po, getCallerCode(), getCallerCode(), nullptr, nullptr, call_ref_po, self);
 }
 
 int CodeEvaluationHelper::findVariant(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
@@ -5877,13 +5875,13 @@ static bool is_user_static_method_variant(const AbstractQoreFunctionVariant* var
     Only for:
     - a builtin variant: the domains declared on Qore code are checked against the caller
     - module code that runs in its own Program (\a caller_code, as decided before the call changed the thread's state)
-    - a call that this code writes (QoreCallerCode::written): the name of a function or method that is given as a value
-      can be the caller's choice, and keeps the caller's restrictions, as does a call through a call reference
+    - a call that this code writes (QoreCallerCode::setWritten()): the name of a function or method that is given as a
+      value can be the caller's choice, and keeps the caller's restrictions, as does a call through a call reference
       (rc_take_call_reference_call()), as the reference can be the caller's
 */
 static QoreParseOptions qore_relieve_written_call(const QoreParseOptions& po, const QoreCallerCode* caller_code,
         const QoreProgram* run_pgm) {
-    if (!caller_code || !caller_code->written || !caller_code->pgm || caller_code->pgm != run_pgm) {
+    if (!caller_code || !caller_code->pgm || caller_code->pgm != run_pgm || !caller_code->isWritten()) {
         return po;
     }
     // the options without the restrictions of the caller, if this is module code with such restrictions
@@ -9826,7 +9824,7 @@ QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po
     // the uncontrolled-API domain that a capability declared for its own Program's code while it runs in the
     // capability (qore#8624); the restriction classes it declared are applied by qore_uncontrolled_api_library_relief(),
     // and no capability grants a real domain
-    const int64 dom = code->dom | (qore_capability_relief(code->pgm) & QDOM_UNCONTROLLED_API);
+    const int64 dom = code->getDomains() | (qore_capability_relief(code->pgm) & QDOM_UNCONTROLLED_API);
     return dom ? po & ~QoreParseOptions(dom) : po;
 }
 
