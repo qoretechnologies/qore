@@ -103,7 +103,8 @@ public class SGLangGenerateDataProvider inherits SGLangDataProviderCommon {
             }
             hash<auto> sampling = req.sampling_params.typeCode() == NT_HASH ? req.sampling_params : {};
             foreach string k in (FlatSamplingKeys) {
-                if (exists req{k} && req{k}.val()) {
+                # a temperature of 0 is a value (greedy decoding); an empty string is a constraint left empty
+                if (exists req{k} && req{k} !== "") {
                     sampling{k} = req{k};
                     remove req{k};
                 }

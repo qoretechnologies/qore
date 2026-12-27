@@ -241,6 +241,7 @@ module SGLangDataProvider {
     - \c generate answers a single prompt with a hash, as its response type declares, and not with a list
     - \c flush-cache returns the text of the server as \c message
     - \c server-info uses the current endpoint <tt>/server_info</tt>, and the former one with older servers
+    - the \c temperature field of \c generate is no longer ignored when it is \c 0
 
     @subsection SGLangDataProviderv1_1 SGLangDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

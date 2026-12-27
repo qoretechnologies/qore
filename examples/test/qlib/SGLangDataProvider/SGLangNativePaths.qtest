@@ -234,10 +234,16 @@ class SGLangNativePathsTest inherits QUnit::Test {
         # the constraint is one of the sampling parameters
         assertEq({"text": "Topic:", "sampling_params": {"temperature": 0.5, "regex": "(delivery|payment)"}},
             routes.bodies[0]);
+        routes.take();
+        # a temperature of 0 (greedy decoding) is sent, and a constraint that is left empty is not
+        prov.getChildProviderEx("generate").doRequest({"text": "Topic:", "temperature": 0.0, "regex": ""});
+        assertEq(("temperature",), keys routes.bodies[0].sampling_params);
+        assertEq(0.0, float(routes.bodies[0].sampling_params.temperature));
+        routes.take();
         # a list of prompts gives a list
         assertEq(("delivery", "delivery"), (map $1.text, prov.getChildProviderEx("generate").doRequest({
             "text": ("Topic:", "Subject:")})));
-        assertEq(("Topic:", "Subject:"), routes.bodies[1].text);
+        assertEq(("Topic:", "Subject:"), routes.bodies[0].text);
         assertEq("1.0.1", prov.getChildProviderEx("server-info").doRequest(NOTHING).version);
         AbstractDataProvider flush = prov.getChildProviderEx("flush-cache");
         hash<auto> answer = flush.doRequest(NOTHING);
