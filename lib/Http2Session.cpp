@@ -1049,10 +1049,15 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
     // Lock only for nghttp2 API calls and session state access
     std::lock_guard<std::recursive_mutex> lg(m);
 
+    if (stream_id <= 0) {
+        xsink->raiseException("HTTP2-ERROR", "cannot submit a response on stream %d: invalid stream ID", stream_id);
+        return -1;
+    }
+
     // a stream that nghttp2 no longer knows was closed (reset) before the response: nghttp2 would drop the response
     // when it sends it, and the response's body and data provider, which onStreamCloseCallback() releases for the
     // streams it closes, would be kept for the session's lifetime
-    if (!nghttp2_session_find_stream(session, stream_id)) {
+    if (!isStreamOpenLocked(stream_id)) {
         printd(5, "submitResponse() stream_id=%d closed before the response; not sent\n", stream_id);
         return 0;
     }
@@ -1083,8 +1088,16 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
         pending_body_data[stream_id] = BodyData(body, body_len);
     }
 
-    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(), data_prd);
+    int rv;
+    try {
+        rv = submitResponseLocked(stream_id, nva, data_prd);
+    } catch (...) {
+        pending_body_data.erase(stream_id);
+        throw;
+    }
     if (rv != 0) {
+        // a later response on the stream does not send this body
+        pending_body_data.erase(stream_id);
         xsink->raiseException("HTTP2-ERROR", "failed to submit response: %s",
             nghttp2_strerror(rv));
         return -1;
@@ -1150,8 +1163,13 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
     // Lock only for nghttp2 API calls and session state access
     std::lock_guard<std::recursive_mutex> lg(m);
 
+    if (stream_id <= 0) {
+        xsink->raiseException("HTTP2-ERROR", "cannot submit a response on stream %d: invalid stream ID", stream_id);
+        return -1;
+    }
+
     // a stream that nghttp2 no longer knows was closed (reset) before the response; see submitResponseImpl()
-    if (!nghttp2_session_find_stream(session, stream_id)) {
+    if (!isStreamOpenLocked(stream_id)) {
         printd(5, "submitResponseStreaming() stream_id=%d closed before the response; not sent\n", stream_id);
         return 0;
     }
@@ -1163,8 +1181,7 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
         return -1;
     }
 
-    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(),
-        &provider_ctx->provider);
+    int rv = submitResponseLocked(stream_id, nva, &provider_ctx->provider);
     if (rv != 0) {
         xsink->raiseException("HTTP2-ERROR", "failed to submit streaming response: %s",
             nghttp2_strerror(rv));
@@ -3752,6 +3769,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     h2->stream_taken_total.erase(stream_id);
     h2->endSendRateWaitUnlocked(stream_id);
     h2->streamed_response_rules.erase(stream_id);
+    h2->answered_streams.erase(stream_id);
     h2->app_reset_unsent_streams.erase(stream_id);
 #ifdef DEBUG
     h2->dbg_rst_unsent_streams.erase(stream_id);
@@ -3778,11 +3796,35 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     return 0;
 }
 
+bool Http2Session::isStreamOpenLocked(int32_t stream_id) const {
+    // nghttp2 can keep closed streams for the priorities of others
+    nghttp2_stream* stream = nghttp2_session_find_stream(session, stream_id);
+    if (!stream) {
+        return false;
+    }
+    // one that is idle has no request
+    const nghttp2_stream_proto_state state = nghttp2_stream_get_state(stream);
+    return state != NGHTTP2_STREAM_STATE_CLOSED && state != NGHTTP2_STREAM_STATE_IDLE;
+}
+
+int Http2Session::submitResponseLocked(int32_t stream_id, const std::vector<nghttp2_nv>& nva,
+        const nghttp2_data_provider* data_prd) {
+    // recorded first, so that nothing is submitted if there is no memory for it; onStreamCloseCallback() removes the
+    // record, so there is none for a stream that is closed already
+    const bool recorded = isStreamOpenLocked(stream_id) && answered_streams.insert(stream_id).second;
+    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(), data_prd);
+    if (rv && recorded) {
+        answered_streams.erase(stream_id);
+    }
+    return rv;
+}
+
 int Http2Session::checkResponseLocked(int32_t stream_id, int status_code, const std::vector<nghttp2_nv>& nva,
         int64 body_len, QoreHttpResponseBodyRule& rule, ExceptionSink* xsink) {
     Http2StreamInfo* stream = getStream(stream_id);
-    // a second response on the stream would be a malformed message
-    if (stream && stream->response_submitted) {
+    // a second response on the stream would be a malformed message, which nghttp2 does not refuse; the record of the
+    // request can have gone while the response is sent
+    if ((stream && stream->response_submitted) || answered_streams.count(stream_id)) {
         xsink->raiseException("HTTP2-ERROR", "response already submitted for stream %d", stream_id);
         return -1;
     }
@@ -4482,6 +4524,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
     set("pending_body_data", pending_body_data.size());
     set("pending_data_providers", pending_data_providers.size());
     set("stream_input_streams", stream_input_streams_.size());
+    set("answered_streams", answered_streams.size());
     set("bound_bodies", bound_bodies.size());
     set("pending_pongs", pending_pongs.size());
     set("close_frame_streams", close_frame_streams.size());
@@ -4701,7 +4744,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         return -1;
     }
     // a second response on the stream would be a malformed message (qoretechnologies/qore#7212)
-    if (stream->response_submitted) {
+    if (stream->response_submitted || answered_streams.count(stream_id)) {
         xsink->raiseException("HTTP2-ERROR", "response already submitted for stream %d", stream_id);
         return -1;
     }
@@ -4768,8 +4811,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
     provider_ctx->no_end_stream = true;
     provider_ctx->remove_on_empty = false;
 
-    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(),
-        &provider_ctx->provider);
+    int rv = submitResponseLocked(stream_id, nva, &provider_ctx->provider);
     if (rv != 0) {
         xsink->raiseException("HTTP2-ERROR", "failed to submit CONNECT response: %s",
             nghttp2_strerror(rv));
@@ -4812,11 +4854,24 @@ void Http2Session::setStreamInputStream(int32_t stream_id, InputStream* is, Exce
             "InputStream reports non-blocking I/O support but returned no pollable descriptor");
         return;
     }
-    auto [it, inserted] = stream_input_streams_.emplace(stream_id, StreamInputStreamInfo(is, unknown_stream_values_));
+    // the caller's reference is taken only if the response has no body yet: if this raises an exception, it stays with
+    // the caller, and the body that is being sent is not changed
+    auto [it, inserted] = stream_input_streams_.try_emplace(stream_id, is, unknown_stream_values_);
+    if (!inserted) {
+        xsink->raiseException("HTTP2-ERROR", "response already submitted for stream %d with an InputStream", stream_id);
+        return;
+    }
     it->second.content_length = content_length;
+    try {
+        // the body is charged to its client until the client has taken it (qore#7653)
+        addBoundBody(stream_id);
+    } catch (...) {
+        stream_input_streams_.erase(it);
+        throw;
+    }
     has_active_input_streams_.store(true, std::memory_order_release);
-    // the body is charged to its client until the client has taken it (qore#7653)
-    addBoundBody(stream_id);
+    // the caller's reference; the session has its own
+    is->deref(xsink);
     printd(5, "Http2Session::setStreamInputStream() stream_id=%d pollable=%d fd=%d cl=" QLLD "\n",
         stream_id, it->second.is_pollable, it->second.stream_fd,
         (long long)content_length);

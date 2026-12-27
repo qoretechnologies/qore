@@ -28,6 +28,7 @@
 #include "QC_StreamProbe.h"
 
 #include "qore/InputStream.h"
+#include "qore/QoreSocketObject.h"
 
 #include <algorithm>
 #include <cstring>
@@ -94,4 +95,24 @@ StreamProbe::constructor(auto value, int size) {
 */
 int StreamProbe::peek() {
     return s->peekHelper(xsink);
+}
+
+//! Gives a stream to an HTTP/3 session as the body of a response with QoreSocketObject::setQuicStreamInputStream()
+/** @param sock the socket with the session
+    @param session_id the ID of the session
+    @param stream_id the ID of the stream of the response
+    @param body the body
+*/
+static nothing StreamProbe::setQuicBody(object sock, int session_id, int stream_id, InputStream[InputStream] body) {
+    TryPrivateDataRefHolder<QoreSocketObject> s(sock, CID_SOCKET, xsink);
+    if (!s) {
+        if (!*xsink) {
+            xsink->raiseException("STREAM-PROBE-ERROR", "the object is not a Socket");
+        }
+        return QoreValue();
+    }
+    // the call takes a reference of its own
+    body->ref();
+    s->setQuicStreamInputStream(session_id, stream_id, *body, xsink);
+    return QoreValue();
 }

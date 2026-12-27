@@ -149,6 +149,11 @@ class StreamRegistrationTest inherits QUnit::Test {
         addTestCase("HTTP/2: a stream of a module ends while another stream is sent", \h2EndTest());
         addTestCase("HTTP/3: a stream of a module ends while another stream is sent", \h3EndTest());
         addTestCase("HTTP/3: a stream of a module is released without the lock of the session", \h3ReleaseTest());
+        addTestCase("HTTP/3: a second stream for a response is refused", \h3SecondStreamTest());
+        foreach string what in ("stream", "data", "complete") {
+            addTestCase("HTTP/3: a second stream is refused after the content of a response has ended: " + what,
+                \h3EndedContentTest(), what);
+        }
         foreach string what in ("session", "operation") {
             addTestCase("HTTP/2: a stream of a module is released without the lock of the " + what, \h2ReleaseTest(),
                 what);
@@ -330,6 +335,80 @@ class StreamRegistrationTest inherits QUnit::Test {
         assertEq(0, released.size(), "the session has the stream");
         req.run(bool sub () { return req.requestsDone(); });
         assertEq("used", released.get(HangGuard));
+    }
+
+    #! the session refuses a second stream for a response, which stays with the caller, and sends the first one
+    h3SecondStreamTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        PendingRequest req();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Queue released();
+        assertEq(0, s.submitQuicStreamingResponseWithStream(req.session_id, req.stream_id, 200,
+            {"content-length": Body.toString()}, new StringInputStream(strmul("y", Body))));
+        {
+            CppApiTest::StreamProbe second(new SessionUsingValue(s, req.session_id, req.stream_id, released), 2 * Body);
+            assertThrows("QUIC-ERROR",
+                "response already submitted for stream " + req.stream_id,
+                \CppApiTest::StreamProbe::setQuicBody(), (s, req.session_id, req.stream_id, second));
+            assertEq(0, released.size(), "the refused stream is still the caller's");
+            # it can be read once the caller has taken it back for its thread
+            second.reassignThread();
+            assertEq(2 * Body, second.read(4 * Body).size());
+        }
+        assertEq("used", released.get(HangGuard), "the caller released the refused stream");
+        req.run(bool sub () { return req.requestsDone(); });
+        hash<auto> response = req.getResponse();
+        assertNothing(response.err, sprintf("%y", response));
+        assertEq(200, response.status_code);
+        assertEq(strmul("y", Body), response.body.toString(), "the client has the body of the first stream");
+        assertEq("accepted", check(s), "the session sends no stream");
+    }
+
+    #! No stream is taken for a response whose content has ended, although its data can still be on its way
+    /** @param what the content of the response: "stream" for an InputStream, "data" for data that the caller sends, and
+        "complete" for a body that is submitted with the response
+    */
+    h3EndedContentTest(string what) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        PendingRequest req();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<auto> hdr = {"content-length": Body.toString()};
+        if (what == "stream") {
+            assertEq(0, s.submitQuicStreamingResponseWithStream(req.session_id, req.stream_id, 200, hdr,
+                new StringInputStream(strmul("y", Body))));
+            # the session reads the stream to its end; the client's acknowledgement comes with a later step
+            req.run(bool sub () {
+                # debug-builtin-guard: the case is skipped in a release build above
+                return !call_function("dbg_socket_stream_records", s, req.session_id).stream_input_streams;
+            });
+        } else if (what == "complete") {
+            s.submitQuicResponse(req.session_id, req.stream_id, 200, hdr, strmul("y", Body));
+        } else {
+            s.submitQuicResponseStreaming(req.session_id, req.stream_id, 200, hdr);
+            s.submitQuicStreamData(req.session_id, req.stream_id, strmul("y", Body), True);
+        }
+        CppApiTest::StreamProbe second({}, 2 * Body);
+        assertThrows("QUIC-ERROR", "response already submitted for stream " + req.stream_id,
+            \CppApiTest::StreamProbe::setQuicBody(), (s, req.session_id, req.stream_id, second));
+        req.run(bool sub () { return req.requestsDone(); });
+        hash<auto> response = req.getResponse();
+        assertNothing(response.err, sprintf("%y", response));
+        assertEq(200, response.status_code);
+        assertEq(strmul("y", Body), response.body.toString(), "the client has the first content");
+
+        # a stream without a response has no content to send
+        second.reassignThread();
+        assertThrows("QUIC-HTTP3-ERROR", "no streaming response for stream " + (req.stream_id + 400),
+            \CppApiTest::StreamProbe::setQuicBody(), (s, req.session_id, req.stream_id + 400, second));
     }
 
     #! the value of a stream that was sent is released once other threads can use the session and the operation

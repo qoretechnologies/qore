@@ -31,6 +31,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../../RawHttp2TestClient.qm
 
 %exec-class Http2StreamResponseCancelTest
 
@@ -50,6 +51,11 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
         addTestCase("a thread that is not canceled", \testSubmit(), (False,));
         addTestCase("a canceled thread", \testSubmit(), (True,));
         addTestCase("a refused submission", \testRefused());
+        foreach bool ended in ((False, True)) {
+            addTestCase("a second response " + (ended ? "after the end of the first body" : "for a stream"),
+                \testSecondResponse(), ended);
+        }
+        addTestCase("a second stream for a response", \testSecondStream());
         set_return_value(main());
     }
 
@@ -99,6 +105,30 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
         return done.get(Limit);
     }
 
+    #! Returns the header block of a request
+    private static binary getRequestBlock() {
+        binary block = binary();
+        foreach hash<auto> h in ({
+            ":method": "GET",
+            ":scheme": "http",
+            ":path": "/",
+            ":authority": "localhost",
+        }.pairIterator()) {
+            # a literal field without indexing
+            block += <00> + encode(h.key.size(), 1) + binary(h.key) + encode(h.value.size(), 1) + binary(h.value);
+        }
+        return block;
+    }
+
+    #! Reads the next request and returns its stream ID
+    private static int readRequest(Socket s) {
+        AbstractPollOperation op = s.startPollReadHttp2Request();
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 1s);
+        }
+        return op.getOutput().stream_id;
+    }
+
     #! Returns the server's end of a new connection on which the client has sent a request on stream 1
     private Socket accept(Socket client) {
         Socket s;
@@ -110,22 +140,9 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
             client.connect("127.0.0.1:" + ls.getSocketInfo(False).port, Limit);
             s = ls.accept(Limit);
         }
-        binary block = binary();
-        foreach hash<auto> h in ({
-            ":method": "GET",
-            ":scheme": "http",
-            ":path": "/",
-            ":authority": "localhost",
-        }.pairIterator()) {
-            # a literal field without indexing
-            block += <00> + encode(h.key.size(), 1) + binary(h.key) + encode(h.value.size(), 1) + binary(h.value);
-        }
-        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary()) + frame(1, 5, 1, block));
-        AbstractPollOperation op = s.startPollReadHttp2Request();
-        while (*hash<SocketPollInfo> info = op.continuePoll()) {
-            Socket::poll((info,), 1s);
-        }
-        assertEq(1, op.getOutput().stream_id);
+        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary())
+            + frame(1, 5, 1, getRequestBlock()));
+        assertEq(1, readRequest(s));
         return s;
     }
 
@@ -135,13 +152,146 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
         on_exit client.close();
         Socket s = accept(client);
         assertEq("HTTP-HEADER-ERROR", submitHere(s, 1, {"x-test": "a\nb"}));
+        # stream 0 is the connection
+        assertEq("HTTP2-ERROR", submitHere(s, 0, {"content-type": "text/plain"}));
+        foreach int id in (0, -1) {
+            assertThrows("HTTP2-ERROR", "invalid stream ID", \s.submitHttp2Response(), (id, 200, {}, "x"));
+        }
         # the request still gets its answer
         assertEq(0, submitHere(s, 1, {"content-type": "text/plain"}));
         s.close();
         assertEq("HTTP2-ERROR", submitHere(s, 1, {"content-type": "text/plain"}));
     }
 
+    #! Returns the number of records of a kind that the session keeps for its streams
+    private static int getRecords(Socket s, string kind) {
+        # debug-builtin-guard: the callers check HAVE_LIBRARY_DEBUGGING
+        return call_function("dbg_socket_stream_records", s){kind};
+    }
+
+    #! A second response on an open stream is refused before anything of it is sent: the client has the first one whole
+    /** The operation that read the request keeps no record of it, and the body is not read any more after its end.
+
+        @param ended True if the first body has been read to its end; its data still waits for the client
+    */
+    testSecondResponse(bool ended) {
+        Socket s;
+        RawHttp2Client client;
+        {
+            Socket ls();
+            on_exit ls.close();
+            ls.bindINET("127.0.0.1", "0", True);
+            ls.listen();
+            # the client takes 100 bytes until it reads the first ones
+            client = new RawHttp2Client(ls.getSocketInfo(False).port, False, 100, Limit);
+            s = ls.accept(Limit);
+        }
+        on_exit {
+            client.close();
+            s.close();
+        }
+        assertEq(1, client.get("/"));
+        assertEq(1, readRequest(s));
+        assertEq(0, submitHere(s, 1, {"content-type": "text/plain", "content-length": "1000"}));
+        if (ended) {
+            AbstractPollOperation op = s.startPollReadHttp2Request();
+            # a release build does not tell when the body has been read: a few steps are enough
+            for (int i = 0; i < 1000 && (HAVE_LIBRARY_DEBUGGING ? getRecords(s, "stream_input_streams") : i < 20);
+                    ++i) {
+                if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 10ms);
+                }
+            }
+            if (HAVE_LIBRARY_DEBUGGING) {
+                assertEq(0, getRecords(s, "stream_input_streams"), "the body has been read to its end");
+            }
+        }
+        if (HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, getRecords(s, "streams"), "premise: the session keeps no record of the request");
+        }
+        StringInputStream body("second");
+        string desc = "response already submitted for stream 1";
+        assertThrows("HTTP2-ERROR", desc, \s.submitHttp2StreamingResponseWithStream(), (1, 500, NOTHING, body));
+        assertThrows("HTTP2-ERROR", desc, \s.submitHttp2StreamingResponseHeaders(), (1, 500, {}));
+        assertThrows("HTTP2-ERROR", desc, \s.submitHttp2Response(), (1, 500, {}, "second"));
+        if (HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, getRecords(s, "answered_streams"));
+        }
+
+        # the server sends the first response, and reads the next request, which the client sends after it
+        Queue next();
+        background sub () {
+            try {
+                next.push(readRequest(s));
+            } catch (hash<ExceptionInfo> ex) {
+                next.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        list<binary> headers = ();
+        binary data = binary();
+        assertTrue(exists client.readUntil(bool sub (hash<auto> f) {
+            if (f.stream_id == 1) {
+                if (f.type == FrameHeaders) {
+                    push headers, f.payload;
+                } else if (f.type == FrameData) {
+                    data += f.payload;
+                }
+            }
+            return f.stream_id == 1 && (f.type == FrameRstStream
+                || ((f.type == FrameData || f.type == FrameHeaders) && (f.flags & FlagEndStream)));
+        }, Limit));
+        assertEq(1, headers.size(), "the client has one header block");
+        # :status 200 in the static table
+        assertEq(0x88, headers[0][0]);
+        assertEq(strmul("x", 1000), data.toString("utf-8"), "the client has the whole first body");
+        assertEq({}, client.resets);
+        assertEq(3, client.get("/next"));
+        assertEq(3, next.get(Limit));
+        if (HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, getRecords(s, "answered_streams"), "nothing is kept for a stream that has ended");
+        }
+    }
+
+    #! The session has at most one stream for a response, also if the client has reset the stream
+    testSecondStream() {
+        # a request that the client has reset: the first stream is taken and dropped with the session's next step, and a
+        # second one before that is refused, not dropped without an error
+        Socket client();
+        on_exit client.close();
+        Socket s = acceptReset(client);
+        on_exit s.close();
+        StringInputStream body("second");
+        assertThrows("HTTP2-ERROR", "response already submitted for stream 1 with an InputStream",
+            \s.submitHttp2StreamingResponseWithStream(), (1, 200, NOTHING, body));
+        # it is still the caller's, which takes it back for its thread
+        body.reassignThread();
+        assertEq("second", body.read(100).toString());
+    }
+
+    #! Returns the server's end of a new connection whose client has reset the request on stream 1
+    private Socket acceptReset(Socket client) {
+        Socket s = accept(client);
+        client.send(frame(3, 0, 1, encode(8, 4)) + frame(1, 5, 3, getRequestBlock()));
+        assertEq(3, readRequest(s));
+        assertEq(0, submitHere(s, 1, {"content-type": "text/plain"}));
+        return s;
+    }
+
+    #! Returns True if the library refuses a second stream for a response
+    private bool refusesSecondStream() {
+        Socket client();
+        on_exit client.close();
+        Socket s = acceptReset(client);
+        on_exit s.close();
+        return submitHere(s, 1, {"content-type": "text/plain"}) == "HTTP2-ERROR";
+    }
+
     testSubmit(bool cancel) {
+        # a library that does not refuse a second stream can also be without the correction that this case checks, and
+        # the process could then end
+        if (cancel && !refusesSecondStream()) {
+            testSkip("needs a library that refuses a second stream for a response");
+        }
         int canceled = 0;
         # the canceled calls whose stream the session had taken
         int taken = 0;
