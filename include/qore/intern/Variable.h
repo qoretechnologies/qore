@@ -4243,7 +4243,6 @@ DLLLOCAL bool qore_lvalue_vivifies_untyped_list(const QoreTypeInfo* ti);
 //! Returns the sole list alternative of a union, or nullptr if absent or ambiguous (qore#9993)
 DLLLOCAL const QoreTypeInfo* qore_union_list_member(const QoreTypeInfo* ti);
 
-
 //! Assigns a value through the reference that an element of a container holds, as the AST interpreter assigns an
 //! element that holds a reference (LValueHelper::doLValue() follows it; qore#6661)
 /** @param cur the element's current value
