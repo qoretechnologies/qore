@@ -129,6 +129,17 @@ class MapSelectBufferTest inherits QUnit::Test {
                 "select, buffer argument: slice: RUNTIME-OVERLOAD-ERROR, calls 0",
                 "select, buffer argument: variable: \"buffer: buffer(5, 6, 7)\", calls 0",
             ),
+            # the type of the elements in take, drop, takewhile, takeuntil and iterate
+            "streams": (
+                "take_int: list<int> [5, 6]",
+                "take_string: list<string> [\"a\", \"b\"]",
+                "take_union_list: list<int> [5, 6]",
+                "drop_int: list<int> [6, 7, 8]",
+                "takewhile_int: list<int> [5, 6]",
+                "takeuntil_int: list<int> [5, 6]",
+                "typed_target: list<int> [5, 6]",
+                "iterate_string: list<string> [\"a!\", \"b!\", \"c!\"]",
+            ),
             # the release of the objects of a source
             "objects": (
                 "map condition objects: ?1 1 ?2 ~2 after ~1 end",

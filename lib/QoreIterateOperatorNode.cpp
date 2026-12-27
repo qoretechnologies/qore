@@ -151,8 +151,11 @@ const QoreTypeInfo* QoreIterateOperatorNode::getElementTypeInfo(const QoreValue&
             break;
     }
 
+    // the complex type of a buffer is the type of the buffer itself, not that of its elements as for a list
     element_type = QoreTypeInfo::getUniqueReturnComplexBuffer(sourceTypeInfo);
     if (element_type) {
+        element_type = QoreTypeInfo::getComplexBufferValueType(element_type);
+        assert(element_type);
         return element_type;
     }
     if (sourceTypeInfo && QoreTypeInfo::parseReturns(sourceTypeInfo, NT_BUFFER) == QTI_IDENT) {
@@ -176,6 +179,11 @@ const QoreTypeInfo* QoreIterateOperatorNode::getElementTypeInfo(const QoreValue&
     element_type = QoreTypeInfo::getImplicitArgTypeForIterator(source, sourceTypeInfo);
     if (element_type) {
         return element_type;
+    }
+
+    // a type that admits a buffer and other values or no value: the value decides when the code runs
+    if (sourceTypeInfo && QoreTypeInfo::parseReturns(sourceTypeInfo, NT_BUFFER) != QTI_NOT_EQUAL) {
+        return autoTypeInfo;
     }
 
     return sourceTypeInfo && QoreTypeInfo::hasType(sourceTypeInfo) ? sourceTypeInfo : autoTypeInfo;

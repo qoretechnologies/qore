@@ -24218,7 +24218,8 @@ static bool qore_ir_keep_stream_type(const QoreTypeInfo* source, const QoreTypeI
     return QoreTypeInfo::hasType(element) && !qore_ir_map_value_type_is_exact(element)
         && (QoreTypeInfo::getReturnComplexListOrNothing(source) == element
             || QoreTypeInfo::getAbstractIteratorElementType(source) == element
-            || QoreTypeInfo::getUniqueReturnComplexBuffer(source) == element);
+            || QoreTypeInfo::getComplexBufferValueType(
+                QoreTypeInfo::getUniqueReturnComplexBuffer(source)) == element);
 }
 
 QoreIRValue QoreIRLowering::lowerHashMapImpl(const QoreValue& expr, std::string& error) {
