@@ -83,12 +83,12 @@ public class JinaSchema {
         #! Where the vendored schema came from
         const Provenance = <JinaSchemaProvenanceInfo>{
             "source_url": "https://api.jina.ai/openapi.json",
-            "source_sha256": "87677e535552b380947607577f5c806fca1d1a90f528a2d5778bc5d725d8fc7f",
-            "source_size": 102860,
-            "imported": 2026-09-07,
-            "source_paths": 17,
-            "source_operations": 19,
-            "source_schemas": 57,
+            "source_sha256": "b740eed1d068ee3459f465bed8acc6aa86c92db4164ed920ced15042f2f6c2c3",
+            "source_size": 95205,
+            "imported": 2026-12-27,
+            "source_paths": 11,
+            "source_operations": 12,
+            "source_schemas": 58,
             "source_webhooks": 0,
             "api_version": "2026.07.27.1603",
         };
