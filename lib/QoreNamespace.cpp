@@ -2354,10 +2354,20 @@ int QoreNamespaceList::parseInitEnums() {
     return err;
 }
 
+//! Returns the namespaces for a walk, as namespaces can be added to the list meanwhile
+static std::vector<QoreNamespace*> qore_namespaces_to_walk(const nsmap_t& nsmap) {
+    std::vector<QoreNamespace*> rv;
+    rv.reserve(nsmap.size());
+    for (const auto& i : nsmap) {
+        rv.push_back(i.second);
+    }
+    return rv;
+}
+
 int QoreNamespaceList::parseInitConstants() {
     int err = 0;
-    for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
-        if (i->second->priv->parseInitConstants() && !err) {
+    for (QoreNamespace* ns : qore_namespaces_to_walk(nsmap)) {
+        if (ns->priv->parseInitConstants() && !err) {
             err = -1;
         }
     }
@@ -2381,8 +2391,8 @@ int QoreNamespaceList::parseInitTypedefs() {
 
 int QoreNamespaceList::parseInit() {
     int err = 0;
-    for (auto& i : nsmap) {
-        if (i.second->priv->parseInit() && !err) {
+    for (QoreNamespace* ns : qore_namespaces_to_walk(nsmap)) {
+        if (ns->priv->parseInit() && !err) {
             err = -1;
         }
     }
@@ -5640,8 +5650,8 @@ int qore_ns_private::parseCheckConstantRedeclarationTree() {
     if (!pending_const_redecls.empty() && parseCheckConstantRedeclarations()) {
         err = -1;
     }
-    for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i) {
-        if (i->second->priv->parseCheckConstantRedeclarationTree() && !err) {
+    for (QoreNamespace* ns : qore_namespaces_to_walk(nsl.nsmap)) {
+        if (ns->priv->parseCheckConstantRedeclarationTree() && !err) {
             err = -1;
         }
     }

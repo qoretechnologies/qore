@@ -2258,11 +2258,9 @@ void ConstantList::parseAdd(const QoreProgramLocation* loc, const std::string& n
 
 int ConstantList::parseInit() {
     int err = 0;
-    for (cnemap_t::iterator i = cnemap.begin(), e = cnemap.end(); i != e; ++i) {
-        //printd(5, "ConstantList::parseInit() this: %p '%s' %p (class: %p '%s' ns: %p '%s')\n", this, i->first,
-        //  i->second->node, ptr.getClass(), ptr.getClass() ? ptr.getClass()->name.c_str() : "n/a", ptr.getNs(),
-        //  ptr.getNs() ? ptr.getNs()->name.c_str() : "n/a");
-        if (i->second->parseInit(ptr) && !err) {
+    // by index: constants can be appended meanwhile, which are initialized already
+    for (size_t i = 0, e = cnemap.size(); i < e; ++i) {
+        if ((cnemap.begin() + i)->second->parseInit(ptr) && !err) {
             err = -1;
         }
     }
