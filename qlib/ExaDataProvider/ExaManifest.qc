@@ -33,9 +33,9 @@ public namespace ExaDataProvider {
     Exa's document types nearly everything correctly, and the two things it does not are both worth
     knowing:
 
-    - Six fields lose their enum to the <tt>anyOf: [enum, null]</tt> pattern - a nullable enum, which is
+    - Some fields lose their enum to the <tt>anyOf: [enum, null]</tt> pattern - a nullable enum, which is
       the vendor saying "one of these, or nothing".  The values are restored, and the fields are not
-      creatable, because Exa rejects anything else.
+      creatable.  Search type also accepts a free string alongside the named modes.
     - Every collection answers the same <tt>{data, hasMore, nextCursor}</tt> envelope and pages with
       \c cursor and \c limit, but nothing in the document says the identifiers in one operation are the
       objects another one lists.  The reference data below is what turns them into dropdowns.
@@ -110,8 +110,9 @@ public class ExaManifest {
             <AllowedValueInfo>{"value": "people", "display_name": "People"},
         );
 
-        #! How hard Exa works on a search, restored from the schema's own enum
+        #! Named search modes from the schema
         const SearchTypeValues = (
+            <AllowedValueInfo>{"value": "lite", "display_name": "Lite"},
             <AllowedValueInfo>{"value": "instant", "display_name": "Instant"},
             <AllowedValueInfo>{"value": "fast", "display_name": "Fast"},
             <AllowedValueInfo>{"value": "auto", "display_name": "Automatic"},
@@ -151,7 +152,7 @@ public class ExaManifest {
             <AllowedValueInfo>{"value": "high",    "display_name": "High"},
             <AllowedValueInfo>{"value": "xhigh",   "display_name": "Very high"},
             <AllowedValueInfo>{"value": "auto",    "display_name": "Automatic"},
-            <AllowedValueInfo>{"value": "max",     "display_name": "Maximum"},
+            <AllowedValueInfo>{"value": "ultra",   "display_name": "Ultra"},
         );
 
         #! Search monitor statuses, named rather than shown as raw tokens
@@ -203,7 +204,7 @@ public class ExaManifest {
                 "records_path": "data",
                 "value_field": "id",
                 "display_field": "name",
-                "desc": "search monitors for this team",
+                "desc": "monitors for this team",
             },
             # a run only means anything inside its monitor, so this listing is scoped by the monitor the
             # user has already chosen; the start time reads as "which cycle" where a run ID does not
@@ -215,7 +216,7 @@ public class ExaManifest {
                 "records_path": "data",
                 "value_field": "id",
                 "display_field": "startedAt",
-                "desc": "cycles the selected search monitor has run",
+                "desc": "cycles the selected monitor has run",
             },
         };
 
@@ -251,6 +252,7 @@ public class ExaManifest {
                         "desc": "How hard Exa works on the query, trading latency and cost against "
                             "quality.  `auto` lets Exa choose.",
                         "allowed_values": SearchTypeValues,
+                        "allowed_values_creatable": True,
                         "preselected": True,
                     },
                     "category": <RestSchemaFieldOverlayInfo>{
@@ -551,7 +553,7 @@ public class ExaManifest {
                     "until it can answer, rather than returning a single search's results.\n\n"
                     "Use this where **Answer a Question** is not enough - a question that needs several "
                     "searches, or one whose answer has to be assembled from many pages.  `effort` is "
-                    "the budget: `minimal` is quick and shallow, `max` keeps working.\n\n"
+                    "the budget: `minimal` is quick and shallow, `ultra` is the highest effort.\n\n"
                     "The run is asynchronous; read it with **Get a Research Run**.  Set `outputSchema` "
                     "to get structured data back rather than prose.",
                 "groups": (GroupAgent,),
@@ -670,7 +672,7 @@ public class ExaManifest {
                 "short_desc": "End a research run early but keep its results",
                 "desc": "Ends a running research run early and returns what the agent has gathered so "
                     "far - the difference from **Cancel a Research Run**, which discards it.\n\n"
-                    "Exa supports this only for `max` effort runs.",
+                    "Exa supports this for `high`, `xhigh` and `ultra` effort runs.",
                 "groups": (GroupAgent,),
                 "fields": {
                     "id": <RestSchemaFieldOverlayInfo>{
@@ -796,20 +798,17 @@ public class ExaManifest {
                 },
             },
 
-            # ------------------------------------------------------------------------ search monitors
+            # ------------------------------------------------------------------------ monitors
             <RestSchemaActionInfo>{
                 "action": "create-monitor",
                 "method": "POST",
                 "path": "/monitors",
-                "display_name": "Create a search monitor",
-                "short_desc": "Run a search on a schedule and deliver new results to a webhook",
-                "desc": "Creates a monitor: a search Exa re-runs on a schedule, delivering what is new "
-                    "to your webhook.\n\n"
-                    "Exa only sends what you have not already seen - it filters by date since the last "
-                    "run and removes near-duplicates - so this is how a query becomes a feed rather "
-                    "than something a caller has to poll and de-duplicate itself.",
+                "display_name": "Create a monitor",
+                "short_desc": "Monitor a search or web pages and deliver changes to a webhook",
+                "desc": "Choose a search with `search`, or set `type` to `url` and provide `url` or `urls` "
+                    "to watch specific pages.  Exa delivers changes to your webhook.",
                 "groups": (GroupMonitors,),
-                "field_order": ("name", "search", "trigger", "webhook"),
+                "field_order": ("name", "type", "search", "url", "urls", "instructions", "trigger", "webhook"),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Name",
@@ -860,9 +859,9 @@ public class ExaManifest {
                 "action": "list-monitors",
                 "method": "GET",
                 "path": "/monitors",
-                "display_name": "List search monitors",
-                "short_desc": "List the search monitors for this team",
-                "desc": "Lists search monitors, optionally narrowed by status, name or metadata.",
+                "display_name": "List monitors",
+                "short_desc": "List the monitors for this team",
+                "desc": "Lists monitors, optionally narrowed by status, name or metadata.",
                 "groups": (GroupMonitors,),
                 "fields": PagingFields + {
                     "status": <RestSchemaFieldOverlayInfo>{
@@ -886,9 +885,9 @@ public class ExaManifest {
                 "action": "get-monitor",
                 "method": "GET",
                 "path": "/monitors/{id}",
-                "display_name": "Get a search monitor",
-                "short_desc": "Get one search monitor",
-                "desc": "Returns one search monitor, its schedule and its webhook.",
+                "display_name": "Get a monitor",
+                "short_desc": "Get one monitor",
+                "desc": "Returns one monitor, its schedule and its webhook.",
                 "groups": (GroupMonitors,),
                 "fields": {
                     "id": <RestSchemaFieldOverlayInfo>{
@@ -903,13 +902,15 @@ public class ExaManifest {
                 "action": "update-monitor",
                 "method": "PATCH",
                 "path": "/monitors/{id}",
-                "display_name": "Update a search monitor",
-                "short_desc": "Change a monitor's search, schedule or status",
-                "desc": "Updates a search monitor.  Use `status` to pause it without deleting it: a "
+                "display_name": "Update a monitor",
+                "short_desc": "Change a monitor's pages, search, schedule or status",
+                "desc": "Updates a monitor.  Use `status` to pause it without deleting it: a "
                     "paused monitor keeps its definition and stops running.  Omit a field to leave it "
                     "unchanged.",
                 "groups": (GroupMonitors,),
                 "fields": {
+                    # A patch cannot change the monitor kind. The schema declares type as {not: {}}.
+                    "type": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Monitor",
                         "short_desc": "The monitor to update",
@@ -952,9 +953,9 @@ public class ExaManifest {
                 "action": "delete-monitor",
                 "method": "DELETE",
                 "path": "/monitors/{id}",
-                "display_name": "Delete a search monitor",
-                "short_desc": "Delete a search monitor",
-                "desc": "Deletes a search monitor.  Results already delivered to the webhook are "
+                "display_name": "Delete a monitor",
+                "short_desc": "Delete a monitor",
+                "desc": "Deletes a monitor.  Results already delivered to the webhook are "
                     "unaffected.",
                 "groups": (GroupMonitors,),
                 "fields": {
@@ -1006,9 +1007,9 @@ public class ExaManifest {
                 "action": "trigger-monitor",
                 "method": "POST",
                 "path": "/monitors/{id}/trigger",
-                "display_name": "Run a search monitor now",
+                "display_name": "Run a monitor now",
                 "short_desc": "Run a monitor immediately, whatever its schedule says",
-                "desc": "Runs a search monitor immediately rather than waiting for its next scheduled "
+                "desc": "Runs a monitor immediately rather than waiting for its next scheduled "
                     "cycle.  New results are delivered to its webhook as usual.",
                 "groups": (GroupMonitors,),
                 "fields": {
@@ -1024,9 +1025,9 @@ public class ExaManifest {
                 "action": "list-monitor-runs",
                 "method": "GET",
                 "path": "/monitors/{id}/runs",
-                "display_name": "List search monitor runs",
-                "short_desc": "List the cycles a search monitor has run",
-                "desc": "Lists the cycles a search monitor has run, newest first, with what each one "
+                "display_name": "List monitor runs",
+                "short_desc": "List the cycles a monitor has run",
+                "desc": "Lists the cycles a monitor has run, newest first, with what each one "
                     "found.",
                 "groups": (GroupMonitors,),
                 "fields": PagingFields + {
@@ -1042,9 +1043,9 @@ public class ExaManifest {
                 "action": "get-monitor-run",
                 "method": "GET",
                 "path": "/monitors/{id}/runs/{runId}",
-                "display_name": "Get a search monitor run",
-                "short_desc": "Get one cycle of a search monitor",
-                "desc": "Returns one cycle of a search monitor, including what it found and why it "
+                "display_name": "Get a monitor run",
+                "short_desc": "Get one cycle of a monitor",
+                "desc": "Returns one cycle of a monitor, including what it found and why it "
                     "failed if it did.",
                 "groups": (GroupMonitors,),
                 "fields": {

@@ -98,7 +98,9 @@ public class SGLangFlushCacheDataProvider inherits SGLangDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("POST", "flush_cache", {}).body;
+        auto body = doNativeCommand("POST", SGLangRestClient::SGLangRestClientBase::FlushCacheEndpoint, {}).body;
+        # the server answers with a plain text
+        return body.typeCode() == NT_HASH ? body : {"message": body.typeCode() == NT_BINARY ? body.toString() : body};
     }
 }
 }

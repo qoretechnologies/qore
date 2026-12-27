@@ -26,7 +26,7 @@ import unittest
 import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS as ALL_NIGHTLY_JOBS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCKER_TEST = ROOT / "examples/test/docker_test"
@@ -36,6 +36,9 @@ STATUS_SCRIPT = DOCKER_TEST / "ci-github-status.sh"
 TEST_UBUNTU = DOCKER_TEST / "test-ubuntu.sh"
 MODES = ["ast", "ir", "jit", "tiered"]
 ALERT_TITLE = "Nightly CI: the security tests failed"
+# the job of the nightly pipeline of the vendors' API documents (design/ci-vendor-api-documents.md)
+VENDOR_JOB = "vendor-api-documents"
+NIGHTLY_JOBS = ALL_NIGHTLY_JOBS - {VENDOR_JOB}
 # the jobs of the nightly pipeline besides NIGHTLY_JOBS
 SHARED_JOBS = {"resolve-qore-test-base-images", "build-ubuntu-amd64", "pipeline-passed", "github-status"}
 
@@ -46,7 +49,8 @@ NIGHTLY = {"CI_PIPELINE_SOURCE": "schedule", "CI_COMMIT_BRANCH": "develop", "CI_
            "QORE_CI_NIGHTLY": "security"}
 # a schedule without the variable is an ordinary pipeline
 SCHEDULE = {"CI_PIPELINE_SOURCE": "schedule", "CI_COMMIT_BRANCH": "develop", "CI_COMMIT_REF_PROTECTED": "true"}
-# a schedule with another value of the variable is an ordinary pipeline as well
+VENDOR_API = dict(SCHEDULE, QORE_CI_NIGHTLY="vendor-api")
+# a schedule with another value of the variable has the jobs of an ordinary pipeline; its first job fails
 OTHER_VALUE = dict(SCHEDULE, QORE_CI_NIGHTLY="Security")
 MERGE_REQUEST = {"CI_PIPELINE_SOURCE": "merge_request_event", "QORE_CI_NIGHTLY": "security"}
 
@@ -134,10 +138,14 @@ class NightlyPipelineConfigTest(unittest.TestCase):
         self.assertLessEqual(NIGHTLY_JOBS | SHARED_JOBS, self.jobs)
         self.assertEqual(NIGHTLY_JOBS | SHARED_JOBS, self.pipeline(NIGHTLY))
         # tree-already-tested runs only for a push to develop
-        self.assertEqual(self.jobs - NIGHTLY_JOBS, self.pipeline(PUSH))
-        self.assertEqual(self.jobs - NIGHTLY_JOBS - {"tree-already-tested"}, self.pipeline(BRANCH_PUSH))
-        self.assertEqual(self.jobs - NIGHTLY_JOBS - {"tree-already-tested"}, self.pipeline(SCHEDULE))
-        self.assertEqual(self.jobs - NIGHTLY_JOBS - {"tree-already-tested"}, self.pipeline(OTHER_VALUE))
+        ordinary = self.jobs - ALL_NIGHTLY_JOBS
+        self.assertEqual(ordinary, self.pipeline(PUSH))
+        self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(BRANCH_PUSH))
+        self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(SCHEDULE))
+        self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(OTHER_VALUE))
+        # the pipeline of the vendors' API documents builds nothing
+        self.assertEqual({VENDOR_JOB} | SHARED_JOBS - {"build-ubuntu-amd64"}, self.pipeline(VENDOR_API))
+        self.assertEqual(set(), self.pipeline(dict(MERGE_REQUEST, QORE_CI_NIGHTLY="vendor-api")))
         # no merge request pipeline, also with the variable
         self.assertEqual(set(), self.pipeline(MERGE_REQUEST))
 
@@ -145,7 +153,8 @@ class NightlyPipelineConfigTest(unittest.TestCase):
         # a job that needs a job that is not in its pipeline makes GitLab refuse the pipeline, unless the need is
         # optional
         for name, variables in (("push", PUSH), ("branch", BRANCH_PUSH), ("nightly", NIGHTLY),
-                                ("schedule", SCHEDULE), ("other value", OTHER_VALUE)):
+                                ("schedule", SCHEDULE), ("other value", OTHER_VALUE),
+                                ("vendor-api", VENDOR_API)):
             jobs = self.pipeline(variables)
             for job in sorted(jobs):
                 for needed, fields in needs(self.blocks[job]).items():
@@ -257,17 +266,24 @@ class NightlyStatusTest(unittest.TestCase):
             env = {"PATH": "{}:{}".format(tmp, os.environ.get("PATH", "/usr/bin:/bin")), "REPO_NAME": "qore",
                    "CI_COMMIT_SHA": "0123abcd", "CI_PIPELINE_URL": "https://ci/p/8", "GITHUB_ACCESS_TOKEN": "tok",
                    "QORE_CI_NIGHTLY": "security"}
-            for mode in ("pending", "passed", "final"):
-                with self.subTest(mode=mode):
-                    result = subprocess.run(["sh", str(STATUS_SCRIPT), mode], cwd=tmp, env=env,
-                                            capture_output=True, text=True, timeout=60)
-                    self.assertEqual(0, result.returncode, result.stderr)
-                    self.assertIn("nightly pipeline (QORE_CI_NIGHTLY=security)", result.stdout)
-                    self.assertFalse(log.exists(), "a status was posted")
-                    self.assertFalse((tmp / "ci-pipeline-passed").exists())
-            # another value of the variable is an ordinary pipeline, which posts its status
+            for value in ("security", "vendor-api", "Security", "vendor-api ", "1"):
+                for mode in ("pending", "passed", "final"):
+                    with self.subTest(value=value, mode=mode):
+                        result = subprocess.run(["sh", str(STATUS_SCRIPT), mode], cwd=tmp,
+                                                env=dict(env, QORE_CI_NIGHTLY=value), capture_output=True, text=True,
+                                                timeout=60)
+                        if value in ("security", "vendor-api"):
+                            self.assertEqual(0, result.returncode, result.stderr)
+                            self.assertIn("nightly pipeline (QORE_CI_NIGHTLY={})".format(value), result.stdout)
+                        else:
+                            # a schedule with a wrong value fails: its first job runs the script
+                            self.assertEqual(2, result.returncode)
+                            self.assertIn("QORE_CI_NIGHTLY must be security, vendor-api or not set", result.stderr)
+                        self.assertFalse(log.exists(), "a status was posted")
+                        self.assertFalse((tmp / "ci-pipeline-passed").exists())
+            # a pipeline without the variable posts its status
             result = subprocess.run(["sh", str(STATUS_SCRIPT), "pending"], cwd=tmp,
-                                    env=dict(env, QORE_CI_NIGHTLY="Security"), capture_output=True, text=True,
+                                    env=dict(env, QORE_CI_NIGHTLY=""), capture_output=True, text=True,
                                     timeout=60)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("statuses/0123abcd", log.read_text())
@@ -412,6 +428,58 @@ class NightlyAlertTest(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("GITHUB_ACCESS_TOKEN is not set", result.stderr)
         self.assertEqual([], requests)
+
+
+class TreeAlreadyTestedTest(unittest.TestCase):
+    """tree-already-tested.sh ends the jobs of a pipeline only for a tree that the pipeline of a push has passed"""
+
+    # answers as GitLab does: the pipelines of the commit with the status and the source that the address names
+    CURL = """#!{python}
+import json, os, sys, urllib.parse
+query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(sys.argv[-1]).query))
+print(json.dumps([p for p in json.loads(os.environ["PIPELINES"])
+                  if all(p[key] == query[key] for key in ("sha", "status", "source") if key in query)],
+                 separators=(",", ":")))
+"""
+
+    def check(self, *pipelines):
+        """Returns the variables written for the head of a repository with the given (source, status) pipelines"""
+        with tempfile.TemporaryDirectory(prefix="qore-tree-tested-") as tmp:
+            env = {"PATH": tmp + ":" + os.environ["PATH"], "HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1"}
+            curl = Path(tmp, "curl")
+            curl.write_text(self.CURL.replace("{python}", sys.executable))
+            curl.chmod(0o755)
+            repo = Path(tmp, "repo")
+            repo.mkdir()
+
+            def run(*command):
+                return subprocess.run(command, cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      text=True, check=True, timeout=60).stdout
+
+            run("git", "init", "-q")
+            run("git", "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "x")
+            sha = run("git", "rev-parse", "HEAD").strip()
+            env.update(CI_API_V4_URL="http://127.0.0.1:9/api/v4", CI_PROJECT_ID="1", CI_JOB_TOKEN="x",
+                       CI_PIPELINE_ID="100", PIPELINES=json.dumps(
+                           [{"id": 200 + i, "sha": sha, "status": status, "source": source}
+                            for i, (source, status) in enumerate(pipelines)]))
+            out = run("sh", str(DOCKER_TEST / "tree-already-tested.sh"))
+            lines = (repo / "tree-tested.env").read_text().splitlines()
+            return dict(line.split("=", 1) for line in lines), sha, out
+
+    def test_only_a_push_counts(self):
+        for pipelines in ((), (("schedule", "success"),), (("web", "success"),), (("api", "success"),),
+                          (("push", "failed"), ("schedule", "success"))):
+            with self.subTest(pipelines=pipelines):
+                variables, _, out = self.check(*pipelines)
+                self.assertEqual({"QORE_TREE_TESTED_CHECKED": "1"}, variables)
+                self.assertIn("running the full pipeline", out)
+
+    def test_the_pipeline_of_a_push_counts(self):
+        variables, sha, out = self.check(("schedule", "success"), ("push", "success"))
+        self.assertEqual({"QORE_TREE_TESTED_CHECKED": "1", "QORE_TREE_TESTED_IN": "201",
+                          "QORE_TREE_TESTED_SHA": sha}, variables)
+        self.assertIn("already passed in pipeline 201", out)
 
 
 if __name__ == "__main__":

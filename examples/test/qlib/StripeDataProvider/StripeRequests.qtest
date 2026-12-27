@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  StripeRequests.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires DataProvider
+%requires QUnit
+%requires RestActionTestServer
+%requires StripeDataProvider
+%requires StripeRestClient
+%requires json
+
+%exec-class StripeRequestsTest
+
+#! Requests as a server receives them (all values are made up)
+public class StripeRequestsTest inherits QUnit::Test {
+    private {
+        RestActionServer server();
+        StripeDataProvider stripe;
+    }
+
+    constructor() : Test("StripeRequestsTest", "1.0") {
+        stripe = new StripeDataProvider(new StripeRestClientIo({"api_key": "made-up", "url": server.url}));
+        addTestCase("the payment method types of a payment", \paymentTest());
+        addTestCase("the API version of a connection", \versionTest());
+        set_return_value(main());
+    }
+
+    private paymentTest() {
+        server.handler.setAnswer("POST /v1/payment_intents", {
+            "id": "pi_1",
+            "object": "payment_intent",
+            "amount": 1000,
+            "currency": "eur",
+            "status": "requires_payment_method",
+        });
+        AbstractDataProvider create = stripe.getChildProviderEx("create-payment-intent");
+        foreach string option in (("allowed_payment_method_types", "excluded_payment_method_types")) {
+            auto resp = create.doRequest({"amount": 1000, "currency": "eur", option: ("card", "sepa_debit")});
+            assertEq("pi_1", resp.id);
+            hash<ReceivedRequest> req = server.takeRequest();
+            assertEq("2026-09-30.endive", req.hdr."stripe-version");
+            hash<auto> form = parse_uri_query("x?" + req.body).params;
+            assertEq({"amount": "1000", "currency": "eur", option + "[0]": "card", option + "[1]": "sepa_debit"},
+                form);
+        }
+
+        # this version of the API refuses the former option, so it is refused before a request is made
+        assertThrows("REST-SCHEMA-ACTION-ERROR", "has no option \"payment_method_types\"", \create.doRequest(),
+            {"amount": 1000, "currency": "eur", "payment_method_types": ("card",)});
+        assertEq((), server.handler.takeRequests(), "nothing is sent");
+    }
+
+    #! A connection that names a version keeps it
+    private versionTest() {
+        server.handler.setAnswer("GET /v1/customers/cus_1", {"id": "cus_1", "object": "customer"});
+        foreach hash<auto> row in (
+            {"options": {}, "version": "2026-09-30.endive"},
+            {"options": {"stripe_version": "2026-07-29.dahlia"}, "version": "2026-07-29.dahlia"},
+        ) {
+            StripeDataProvider prov(new StripeRestClientIo({"api_key": "made-up", "url": server.url}
+                + row.options));
+            assertEq("cus_1", prov.getChildProviderEx("get-customer").doRequest({"customer": "cus_1"}).id);
+            assertEq(row.version, server.takeRequest().hdr."stripe-version");
+        }
+    }
+}

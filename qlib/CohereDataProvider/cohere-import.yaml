@@ -2,7 +2,7 @@
 # Re-import a reviewed upstream revision and check action drift.
 documents:
   - name: Cohere
-    source: https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/f19a6485639746f919d2b7fc2b63b476e2f39490/cohere-openapi.yaml
+    source: https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/986577d33f1f4d58bbaf5a7c6ee5121db13dc0cd/cohere-openapi.yaml
     output: cohere-openapi.yaml
     manifest: CohereDataProvider:CohereManifest::Manifest
     provenance: CohereSchema.qc

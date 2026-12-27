@@ -102,10 +102,9 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
     the action set itself; see
     @ref LlamaParseDataProvider::LlamaParseManifest "LlamaParseManifest" for what is exported and why.
 
-    Two children are hand-written, because neither can be generated:
+    Two children are hand-written.
 
-    - \c upload-file sends a \c multipart/form-data body, which
-      @ref restschemaactionsintro "RestSchemaActions" does not support
+    - \c upload-file accepts a local file path or in-memory data
     - \c parse-document parses a document and waits for the result, where the generated
       \c parse-file returns as soon as the job is started
 

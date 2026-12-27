@@ -32,7 +32,7 @@
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) RestSchemaActions
-%requires StripeRestClient
+%requires StripeRestClient >= 1.2
 %requires RestClientIo
 
 %requires json >= 3.0
@@ -40,7 +40,7 @@
 module StripeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Stripe";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -327,13 +327,13 @@ module StripeDataProvider {
     cannot alter the contract of an action that existing workflows already call:
 
     |!Property|!Value
-    |Source|https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json
-    |SHA-256|\c 3653ad45bbec54fcbe461c541c908355b715018bdf455a0e11b27bedb2cbdee5
-    |Stripe API version|\c 2026-07-29.dahlia
-    |Imported|2026-08-08
+    |Source|https://raw.githubusercontent.com/stripe/openapi/2b75040c793dde22a3382eed6054a4bdbcf6e028/openapi/spec3.json
+    |SHA-256|\c 7cff4cc46d0654101a36a3302f7544640f5f73e4f3cad6f264f0e23c19fa1776
+    |Stripe API version|\c 2026-09-30.endive
+    |Imported|2026-12-27
 
-    The committed copy is pruned to the exported operations and everything they reference - 21 of 416
-    paths and 1022 of 1440 component schemas.  That is not only a size reduction: parsing the full
+    The committed copy is pruned to the exported operations and everything they reference - 21 of 431
+    paths and 1079 of 1538 component schemas.  That is not only a size reduction: parsing the full
     document takes around 45 seconds, which is not a reasonable cost for an application exposing a few
     dozen operations.
 
@@ -413,6 +413,12 @@ module StripeDataProvider {
       upgrade, a quantity change, a trial ending and a failed payment alike.
 
     @section stripedataproviderrelnotes Release Notes
+
+    @subsection stripedataproviderv1_3 StripeDataProvider v1.3
+    - updated the module to version \c 2026-09-30.endive of the Stripe API (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>):
+      - \c create-payment-intent no longer has the option \c payment_method_types, which Stripe refuses as of
+        this version; use \c allowed_payment_method_types or \c excluded_payment_method_types instead
+      - invoices and subscriptions have \c status_details, and payment intents have \c payment_record
 
     @subsection stripedataproviderv1_2 StripeDataProvider v1.2
     - webhook deliveries are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module

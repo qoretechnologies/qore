@@ -266,6 +266,64 @@ class TestConfluenceNewPageProvider inherits ConfluenceDataProvider::ConfluenceN
     }
 }
 
+#! A client for a service that filters tasks by their dates: the bounds are inclusive, in epoch milliseconds
+class TaskDateRestClient inherits FakeConfluenceRestClient {
+    public {
+        #! The times of the tasks 1 to 5
+        const Times = (
+            "2026-03-01T11:59:59.000Z",
+            "2026-03-01T11:59:59.999Z",
+            "2026-03-01T12:00:00.000Z",
+            "2026-03-01T12:00:00.001Z",
+            "2026-03-01T12:00:01.000Z",
+        );
+
+        #! The fields and their options without "-from" and "-to"
+        const Fields = {
+            "createdAt": "created-at",
+            "dueAt": "due-at",
+            "completedAt": "completed-at",
+        };
+
+        #! Tasks that are returned before the others for a request without bounds
+        list<hash<auto>> first = ();
+
+        #! If only the tasks in \c first are returned
+        bool only_first = False;
+    }
+
+    private hash<RestClient::RestResponseInfo> record(string method, string path, auto body, *hash<auto> hdr) {
+        list<hash<auto>> tasks = ();
+        if (method == "GET") {
+            if (path !~ /-at-(from|to)=/) {
+                tasks += first;
+            }
+            foreach string time in (only_first ? () : Times) {
+                int ms = (date(time) - 1970-01-01Z).durationMilliseconds();
+                bool ok = True;
+                foreach string option in (Fields.iterator()) {
+                    *int from = bound(path, option + "-from");
+                    *int to = bound(path, option + "-to");
+                    if ((exists from && ms < from) || (exists to && ms > to)) {
+                        ok = False;
+                    }
+                }
+                if (ok) {
+                    tasks += {"id": string($# + 1), "status": "incomplete"} + (map {$1: time}, keys Fields);
+                }
+            }
+        }
+        default_response = {"body": method == "GET" ? {"results": tasks} : {}};
+        return FakeConfluenceRestClient::record(method, path, body, hdr);
+    }
+
+    #! Returns the number given with one of the options
+    *int bound(string path, string name) {
+        *list<*string> m = regex_extract(path, "[?&]" + name + "=([^&]+)");
+        return m ? int(m[0]) : NOTHING;
+    }
+}
+
 public class ConfluenceDataProviderTest inherits QUnit::Test {
     public {
         #! The action IDs the TypeScript application this module replaces exported
@@ -308,6 +366,7 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
         addTestCase("dates in record tables", \recordTableDateTest());
+        addTestCase("the dates of tasks", \taskDateTest());
         addTestCase("read-only record tables", \readOnlyTableTest());
         set_return_value(main());
     }
@@ -889,6 +948,127 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
             table.deleteRecords(DataProvider::parseDpqlExpression('@createdAt < "soon"'));
         });
         assertEq((), rest.requests);
+    }
+
+    # Confluence documents the bounds as inclusive and in milliseconds: ">=" and "<=" are answered by the service
+    private taskDateTest() {
+        TaskDateRestClient rest();
+        AbstractDataProvider table = (new ConfluenceDataProvider::ConfluenceDataProvider(rest)).getChildProviderEx(
+            ConfluenceDataProvider::ConfluenceDataProvider::TablesChildName).getChildProviderEx("tasks");
+        # 2026-03-01T12:00:00Z in epoch milliseconds
+        const int Noon = 1772366400000;
+        const int NoonSeconds = 1772366400;
+        assertEq(2026-03-01T12:00:00Z, 1970-01-01Z + milliseconds(Noon));
+
+        foreach hash<auto> field in (TaskDateRestClient::Fields.pairIterator()) {
+            foreach list<auto> i in ((
+                # operator and value, tasks, the numbers given for "-from" and for "-to"
+                (">= 2026-03-01T12:00:00Z", ("3", "4", "5"), Noon, NOTHING),
+                ("<= 2026-03-01T12:00:00Z", ("1", "2", "3"), NOTHING, Noon),
+                (">= 2026-03-01T12:00:00.001Z", ("4", "5"), Noon + 1, NOTHING),
+                ("<= 2026-03-01T11:59:59.999Z", ("1", "2"), NOTHING, Noon - 1),
+                # a time between two milliseconds: the task at the millisecond before it is not later
+                (">= 2026-03-01T12:00:00.000001Z", ("4", "5"), Noon + 1, NOTHING),
+                (">= 2026-03-01T11:59:59.999999Z", ("3", "4", "5"), Noon, NOTHING),
+                ("<= 2026-03-01T12:00:00.000999Z", ("1", "2", "3"), NOTHING, Noon),
+                # text with a time zone
+                (">= \"2026-03-01T14:00:00+02:00\"", ("3", "4", "5"), Noon, NOTHING),
+                ("<= \"2026-03-01T12:00:00.000999Z\"", ("1", "2", "3"), NOTHING, Noon),
+                # a number is not sent, as its unit is not known, and it is no value of a field for a date: a value in
+                # a condition must have the type of its field, and a search finds nothing with any other
+                (sprintf(">= %d", NoonSeconds), (), NOTHING, NOTHING),
+                (sprintf("<= %d", NoonSeconds), (), NOTHING, NOTHING),
+                (sprintf(">= %d", Noon), (), NOTHING, NOTHING),
+                (sprintf("<= %d", Noon), (), NOTHING, NOTHING),
+                (sprintf("> %d", NoonSeconds), (), NOTHING, NOTHING),
+                (sprintf("< %d", Noon), (), NOTHING, NOTHING),
+                # Confluence gets no bound: the condition is only evaluated here
+                ("> 2026-03-01T12:00:00Z", ("4", "5"), NOTHING, NOTHING),
+                ("< 2026-03-01T12:00:00Z", ("1", "2"), NOTHING, NOTHING),
+            )) {
+                rest.reset();
+                string label = field.key + " " + i[0];
+                assertEq(i[1], (map $1.id, table.searchRecords(DataProvider::parseDpqlExpression("@" + label))),
+                    label);
+                assertEq(1, rest.requests.size(), label);
+                assertEq(i[2], rest.bound(rest.last().path, field.value + "-from"), label + ": from");
+                assertEq(i[3], rest.bound(rest.last().path, field.value + "-to"), label + ": to");
+            }
+
+            # both bounds
+            rest.reset();
+            assertEq(("3",), (map $1.id, table.searchRecords(DataProvider::parseDpqlExpression(sprintf(
+                "@%s >= 2026-03-01T12:00:00Z && @%s <= 2026-03-01T12:00:00Z", field.key, field.key)))), field.key);
+            assertEq(Noon, rest.bound(rest.last().path, field.value + "-from"), field.key);
+            assertEq(Noon, rest.bound(rest.last().path, field.value + "-to"), field.key);
+
+            # a value that is no point in time: Confluence gets no bound, a search finds nothing, and an update is
+            # refused before the first change
+            foreach string text in (("2026-02-30T12:00:00Z", "2026-13-01T12:00:00Z", "2026-03-01T25:00:00+01:00",
+                    "soon")) {
+                foreach string op in (">=", "<=") {
+                    string label = sprintf("%s %s \"%s\"", field.key, op, text);
+                    hash<DataProvider::DataProviderExpression> cond = DataProvider::parseDpqlExpression("@" + label);
+                    rest.reset();
+                    assertEq((), (map $1.id, table.searchRecords(cond)), label);
+                    assertEq(1, rest.requests.size(), label);
+                    assertNothing(rest.last().path =~ x/(-at-(?:from|to)=)/, label + ": no bound");
+                    rest.reset();
+                    assertThrows("UPDATE-RECORDS-ERROR", sprintf("WHERE-ERROR.*field \"%s\"", field.key), sub () {
+                        table.updateRecords({"status": "complete"}, cond);
+                    }, NOTHING, label);
+                    assertEq((), (map $1.method, rest.requests, $1.method != "GET"), label + ": nothing is changed");
+                }
+            }
+
+            # an update with a number, in seconds or in milliseconds, is refused before any task is read
+            foreach int number in ((NoonSeconds, Noon)) {
+                foreach string op in (">=", "<=") {
+                    string label = sprintf("%s %s %d", field.key, op, number);
+                    rest.reset();
+                    assertThrows("UPDATE-RECORDS-ERROR", sprintf("WHERE-ERROR.*field \"%s\"", field.key), sub () {
+                        table.updateRecords({"status": "complete"}, DataProvider::parseDpqlExpression("@" + label));
+                    }, NOTHING, label);
+                    assertEq(0, rest.requests.size(), label + ": nothing is read or changed");
+                }
+            }
+
+            # a task without a date: the field is null, or it is left out
+            hash<auto> undated = {"id": "9", "status": "incomplete"}
+                + (map {$1: "2026-03-01T12:00:00Z"}, keys TaskDateRestClient::Fields);
+            foreach hash<auto> task in ((undated + {field.key: NULL}, undated - field.key)) {
+                rest.first = (task,);
+                foreach bool only in (False, True) {
+                    rest.only_first = only;
+                    foreach int number in ((NoonSeconds, Noon, 0)) {
+                        foreach string op in (">=", "<=", ">", "<") {
+                            string expr = sprintf("@%s %s %d", field.key, op, number);
+                            foreach string text in ((expr, "!(" + expr + ")")) {
+                                string label = sprintf("%s, only tasks without a date: %y", text, only);
+                                hash<DataProvider::DataProviderExpression> cond
+                                    = DataProvider::parseDpqlExpression(text);
+                                assertFalse(inlist("9", map $1.id, table.searchRecords(cond)), label);
+                                rest.reset();
+                                assertThrows("UPDATE-RECORDS-ERROR",
+                                    sprintf("WHERE-ERROR.*field \"%s\"", field.key), sub () {
+                                        table.updateRecords({"status": "complete"}, cond);
+                                    }, NOTHING, label);
+                                assertEq(0, rest.requests.size(), label + ": nothing is read or changed");
+                            }
+                        }
+                    }
+                }
+            }
+            rest.first = ();
+            rest.only_first = False;
+
+            # only the tasks that fit are updated
+            rest.reset();
+            assertEq(3, table.updateRecords({"status": "complete"}, DataProvider::parseDpqlExpression(sprintf(
+                "@%s <= 2026-03-01T12:00:00Z", field.key))), field.key);
+            assertEq(("1", "2", "3"), (map ($1.path =~ x/([0-9]+)$/)[0], rest.requests, $1.method == "PUT"),
+                field.key);
+        }
     }
 
     #! The three read-only tables declare what Confluence actually offers, and no more

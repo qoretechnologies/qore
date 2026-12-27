@@ -142,7 +142,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     @section websockethandler_v2_21 Version 2.21
     - a connection whose handler is deleted before the connection ends, or while it ends, is also ended in the server,
       which counts it until then; the stream of an HTTP/2 or HTTP/3 connection of a deleted handler ends at the next
-      message or timeout, and an HTTP/1.1 connection of a deleted handler stays open until the next timeout
+      message or timeout, and an HTTP/1.1 connection of a deleted handler stays open until the next timeout;
+      @ref WebSocketHandler::WebSocketConnection::connectionClosed() "connectionClosed()" is not called for a
+      connection whose handler is deleted before its end starts, as the handler makes the call
     - an error raised by the handler's log does not keep a connection from ending
     - deleting a handler or a connection while other threads end connections raises no \c LOCK-ERROR
     - the setup of a connection that is deleted meanwhile ends with an \c OBJECT-ALREADY-DELETED exception, also while
@@ -1739,6 +1741,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         handler's list and calling @ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl()
         "deregisterConnectionImpl()". getCloseCode() and getCloseReason()
         return the status code and reason with which the connection was closed
+
+        The method is not called for a connection that ends after its handler was deleted
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior
     */

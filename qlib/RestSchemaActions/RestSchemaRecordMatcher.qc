@@ -130,7 +130,9 @@ class RestSchemaRecordMatcher {
         if (op == DP_OP_NOT_IN) {
             # the negation of "in" with the same arguments
             hash<auto> node = getNode(<DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": value.args});
-            return node.ref ? rv + {"op": DP_SEARCH_OP_NOT, "parts": (node,)} : rv + node{"refs", "others"};
+            return node.ref || node.in_args
+                ? rv + {"op": DP_SEARCH_OP_NOT, "parts": (node,)}
+                : rv + node{"refs", "others"};
         }
         if (!Comparisons.hasKey(op)) {
             return rv;
@@ -168,40 +170,116 @@ class RestSchemaRecordMatcher {
         }
     }
 
-    # returns the operands to check with checkUnits() for each record of an update or a delete: the fields for dates,
-    # numbers or boolean values, and the others
+    # returns the operands to check for each record with checkUnits() or isUnitUnknown(): the fields for dates, numbers
+    # or boolean values, and the others
+    #
+    # raises WHERE-ERROR for an update or a delete that compares a field for a date with a number or a boolean value of
+    # the condition, before any record is read
     private:internal *hash<auto> getUnitCheck(string op, list<auto> args) {
         # the question if a field has a value does not depend on the unit of the value
-        if (!write || ((op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE)
-            && (RestSchemaRecordMatcher::isUnset(args[0]) || RestSchemaRecordMatcher::isUnset(args[1])))) {
+        if ((op == DP_SEARCH_OP_EQ || op == DP_SEARCH_OP_NE)
+            && (RestSchemaRecordMatcher::isUnset(args[0]) || RestSchemaRecordMatcher::isUnset(args[1]))) {
             return;
         }
+        bool dates = False;
         *list<auto> refs;
         list<auto!> others = ();
         foreach auto arg in (args) {
             *hash<string, bool> types = getValueTypes(arg);
             if (types) {
                 push refs, {"ref": arg, "date": types{NT_DATE} ?? False};
+                dates = dates || types{NT_DATE};
             } else {
                 push others, arg;
             }
         }
-        if (!refs) {
+        # a search only checks fields for dates
+        if (!refs || (!write && !dates)) {
             return;
         }
+        if (write && dates && RestSchemaRecordMatcher::hasNumber(others)) {
+            RestSchemaRecordMatcher::throwUnitError(refs[0].ref.field);
+        }
         typed = True;
-        return {"refs": refs, "others": others};
+        hash<auto!> rv = {"refs": refs, "others": others};
+        if (!write && op == DP_SEARCH_OP_IN) {
+            rv.in_args = args;
+        }
+        return rv;
+    }
+
+    private:internal static throwUnitError(string field) {
+        throw "WHERE-ERROR", sprintf("field %y: a date cannot be compared with a number or a boolean value for an "
+            "update or a delete", field);
+    }
+
+    # returns True if a value, or an element of a list, is a number or a boolean value
+    private:internal static bool hasNumber(list<auto> values) {
+        foreach auto value in (values) {
+            foreach auto v in (value.typeCode() == NT_LIST ? value : (value,)) {
+                if (Numbers{v.typeCode()} || v.typeCode() == NT_BOOLEAN) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    # returns the value of a field, or nothing if the record does not have the field
+    private:internal static auto getFieldValue(hash<auto> record, hash<DataProviderFieldReference> ref) {
+        string key = (ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field))[0];
+        return record.hasKey(key) ? AbstractDataProvider::evalGenericExpressionValue(record, ref) : NOTHING;
+    }
+
+    # returns True if a comparison of a search has a field for a date without a value, and a number or a boolean value:
+    # a missing value is not a number that could be compared
+    private:internal static bool isUnitUnknown(hash<auto> node, hash<auto> record) {
+        bool missing = False;
+        bool numbers = False;
+        foreach hash<auto> i in (node.refs) {
+            bool unset = RestSchemaRecordMatcher::isUnset(RestSchemaRecordMatcher::getFieldValue(record, i.ref));
+            if (i.date) {
+                missing = missing || unset;
+            } else if (!unset) {
+                numbers = True;
+            }
+        }
+        return missing && (numbers
+            || RestSchemaRecordMatcher::hasNumber(RestSchemaRecordMatcher::getArguments(node.others, record)));
+    }
+
+    # returns the result of a comparison of a search for which isUnitUnknown() returns True: with "in", a match with
+    # another element of the list is known, and without a match the result is unknown
+    private:internal *bool evalUnitUnknown(hash<auto> node, hash<auto> record) {
+        if (!node.in_args) {
+            return;
+        }
+        auto first = node.in_args[0];
+        if (RestSchemaRecordMatcher::isUnset(first instanceof hash<DataProviderFieldReference>
+            ? RestSchemaRecordMatcher::getFieldValue(record, first)
+            : AbstractDataProvider::evalGenericExpressionValue(record, first))) {
+            return;
+        }
+        list<auto> values = select node.in_args[1..], !(getValueTypes($1){NT_DATE}
+            && RestSchemaRecordMatcher::isUnset(RestSchemaRecordMatcher::getFieldValue(record, $1)));
+        if (!values) {
+            return;
+        }
+        return eval(getNode(<DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (first,) + values}), record)
+            ? True
+            : NOTHING;
     }
 
     # raises WHERE-ERROR if a comparison of an update or a delete has a number in a field for a date, or compares a
     # date with a number or a boolean value: the unit of the number is not known, and a count of milliseconds, read as
-    # seconds, is later than any date
+    # seconds, is later than any date; a field for a date counts as a date also if the record has no value there
     private:internal static checkUnits(hash<auto> node, hash<auto> record) {
         bool dates = False;
         bool numbers = False;
         # a value in a field is of the type that the field declares, also if it is text
         foreach hash<auto> i in (node.refs) {
-            auto value = AbstractDataProvider::evalGenericExpressionValue(record, i.ref);
+            auto value = RestSchemaRecordMatcher::getFieldValue(record, i.ref);
+            dates = dates || i.date;
             if (RestSchemaRecordMatcher::isUnset(value)) {
                 continue;
             }
@@ -214,7 +292,6 @@ class RestSchemaRecordMatcher {
                     "cannot be compared for an update or a delete, as its unit is not known", i.ref.field,
                     value.type());
             }
-            dates = True;
         }
         foreach auto value in (RestSchemaRecordMatcher::getArguments(node.others, record)) {
             foreach auto v in (value.typeCode() == NT_LIST ? value : (value,)) {
@@ -226,8 +303,7 @@ class RestSchemaRecordMatcher {
             }
         }
         if (dates && numbers) {
-            throw "WHERE-ERROR", sprintf("field %y: a date cannot be compared with a number or a boolean value for an "
-                "update or a delete", node.refs[0].ref.field);
+            RestSchemaRecordMatcher::throwUnitError(node.refs[0].ref.field);
         }
     }
 
@@ -391,7 +467,11 @@ class RestSchemaRecordMatcher {
             return;
         }
         if (node.refs) {
-            RestSchemaRecordMatcher::checkUnits(node, record);
+            if (write) {
+                RestSchemaRecordMatcher::checkUnits(node, record);
+            } else if (RestSchemaRecordMatcher::isUnitUnknown(node, record)) {
+                return evalUnitUnknown(node, record);
+            }
         }
         if (node.ref) {
             auto value = AbstractDataProvider::evalGenericExpressionValue(record, node.ref);

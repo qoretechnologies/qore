@@ -1,6 +1,6 @@
 openapi: "3.0.0"
 info:
-  version: "16.2.0"
+  version: "21.0.0"
   title: "Xero Projects API"
   description: "This is the Xero Projects API"
   termsOfService: "https://developer.xero.com/xero-developer-platform-terms-conditions/"
@@ -73,7 +73,7 @@ paths:
           default: 50
           example: 100
       responses:
-        200:
+        "200":
           description: "OK/success, returns a list of project objects"
           content:
             application/json:
@@ -133,7 +133,7 @@ paths:
                     currency: "AUD"
                     value: 99.99
                   status: "INPROGRESS"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
     post:
       security:
@@ -154,7 +154,7 @@ paths:
               $ref: "#/components/schemas/ProjectCreateOrUpdate"
             example: "{ \"contactId\": \"00000000-0000-0000-000-000000000000\", \"name\": \"New Kitchen\", \"deadlineUtc\": \"2019-12-10T12:59:59Z\", \"estimateAmount\": \"99.99\" }"
       responses:
-        201:
+        "201":
           description: "OK/success, returns the new project object"
           content:
             application/json:
@@ -208,7 +208,7 @@ paths:
                   currency: "AUD"
                   value: 99.99
                 status: "INPROGRESS"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
   /ProjectsUsers:
     parameters:
@@ -244,7 +244,7 @@ paths:
           default: 50
           example: 100
       responses:
-        200:
+        "200":
           description: "OK/success, returns a list of project users"
           content:
             application/json:
@@ -263,7 +263,7 @@ paths:
                 - userId: "00000000-0000-0000-0000-000000000000"
                   name: "API Team"
                   email: "api@xero.com"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
   /Projects/{projectId}/Tasks:
     parameters:
@@ -309,7 +309,7 @@ paths:
       - name: "chargeType"
         $ref: "#/components/parameters/chargeType"
       responses:
-        200:
+        "200":
           description: "OK/success, returns a list of task objects"
           content:
             application/json:
@@ -345,7 +345,7 @@ paths:
                   amountInvoiced:
                     currency: "AUD"
                     value: 0.0
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
     post:
       security:
@@ -375,7 +375,7 @@ paths:
               $ref: "#/components/schemas/TaskCreateOrUpdate"
             example: "{ \"status\": \"INPROGRESS\" }"
       responses:
-        201:
+        "201":
           description: "OK/success, returns the new task object"
           content:
             application/json:
@@ -405,7 +405,7 @@ paths:
                 amountInvoiced:
                   currency: "AUD"
                   value: 0
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
 components:
   securitySchemes:

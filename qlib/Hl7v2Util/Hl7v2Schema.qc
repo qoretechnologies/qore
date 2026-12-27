@@ -272,12 +272,15 @@ public namespace Hl7v2Util {
         #! Validates parsed message data against the schema
         list<hash<Hl7v2ValidationIssue>> validateMessage(hash<Hl7v2MessageInfo> message,
                 *hash<auto> opts = NOTHING) {
-            bool allow_unknown_segments = opts.allow_unknown_segments ?? True;
-            bool allow_z_segments = opts.allow_z_segments ?? True;
-            bool validate_required_fields = opts.validate_required_fields ?? True;
-            bool validate_field_count = opts.validate_field_count ?? True;
-            bool validate_repetitions = opts.validate_repetitions ?? True;
-            bool validate_lengths = opts.validate_lengths ?? True;
+            # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
+            # exception (qore#10260)
+            hash<auto> h += opts;
+            bool allow_unknown_segments = h.allow_unknown_segments ?? True;
+            bool allow_z_segments = h.allow_z_segments ?? True;
+            bool validate_required_fields = h.validate_required_fields ?? True;
+            bool validate_field_count = h.validate_field_count ?? True;
+            bool validate_repetitions = h.validate_repetitions ?? True;
+            bool validate_lengths = h.validate_lengths ?? True;
 
             list<hash<Hl7v2ValidationIssue>> issues = ();
             foreach hash<Hl7v2Segment> segment in (message.segments) {
@@ -906,9 +909,10 @@ public namespace Hl7v2Util {
             # exception (qore#10245)
             hash<auto> h += opts;
 
-            hash<string, hash<auto>> element_map;
-            hash<string, hash<auto>> complex_types;
-            hash<string, hash<auto>> simple_types;
+            # empty hashes and not no value, as a set of schemas can have no named types (qore#10260)
+            hash<string, hash<auto>> element_map = {};
+            hash<string, hash<auto>> complex_types = {};
+            hash<string, hash<auto>> simple_types = {};
 
             foreach string name in (sort(keys files)) {
                 if (name !~ /\.xsd$/i) {
@@ -1105,7 +1109,8 @@ public namespace Hl7v2Util {
             string max_occurs = getAttr(ref_node, "maxOccurs");
             string max_repetitions = normalizeMaxOccurs(max_occurs ? max_occurs : "1");
             *hash<auto> field_element = element_map{ref};
-            string name = field_element ? getDocumentation(cast<hash>(field_element)) : NOTHING;
+            # a field element without documentation has the default name (qore#10260)
+            *string name = field_element ? getDocumentation(cast<hash>(field_element)) : NOTHING;
             if (!name) {
                 name = sprintf("%s-%d", tag, position);
             }

@@ -51,8 +51,14 @@ public namespace ConfluenceDataProvider {
     in a search is evaluated here as the records arrive.
 
     A task's date bounds are exact and are sent as well.  Confluence documents \c created-at-from and its
-    siblings as <b>inclusive</b> and as epoch <b>milliseconds</b>, so they carry \c >= and \c <= exactly, and a
-    value that cannot be read as a point in time is not sent at all rather than sent in the wrong unit.
+    siblings as <b>inclusive</b> and as epoch <b>milliseconds</b>, so they carry \c >= and \c <= exactly; a time
+    with microseconds is sent as the next millisecond for \c >= and as the last one for \c <=.  A value that cannot
+    be read as a point in time is not sent at all, and the condition is evaluated here.
+
+    <b>Give a date in a condition on a task's date, not a number.</b>  A number is not sent, as its unit is not known.
+    A search with a number finds no task, and an update is refused with \c WHERE-ERROR.  The options
+    \c created-at-from, \c created-at-to and their siblings of the \c getTasks action are those of the REST API and
+    take epoch milliseconds.
 
     @section confluencerecord_readonly Three Collections Are Read Only
 
@@ -190,27 +196,27 @@ public class ConfluenceRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "createdAt", "operator": DP_SEARCH_OP_GE, "option": "created-at-from",
-                    "exact": True, "to_wire": \ConfluenceRecordTables::toEpochMillis(),
+                    "exact": True, "to_wire": \ConfluenceRecordTables::toFirstEpochMillis(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "createdAt", "operator": DP_SEARCH_OP_LE, "option": "created-at-to",
-                    "exact": True, "to_wire": \ConfluenceRecordTables::toEpochMillis(),
+                    "exact": True, "to_wire": \ConfluenceRecordTables::toLastEpochMillis(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "dueAt", "operator": DP_SEARCH_OP_GE, "option": "due-at-from",
-                    "exact": True, "to_wire": \ConfluenceRecordTables::toEpochMillis(),
+                    "exact": True, "to_wire": \ConfluenceRecordTables::toFirstEpochMillis(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "dueAt", "operator": DP_SEARCH_OP_LE, "option": "due-at-to",
-                    "exact": True, "to_wire": \ConfluenceRecordTables::toEpochMillis(),
+                    "exact": True, "to_wire": \ConfluenceRecordTables::toLastEpochMillis(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "completedAt", "operator": DP_SEARCH_OP_GE, "option": "completed-at-from",
-                    "exact": True, "to_wire": \ConfluenceRecordTables::toEpochMillis(),
+                    "exact": True, "to_wire": \ConfluenceRecordTables::toFirstEpochMillis(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "completedAt", "operator": DP_SEARCH_OP_LE, "option": "completed-at-to",
-                    "exact": True, "to_wire": \ConfluenceRecordTables::toEpochMillis(),
+                    "exact": True, "to_wire": \ConfluenceRecordTables::toLastEpochMillis(),
                 },
             ),
             "search_options": ("body-format", "include-blank-tasks"),
@@ -346,30 +352,48 @@ public class ConfluenceRecordTables {
         return decode_url(m[0]);
     }
 
-    #! Returns a point in time as the epoch milliseconds Confluence's task date bounds take
-    /** A value that cannot be read as a point in time returns @ref nothing, which leaves the predicate for
-        the client side rather than sending a number that means something else.
+    #! Returns the first millisecond that is not before a point in time, for the lower date bounds of the tasks
+    /** @see getPointInTime()
     */
-    static auto toEpochMillis(auto value) {
-        date d;
+    private:internal static *int toFirstEpochMillis(auto value) {
+        *date d = ConfluenceRecordTables::getPointInTime(value);
+        return d ? ConfluenceRecordTables::toEpochMillis(d) + (d.microseconds() % 1000 ? 1 : 0) : NOTHING;
+    }
+
+    #! Returns the last millisecond that is not after a point in time, for the upper date bounds of the tasks
+    /** @see getPointInTime()
+    */
+    private:internal static *int toLastEpochMillis(auto value) {
+        *date d = ConfluenceRecordTables::getPointInTime(value);
+        return d ? ConfluenceRecordTables::toEpochMillis(d) : NOTHING;
+    }
+
+    #! Returns a point in time as epoch milliseconds, without the part that is less than a millisecond
+    private:internal static int toEpochMillis(date d) {
+        return (get_epoch_seconds(d) * 1000) + d.milliseconds();
+    }
+
+    #! Returns a value as a point in time
+    /** Any value that is not a date or ISO 8601 text with a time zone gives @ref nothing, also text that has this form
+        but is not a date, such as \c "2026-02-30T12:00:00Z", and a number, whose unit is not known: Confluence gets no
+        bound then, and the condition is only evaluated here.
+    */
+    private:internal static *date getPointInTime(auto value) {
         switch (value.typeCode()) {
             case NT_DATE:
-                d = value;
-                break;
-            case NT_INT:
-                # already a count; the caller is speaking Confluence's own units
-                return value;
-            case NT_STRING: {
-                d = date(value);
-                if (!d) {
+                return value.absolute() ? value : NOTHING;
+            case NT_STRING:
+                if (!value.isEncodingValid()
+                    || value !~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)\z/) {
                     return;
                 }
-                break;
-            }
-            default:
-                return;
+                try {
+                    return date(value);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the text has the form of a date but is not one
+                    return;
+                }
         }
-        return (get_epoch_seconds(d) * 1000) + d.milliseconds();
     }
 }
 }

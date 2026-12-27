@@ -376,8 +376,8 @@
           "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher le…"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher la valeur."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la façon de rechercher la valeur. La prise en charge des opérateurs dépend du type de données du champ. La répartition ci-dessous concerne la recherche de Contacts ; les autres points de terminaison de recherche qui partagent ce schéma acceptent un ensemble différent selon le champ :\n- Champs `string` : `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id` : `=` et `!=` uniquement. Tout autre opérateur renvoie une erreur.\n- Champs `boolean` : `=`, `!=`, `IN`, `NIN`\n- Champs `integer` : `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- Champs `date` (tous les attributs d'horodatage standard et les attributs personnalisés de date) : `=`, `<`, `>` uniquement. `!=`, `<=`, `>=`, `IN` et `NIN` ne sont pas pris en charge et renvoient une erreur."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -399,9 +399,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -500,8 +508,8 @@
           "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher le…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher la valeur."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la façon de rechercher la valeur. La prise en charge des opérateurs dépend du type de données du champ. La répartition ci-dessous concerne la recherche de Contacts ; les autres points de terminaison de recherche qui partagent ce schéma acceptent un ensemble différent selon le champ :\n- Champs `string` : `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id` : `=` et `!=` uniquement. Tout autre opérateur renvoie une erreur.\n- Champs `boolean` : `=`, `!=`, `IN`, `NIN`\n- Champs `integer` : `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- Champs `date` (tous les attributs d'horodatage standard et les attributs personnalisés de date) : `=`, `<`, `>` uniquement. `!=`, `<=`, `>=`, `IN` et `NIN` ne sont pas pris en charge et renvoient une erreur."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -523,9 +531,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1071,10 +1087,6 @@
           "source": "user",
           "message": "utilisateur"
         },
-        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "contact",
-          "message": "contact"
-        },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Ym9keQ.display_name": {
           "source": "Message",
           "message": "Message"
@@ -1122,6 +1134,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Y3JlYXRlZF9hdA.desc": {
           "source": "The time the conversation was created as a UTC Unix timestamp. If not provided, the current time will be used. This field is only recommneded for migrating past conversations from another source into Intercom.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
           "message": "Date et heure de création de la conversation au format timestamp Unix UTC. Si non fournie, l'heure actuelle sera utilisée. Ce champ est uniquement recommandé pour migrer d'anciennes conversations vers Intercom depuis une autre source.\n\nCette valeur est transmise sous forme de nombre entier de secondes depuis le 1970-01-01Z."
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.display_name": {
+          "source": "Message type",
+          "message": "Type de message"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.short_desc": {
+          "source": "The type of message to create",
+          "message": "Le type de message à créer"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.desc": {
+          "source": "The type of message to create. Set to `email` to create the conversation on the email channel; `subject` is then required. When omitted, the conversation is created as an in-app message.",
+          "message": "Le type de message à créer. Définissez-le sur `email` pour créer la conversation sur le canal e-mail ; `subject` est alors requis. En cas d'omission, la conversation est créée en tant que message dans l'application."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.YnJhbmRfaWQ.display_name": {
           "source": "Brand ID",
@@ -1172,8 +1196,8 @@
           "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher le…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher la valeur."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la façon de rechercher la valeur. La prise en charge des opérateurs dépend du type de données du champ. La répartition ci-dessous concerne la recherche de Contacts ; les autres points de terminaison de recherche qui partagent ce schéma acceptent un ensemble différent selon le champ :\n- Champs `string` : `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id` : `=` et `!=` uniquement. Tout autre opérateur renvoie une erreur.\n- Champs `boolean` : `=`, `!=`, `IN`, `NIN`\n- Champs `integer` : `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- Champs `date` (tous les attributs d'horodatage standard et les attributs personnalisés de date) : `=`, `<`, `>` uniquement. `!=`, `<=`, `>=`, `IN` et `NIN` ne sont pas pris en charge et renvoient une erreur."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1195,9 +1219,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1296,8 +1328,8 @@
           "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher le…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la manière dont vous souhaitez rechercher la valeur."
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "Les opérateurs acceptés que vous pouvez utiliser pour définir la façon de rechercher la valeur. La prise en charge des opérateurs dépend du type de données du champ. La répartition ci-dessous concerne la recherche de Contacts ; les autres points de terminaison de recherche qui partagent ce schéma acceptent un ensemble différent selon le champ :\n- Champs `string` : `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id` : `=` et `!=` uniquement. Tout autre opérateur renvoie une erreur.\n- Champs `boolean` : `=`, `!=`, `IN`, `NIN`\n- Champs `integer` : `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- Champs `date` (tous les attributs d'horodatage standard et les attributs personnalisés de date) : `=`, `<`, `>` uniquement. `!=`, `<=`, `>=`, `IN` et `NIN` ne sont pas pris en charge et renvoient une erreur."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1319,9 +1351,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1384,8 +1424,8 @@
           "message": "Si true, la réponse inclura un tableau 'monitor_evaluations' sur…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9tb25pdG9ycw.desc": {
-          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with any QA monitor results that flagged it.",
-          "message": "Si défini sur true, la réponse inclura un tableau `monitor_evaluations` sur chaque conversation avec les résultats de suivi QA qui l'ont signalée."
+          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with the latest QA monitor evaluation for each monitor that has evaluated it.",
+          "message": "Si la valeur est true, la réponse inclut pour chaque conversation un tableau `monitor_evaluations` contenant la dernière évaluation du moniteur QA pour chaque moniteur qui l'a évaluée."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9zY29yZWNhcmRz.display_name": {
           "source": "Include scorecards",
@@ -1444,8 +1484,8 @@
           "message": "Le coéquipier dont provient le message"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.desc": {
-          "source": "The sender of the message. If not provided, the default sender will be used.",
-          "message": "L'expéditeur du message. S'il n'est pas fourni, l'expéditeur par défaut sera utilisé."
+          "source": "The sender of the message. Required. A request without `from` returns a `400` error.",
+          "message": "L'expéditeur du message. Requis. Une requête sans `from` renvoie une erreur `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.aWQ.display_name": {
           "source": "Teammate",
@@ -1474,6 +1514,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFkbWlu.display_name": {
           "source": "admin",
           "message": "admin"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.display_name": {
+          "source": "WhatsApp number",
+          "message": "Numéro WhatsApp"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.short_desc": {
+          "source": "For 'whatsapp' messages, the WhatsApp number of your workspace to send from,…",
+          "message": "Pour les messages 'whatsapp', le numéro WhatsApp de votre espace de travail depuis lequel envoyer,…"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.desc": {
+          "source": "For `whatsapp` messages, the WhatsApp number of your workspace to send from, in international format. If you leave it out, a WhatsApp number in your workspace that has the template is used. A number that isn't valid, or isn't registered in your workspace, returns a `400` error.",
+          "message": "Pour les messages `whatsapp`, le numéro WhatsApp de votre espace de travail depuis lequel envoyer, au format international. Si vous l'omettez, un numéro WhatsApp de votre espace de travail disposant du modèle est utilisé. Un numéro non valide, ou non enregistré dans votre espace de travail, renvoie une erreur `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dG8.display_name": {
           "source": "To",
@@ -1576,12 +1628,12 @@
           "message": "Modèle"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.short_desc": {
-          "source": "The style of the outgoing message",
-          "message": "Le style du message sortant"
+          "source": "For 'email' messages, the style of the outgoing message",
+          "message": "Pour les messages 'email', le style du message sortant"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.desc": {
-          "source": "The style of the outgoing message. Possible values `plain` or `personal`.",
-          "message": "Le style du message sortant. Valeurs possibles : `plain` ou `personal`."
+          "source": "For `email` messages, the style of the outgoing message. Possible values `plain` or `personal`. For `whatsapp` messages, the name of the WhatsApp message template to send. A template that doesn't exist returns a `400` error.",
+          "message": "Pour les messages `email`, le style du message sortant. Valeurs possibles : `plain` ou `personal`. Pour les messages `whatsapp`, le nom du modèle de message WhatsApp à envoyer. Un modèle qui n'existe pas renvoie une erreur `400`."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlZF9hdA.display_name": {
           "source": "Created at",
@@ -1740,8 +1792,8 @@
           "message": "Indique si une conversation doit être ouverte dans la boîte de réception sans…"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlX2NvbnZlcnNhdGlvbl93aXRob3V0X2NvbnRhY3RfcmVwbHk.desc": {
-          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided.",
-          "message": "Indique si une conversation doit être ouverte dans la boîte de réception pour le message sans réponse du contact. La valeur par défaut est false si non renseignée."
+          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided. For `whatsapp` messages, a conversation is always opened and this field is ignored.",
+          "message": "Indique si une conversation doit être ouverte dans la boîte de réception pour le message sans que le contact réponde. La valeur par défaut est false si elle n'est pas fournie. Pour les messages `whatsapp`, une conversation est toujours ouverte et ce champ est ignoré."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.display_name": {
           "source": "Submit data event",
@@ -2956,12 +3008,12 @@
           "message": "E-mail vérifié"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.short_desc": {
-          "source": "Whether the contact's email address has been verified",
-          "message": "Indique si l'adresse e-mail du contact a été vérifiée"
+          "source": "Whether the contact has proved they own this email address, for example…",
+          "message": "Indique si le contact a prouvé qu'il possède cette adresse e-mail, par exemple…"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.desc": {
-          "source": "Whether the contact's email address has been verified. Set to true to indicate you have verified the contact owns this email address, or false to mark it as unverified. Must be supplied together with an email in the same request; sending it without an email returns a 400.",
-          "message": "Indique si l'adresse e-mail du contact a été vérifiée. Définissez sur true pour indiquer que vous avez vérifié que le contact possède cette adresse e-mail, ou sur false pour la marquer comme non vérifiée. Doit être fourni avec une adresse e-mail dans la même requête ; l'envoyer sans e-mail renvoie une erreur 400."
+          "source": "Whether the contact has proved they own this email address, for example through a confirmation link or one-time code you sent. Send it together with `email`. `email_verified` without `email` is rejected.\n\nChanging a contact's email resets it to not verified. Intercom reuses leads with a verified email when an inbound email, conversation or ticket matches the address.",
+          "message": "Indique si le contact a prouvé qu'il possède cette adresse e-mail, par exemple au moyen d'un lien de confirmation ou d'un code à usage unique que vous avez envoyé. Envoyez-le avec `email`. `email_verified` sans `email` est rejeté.\n\nLa modification de l'e-mail d'un contact le repasse à l'état non vérifié. Intercom réutilise les pistes dont l'e-mail est vérifié lorsqu'un e-mail entrant, une conversation ou un ticket correspond à l'adresse."
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.cGhvbmU.display_name": {
           "source": "Phone",
@@ -3416,8 +3468,8 @@
           "message": "Indique si l'article sera « published » ou un « draft »"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.desc": {
-          "source": "Whether the article will be `published` or will be a `draft`. Defaults to draft. For multilingual articles, this will be the state of the default language's content.",
-          "message": "Indique si l'article sera `published` ou un `draft`. Défini sur draft par défaut. Pour les articles multilingues, ce sera l'état du contenu dans la langue par défaut."
+          "source": "Whether the article will be `published` or will be a `draft`. Omitting this field leaves the publish state unchanged, so a draft stays a draft and an edit to a published article goes live immediately unless that article already has a pending draft or a scheduled publish time is set in the same request. The `PUT /articles/{id}/draft` endpoint ignores this field and always stages a draft. For multilingual articles, this will be the state of the default language's content.",
+          "message": "Indique si l'article sera `published` ou restera un `draft`. L'omission de ce champ laisse l'état de publication inchangé : un brouillon reste un brouillon et la modification d'un article publié est mise en ligne immédiatement, sauf si cet article a déjà un brouillon en attente ou si une heure de publication programmée est définie dans la même requête. Le point de terminaison `PUT /articles/{id}/draft` ignore ce champ et enregistre toujours un brouillon. Pour les articles multilingues, il s'agit de l'état du contenu dans la langue par défaut."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.allowed-value.c3RyaW5nOnB1Ymxpc2hlZA.display_name": {
           "source": "published",

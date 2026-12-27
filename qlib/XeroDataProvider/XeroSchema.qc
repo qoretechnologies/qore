@@ -105,10 +105,10 @@ public class XeroSchema {
     public {
         #! Where the vendored accounting schema came from
         const AccountingProvenance = <XeroSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/ee65f8bddb16f37cde3e32741d465eeed6507a74/xero_accounting.yaml",
-            "source_sha256": "5cf7f780d3c8f619424c3ed72426e9fa3de2ad3a94f9d9ab0800fae0457fc4d9",
-            "source_size": 929720,
-            "imported": 2026-09-17,
+            "source_url": "https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/154bf85f474d233d4d65d224690774e5e2504b95/xero_accounting.yaml",
+            "source_sha256": "723234a2435bf02aaf33372a357dd7e7a47589dfcf67653145894a751357d541",
+            "source_size": 933267,
+            "imported": 2026-12-27,
             "source_paths": 138,
             "source_operations": 235,
             "source_schemas": 140,
@@ -117,10 +117,10 @@ public class XeroSchema {
 
         #! Where the vendored projects schema came from
         const ProjectsProvenance = <XeroSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/ee65f8bddb16f37cde3e32741d465eeed6507a74/xero-projects.yaml",
-            "source_sha256": "3870863245e208360fd169f9799c75ac6b22d6ebd0227d05dcf03648e101b7eb",
+            "source_url": "https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/154bf85f474d233d4d65d224690774e5e2504b95/xero-projects.yaml",
+            "source_sha256": "476802830c06a131ec95be1f2d21eae224be7a15eb2fde476958b6c29932cc71",
             "source_size": 50878,
-            "imported": 2026-09-17,
+            "imported": 2026-12-27,
             "source_paths": 7,
             "source_operations": 16,
             "source_schemas": 18,

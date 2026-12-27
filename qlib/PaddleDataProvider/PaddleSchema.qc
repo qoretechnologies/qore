@@ -63,9 +63,9 @@ public hashdecl PaddleSchemaProvenanceInfo {
 
 #! Loads and holds the vendored Paddle schema
 /** The schema is pruned to the exported operations and the transitive closure of everything they reference.
-    That is not only a size reduction: the full upstream document is 7.4 MB and takes around a second to
+    That is not only a size reduction: the full upstream document is 7.9 MB and takes around a second to
     parse, which is not a cost worth paying on every data provider construction for an application exposing
-    a couple of dozen operations.  237 of 519 component schemas survive pruning, because Paddle's entity
+    a couple of dozen operations.  253 of 607 component schemas survive pruning, because Paddle's entity
     types reference each other heavily.
 
     The schema is parsed once, when the module loads and registers its actions, whose options are derived from
@@ -76,14 +76,14 @@ public class PaddleSchema {
     public {
         #! Where the vendored schema came from
         const Provenance = <PaddleSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/PaddleHQ/paddle-openapi/540ea17369325ff866b65ecf6c5105592f16fb5d/v1/openapi.yaml",
-            "source_sha256": "e1ac347eb3c5ff208fdbd6af9c4b3f7e9e4e9212be881468ee4f97792058734b",
-            "source_size": 7403758,
-            "source_updated": 2026-07-09,
-            "imported": 2026-09-17,
-            "source_paths": 70,
-            "source_operations": 99,
-            "source_schemas": 519,
+            "source_url": "https://raw.githubusercontent.com/PaddleHQ/paddle-openapi/c8207382fa0fa660620a02a23a6a2806ae8894fb/v1/openapi.yaml",
+            "source_sha256": "bbc0c72039c8235659bf536271952cde67be512f32a31e95873fccd49b9793ef",
+            "source_size": 7937575,
+            "source_updated": 2026-10-26,
+            "imported": 2026-12-27,
+            "source_paths": 87,
+            "source_operations": 126,
+            "source_schemas": 607,
             "source_webhooks": 56,
         };
 

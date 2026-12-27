@@ -88,15 +88,23 @@ public class SGLangGenerateDataProvider inherits SGLangDataProviderCommon {
     }
 
     #! Makes a request and returns the response
-    /** Merges any flattened sampling-parameter convenience fields into <tt>sampling_params</tt>
+    /** A single prompt is answered with a hash, and a list of prompts with a list of such hashes.
+
+        Merges any flattened sampling-parameter convenience fields into <tt>sampling_params</tt>
         before dispatching.  The <tt>/generate</tt> endpoint does not take a <tt>model</tt> field —
         the server serves exactly one model, so there is nothing to override per-request.
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         if (req.typeCode() == NT_HASH) {
+            # the server answers a list of prompts with a list, also if it has one prompt only; the type of the field makes
+            # a list of a single prompt
+            if (req.text.typeCode() == NT_LIST && req.text.size() == 1) {
+                req.text = req.text[0];
+            }
             hash<auto> sampling = req.sampling_params.typeCode() == NT_HASH ? req.sampling_params : {};
             foreach string k in (FlatSamplingKeys) {
-                if (exists req{k} && req{k}.val()) {
+                # a temperature of 0 is a value (greedy decoding); an empty string is a constraint left empty
+                if (exists req{k} && req{k} !== "") {
                     sampling{k} = req{k};
                     remove req{k};
                 }
@@ -105,7 +113,7 @@ public class SGLangGenerateDataProvider inherits SGLangDataProviderCommon {
                 req.sampling_params = sampling;
             }
         }
-        return doRestCommand("POST", "generate", req).body;
+        return doNativeCommand("POST", SGLangRestClient::SGLangRestClientBase::GenerateEndpoint, req).body;
     }
 }
 }
