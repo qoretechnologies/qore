@@ -1287,7 +1287,8 @@ public namespace RestHandler {
             "code": 500,
             "body": sprintf("the REST request is refused: %s of a restricted Program would get the connection's socket; "
                 "a trusted handler that hands its requests to code that is not trusted calls "
-                "HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() in its constructor", obj.className()),
+                "HttpServer::AbstractHttpRequestHandler::setHandlerSocketView() in its constructor",
+                get_class_name(obj)),
             "close": True,
         };
     }
@@ -1981,13 +1982,13 @@ public namespace RestHandler {
                     if (!brk) {
                         if (!hl) {
                             return cast<hash<HttpHandlerResponseInfo>>(RestHandler::make501("REST class %y (%s) does "
-                                "not implement method %y", name(), self.className(),
+                                "not implement method %y", name(), get_class_name(self),
                                 cx.orig_method ? cx.orig_method : mn));
                         }
 
                         string ml = foldl $1 + "," + $2, hl;
                         string desc = sprintf("HTTP method %s is unimplemented in REST class %y (%s::%s())",
-                            cx.hdr.method, name(), self.className(), mn);
+                            cx.hdr.method, name(), get_class_name(self), mn);
                         if (cx.orig_method)
                             desc += sprintf(" REST action method %y", cx.orig_method);
                         desc += sprintf(", available methods: %s", ml);

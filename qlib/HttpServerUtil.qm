@@ -2984,7 +2984,7 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
                 break;
             default:
                 throw "SOCKET-CALLBACK-ERROR", sprintf("HTTP response data callback returned type %y; expecting "
-                    "one of: \"string\", \"binary\", \"hash\", \"nothing\" (or \"NULL\")", chunk.type());
+                    "one of: \"string\", \"binary\", \"hash\", \"nothing\" (or \"NULL\")", type(chunk));
         }
         if (!exists chunk || !chunk.size()) {
             break;
@@ -7393,7 +7393,7 @@ public class CallbackInputStream inherits InputStream {
             } else {
                 throw "CALLBACK-INPUT-STREAM-ERROR",
                     sprintf("callback returned unexpected type %y; expected string, binary, hash, or NOTHING",
-                        chunk.type());
+                        type(chunk));
             }
         }
         if (buf.size() <= limit) {
@@ -7437,7 +7437,7 @@ public class CallbackInputStream inherits InputStream {
             } else {
                 throw "CALLBACK-INPUT-STREAM-ERROR",
                     sprintf("callback returned unexpected type %y; expected string, binary, hash, or NOTHING",
-                        chunk.type());
+                        type(chunk));
             }
         }
         return buf[0];
@@ -10273,7 +10273,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             case NT_STRING:
             case NT_BINARY: return <HttpResponseInfo>{"code": 200, "body": rv};
         }
-        throw "HANDLER-ERROR", sprintf("handler returned type %s; expecting \"hash\"; value: %y", rv.type(), rv);
+        throw "HANDLER-ERROR", sprintf("handler returned type %s; expecting \"hash\"; value: %y", type(rv), rv);
     }
 
     #! top-level request handling method

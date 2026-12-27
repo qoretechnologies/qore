@@ -10102,7 +10102,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 frv = result;
             } else {
                 logErrorToListener(listener, "cid %d: handler %y: the response filter returned a value of type %y; "
-                    "expecting a response hash", cx.id, cx.handler_name, result.type());
+                    "expecting a response hash", cx.id, cx.handler_name, type(result));
             }
         } catch (hash<ExceptionInfo> ex) {
             logErrorToListener(listener, "cid %d: handler %y: the response filter failed: %s", cx.id,
