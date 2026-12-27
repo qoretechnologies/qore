@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ConstantClosureParseErrorTest
+
+#! Tests a closure in the value of a constant whose code has a parse error
+/** Such a closure is initialized when the code of the parse has been committed.  The parse reports the error, and every
+    call of the closure is refused.
+*/
+class ConstantClosureParseErrorTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-const-closure-error-");
+
+        const ExpectedOutput = "no error: [\"parsed\", \"1\", \"1\"]
+error: [\"PARSE-TYPE-ERROR\", \"CLOSURE-INITIALIZATION-ERROR\", \"CLOSURE-INITIALIZATION-ERROR\"]
+";
+    }
+
+    constructor() : QUnit::Test("closures with a parse error in constants", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/constant-closure-parse-error.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode, sub () {
+                check(mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}
