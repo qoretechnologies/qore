@@ -82,16 +82,46 @@ public class A2aClientDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         *A2aClient a2a = A2aClientDataProviderBase::getA2aClient(options);
-        if (!a2a) {
-            a2a = A2aClientDataProviderBase::getA2aClientFromConnection(options);
+        # the client of a connection of another class can be one that the connection keeps
+        bool new_client = !options.a2a;
+        if (!a2a && options.a2aconnection) {
+            AbstractConnection conn = get_connection(options.a2aconnection);
+            new_client = Class::getClass(conn).getPathName()
+                == Class::forName("A2aClient::A2aConnection").getPathName();
+            a2a = conn.get();
         }
         @assert(a2a);
+        if (new_client && SandboxManager::isSandboxed()) {
+            giveToCaller(a2a);
+        }
         self.a2a = a2a;
     }
 
     #! Returns the A2A client
     A2aClient getA2aClient() {
         return a2a;
+    }
+
+    #! Gives a client that was created for this data provider to the sandboxed code that creates the data provider
+    /** Library code creates the client, so no sandbox would own it, and the event provider of sandboxed code could not
+        register its callbacks.  The client is given only to the sandboxed code that called the code of this module,
+        directly or through the DataProvider module alone.  It is not given to other code that runs for sandboxed code,
+        such as the host's, which can keep the data provider for others; no sandbox owns the client then.
+    */
+    private:internal static giveToCaller(A2aClient client) {
+        *hash<ImmediateCallerInfo> caller
+            = SandboxManager::getImmediateCallerPast(("A2aClientDataProvider", "DataProvider"));
+        if (!caller || caller.library || exists caller."module" || !SandboxManager::isCallingCodeSandboxed()) {
+            return;
+        }
+        try {
+            SandboxManager::transferObjectToCaller(client);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client is not the caller's, or no sandbox of the caller owns objects
+            if (ex.err != "SANDBOX-ACCESS-ERROR") {
+                rethrow;
+            }
+        }
     }
 
     #! Returns the A2A client from options

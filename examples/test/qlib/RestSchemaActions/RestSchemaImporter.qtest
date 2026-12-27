@@ -138,6 +138,11 @@ public class TestSchema {
         addTestCase("checked documentation path repairs", \pathRepairTest());
         addTestCase("replacing a parameter the vendor declares wrongly",
             \replaceParameterTest());
+        addTestCase("retained operations", \retainTest());
+        addTestCase("retained operations: refused", \retainRefusedTest());
+        addTestCase("retained operations: names of declarations", \retainNamesTest());
+        addTestCase("retained operations: what the document says for all operations", \retainDocumentTest());
+        addTestCase("retained operations: moved by the vendor", \retainMovedTest());
         addTestCase("importAll", \importAllTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("report", \reportTest());
@@ -334,6 +339,372 @@ public class TestSchema {
         assertThrows("REST-SCHEMA-IMPORT-ERROR", "unique", sub () {
             RestSchemaImporter::normalize(source, (norm,), \count);
         });
+    }
+
+    #! Writes a document and returns its path
+    private string writeDocument(TmpDir tmp, string name, hash<auto> schema) {
+        string path = tmp.path + DirSep + name;
+        FileLocationHandler::writeFileToLocation(path, make_json(schema, JGF_ADD_FORMATTING));
+        return path;
+    }
+
+    #! Returns a repair that retains operations of a document
+    private hash<RestSchemaNormalizationInfo> getRetain(string source, softlist<string> ops) {
+        return <RestSchemaNormalizationInfo>{
+            "reason": "no public statement says that they are gone",
+            "retain_operations": <RestSchemaRetainedOperationsInfo>{
+                "source": source,
+                "operations": RestSchemaImporter::parseOperations(ops),
+            },
+        };
+    }
+
+    #! The document of a former import, with only the operations that the new one does not have
+    private hash<auto> getFormer() {
+        return Schema + {
+            "security": ({"key": ()},),
+            "paths": {
+                "/labels/{id}": {
+                    "parameters": (
+                        {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+                        {"$ref": "#/components/parameters/Trace"},
+                    ),
+                    "get": {
+                        "operationId": "getLabel",
+                        "parameters": ({"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},),
+                        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {
+                            "oneOf": (
+                                {"$ref": "#/components/schemas/Label"},
+                                {"$ref": "#/components/schemas/Contact"},
+                            ),
+                            "discriminator": {"propertyName": "kind", "mapping": {
+                                "label": "Label",
+                                "contact": "Contact",
+                            }},
+                        }}}}},
+                    },
+                },
+                "/contacts/{contact_id}": {
+                    "parameters": Schema.paths."/contacts/{contact_id}".parameters,
+                    "patch": {"operationId": "updateContact", "responses": {"200": {"description": "ok",
+                        "content": {"application/json": {"schema": {
+                            "$ref": "#/components/schemas/Unchanged"}}}}}},
+                },
+            },
+            "components": {
+                "parameters": {"Trace": {"name": "trace", "in": "query", "schema": {"type": "boolean"}}},
+                "schemas": {
+                    # the new document has another "Board", and the same "Contact", which refers to it
+                    "Board": {"type": "object", "properties": {"old": {"type": "string"}}},
+                    "Contact": Schema.components.schemas.Contact,
+                    "Label": {"type": "object", "properties": {"kind": {"type": "string"}}},
+                    "Unchanged": {"type": "string", "maxLength": 5},
+                },
+                "securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}},
+            },
+        };
+    }
+
+    #! The new document
+    private hash<auto> getNew() {
+        hash<auto> rv = Schema;
+        rv.components.securitySchemes = {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}};
+        rv.components.schemas.Unchanged = {"type": "string", "maxLength": 5};
+        return rv;
+    }
+
+    private retainTest() {
+        TmpDir tmp("rest-schema-importer-");
+        list<string> ops = ("GET /labels/{id}", "PATCH /contacts/{contact_id}");
+        string former = writeDocument(tmp, "former.json", getFormer());
+        string out = tmp.path + DirSep + "out.json";
+        hash<RestSchemaImportInfo> doc = <RestSchemaImportInfo>{
+            "name": "test",
+            "source": writeDocument(tmp, "new.json", getNew()),
+            "output": out,
+            "operations": RestSchemaImporter::parseOperations(("GET /contacts/{contact_id}",) + ops),
+            "normalize": (getRetain(former, ops),),
+        };
+        hash<RestSchemaImportResultInfo> res = RestSchemaImporter::import(doc);
+        assertEq(ops, res.retained_operations);
+        assertEq(2, res.normalized_operations);
+        # the counts are those of the vendor's document
+        assertEq(4, res.source_operations);
+
+        hash<auto> written = parse_json(File::readTextFile(out));
+        hash<auto> op = written.paths."/labels/{id}".get;
+        assertNothing(written.paths."/labels/{id}".parameters);
+        # the declaration of the operation replaces that of the path item
+        assertEq(2, op.parameters.size());
+        assertEq("#/components/parameters/Trace", op.parameters[0]."$ref");
+        assertEq("integer", op.parameters[1].schema.type);
+        assertEq("trace", written.components.parameters.Trace.name);
+        # it keeps its security, as the document has another; the servers are the same
+        assertEq(("key",), keys op.security[0]);
+        assertNothing(written.security);
+        assertNothing(op.servers);
+
+        # another declaration with the same name does not change the other operations
+        hash<auto> schemas = written.components.schemas;
+        assertEq(Schema.components.schemas.Board, schemas.Board);
+        assertEq(("old",), keys schemas.BoardRetained.properties);
+        # one with the same contents that refers to such a declaration is not shared
+        assertEq("#/components/schemas/Board", schemas.Contact.properties.board."$ref");
+        assertEq("#/components/schemas/BoardRetained", schemas.ContactRetained.properties.board."$ref");
+        hash<auto> answer = op.responses."200".content."application/json".schema;
+        assertEq(("#/components/schemas/Label", "#/components/schemas/ContactRetained"),
+            (map $1."$ref", answer.oneOf));
+        assertEq({"label": "Label", "contact": "#/components/schemas/ContactRetained"}, answer.discriminator.mapping);
+        assertNothing(schemas.LabelRetained);
+        # one that is the same everywhere is shared
+        assertEq("#/components/schemas/Unchanged", written.paths."/contacts/{contact_id}".patch.responses."200".
+            content."application/json".schema."$ref");
+        assertNothing(schemas.UnchangedRetained);
+
+        hash<auto> record = written{RestSchemaImporter::NormalizationMarker}[0].retain_operations;
+        assertEq({"source": "former.json", "source_sha256": SHA256(File::readBinaryFile(former)), "operations": ops},
+            record);
+        string report = RestSchemaImporter::getReport(res);
+        assertRegex("retained: 2 operation", report);
+        map assertTrue(report.find($1) != -1, $1), ops;
+
+        # the same import again gives the same document
+        string first = File::readTextFile(out);
+        RestSchemaImporter::import(doc);
+        assertEq(first, File::readTextFile(out));
+
+        # without the repair the operations are not there, and the report does not name any
+        remove doc.normalize;
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "declares no such path", \RestSchemaImporter::import(), doc);
+        doc.operations = RestSchemaImporter::parseOperations("GET /contacts/{contact_id}");
+        res = RestSchemaImporter::import(doc);
+        assertEq((), res.retained_operations);
+        assertEq(-1, RestSchemaImporter::getReport(res).find("retained"));
+    }
+
+    private retainRefusedTest() {
+        TmpDir tmp("rest-schema-importer-");
+        list<string> ops = ("GET /labels/{id}", "PATCH /contacts/{contact_id}");
+        string former = writeDocument(tmp, "former.json", getFormer());
+        int count;
+        code normalize = hash<auto> sub (hash<auto> schema, string source, softlist<string> names) {
+            return RestSchemaImporter::normalize(schema, (getRetain(source, names),), \count);
+        };
+        # the control
+        assertTrue(exists normalize(getNew(), former, ops).paths."/labels/{id}".get);
+
+        hash<auto> schema = getNew();
+        schema.paths."/labels/{id}" = {"get": Schema.paths."/boards/".get};
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "must be removed from the repair", normalize, (schema, former, ops));
+        # also if the document spells the path in another way
+        schema = getNew();
+        schema.paths."/labels/{label}/" = {"get": Schema.paths."/boards/".get};
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "must be removed from the repair", normalize, (schema, former, ops));
+        # and if it has the spelling of the operation as well, in either order
+        schema.paths."/labels/{id}" = {"post": Schema.paths."/boards/".get};
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "must be removed from the repair", normalize, (schema, former, ops));
+        schema = getNew();
+        schema.paths."/labels/{id}" = {"post": Schema.paths."/boards/".get};
+        schema.paths."/labels/{label}/" = {"get": Schema.paths."/boards/".get};
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "must be removed from the repair", normalize, (schema, former, ops));
+        schema = getNew();
+        schema.paths."/labels/{label}/" = {"post": Schema.paths."/boards/".get};
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "same spelling", normalize, (schema, former, ops));
+        # it can be added to its own spelling
+        schema.paths."/labels/{id}" = {"put": Schema.paths."/boards/".get};
+        assertEq(("get", "put"), sort(keys normalize(schema, former, ops).paths."/labels/{id}"));
+
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "does not declare it", normalize,
+            (getNew(), former, ops + "DELETE /labels/{id}"));
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "only the operations that are retained", normalize,
+            (getNew(), former, ops[0]));
+
+        # the documents cannot be combined
+        schema = getNew();
+        schema.openapi = "3.1.0";
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "converted first", normalize, (schema, former, ops));
+        schema = getNew();
+        schema.components.securitySchemes.key.name = "X-Other";
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "security scheme", normalize, (schema, former, ops));
+        remove schema.components.securitySchemes;
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "security scheme", normalize, (schema, former, ops));
+        schema = getNew();
+        schema.paths."/contacts/{contact_id}".parameters += {"name": "tenant", "in": "header", "required": True,
+            "schema": {"type": "string"}};
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "header tenant", normalize, (schema, former, ops));
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "twice", normalize, (getNew(), former, ops + ops[0]));
+        hash<auto> broken = getFormer();
+        remove broken.components.schemas.Label;
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "schemas/Label", normalize,
+            (getNew(), writeDocument(tmp, "broken.json", broken), ops));
+
+        # an operation is never sent to another server than its document names
+        hash<RestSchemaImportInfo> doc = <RestSchemaImportInfo>{
+            "name": "test",
+            "source": writeDocument(tmp, "new.json", getNew()),
+            "output": tmp.path + DirSep + "out.json",
+            "operations": RestSchemaImporter::parseOperations(("GET /contacts/{contact_id}",) + ops),
+            "normalize": (getRetain(writeDocument(tmp, "other-server.json", getFormer() + {
+                "servers": ({"url": "https://api.example.com/v0"},),
+            }), ops),),
+        };
+        assertThrows("REST-SCHEMA-PRUNE-ERROR", "servers", \RestSchemaImporter::import(), doc);
+        doc.server_url = "https://api.example.com/v1";
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "does not declare server", \RestSchemaImporter::import(), doc);
+        assertFalse(is_file(doc.output));
+        # it can be imported if both name the selected server
+        doc.normalize = (getRetain(writeDocument(tmp, "two-servers.json", getFormer() + {
+            "servers": ({"url": "https://api.example.com/v0"}, {"url": "https://api.example.com/v1"}),
+        }), ops),);
+        hash<auto> written = RestSchemaImporter::import(doc).schema;
+        assertEq(("https://api.example.com/v1",), (map $1.url, written.servers));
+        assertNothing(written.paths."/labels/{id}".get.servers);
+        unlink(doc.output);
+
+        # an operation that is retained has to be selected
+        assertThrows("REST-SCHEMA-IMPORT-ERROR", "not selected", \RestSchemaImporter::import(), <RestSchemaImportInfo>{
+            "name": "test",
+            "source": writeDocument(tmp, "new.json", getNew()),
+            "output": tmp.path + DirSep + "out.json",
+            "operations": RestSchemaImporter::parseOperations(("GET /contacts/{contact_id}", ops[0])),
+            "normalize": (getRetain(former, ops),),
+        });
+        assertFalse(is_file(tmp.path + DirSep + "out.json"));
+    }
+
+    #! An OpenAPI 3 document with the given operations
+    private hash<auto> getDocument(hash<auto> paths, *hash<auto> more) {
+        return {"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+            "servers": ({"url": "https://api.example.com"},), "paths": paths} + more;
+    }
+
+    #! An operation that answers with the given schema
+    private hash<auto> getAnswer(auto schema) {
+        return {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": schema}}}}};
+    }
+
+    #! Returns the document with "GET /o" (and the other operations given) of another one
+    private hash<auto> retain(TmpDir tmp, hash<auto> schema, hash<auto> former, softlist<string> ops = "GET /o") {
+        int count;
+        return RestSchemaImporter::normalize(schema, (getRetain(writeDocument(tmp, "old.json", former), ops),), \count);
+    }
+
+    private retainNamesTest() {
+        TmpDir tmp("rest-schema-importer-");
+        hash<auto> board = {"$ref": "#/components/schemas/Board"};
+        hash<auto> retained = {"$ref": "#/components/schemas/BoardRetained"};
+        hash<auto> doc = getDocument({"/n": {"get": getAnswer(board)}},
+            {"components": {"schemas": {"Board": {"type": "string"}}}});
+        # the document of the former import can have retained declarations of its own
+        hash<auto> former = getDocument({"/o": {"get": getAnswer(board), "post": getAnswer(retained)}},
+            {"components": {"schemas": {"Board": {"type": "integer"}, "BoardRetained": {"type": "boolean"}}}});
+        hash<auto> res = retain(tmp, doc, former, ("GET /o", "POST /o"));
+        assertEq({
+            "Board": {"type": "string"},
+            "BoardRetained": {"type": "boolean"},
+            "BoardRetained2": {"type": "integer"},
+        }, res.components.schemas);
+        code get = string sub (string method) {
+            return res.paths."/o"{method}.responses."200".content."application/json".schema."$ref";
+        };
+        assertEq("#/components/schemas/BoardRetained2", get("get"));
+        assertEq("#/components/schemas/BoardRetained", get("post"));
+
+        # the vendor can use the name too, also with the number
+        doc.components.schemas += {"BoardRetained": {"type": "number"}, "BoardRetained2": {"type": "object"}};
+        remove former.paths."/o".post;
+        res = retain(tmp, doc, former);
+        assertEq(doc.components.schemas + {"BoardRetained3": {"type": "integer"}}, res.components.schemas);
+        assertEq("#/components/schemas/BoardRetained3", get("get"));
+
+        # an alternative that is renamed keeps the value that chooses it
+        doc = getDocument({"/n": {"get": getAnswer(board)}},
+            {"components": {"schemas": {"Board": {"type": "string"}}}});
+        hash<auto> kind = {"type": "object", "required": ("kind",), "properties": {"kind": {"type": "string"}}};
+        foreach string word in (("oneOf", "anyOf")) {
+            former = getDocument({"/o": {"get": getAnswer({
+                word: (board, {"$ref": "#/components/schemas/Label"}),
+                "discriminator": {"propertyName": "kind"},
+            })}}, {"components": {"schemas": {"Board": kind, "Label": kind}}});
+            res = retain(tmp, doc, former);
+            assertEq({"propertyName": "kind", "mapping": {"Board": "#/components/schemas/BoardRetained"}},
+                res.paths."/o".get.responses."200".content."application/json".schema.discriminator, word);
+        }
+    }
+
+    private retainDocumentTest() {
+        TmpDir tmp("rest-schema-importer-");
+        hash<auto!> op = {"responses": {"200": {"description": "ok"}}};
+        hash<auto!> doc = getDocument({"/n": {"get": op}});
+        hash<auto!> former = getDocument({"/o": {"get": op}});
+        # the control: what both documents say in the same way is not repeated
+        assertEq(op, retain(tmp, doc, former).paths."/o".get);
+
+        # an operation without security requirements gets none
+        hash<auto!> key = {"security": ({"key": ()},),
+            "components": {"securitySchemes": {"key": {"type": "apiKey", "in": "header", "name": "K"}}}};
+        assertEq((), retain(tmp, doc + key, former).paths."/o".get.security);
+        assertFalse(retain(tmp, doc + key, former + key).paths."/o".get.hasKey("security"));
+        assertEq(key.security, retain(tmp, doc + {"components": key.components}, former + key).paths."/o".get.security);
+        hash<auto!> own = getDocument({"/o": {"get": op + {"security": ()}}});
+        assertEq((), retain(tmp, doc + key, own + key).paths."/o".get.security);
+
+        # the variables belong to the address of a server; its description does not
+        code servers = hash<auto> sub (string host, *hash<auto> more) {
+            return {"servers": ({"url": "https://{h}", "variables": {"h": {"default": host}}} + more,)};
+        };
+        assertEq(servers("old.example.com").servers,
+            retain(tmp, doc + servers("new.example.com"), former + servers("old.example.com")).paths."/o".get.servers);
+        assertFalse(retain(tmp, doc + servers("a.example.com"),
+            former + servers("a.example.com", {"description": "production"})).paths."/o".get.hasKey("servers"));
+        hash<auto!> two = {"servers": ({"url": "https://{h}",
+            "variables": {"h": {"default": "a.example.com", "enum": ("a.example.com", "b.example.com")}}},)};
+        assertEq(two.servers,
+            retain(tmp, doc + servers("a.example.com"), former + two).paths."/o".get.servers);
+        # a document without servers has the one that it was read from
+        hash<auto!> none = former - "servers";
+        assertEq(({"url": "/"},), retain(tmp, doc, none).paths."/o".get.servers);
+        assertEq(former.servers, retain(tmp, doc - "servers", former).paths."/o".get.servers);
+        assertFalse(retain(tmp, doc - "servers", none).paths."/o".get.hasKey("servers"));
+
+        # Swagger 2: the media types
+        hash<auto!> swagger = {"swagger": "2.0", "info": {"title": "t", "version": "1"}, "host": "h", "basePath": "/",
+            "schemes": ("https",)};
+        foreach string word in (("consumes", "produces")) {
+            hash<auto!> json = {word: ("application/json",)};
+            hash<auto!> form = {word: ("application/x-www-form-urlencoded",)};
+            doc = swagger + {"paths": {"/n": {"get": op}}};
+            former = swagger + {"paths": {"/o": {"get": op}}};
+            assertEq(form{word}, retain(tmp, doc + json, former + form).paths."/o".get{word}, word);
+            assertEq((), retain(tmp, doc + json, former).paths."/o".get{word}, word);
+            assertFalse(retain(tmp, doc + json, former + json).paths."/o".get.hasKey(word), word);
+            former = swagger + {"paths": {"/o": {"get": op + {word: ("text/plain",)}}}};
+            assertEq(("text/plain",), retain(tmp, doc + json, former + form).paths."/o".get{word}, word);
+        }
+    }
+
+    private retainMovedTest() {
+        TmpDir tmp("rest-schema-importer-");
+        hash<auto!> op = {"operationId": "search", "responses": {"200": {"description": "ok"}}};
+        hash<RestSchemaImportInfo> doc = <RestSchemaImportInfo>{
+            "name": "test",
+            "source": writeDocument(tmp, "new.json", getDocument({"/v2/s": {"get": op}, "/v2/t": {"get": op
+                + {"operationId": "list"}}})),
+            "output": tmp.path + DirSep + "out.json",
+            "operations": RestSchemaImporter::parseOperations(("GET /v1/s", "GET /v1/t", "GET /v2/s")),
+            "normalize": (getRetain(writeDocument(tmp, "old.json", getDocument({"/v1/s": {"get": op},
+                "/v1/t": {"get": op - "operationId"}})), ("GET /v1/s", "GET /v1/t")),),
+        };
+        hash<RestSchemaImportResultInfo> res = RestSchemaImporter::import(doc);
+        assertEq({"GET /v1/s": ("GET /v2/s",)}, res.moved_operations);
+        string report = RestSchemaImporter::getReport(res);
+        assertRegex("GET /v1/s \\(the document declares GET /v2/s with the same operationId", report);
+        assertRegex("GET /v1/t\n", report);
+        # nothing is moved without retained operations
+        remove doc.normalize;
+        doc.operations = RestSchemaImporter::parseOperations("GET /v2/s");
+        res = RestSchemaImporter::import(doc);
+        assertEq({}, res.moved_operations);
     }
 
     private normalizePathTest() {

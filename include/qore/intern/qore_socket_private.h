@@ -2675,6 +2675,8 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! The CA locations read into @ref ssl_ca_trust_store, for reporting only
     std::string ssl_ca_file_read;
     std::string ssl_ca_path_read;
+    //! Generation counter bumped on every TLS or assumed-encoding setting change (qore#9674)
+    std::atomic<uint64_t> tls_settings_gen{0};
 
     //! Sets the in-memory trust store; takes a reference to the new one and releases the old one
     DLLLOCAL void setSslTrustStore(QoreSSLTrustStore* ts) {
@@ -2685,6 +2687,7 @@ struct qore_socket_private : public QoreReferenceCounter {
             ssl_trust_store->deref();
         }
         ssl_trust_store = ts;
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
     }
 
     //! Sets the trust store of CA locations read under a sandbox policy, or clears it with nullptr (qore#7518)
@@ -2707,6 +2710,7 @@ struct qore_socket_private : public QoreReferenceCounter {
             ssl_ca_file.clear();
             ssl_ca_path.clear();
         }
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
     }
 
     //! Returns the trust store that verifies peer certificates, if any: the one set, otherwise that of the CA
@@ -7099,6 +7103,7 @@ public:
             ssl_verify_mode_set = true;
             mname = "setSslVerifyMode";
         }
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
         // an established session applies the settings as a connection set up now would (qore#8721)
         if (SslRef s = getSsl()) {
             return s->reapplyVerifyMode(xsink, mname);
@@ -7126,6 +7131,7 @@ public:
     */
     DLLLOCAL void setSslPinnedCert(std::string der) {
         ssl_pinned_cert_der = std::move(der);
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
     }
 
     //! Copies the verification settings of another socket, keeping a mode that is not set unset
@@ -7184,6 +7190,7 @@ public:
 
     DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
         // an established session applies the settings as a connection set up now would (qore#8721)
         if (SslRef s = getSsl()) {
             return s->reapplyVerifyMode(xsink, "acceptAllCertificates");

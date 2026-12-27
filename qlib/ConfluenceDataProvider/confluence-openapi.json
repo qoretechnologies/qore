@@ -59,6 +59,10 @@
       "description": ""
     },
     {
+      "name": "Content Permissions",
+      "description": ""
+    },
+    {
       "name": "Content Properties",
       "description": ""
     },
@@ -855,7 +859,7 @@
         ],
         "operationId": "deleteBlogPost",
         "summary": "Delete blog post",
-        "description": "Delete a blog post by id.\n\nBy default this will delete blog posts that are non-drafts. To delete a blog post that is a draft, the endpoint must be called on a \ndraft with the following param `draft=true`. Discarded drafts are not sent to the trash and are permanently deleted.\n\nDeleting a blog post that is not a draft moves the blog post to the trash, where it can be restored later.\nTo permanently delete a blog post (or \"purge\" it), the endpoint must be called on a **trashed** blog post with the following param `purge=true`.\n\n**[Permissions](https://confluence.atlassian.com/x/_AozKw) required**:\nPermission to view the blog post and its corresponding space.\nPermission to delete blog posts in the space.\nPermission to administer the space (if attempting to purge).",
+        "description": "Delete a blog post by id.\n\nBy default this will delete blog posts that are non-drafts. To delete a blog post that is a draft, the endpoint must be called on a \ndraft with the following param `draft=true`. Discarded drafts are not sent to the trash and are permanently deleted.\n\nDeleting a blog post that is not a draft moves the blog post to the trash, where it can be restored later.\nTo permanently delete a blog post (or \"purge\" it), the endpoint must be called on a **trashed** blog post with the following param `purge=true`.\n\n**[Permissions](https://support.atlassian.com/confluence-cloud/docs/what-are-confluences-roles/) required**:\nPermission to view the blog post and its corresponding space.\nPermission to delete blog posts in the space.\n[`manage/content`](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space-permissions/#api-space-permissions-get) permission for the space (if attempting to purge).\n\n**Note:** To find the display name for each permission ID, call the [Get available space permissions](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space-permissions/#api-space-permissions-get) API.",
         "parameters": [
           {
             "name": "id",
@@ -1927,6 +1931,10 @@
           },
           "404": {
             "description": "Returned if:\n- The provided page does not exist\n- The user does not have permissions to view the page\n- The user does not have the needed permissions to update a page in the space\n- The user provides a parentId for a page that does not exist or they do not have permission to view\n- There are no spaces associated with the given spaceId"
+          },
+          "409": {
+            "description": "Returned if content approvals are enabled for the site and the page's space is configured to require approval before publishing.\nSave the changes as a draft, then complete the approval workflow to publish.",
+            "content": {}
           }
         },
         "security": [
@@ -1961,7 +1969,7 @@
         ],
         "operationId": "deletePage",
         "summary": "Delete page",
-        "description": "Delete a page by id.\n\nBy default this will delete pages that are non-drafts. To delete a page that is a draft, the endpoint must be called on a \ndraft with the following param `draft=true`. Discarded drafts are not sent to the trash and are permanently deleted.\n\nDeleting a page moves the page to the trash, where it can be restored later. To permanently delete a page (or \"purge\" it),\nthe endpoint must be called on a **trashed** page with the following param `purge=true`.\n\n**[Permissions](https://confluence.atlassian.com/x/_AozKw) required**:\nPermission to view the page and its corresponding space.\nPermission to delete pages in the space.\nPermission to administer the space (if attempting to purge).",
+        "description": "Delete a page by id.\n\nBy default this will delete pages that are non-drafts. To delete a page that is a draft, the endpoint must be called on a \ndraft with the following param `draft=true`. Discarded drafts are not sent to the trash and are permanently deleted.\n\nDeleting a page moves the page to the trash, where it can be restored later. To permanently delete a page (or \"purge\" it),\nthe endpoint must be called on a **trashed** page with the following param `purge=true`.\n\n**[Permissions](https://support.atlassian.com/confluence-cloud/docs/what-are-confluences-roles/) required**:\nPermission to view the page and its corresponding space.\nPermission to delete pages in the space.\n[`manage/content`](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space-permissions/#api-space-permissions-get) permission for the space (if attempting to purge).\n\n**Note:** To find the display name for each permission ID, call the [Get available space permissions](https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space-permissions/#api-space-permissions-get) API.",
         "parameters": [
           {
             "name": "id",
@@ -2100,6 +2108,10 @@
           },
           "404": {
             "description": "Returned if:\n- The provided page does not exist\n- The user does not have permissions to view the page\n- The user does not have the needed permissions to update a page in the space\n- The user provides a parentId for a page that does not exist or they do not have permission to view\n- There are no spaces associated with the given spaceId"
+          },
+          "409": {
+            "description": "Returned if content approvals are enabled for the site and the page's space is configured to require approval before publishing.\nSave the title change as a draft, then complete the approval workflow to publish.",
+            "content": {}
           }
         },
         "security": [
@@ -2192,7 +2204,8 @@
               "type": "string",
               "enum": [
                 "current",
-                "archived"
+                "archived",
+                "trashed"
               ]
             }
           },
@@ -4611,7 +4624,8 @@
       "SpaceStatus": {
         "enum": [
           "current",
-          "archived"
+          "archived",
+          "trashed"
         ],
         "type": "string",
         "description": "The status of the space."
@@ -4868,6 +4882,7 @@
               "read:task:confluence": "View tasks.",
               "read:whiteboard:confluence": "View whiteboards and their properties.",
               "read:database:confluence": "View databases and their properties.",
+              "read:slide:confluence": "View slide data, such as its content id and title.",
               "read:embed:confluence": "View Smart Links in the content tree and their properties.",
               "read:folder:confluence": "View folders and their properties.",
               "read:hierarchical-content:confluence": "View children and descendants in the content tree.",
@@ -4877,6 +4892,7 @@
               "write:custom-content:confluence": "Create and update custom content and their properties.",
               "write:whiteboard:confluence": "Create and update whiteboards and their properties.",
               "write:database:confluence": "Create and update databases and their properties.",
+              "write:slide:confluence": "Create and update slides.",
               "write:embed:confluence": "Create and update Smart Links in the content tree and their properties.",
               "write:folder:confluence": "Create and update folders and their properties.",
               "write:app-data:confluence": "Create, update and delete app properties.",
@@ -4895,15 +4911,18 @@
   },
   "x-qore-normalized": [
     {
-      "reason": "Confluence declares a page or blog post body as \"oneOf: [<Type>BodyWrite, <Type>NestedBodyWrite]\", but neither branch requires any property, so every body matches both and \"oneOf\" — which means exactly one — can never be satisfied. Every create and update was rejected before the request was sent. The branches are alternatives the API accepts, which is \"anyOf\"; Atlassian's own prose says as much (\"Only one body format should be specified as the property for this object\"), it is simply not what the document encodes.",
+      "reason": "Confluence declares a page or blog post body as \"oneOf: [<Type>BodyWrite, <Type>NestedBodyWrite]\", but neither branch requires any property, so every body matches both and \"oneOf\" - which means exactly one - can never be satisfied. Every create and update was rejected before the request was sent. The branches are alternatives the API accepts, which is \"anyOf\"; Atlassian's own prose says as much (\"Only one body format should be specified as the property for this object\"), it is simply not what the document encodes.",
       "operations": [],
       "add_parameters": [],
+      "replace_parameters": [],
       "relax_oneof": [
         "#/components/requestBodies/PageCreateRequest/content/application~1json/schema/properties/body",
         "#/components/requestBodies/PageUpdateRequest/content/application~1json/schema/properties/body",
         "#/components/requestBodies/BlogPostCreateRequest/content/application~1json/schema/properties/body",
         "#/components/requestBodies/BlogPostUpdateRequest/content/application~1json/schema/properties/body"
-      ]
+      ],
+      "replace_required": [],
+      "rename_paths": {}
     }
   ]
 }

@@ -146,6 +146,7 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         addTestCase("a value of another type than text", \otherTypeTest());
         addTestCase("a number in a field for a date", \epochTest());
         addTestCase("a number compared as a date by any operand", \unitTest());
+        addTestCase("a field for a date without a value compared with a number", \missingDateTest());
         addTestCase("a field without a value", \missingTest());
         addTestCase("text without a time zone", \timeZoneTest());
         addTestCase("the records keep their values", \recordTest());
@@ -626,6 +627,149 @@ public class RestSchemaRecordDeclaredTypesTest inherits QUnit::Test {
         }
         assertEq("a", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NOTHING))));
         assertEq("e", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (created, NOTHING))));
+    }
+
+    missingDateTest() {
+        hash<DataProviderFieldReference> created = RestSchemaRecordDeclaredTypesTest::field("created");
+        hash<DataProviderFieldReference> count = RestSchemaRecordDeclaredTypesTest::field("count");
+        int secs = Noon.getEpochSeconds();
+        hash<auto> date = {"id": "d", "name": "d", "created": "2026-03-01T12:00:00Z", "count": 10};
+        hash<auto> no_value = {"id": "a", "name": "a", "created": NULL, "count": 10};
+        list<auto> without = (
+            # the records without a date: NULL, no value, and a record that does not have the field
+            no_value,
+            no_value + {"created": NOTHING},
+            no_value - "created",
+        );
+        list<auto> rows = (
+            (DP_SEARCH_OP_LT, (created, secs)),
+            (DP_SEARCH_OP_LE, (created, secs)),
+            (DP_SEARCH_OP_GT, (created, -1)),
+            (DP_SEARCH_OP_GE, (created, 0)),
+            (DP_SEARCH_OP_LE, (created, secs * 1000)),
+            (DP_SEARCH_OP_LE, (created, 1.5)),
+            (DP_SEARCH_OP_LE, (created, 1.5n)),
+            (DP_SEARCH_OP_EQ, (created, 0)),
+            (DP_SEARCH_OP_NE, (created, secs)),
+            (DP_SEARCH_OP_GE, (secs, created)),
+            (DP_SEARCH_OP_NE, (secs, created)),
+            (DP_SEARCH_OP_LT, (created, True)),
+            (DP_SEARCH_OP_NE, (created, True)),
+            (DP_SEARCH_OP_BETWEEN, (created, 0, secs)),
+            (DP_SEARCH_OP_BETWEEN, (0, created, secs)),
+            (DP_SEARCH_OP_IN, (created, (0, secs))),
+            (DP_SEARCH_OP_IN, (created, Noon, secs)),
+            (DP_OP_NOT_IN, (created, (secs,))),
+            (DP_OP_NOT_IN, (created, Noon, secs)),
+        );
+        hash<DataProviderExpression> all = DataProvider::parseDpqlExpression('@name != "none"');
+        hash<DataProviderExpression> none = DataProvider::parseDpqlExpression('@name == "none"');
+        foreach list<auto> row in (rows) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[0], row[1]);
+            hash<DataProviderExpression> negated = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,));
+            foreach hash<auto> rec in (without) {
+                string label = sprintf("%y: %y", cond, rec);
+                # it is not known if the record fits, so that a search does not find it
+                assertEq("", search((rec,), cond), label);
+                assertEq("", search((rec,), negated), label + ": not");
+                # the first record has no date, and the second one has a date: the first one is not found
+                assertEq(search((date,), cond), search((rec, date), cond), label + ": with a date");
+                assertEq(search((date,), negated), search((rec, date), negated), label + ": not, with a date");
+                # an operand that decides the result
+                assertEq("a", search((rec,), RestSchemaRecordDeclaredTypesTest::exp(DP_OP_OR, (cond, all))),
+                    label + ": or");
+                assertEq("", search((rec,), RestSchemaRecordDeclaredTypesTest::exp(DP_OP_AND, (cond, all))),
+                    label + ": and");
+
+                # an update and a delete are refused before any record is read, also if another part of the condition
+                # decides the result for each record
+                foreach list<auto> recs in (((rec,), (rec, date))) {
+                    foreach hash<DataProviderExpression> exp in ((
+                        cond,
+                        negated,
+                        RestSchemaRecordDeclaredTypesTest::exp(DP_OP_OR, (all, cond)),
+                        RestSchemaRecordDeclaredTypesTest::exp(DP_OP_AND, (none, cond)),
+                        RestSchemaRecordDeclaredTypesTest::exp(DP_OP_AND, (all,
+                            RestSchemaRecordDeclaredTypesTest::exp(DP_OP_OR, (all, negated)))),
+                    )) {
+                        checkRefused(recs, exp, "created", False);
+                    }
+                }
+            }
+        }
+
+        # a missing date in the list of "in": a match with another element is known, and without a match the result is
+        # unknown, also for "not in" and when it is negated
+        hash<DataProviderFieldReference> name = RestSchemaRecordDeclaredTypesTest::field("name");
+        hash<DataProviderFieldReference> changed = RestSchemaRecordDeclaredTypesTest::field("changed");
+        foreach list<auto> row in ((
+            # the arguments, if one of the elements matches, and the field in the error
+            ((count, 10, created), True, "count"),
+            ((count, created, 10), True, "count"),
+            ((count, 11, created), False, "count"),
+            ((count, created), False, "count"),
+            ((count, created, "10"), True, "count"),
+            ((name, "a", created, 5), True, "created"),
+            ((name, "b", created, 5), False, "created"),
+            ((10, created, count), True, "created"),
+            ((changed, Noon, created, 5), True, "changed"),
+            ((changed, Noon + 1s, created, 5), False, "changed"),
+        )) {
+            foreach hash<auto> i in (without) {
+                hash<auto> rec = i + {"changed": Noon};
+                string label = sprintf("%y: %y", row[0], rec);
+                hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_IN, row[0]);
+                hash<DataProviderExpression> not_in = RestSchemaRecordDeclaredTypesTest::exp(DP_OP_NOT_IN, row[0]);
+                assertEq(row[1] ? "a" : "", search((rec,), cond), label);
+                assertEq("", search((rec,), not_in), label + ": not in");
+                assertEq("", search((rec,), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,))),
+                    label + ": not");
+                assertEq(row[1] ? "a" : "",
+                    search((rec,), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (not_in,))),
+                    label + ": not, not in");
+                checkRefused((rec,), cond, row[2], True);
+                checkRefused((rec,), not_in, row[2], True);
+            }
+        }
+        # a missing date is not equal to zero, and a missing first operand matches nothing
+        hash<auto> zero = no_value + {"count": 0};
+        assertEq("", search((zero,), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_IN, (count, created, 5))));
+        assertEq("", search((zero,), RestSchemaRecordDeclaredTypesTest::exp(DP_OP_NOT_IN, (count, created, 5))));
+        hash<auto> nothing = no_value + {"count": NOTHING};
+        assertEq("", search((nothing,), RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_IN, (count, created, 5))));
+        assertEq("", search((nothing,), RestSchemaRecordDeclaredTypesTest::exp(DP_OP_NOT_IN, (count, created, 5))));
+
+        # the number is in another field: the records are read, and nothing is changed, although the first one fits
+        foreach list<auto> row in ((
+            (DP_SEARCH_OP_LT, (created, count), "created"),
+            (DP_SEARCH_OP_GT, (count, created), "count"),
+            (DP_SEARCH_OP_NE, (created, count), "created"),
+            (DP_SEARCH_OP_BETWEEN, (created, count, count), "created"),
+            (DP_OP_NOT_IN, (created, count), "created"),
+        )) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(row[0], row[1]);
+            hash<DataProviderExpression> negated = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NOT, (cond,));
+            hash<DataProviderExpression> first = RestSchemaRecordDeclaredTypesTest::exp(DP_OP_OR,
+                (DataProvider::parseDpqlExpression('@name == "f"'), cond));
+            foreach hash<auto> rec in (without) {
+                string label = sprintf("%y: %y", cond, rec);
+                assertEq("", search((rec,), cond), label);
+                assertEq("", search((rec,), negated), label + ": not");
+                checkRefused((rec,), cond, row[2], True);
+                checkRefused((rec,), negated, row[2], True);
+                checkRefused((date + {"id": "f", "name": "f"}, rec), first, row[2], True);
+            }
+        }
+
+        # the question if the field has a value is answered
+        list<auto> records = (without[0], date);
+        foreach auto value in ((NOTHING, NULL)) {
+            hash<DataProviderExpression> cond = RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE,
+                (created, value));
+            assertEq(search(records, cond), del(records, cond), sprintf("%y", cond));
+        }
+        assertEq("d", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_NE, (created, NULL))));
+        assertEq("a", del(records, RestSchemaRecordDeclaredTypesTest::exp(DP_SEARCH_OP_EQ, (created, NULL))));
     }
 
     missingTest() {

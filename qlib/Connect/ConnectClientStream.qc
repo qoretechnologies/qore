@@ -242,8 +242,7 @@ public class ConnectClientStream {
             }
 
             if (!m_status_checked) {
-                # the response headers can be delivered with the first body data (HTTP/3), in which case only the
-                # response hash of the stream has the status
+                # the response hash of the stream has the status, whichever item it was returned with
                 m_status_checked = True;
                 *int status = m_stream.getResponse().status_code;
                 if (status >= 300) {

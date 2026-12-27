@@ -91,10 +91,12 @@ ALLOWED_REFERENCES = {
     # a pass over the stream run synchronously as work of the module cleanup
     ("qlib/WebSocketHandler.qm", "WebSocketStreamProcessor", "processFrames", "reference", "WebSocketStreamProcessor",
      "notifyIo"): 1,
-    # the end of a connection, kept by the poll operation or the stream processor of the connection, or given to the
-    # submit callback of the context, and run once when the connection ends; its marker passes only for the connection
-    # whose start the server granted with the context (compared deeply with exact types, callbacks by identity)
-    ("qlib/WebSocketHandler.qm", "WebSocketHandler", "endAsyncConnection", "closure", "WebSocketHandler",
+    # the end of a connection, given only to getAsyncConnectionEnd() (private:internal), whose closure is kept by the
+    # poll operation or the stream processor of the connection, or given to the submit callback of the context, and
+    # run once when the connection ends; its marker passes only for the connection whose start the server granted with
+    # the context (compared deeply with exact types, callbacks by identity).  A reference and not a closure, as the
+    # end of the connection must also run after the handler was deleted
+    ("qlib/WebSocketHandler.qm", "WebSocketHandler", "endAsyncConnection", "reference", "WebSocketHandler",
      "startImpl"): 2,
     # a frame run synchronously as work of the module cleanup
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame",

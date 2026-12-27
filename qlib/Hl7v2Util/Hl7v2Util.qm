@@ -42,7 +42,7 @@ module Hl7v2Util {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and reads the
     # current directory to bind a relative output path when a write provider is created
     domains = "PROCESS_CONTROL,EXTERNAL_INFO";
-    version = "1.3";
+    version = "1.4";
     desc = "user module for parsing and writing HL7 v2 messages";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -314,6 +314,28 @@ printf("%s defines %d segments\n", summary.version, summary.counts.segments);
     @since 2.0
 
     @par Release Notes
+
+    Version 1.4
+    - the write provider accepts a parsed message (@ref Hl7v2Util::Hl7v2MessageInfo "Hl7v2MessageInfo"), a parsed
+      segment (@ref Hl7v2Util::Hl7v2Segment "Hl7v2Segment") and other typed hashes as the record, which it refused with
+      \c INVALID-MEMBER, and a plain hash as \c message; segments that are given with \c delimiters are written with
+      them, and the record type of the provider has the field \c delimiters (see
+      @ref Hl7v2Util::Hl7v2WriteDataProvider "Hl7v2WriteDataProvider";
+      <a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
+    - @ref Hl7v2Util::Hl7v2Base::formatSegment() "Hl7v2Base::formatSegment()",
+      @ref Hl7v2Util::hl7v2_build_oru_r01() "hl7v2_build_oru_r01()" and the schema generators accept typed hashes that
+      do not declare every member that they look for; they refused them with \c INVALID-MEMBER
+      (<a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
+    - the options of the validation methods of @ref Hl7v2Util::Hl7v2Schema "Hl7v2Schema" and of the constructors of the
+      read and schema providers can be typed hashes that do not declare every option
+      (<a href="https://github.com/qoretechnologies/qore/issues/10260">issue 10260</a>)
+    - the record type of the write provider (@ref Hl7v2Util::Hl7v2WriteRecordDataType "Hl7v2WriteRecordDataType")
+      accepts the records that the provider writes; it refused all of them, as all its fields were mandatory
+      (<a href="https://github.com/qoretechnologies/qore/issues/10260">issue 10260</a>)
+    - @ref Hl7v2Util::Hl7v2XmlSchemaPackageGenerator "Hl7v2XmlSchemaPackageGenerator" reads XML schemas without
+      top-level \c complexType or \c simpleType declarations, and gives a field element without documentation its
+      default name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10260">issue 10260</a>)
 
     Version 1.3
     - a schema of a remote location is cached for the process-wide TLS verification mode that it is read in

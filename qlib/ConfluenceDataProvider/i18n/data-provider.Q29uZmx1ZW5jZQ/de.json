@@ -2588,8 +2588,8 @@
           "message": "Bereiche auf der Website auflisten"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.desc": {
-          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects archived spaces as well as current ones.",
-          "message": "Listet Bereiche auf.\n\n`type` unterscheidet einen persönlichen Bereich von einem globalen und `status` wählt sowohl archivierte als auch aktuelle Bereiche aus."
+          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects current, archived or trashed spaces.",
+          "message": "Listet Bereiche auf.\n\n`type` unterscheidet persönliche und globale Bereiche. `status` wählt aktuelle, archivierte oder gelöschte Bereiche im Papierkorb aus."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.a2V5cw.display_name": {
           "source": "Keys",
@@ -3730,6 +3730,10 @@
         "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
           "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
           "message": "Wird für jeden neuen Anhang ausgelöst.\n\nDas Ereignis enthält den von Confluence zurückgegebenen Anhangsdatensatz: seine ID, den Dateinamen, den Medientyp, die Größe und den Inhalt, an den er angehängt ist. **Anhänge auflisten** liest dieselben Datensätze, was die durch dieses Modul ersetzte Anwendung überhaupt nicht konnte."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
         }
       }
     }

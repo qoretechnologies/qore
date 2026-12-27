@@ -730,8 +730,15 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # the application can have deleted the connection's object in the last callback, which closes the connection
         if (!deleted && conn) {
             # the data waits for the next frame otherwise, if the thread has been cancelled since the claim was released
-            on_error defer_thread_cancel(sub () { conn.notifyIo(); });
-            conn.notifyIo();
+            try {
+                on_error defer_thread_cancel(sub () { conn.notifyIo(); });
+                conn.notifyIo();
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection was deleted, for example by its own code for the message: there is nothing to send
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
         }
         releaseConnection(\conn, log_handler);
     }

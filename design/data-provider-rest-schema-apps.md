@@ -564,6 +564,25 @@ for a preview list of items - a query parameter. The entry is a complete paramet
 `name`, and it is checked the same way `add_parameters` is: naming a parameter the operation does not
 declare fails the import, so the repair disappears the moment upstream corrects the document.
 
+`retain_operations` keeps an operation that a new document does not declare any more. A missing operation is
+not proof that the vendor switched it off, so it stays until the vendor says so. The operations come from a
+small document of their own beside the spec, made with `rest-schema-import.qr` from the pinned document
+of the last import:
+
+```yaml
+normalize:
+  - reason: No public statement says that the search is gone (checked on 2026-12-27).
+    retain_operations:
+      source: bitbucket-retained-openapi.json
+      operations: ["GET /workspaces/{workspace}/search/code"]
+```
+
+The import fails if the vendor's document declares the operation again, if the document of the retained
+operations has others than those named, or if one of them is not selected. Each report of an import names the
+retained operations, so that they are looked at again, and says so if the document has another operation with
+the same `operationId`, as the vendor has probably moved the operation then. A declaration whose name the new
+document uses for something else is added with `Retained` at the end of its name.
+
 That operation was later descoped from the Exa application for an unrelated reason - every `/v0` path in
 that document answers 404 - so no shipped import spec currently declares a `replace_parameters` repair;
 the mechanism is there because the class of defect is not rare, and a document that will not load at all

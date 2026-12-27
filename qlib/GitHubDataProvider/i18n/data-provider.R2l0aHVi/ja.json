@@ -944,8 +944,8 @@
           "message": "スカッシュマージでPRタイトルをデフォルト適用する場合は 'true'、それ以外は…"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "スカッシュマージコミットでプルリクエストのタイトルを使用することを許可する場合は `true`、コミットメッセージを使用する場合は `false`。**このプロパティは廃止予定です。代わりに `squash_merge_commit_title` を使用してください。"
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "スカッシュマージコミットでプルリクエストのタイトルを使用することを許可する場合は `true`、コミットメッセージを使用する場合は `false`。**このプロパティは廃止予定です。代わりに `squash_merge_commit_title` を使用してください。**"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -1988,8 +1988,8 @@
           "message": "スカッシュマージでPRタイトルをデフォルト適用する場合は 'true'、それ以外は…"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "スカッシュマージコミットでプルリクエストのタイトルを使用することを許可する場合は `true`、コミットメッセージを使用する場合は `false`。**このプロパティは廃止予定です。代わりに `squash_merge_commit_title` を使用してください。"
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "スカッシュマージコミットでプルリクエストのタイトルを使用することを許可する場合は `true`、コミットメッセージを使用する場合は `false`。**このプロパティは廃止予定です。代わりに `squash_merge_commit_title` を使用してください。**"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -2124,8 +2124,8 @@
           "message": "返されるリポジトリのタイプを指定"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.desc": {
-          "source": "Specifies the types of repositories you want returned.",
-          "message": "返されるリポジトリのタイプを指定します。"
+          "source": "Specifies the types of repositories you want returned.\n\n- `all`: All repositories the caller can access in the organization.\n- `public`: Public repositories.\n- `private`: Private repositories.\n- `forks`: Repositories that are forks of another repository.\n- `sources`: Repositories that are not forks.\n- `member`: Repositories that the authenticated user has access to through direct collaboration or organization permissions, such as team membership or organization ownership.\n\nThese filters can overlap. For example, a fork can be public or private, and either a fork or a source repository can be returned by `member`. Only one `type` value can be specified per request. All results are subject to the caller's access permissions.\n\nFor more information, see \"[Repository terminology](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology).\"",
+          "message": "返すリポジトリの種類を指定します。\n\n- `all`：組織内で呼び出し元がアクセスできるすべてのリポジトリ。\n- `public`：公開リポジトリ。\n- `private`：非公開リポジトリ。\n- `forks`：他のリポジトリのフォーク。\n- `sources`：フォークではないリポジトリ。\n- `member`：認証済みユーザーが直接の共同作業、またはチームへの所属や組織の所有などの組織権限でアクセスできるリポジトリ。\n\n条件は重複することがあります。フォークには公開と非公開があり、`member` はフォークも元のリポジトリも返します。1 回のリクエストで指定できる `type` は 1 つです。すべての結果に呼び出し元のアクセス権が適用されます。\n\n詳しくは[リポジトリの用語](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology)を参照してください。"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -3024,8 +3024,8 @@
           "message": "'field_slug:value'形式のカンマ区切りのIssueフィールドフィルターリスト"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Issue fields are\nnot available for user-owned repositories, and field availability for\norganization-owned public repositories depends on the organization's\nvisibility settings. For example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
-          "message": "`field_slug:value`形式のカンマ区切りのIssueフィールドフィルターリスト。\n指定されたすべてのフィールド値に一致するIssueのみが返されます。\nリポジトリでIssueフィールドが有効になっている必要があります。Issueフィールドは\nユーザー所有のリポジトリでは利用できません。また、Organization所有の\nパブリックリポジトリでのフィールドの可用性は、Organizationの\n公開設定によって異なります。たとえば、`priority:Urgent,severity:High`は\n`priority`フィールドが`Urgent`であり、かつ`severity`フィールドが\n`High`であるIssueをフィルタリングします。"
+          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Supports both\nuser-owned and organization-owned repositories. Field availability depends\non the owner's issue field visibility settings and the caller's access.\nFor example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
+          "message": "`field_slug:value` 形式の Issue フィールドフィルターをカンマで区切って指定します。すべての値に一致する Issue のみが返ります。リポジトリで Issue フィールドを有効にする必要があります。ユーザー所有と組織所有の両方に対応します。利用できるフィールドは所有者の公開設定と呼び出し元の権限によって決まります。例えば `priority:Urgent,severity:High` は `priority` が `Urgent` かつ `severity` が `High` のものを選びます。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.display_name": {
           "source": "List my issues",
@@ -3380,8 +3380,8 @@
           "message": "このIssueに設定するIssueフィールド値の配列"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields are only available for organization-owned repositories with the feature enabled. Field values are silently dropped otherwise.",
-          "message": "このIssueに設定するIssueフィールド値の配列。各フィールド値にはフィールドIDと設定する値を含める必要があります。Issueフィールドは、この機能が有効化されているOrganization所有のリポジトリでのみ利用可能です。それ以外の場合、フィールド値は通知なく破棄されます。"
+          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repository owner. Field values are silently dropped otherwise.",
+          "message": "この Issue に設定するフィールド値の配列です。各要素にフィールド ID と設定値が必要です。リポジトリ所有者の Issue フィールドが無効な場合、値は通知なしで破棄されます。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.field.ZmllbGRfaWQ.display_name": {
           "source": "Field ID",
@@ -3700,12 +3700,12 @@
           "message": "重複 Issue ID"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.short_desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when 'state_reason' is…",
-          "message": "'state_reason' が重複の際に正規の複製先としてマークする課題のID"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue…",
+          "message": "この Issue を重複としてマークする際の元の Issue の ID…"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when `state_reason` is `duplicate`. The issue must exist and be accessible to the authenticated user. Ignored when `state_reason` is not `duplicate`.",
-          "message": "`state_reason` が `duplicate` の場合に正規の重複としてマークする Issue の ID。Issue が存在し、認証されたユーザーがアクセスできる必要があります。`state_reason` が `duplicate` ではない場合は無視されます。"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with `status: Duplicate` or `state_reason: duplicate`. The issue must exist and be accessible to the authenticated user.",
+          "message": "この Issue を重複としてマークする際の元の Issue の IDです。`status: Duplicate` または `state_reason: duplicate` を指定します。対象の Issue が存在し、認証済みユーザーがアクセスできる必要があります。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.display_name": {
           "source": "Issue field values",
@@ -6126,6 +6126,86 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
           "message": "コミットに直接コメントが付けられたときにトリガーされます。\n\nこれは**コミット**に対するコメントであり、Issue やプルリクエストレビューに対するものではありません。それらはこのアプリケーションがサブスクライブしていない個別の GitHub イベントです。配信には `comment` が含まれ、それが関連付けられている `commit_id`、差分行へのコメントの場合は `path` と `position` も含まれます。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "ハッシュアルゴリズム"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "このリポジトリで使用するハッシュアルゴリズム"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "このリポジトリで使用するハッシュアルゴリズム。作成後は変更できません。\n\n- `sha1`：SHA-1 を使用します。\n- `sha256`：SHA-256 を使用します。Git 2.30 以降が必要です。\n\n> [!NOTE]\n> SHA-256 を使うリポジトリはプレビュー段階で、今後変更される可能性があります。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "ハッシュアルゴリズム"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "このリポジトリで使用するハッシュアルゴリズム"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "このリポジトリで使用するハッシュアルゴリズム。作成後は変更できません。\n\n- `sha1`：SHA-1 を使用します。\n- `sha256`：SHA-256 を使用します。Git 2.30 以降が必要です。\n\n> [!NOTE]\n> SHA-256 を使うリポジトリはプレビュー段階で、今後変更される可能性があります。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "ステータス"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Issue の初期ステータス"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Issue の初期ステータス。`Draft`、`Backlog`、`Todo`、`In progress`、`In review` のいずれかです。省略時は `Backlog` です。設定権限がない場合は指定値を無視して `Backlog` にします。`null` と空文字列は指定できません。リポジトリで Issue ステータスが使えない場合は無視されます。パブリックプレビュー中のため変更される可能性があります。"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "親 Issue ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "この Issue をサブ Issue として追加する親 Issue の ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "この Issue をサブ Issue として追加する親 Issue の ID。_注意：両方のリポジトリでトリアージ権限を持つユーザーだけが親 Issue を設定できます。_"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "ステータス"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Issue に設定するステータス"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Issue に設定するステータス。`Draft`、`Backlog`、`Todo`、`In progress`、`In review`、`Done`、`Not planned`、`Duplicate` のいずれかです。省略すると `state` または `state_reason` が変わらない限り現状を維持します。ステータス設定時には必要に応じて `state` と `state_reason` も更新されます。`state` と `state_reason` を指定する場合、要求するステータスと整合している必要があります。`Duplicate` には `duplicate_issue_id` が必要です。`null` と空文字列は指定できません。ステータスと他のフィールドの変更は一緒に保存されます。ステータスを保存できない場合、変更は取り消されます。リポジトリでステータスが使えない場合は無視されます。パブリックプレビュー中のため変更される可能性があります。"
         }
       }
     }

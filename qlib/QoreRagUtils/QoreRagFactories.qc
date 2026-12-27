@@ -23,6 +23,28 @@
 
 public namespace QoreRagUtils {
 
+# gives a chunker that a factory of this module created to the sandboxed code that asked for it: library code creates
+# it, so no sandbox would own it, and the code could not set its token counter.  Only the code that called the RAG
+# modules directly gets it: other code that runs for sandboxed code, such as the host's, can keep the chunker for others
+AbstractChunker sub give_chunker_to_caller(AbstractChunker chunker) {
+    if (!SandboxManager::isSandboxed()) {
+        return chunker;
+    }
+    *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCallerPast(("QoreRagUtils", "QoreRagTypes"));
+    if (!caller || caller.library || exists caller."module" || !SandboxManager::isCallingCodeSandboxed()) {
+        return chunker;
+    }
+    try {
+        SandboxManager::transferObjectToCaller(chunker);
+    } catch (hash<ExceptionInfo> ex) {
+        # no sandbox of the caller owns objects
+        if (ex.err != "SANDBOX-ACCESS-ERROR") {
+            rethrow;
+        }
+    }
+    return chunker;
+}
+
 #! Factory for @ref LocalOnnxEmbedder
 public class LocalOnnxEmbedderFactory inherits AbstractEmbedderFactory {
     string getType() {
@@ -94,7 +116,7 @@ public class StructuredChunkerFactory inherits AbstractChunkerFactory {
     }
 
     AbstractChunker create(hash<ChunkerConfig> config) {
-        return new StructuredChunker(config);
+        return give_chunker_to_caller(new StructuredChunker(config));
     }
 }
 
@@ -109,7 +131,7 @@ public class FixedChunkerFactory inherits AbstractChunkerFactory {
     }
 
     AbstractChunker create(hash<ChunkerConfig> config) {
-        return new FixedChunker(config);
+        return give_chunker_to_caller(new FixedChunker(config));
     }
 }
 

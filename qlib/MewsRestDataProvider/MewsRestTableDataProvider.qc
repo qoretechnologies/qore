@@ -76,8 +76,7 @@ public class MewsRestTableDataProvider inherits MewsRestDataProviderBase {
                 "display_name": "Table",
                 "short_desc": "The table name",
                 "type": AbstractDataProviderTypeMap."string",
-                "desc": "The table name",
-                "required": True,
+                "desc": "The table name; each table data provider has a fixed table, so only its name is accepted",
             },
         };
 
@@ -140,10 +139,16 @@ public class MewsRestTableDataProvider inherits MewsRestDataProviderBase {
     }
 
     #! Creates the object from constructor options
+    /** @throw CONSTRUCTOR-ERROR invalid options, or the \c table option names another table
+    */
     constructor(*hash<auto> options, hash<MewsTableApiConfig> config) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        if (exists copts.table && copts.table != config.table) {
+            throw "CONSTRUCTOR-ERROR", sprintf("the \"table\" option is %y, but the table of %s is %y", copts.table,
+                self.className(), config.table);
+        }
         self.config = config;
-        rest = MewsRestDataProvider::getRestConnection(copts);
+        initRestClient(MewsRestDataProvider::getRestConnection(copts));
         setRecordTypeIntern();
     }
 

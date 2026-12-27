@@ -28,14 +28,14 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) SGLangRestClient
+%requires(reexport) SGLangRestClient >= 1.4
 %requires RestClientIo
 %requires Logger >= 1.12
 
 module SGLangDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for SGLang model servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -201,8 +201,8 @@ module SGLangDataProvider {
             "display_name": "Flush KV cache",
             "short_desc": "Flush the SGLang server's KV cache",
             "desc": "Instructs the SGLang server to flush its KV cache.  Useful after switching "
-                "workloads or for freeing memory.  Safe to call at any time; does not interrupt "
-                "in-flight requests.",
+                "workloads or for freeing memory.  SGLang refuses it with an error while "
+                "requests are running or waiting, and does not interrupt them.",
             "action_code": DPAT_API,
             "groups": ("Admin",),
             "options": {},
@@ -234,6 +234,17 @@ module SGLangDataProvider {
     underlying \c SGLangRestConnection.
 
     @section SGLangDataProviderRelnotes Release Notes
+
+    @subsection SGLangDataProviderv1_2 SGLangDataProvider v1.2
+    - the actions \c generate, \c server-info and \c flush-cache call the native API at the root of the server; they were
+      sent below <tt>/v1</tt>, where the server does not have them
+    - \c generate answers a single prompt with a hash, as its response type declares; several answers are returned as a
+      list in the new field \c results
+    - \c generate accepts \c input_ids without \c text, and refuses a request that does not have exactly one of them
+    - \c flush-cache returns the text of the server as \c message
+    - \c server-info uses the current endpoint <tt>/server_info</tt>, and the former one with older servers
+    - the \c temperature field of \c generate is no longer ignored when it is \c 0, and can be given beside a
+      \c sampling_params hash with integers only
 
     @subsection SGLangDataProviderv1_1 SGLangDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

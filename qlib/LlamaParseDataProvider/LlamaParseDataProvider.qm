@@ -35,7 +35,7 @@
 module LlamaParseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for LlamaParse extraction";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -234,9 +234,8 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     exported and why, and @ref LlamaParseDataProvider::LlamaParseSchema "LlamaParseSchema" for the
     pinned document's provenance.
 
-    Two actions are hand-written, because neither can be generated: \c upload-file sends a
-    \c multipart/form-data body, which the schema-driven layer does not support, and
-    \c parse-document waits for its result.
+    The hand-written \c upload-file action accepts a local file path or in-memory data.  The
+    \c parse-document action waits for the parse result.
 
     @section llamaparsedataproviderregions Regions
 

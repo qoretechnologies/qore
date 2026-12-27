@@ -200,6 +200,7 @@ entry handed-out-live:f+code modules/sshutil/src/QC_SshUtilRegistry.qpp SshUtilR
 getter handed-out-live:f+code modules/sshutil/src/sshutil.cpp SshUtilRegistry::getClientIdentityProvider
 getter handed-out-live:f+code modules/sshutil/src/sshutil.cpp SshUtilRegistry::getHostKeyStore
 getter handed-out-live:f+code modules/sshutil/src/sshutil.cpp SshUtilRegistry::getServerHostKeyProvider
+gate - qlib/A2aClientDataProvider/A2aClientDataProviderBase.qc A2aClientDataProviderBase::constructor  # decides only whether the client that it created is given to the sandboxed caller
 entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc AftershipDataProvider::registerChild
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
 getter frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
@@ -856,6 +857,8 @@ gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::dropOwned
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getForOwner  # whether the value for a request is got with the rights of the owner; it stays in the object (qore#10148)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
+gate - qlib/McpClientDataProvider/McpClientDataProviderBase.qc McpClientDataProviderBase::constructor  # decides only whether the client that it created is given to the sandboxed caller
+gate - qlib/QoreRagUtils/QoreRagFactories.qc give_chunker_to_caller  # decides only whether a new chunker is given to the sandboxed caller
 gate - qlib/RestClientIo.qm RestClientIo::getRequestStarterIntern  # compares the caller with the owner of the client (qore#9992)
 gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client with a shared connection manager (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)

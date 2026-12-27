@@ -1744,8 +1744,32 @@ public class McpClient {
         arguments, \c onError one, \c onConnected none, and the server-request handlers take a
         parameter hash and return a result — so no single signature describes them all.  The
         signature for each event is given in the list above.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed, and its sandbox did not create this client: the
+        callback is called for the requests and events of every user of the client
     */
     setCallback(string event, code callback) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the callbacks of");
+        setCallbackIntern(event, callback);
+    }
+
+    #! Returns code that registers event callbacks as @ref setCallback() does, without the check of its caller
+    /** For an object that registers callbacks of its own later, also when it is lent: the code that creates the object
+        needs the right to change the client, not the code that starts it.
+
+        @return code to call with the arguments of @ref setCallback(); the caller must not give it to other code
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed, and its sandbox did not create this client
+
+        @since %McpClient 1.9
+    */
+    code<nothing(string, code)> getCallbackSetter() {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the callbacks of");
+        return \setCallbackIntern();
+    }
+
+    #! Registers an event callback; the right to do it has been checked
+    private:internal nothing setCallbackIntern(string event, code callback) {
         lck.lock();
         on_exit lck.unlock();
 

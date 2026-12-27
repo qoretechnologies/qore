@@ -1015,6 +1015,9 @@ public class A2aClient {
         @note a callback that throws is logged and does not abort the stream: one bad handler
         must not tear down a subscription the caller is relying on
 
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed, and its sandbox did not create this client: the
+        callback is called for the streams of every user of the client
+
         @par Example:
         @code{.py}
 client.setCallback("onTaskStatusUpdate", sub (string kind, hash<auto> data) {
@@ -1026,6 +1029,27 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @see @ref removeCallback()
     */
     setCallback(string name, code<nothing(string, hash<auto>)> cb) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the callbacks of");
+        setCallbackIntern(name, cb);
+    }
+
+    #! Returns code that registers callbacks as @ref setCallback() does, without the check of its caller
+    /** For an object that registers callbacks of its own later, also when it is lent: the code that creates the object
+        needs the right to change the client, not the code that starts it.
+
+        @return code to call with the arguments of @ref setCallback(); the caller must not give it to other code
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed, and its sandbox did not create this client
+
+        @since %A2aClient 1.8
+    */
+    code<nothing(string, code<nothing(string, hash<auto>)>)> getCallbackSetter() {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the callbacks of");
+        return \setCallbackIntern();
+    }
+
+    #! Registers a callback; the right to do it has been checked
+    private:internal nothing setCallbackIntern(string name, code<nothing(string, hash<auto>)> cb) {
         lck.lock();
         on_exit lck.unlock();
         callbacks{name} = cb;

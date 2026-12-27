@@ -1,6 +1,8 @@
 #!/usr/bin/env qore
+# test-platform: macos - schema action requests over loopback HTTP
 # Copyright 2026 Qore Technologies, s.r.o.
 %modern
+%requires ../../RestActionWire.qm
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../LiveProviderTest.qm
@@ -180,6 +182,7 @@ class BedrockActionsTest inherits QUnit::Test {
     }
 
     constructor() : Test("AWS Bedrock schema actions", "1.0", \ARGV) {
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("exact independent inventory and complete metadata", \inventoryTest());
         addTestCase("deferred registration and qualification remain complete", \deferredTest());
         addTestCase("pinned service models agree with every manifest entry", \schemaTest());
@@ -192,6 +195,29 @@ class BedrockActionsTest inherits QUnit::Test {
         addTestCase("normalized AWS URI templates retain public option names", \normalizedPathTest());
         addTestCase("presentation catalogs are fresh, complete, and localized", \translationTest());
         set_return_value(main());
+    }
+
+    private vendorWireTest() {
+        list<RestSchemaActionSet> sets = BedrockSchema::getActionSets();
+        foreach string name in (("list-foundation-models", "get-foundation-model",
+                "list-inference-profiles", "get-inference-profile")) {
+            hash<auto> options = {"projectIdentifier": "demo"};
+            if (name == "get-foundation-model") {
+                options.modelIdentifier = "amazon.titan-text-lite-v1";
+            } else if (name == "get-inference-profile") {
+                options.inferenceProfileIdentifier = "sample";
+            }
+            hash<auto> req = RestActionWire::record(sets[0], name, options, {});
+            assertRegex("projectIdentifier=demo", req.path);
+        }
+        hash<auto> result = RestActionWire::record(sets[1], "converse",
+            {"modelId": "amazon.titan-text-lite-v1", "projectIdentifier": "demo"}, {});
+        assertEq("demo", result.body.projectIdentifier);
+        result = RestActionWire::record(sets[1], "invoke-model", {
+            "modelId": "amazon.titan-text-lite-v1", "body": {"inputText": "sample"},
+            "projectIdentifier": "demo",
+        }, {});
+        assertEq("demo", result.headers."x-amzn-bedrock-projectidentifier");
     }
 
     private inventoryTest() {
@@ -262,14 +288,15 @@ class BedrockActionsTest inherits QUnit::Test {
     }
 
     private schemaTest() {
-        assertEq("04d4c189b371a8973af54dc1d2ff2446f93efee8", BedrockSchema::BotocoreRevision);
-        assertEq(108, BedrockSchema::ControlProvenance.source_operations);
-        assertEq(907, BedrockSchema::ControlProvenance.source_shapes);
-        assertEq(650374, BedrockSchema::ControlProvenance.source_size);
+        assertEq("90ffd2092716bd2792a7eceb0dedfb59af833496", BedrockSchema::BotocoreRevision);
+        assertEq(133, BedrockSchema::ControlProvenance.source_operations);
+        assertEq(25, BedrockSchema::ExcludedControlOperations.size());
+        assertEq(988, BedrockSchema::ControlProvenance.source_shapes);
+        assertEq(748087, BedrockSchema::ControlProvenance.source_size);
         assertRegex("^[a-f0-9]{64}$", BedrockSchema::ControlProvenance.source_sha256);
         assertEq(11, BedrockSchema::RuntimeProvenance.source_operations);
-        assertEq(393, BedrockSchema::RuntimeProvenance.source_shapes);
-        assertEq(220823, BedrockSchema::RuntimeProvenance.source_size);
+        assertEq(394, BedrockSchema::RuntimeProvenance.source_shapes);
+        assertEq(224319, BedrockSchema::RuntimeProvenance.source_size);
         assertEq(("ConverseStream", "InvokeModelWithBidirectionalStream",
             "InvokeModelWithResponseStream"), BedrockSchema::RuntimeProvenance.excluded_streaming_operations);
         list<RestSchemaActionSet> sets = BedrockSchema::getActionSets();

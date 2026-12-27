@@ -964,8 +964,8 @@
           "message": "Utilizzato per selezionare il..."
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.desc": {
-          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: `command-r7b-12-2024` and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
-          "message": "Utilizzato per selezionare l'[istruzione di sicurezza](https://docs.cohere.com/v2/docs/safety-modes) inserita nel prompt. Il valore predefinito è `CONTEXTUAL`.\nQuando viene specificato `OFF`, le istruzioni di sicurezza verranno omesse.\n\nLe modalità di sicurezza non sono ancora configurabili in combinazione con i parametri `tools` e `documents`.\n\n**Nota**: questo parametro è compatibile solo con i modelli Cohere più recenti, a partire da [Comando R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) e [Comando R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Nota**: `command-r7b-12-2024` e i modelli più recenti supportano solo le modalità `\"CONTEXTUAL\"` e `\"STRICT\"`."
+          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
+          "message": "Seleziona l'[istruzione di sicurezza](https://docs.cohere.com/v2/docs/safety-modes) da inserire nel prompt. Il valore predefinito è `CONTEXTUAL`.\nSe si specifica `OFF`, l'istruzione di sicurezza viene omessa.\n\nLe modalità di sicurezza non sono ancora configurabili insieme ai parametri `tools` e `documents`.\n\n**Nota**: questo parametro è compatibile solo con i modelli Cohere più recenti, a partire da [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) e [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Nota**: [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) e i modelli successivi supportano solo le modalità `\"CONTEXTUAL\"` e `\"STRICT\"`.\n"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.allowed-value.c3RyaW5nOkNPTlRFWFRVQUw.display_name": {
           "source": "Contextual",
@@ -1344,8 +1344,8 @@
           "message": "Il numero di dimensioni dell'incorporamento dell'output"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.b3V0cHV0X2RpbWVuc2lvbg.desc": {
-          "source": "The number of dimensions of the output embedding. This is only available for `embed-v4` and newer models.\nPossible values are `256`, `512`, `1024`, and `1536`. The default is `1536`.",
-          "message": "Il numero di dimensioni dell'incorporamento dell'output. Questo è disponibile solo per `embed-v4` e modelli più recenti.\nI valori possibili sono `256`, `512`, `1024` e `1536`. Il valore predefinito è `1536`."
+          "source": "The number of dimensions of the output embedding. This is only available for [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) and newer models.\nFor supported dimensions, please refer to the [Embed models](https://docs.cohere.com/docs/cohere-embed) page.",
+          "message": "Numero di dimensioni dell'embedding di output. Disponibile solo con [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) e modelli successivi.\nPer le dimensioni supportate, consultare la pagina dei [modelli Embed](https://docs.cohere.com/docs/cohere-embed)."
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.display_name": {
           "source": "Embedding types",
@@ -1448,8 +1448,8 @@
           "message": "Modello di reranker Cohere"
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.bW9kZWw.desc": {
-          "source": "The identifier of the model to use, eg `rerank-v3.5`.",
-          "message": "L'identificativo del modello da utilizzare, ad esempio `rerank-v3.5`."
+          "source": "The identifier of one of the available [Rerank models](https://docs.cohere.com/docs/rerank).",
+          "message": "Identificativo di uno dei [modelli Rerank](https://docs.cohere.com/docs/rerank) disponibili."
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cXVlcnk.display_name": {
           "source": "Query",
@@ -1498,6 +1498,62 @@
         "app.Q29oZXJl.action.cmVyYW5r.option.bWF4X3Rva2Vuc19wZXJfZG9j.desc": {
           "source": "Defaults to `4096`. Long documents will be automatically truncated to the specified number of tokens.",
           "message": "Il valore predefinito è `4096`. I documenti lunghi verranno troncati automaticamente al numero di token specificato."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.display_name": {
+          "source": "Relevant spans",
+          "message": "Passaggi rilevanti"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.short_desc": {
+          "source": "When enabled, the API response will include the relevant spans of each…",
+          "message": "Se l'opzione è attiva, la risposta dell'API include i passaggi rilevanti di ciascun…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.desc": {
+          "source": "When enabled, the API response will include the relevant spans of each document that contributed to its rank. This feature is only supported for [Rerank v5](https://docs.cohere.com/docs/rerank) and newer models.",
+          "message": "Se l'opzione è attiva, la risposta dell'API include i passaggi rilevanti di ciascun documento che hanno contribuito al suo posizionamento. La funzione è supportata solo da [Rerank v5](https://docs.cohere.com/docs/rerank) e dai modelli successivi."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.display_name": {
+          "source": "Max spans",
+          "message": "Numero massimo di passaggi"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.short_desc": {
+          "source": "The maximum number of relevant spans to include per document",
+          "message": "Numero massimo di passaggi rilevanti da includere per documento"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.desc": {
+          "source": "The maximum number of relevant spans to include per document. If not set, all relevant spans will be returned.",
+          "message": "Numero massimo di passaggi rilevanti da includere per documento. Se non specificato, restituisce tutti i passaggi rilevanti."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.display_name": {
+          "source": "Mode",
+          "message": "Modalità"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.short_desc": {
+          "source": "One of '\"enabled\"' or '\"disabled\"'",
+          "message": "Uno dei valori '\"enabled\"' o '\"disabled\"'"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.desc": {
+          "source": "One of `\"enabled\"` or `\"disabled\"`. Controls whether relevant spans will be returned in the API response.",
+          "message": "Uno dei valori `\"enabled\"` o `\"disabled\"`. Determina se la risposta dell'API include i passaggi rilevanti."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmVuYWJsZWQ.display_name": {
+          "source": "enabled",
+          "message": "abilitato"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "disabilitato"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.display_name": {
+          "source": "Threshold",
+          "message": "Soglia"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.short_desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value…",
+          "message": "La risposta include solo i passaggi con punteggio di rilevanza superiore alla soglia…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value will be included in the response. Defaults to `0.1`.",
+          "message": "La risposta include solo i passaggi con punteggio di rilevanza superiore alla soglia specificata. Il valore predefinito è `0.1`."
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cHJpb3JpdHk.display_name": {
           "source": "Priority",
@@ -1856,12 +1912,12 @@
           "message": "Modello"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.short_desc": {
-          "source": "The name of a compatible Cohere parse model",
-          "message": "Il nome di un modello di analisi Cohere compatibile"
+          "source": "The name of a compatible…",
+          "message": "Nome di un modello compatibile di…"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.desc": {
-          "source": "The name of a compatible Cohere parse model.",
-          "message": "Il nome di un modello di analisi Cohere compatibile."
+          "source": "The name of a compatible [Cohere Parse model](https://docs.cohere.com/docs/parse).",
+          "message": "Nome di un [modello Cohere Parse](https://docs.cohere.com/docs/parse) compatibile."
         },
         "app.Q29oZXJl.action.cGFyc2U.option.ZG9jdW1lbnQ.display_name": {
           "source": "Document",
@@ -1952,12 +2008,12 @@
           "message": "Modello"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.short_desc": {
-          "source": "ID of the model to use",
-          "message": "ID del modello da utilizzare"
+          "source": "ID of one of the available…",
+          "message": "ID di uno dei modelli disponibili di…"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.desc": {
-          "source": "ID of the model to use.",
-          "message": "ID del modello da utilizzare."
+          "source": "ID of one of the available [Cohere Transcribe models](https://docs.cohere.com/docs/transcribe).",
+          "message": "ID di uno dei [modelli Cohere Transcribe](https://docs.cohere.com/docs/transcribe) disponibili."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.display_name": {
           "source": "Language",
@@ -1968,8 +2024,8 @@
           "message": "La lingua dell'audio in ingresso, fornita in..."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.desc": {
-          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format.",
-          "message": "La lingua dell'audio in ingresso, fornita nel formato [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes)."
+          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format. Set to `auto` to let the model detect the language. `auto` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "Lingua dell'audio in ingresso, in formato [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes). Impostare `auto` per far rilevare la lingua al modello. Solo `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` e i modelli successivi supportano `auto`."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English",
@@ -2038,6 +2094,58 @@
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGVtcGVyYXR1cmU.desc": {
           "source": "The sampling temperature, between 0 and 1. Higher values like 0.8 make the output more random, while lower values like 0.2 make it more focused and deterministic.",
           "message": "La temperatura di campionamento, compresa tra 0 e 1. Valori più alti come 0,8 rendono l'output più casuale, mentre valori più bassi come 0,2 lo rendono più mirato e deterministico."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
+          "source": "Response format",
+          "message": "Formato di risposta"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
+          "source": "The format of the response",
+          "message": "Formato della risposta"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.desc": {
+          "source": "The format of the response. `json` returns only the transcribed text. `verbose_json` also returns the audio duration, the language, and, when requested with `timestamp_granularities`, word-level timestamps. `verbose_json` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "Formato della risposta. `json` restituisce solo il testo trascritto. `verbose_json` restituisce anche la durata dell'audio, la lingua e, se richiesti con `timestamp_granularities`, i riferimenti temporali per parola. Solo `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` e i modelli successivi supportano `verbose_json`."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
+          "source": "json",
+          "message": "JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
+          "source": "verbose_json",
+          "message": "JSON dettagliato"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
+          "source": "Timestamp granularities",
+          "message": "Granularità dei riferimenti temporali"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
+          "source": "The timestamp granularities to populate for this transcription",
+          "message": "Livello di dettaglio dei riferimenti temporali della trascrizione"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
+          "source": "The timestamp granularities to populate for this transcription. `response_format` must be set to `verbose_json` to use timestamp granularities. Only `word` is supported. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "Livello di dettaglio dei riferimenti temporali della trascrizione. Per usare l'opzione, impostare `response_format` su `verbose_json`. L'unico valore supportato è `word`. Disponibile solo con `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` e modelli successivi."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.display_name": {
+          "source": "Transcript mode",
+          "message": "Modalità di trascrizione"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.short_desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept",
+          "message": "Determina se mantenere le disfluenze, come intercalari e ripetizioni"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept. `verbatim` keeps them, `clean` removes them. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models. Earlier models such as `cohere-transcribe-03-2026` return an error when `clean` is set.",
+          "message": "Determina se mantenere le disfluenze, come intercalari e ripetizioni. `verbatim` le mantiene e `clean` le rimuove. Disponibile solo con `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` e modelli successivi. I modelli precedenti, come `cohere-transcribe-03-2026`, restituiscono un errore se si imposta `clean`."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOnZlcmJhdGlt.display_name": {
+          "source": "verbatim",
+          "message": "Fedele"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOmNsZWFu.display_name": {
+          "source": "clean",
+          "message": "Ripulita"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.display_name": {
           "source": "File",
@@ -2868,12 +2976,12 @@
           "message": "Modello"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.short_desc": {
-          "source": "ID of the embedding model",
-          "message": "ID del modello di incorporamento"
+          "source": "ID of one of the available…",
+          "message": "ID di uno dei modelli disponibili di…"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.desc": {
-          "source": "ID of the embedding model.\n\nAvailable models and corresponding embedding dimensions:\n\n- `embed-english-v3.0` : 1024\n- `embed-multilingual-v3.0` : 1024\n- `embed-english-light-v3.0` : 384\n- `embed-multilingual-light-v3.0` : 384\n",
-          "message": "ID del modello di incorporamento.\n\nModelli disponibili e relative dimensioni di incasso:\n\n-`embed-english-v3.0`: 1024\n-`embed-multilingual-v3.0`: 1024\n-`embed-english-light-v3.0`: 384\n-`embed-multilingual-light-v3.0`: 384"
+          "source": "ID of one of the available [Embedding models](https://docs.cohere.com/docs/cohere-embed).\n",
+          "message": "ID di uno dei [modelli di embedding](https://docs.cohere.com/docs/cohere-embed) disponibili.\n"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.ZGF0YXNldF9pZA.display_name": {
           "source": "Dataset ID",

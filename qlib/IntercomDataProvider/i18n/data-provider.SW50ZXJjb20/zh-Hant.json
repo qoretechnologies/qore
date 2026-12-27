@@ -376,8 +376,8 @@
           "message": "可用來定義您如何搜尋值的接受運算子……"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "可用來定義您如何搜尋值的接受運算子。"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "可用於定義值搜尋方式的可接受運算子。運算子支援取決於欄位的資料類型。下列明細適用於聯絡人搜尋；共用此結構描述的其他搜尋端點，各欄位接受的運算子組合有所不同：\n- `string` 欄位：`=`、`!=`、`IN`、`NIN`、`~`、`!~`、`^`、`$`\n- `tag_id`：僅限 `=` 和 `!=`。其他運算子一律傳回錯誤。\n- `boolean` 欄位：`=`、`!=`、`IN`、`NIN`\n- `integer` 欄位：`=`、`!=`、`IN`、`NIN`、`<`、`>`、`<=`、`>=`\n- `date` 欄位（所有標準時間戳記屬性和日期自訂屬性）：僅限 `=`、`<`、`>`。不支援 `!=`、`<=`、`>=`、`IN` 和 `NIN`，使用時會傳回錯誤。"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -399,9 +399,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -500,8 +508,8 @@
           "message": "可用來定義您如何搜尋值的接受運算子……"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "可用來定義您如何搜尋值的接受運算子。"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "可用於定義值搜尋方式的可接受運算子。運算子支援取決於欄位的資料類型。下列明細適用於聯絡人搜尋；共用此結構描述的其他搜尋端點，各欄位接受的運算子組合有所不同：\n- `string` 欄位：`=`、`!=`、`IN`、`NIN`、`~`、`!~`、`^`、`$`\n- `tag_id`：僅限 `=` 和 `!=`。其他運算子一律傳回錯誤。\n- `boolean` 欄位：`=`、`!=`、`IN`、`NIN`\n- `integer` 欄位：`=`、`!=`、`IN`、`NIN`、`<`、`>`、`<=`、`>=`\n- `date` 欄位（所有標準時間戳記屬性和日期自訂屬性）：僅限 `=`、`<`、`>`。不支援 `!=`、`<=`、`>=`、`IN` 和 `NIN`，使用時會傳回錯誤。"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -523,9 +531,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1071,10 +1087,6 @@
           "source": "user",
           "message": "使用者"
         },
-        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "contact",
-          "message": "聯絡人"
-        },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Ym9keQ.display_name": {
           "source": "Message",
           "message": "訊息"
@@ -1122,6 +1134,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Y3JlYXRlZF9hdA.desc": {
           "source": "The time the conversation was created as a UTC Unix timestamp. If not provided, the current time will be used. This field is only recommneded for migrating past conversations from another source into Intercom.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
           "message": "對話建立的時間（UTC Unix 時間戳記）。若未提供，將使用目前時間。此欄位僅建議用於將過往對話從其他來源遷移至 Intercom。\n\n此值以自 1970-01-01Z 起算的整數秒數發送。"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.display_name": {
+          "source": "Message type",
+          "message": "訊息類型"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.short_desc": {
+          "source": "The type of message to create",
+          "message": "要建立的訊息類型"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.desc": {
+          "source": "The type of message to create. Set to `email` to create the conversation on the email channel; `subject` is then required. When omitted, the conversation is created as an in-app message.",
+          "message": "要建立的訊息類型。設為 `email` 可在電子郵件管道建立對話；此時 `subject` 為必填。若省略，對話會建立為應用程式內訊息。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.YnJhbmRfaWQ.display_name": {
           "source": "Brand ID",
@@ -1172,8 +1196,8 @@
           "message": "可用來定義您如何搜尋值的接受運算子……"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "可用來定義您如何搜尋值的接受運算子。"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "可用於定義值搜尋方式的可接受運算子。運算子支援取決於欄位的資料類型。下列明細適用於聯絡人搜尋；共用此結構描述的其他搜尋端點，各欄位接受的運算子組合有所不同：\n- `string` 欄位：`=`、`!=`、`IN`、`NIN`、`~`、`!~`、`^`、`$`\n- `tag_id`：僅限 `=` 和 `!=`。其他運算子一律傳回錯誤。\n- `boolean` 欄位：`=`、`!=`、`IN`、`NIN`\n- `integer` 欄位：`=`、`!=`、`IN`、`NIN`、`<`、`>`、`<=`、`>=`\n- `date` 欄位（所有標準時間戳記屬性和日期自訂屬性）：僅限 `=`、`<`、`>`。不支援 `!=`、`<=`、`>=`、`IN` 和 `NIN`，使用時會傳回錯誤。"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1195,9 +1219,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1296,8 +1328,8 @@
           "message": "可用來定義您如何搜尋值的接受運算子……"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "可用來定義您如何搜尋值的接受運算子。"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "可用於定義值搜尋方式的可接受運算子。運算子支援取決於欄位的資料類型。下列明細適用於聯絡人搜尋；共用此結構描述的其他搜尋端點，各欄位接受的運算子組合有所不同：\n- `string` 欄位：`=`、`!=`、`IN`、`NIN`、`~`、`!~`、`^`、`$`\n- `tag_id`：僅限 `=` 和 `!=`。其他運算子一律傳回錯誤。\n- `boolean` 欄位：`=`、`!=`、`IN`、`NIN`\n- `integer` 欄位：`=`、`!=`、`IN`、`NIN`、`<`、`>`、`<=`、`>=`\n- `date` 欄位（所有標準時間戳記屬性和日期自訂屬性）：僅限 `=`、`<`、`>`。不支援 `!=`、`<=`、`>=`、`IN` 和 `NIN`，使用時會傳回錯誤。"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1319,9 +1351,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1384,8 +1424,8 @@
           "message": "若設為 true，回應將包含 'monitor_evaluations' 陣列…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9tb25pdG9ycw.desc": {
-          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with any QA monitor results that flagged it.",
-          "message": "若設為 true，回應將在每個對話中包含 `monitor_evaluations` 陣列，其中包含標記該對話的任何 QA 監控結果。"
+          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with the latest QA monitor evaluation for each monitor that has evaluated it.",
+          "message": "若設為 true，回應會在每個對話中包含 `monitor_evaluations` 陣列，其中含有每個已評估該對話的監控器的最新 QA 監控評估。"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9zY29yZWNhcmRz.display_name": {
           "source": "Include scorecards",
@@ -1444,8 +1484,8 @@
           "message": "訊息來源的團隊成員"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.desc": {
-          "source": "The sender of the message. If not provided, the default sender will be used.",
-          "message": "訊息傳送者。若未提供，將使用預設傳送者。"
+          "source": "The sender of the message. Required. A request without `from` returns a `400` error.",
+          "message": "訊息的寄件者。必填。不含 `from` 的請求會傳回 `400` 錯誤。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.aWQ.display_name": {
           "source": "Teammate",
@@ -1474,6 +1514,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFkbWlu.display_name": {
           "source": "admin",
           "message": "管理員"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.display_name": {
+          "source": "WhatsApp number",
+          "message": "WhatsApp 號碼"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.short_desc": {
+          "source": "For 'whatsapp' messages, the WhatsApp number of your workspace to send from,…",
+          "message": "對於 'whatsapp' 訊息，用於傳送的工作區 WhatsApp 號碼，…"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.desc": {
+          "source": "For `whatsapp` messages, the WhatsApp number of your workspace to send from, in international format. If you leave it out, a WhatsApp number in your workspace that has the template is used. A number that isn't valid, or isn't registered in your workspace, returns a `400` error.",
+          "message": "對於 `whatsapp` 訊息，用於傳送的工作區 WhatsApp 號碼，採用國際格式。若省略，會使用工作區中擁有該範本的 WhatsApp 號碼。無效或未在您的工作區註冊的號碼會傳回 `400` 錯誤。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dG8.display_name": {
           "source": "To",
@@ -1576,12 +1628,12 @@
           "message": "範本"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.short_desc": {
-          "source": "The style of the outgoing message",
-          "message": "待傳送訊息的樣式"
+          "source": "For 'email' messages, the style of the outgoing message",
+          "message": "對於 'email' 訊息，外寄訊息的樣式"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.desc": {
-          "source": "The style of the outgoing message. Possible values `plain` or `personal`.",
-          "message": "待傳送訊息的樣式。可能的值為 `plain` 或 `personal`。"
+          "source": "For `email` messages, the style of the outgoing message. Possible values `plain` or `personal`. For `whatsapp` messages, the name of the WhatsApp message template to send. A template that doesn't exist returns a `400` error.",
+          "message": "對於 `email` 訊息，外寄訊息的樣式。可能的值為 `plain` 或 `personal`。對於 `whatsapp` 訊息，為要傳送的 WhatsApp 訊息範本名稱。不存在的範本會傳回 `400` 錯誤。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlZF9hdA.display_name": {
           "source": "Created at",
@@ -1740,8 +1792,8 @@
           "message": "是否在無聯絡人回覆時於收件匣建立對話…"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlX2NvbnZlcnNhdGlvbl93aXRob3V0X2NvbnRhY3RfcmVwbHk.desc": {
-          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided.",
-          "message": "是否應在聯絡人未回覆的情況下，於收件匣中為該訊息建立對話。若未提供，預設為 false。"
+          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided. For `whatsapp` messages, a conversation is always opened and this field is ignored.",
+          "message": "是否在聯絡人未回覆的情況下，於收件匣中為訊息開啟對話。若未提供，預設為 false。對於 `whatsapp` 訊息，一律會開啟對話，並忽略此欄位。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.display_name": {
           "source": "Submit data event",
@@ -2956,12 +3008,12 @@
           "message": "電子郵件已驗證"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.short_desc": {
-          "source": "Whether the contact's email address has been verified",
-          "message": "聯絡人的電子郵件地址是否已驗證"
+          "source": "Whether the contact has proved they own this email address, for example…",
+          "message": "聯絡人是否已證明其擁有此電子郵件地址，例如…"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.desc": {
-          "source": "Whether the contact's email address has been verified. Set to true to indicate you have verified the contact owns this email address, or false to mark it as unverified. Must be supplied together with an email in the same request; sending it without an email returns a 400.",
-          "message": "聯絡人的電子郵件地址是否已驗證。設為 true 表示您已驗證該聯絡人擁有此電子郵件地址，設為 false 則標記為未驗證。必須在同一個請求中與電子郵件一起提供；若未包含電子郵件即傳送將傳回 400。"
+          "source": "Whether the contact has proved they own this email address, for example through a confirmation link or one-time code you sent. Send it together with `email`. `email_verified` without `email` is rejected.\n\nChanging a contact's email resets it to not verified. Intercom reuses leads with a verified email when an inbound email, conversation or ticket matches the address.",
+          "message": "聯絡人是否已證明其擁有此電子郵件地址，例如透過您傳送的確認連結或一次性驗證碼。請與 `email` 一併傳送。沒有 `email` 的 `email_verified` 會被拒絕。\n\n變更聯絡人的電子郵件會將其重設為未驗證。當傳入的電子郵件、對話或工單符合該地址時，Intercom 會重複使用具有已驗證電子郵件的潛在客戶。"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.cGhvbmU.display_name": {
           "source": "Phone",
@@ -3416,8 +3468,8 @@
           "message": "文章狀態為「published」或「draft」"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.desc": {
-          "source": "Whether the article will be `published` or will be a `draft`. Defaults to draft. For multilingual articles, this will be the state of the default language's content.",
-          "message": "文章將為 `published` 或 `draft`。預設為草稿。對於多語言文章，此為預設語言內容的狀態。"
+          "source": "Whether the article will be `published` or will be a `draft`. Omitting this field leaves the publish state unchanged, so a draft stays a draft and an edit to a published article goes live immediately unless that article already has a pending draft or a scheduled publish time is set in the same request. The `PUT /articles/{id}/draft` endpoint ignores this field and always stages a draft. For multilingual articles, this will be the state of the default language's content.",
+          "message": "文章將設為 `published` 或 `draft`。省略此欄位會維持發佈狀態不變，因此草稿仍為草稿，而對已發佈文章的編輯會立即生效，除非該文章已有待處理的草稿，或在同一請求中設定了排定發佈時間。`PUT /articles/{id}/draft` 端點會忽略此欄位，且一律暫存為草稿。對於多語言文章，這是預設語言內容的狀態。"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.allowed-value.c3RyaW5nOnB1Ymxpc2hlZA.display_name": {
           "source": "published",

@@ -432,8 +432,8 @@
           "message": "지정된 유형의 거래만 반환"
         },
         "app.U3RyaXBl.action.bGlzdC1iYWxhbmNlLXRyYW5zYWN0aW9ucw.option.dHlwZQ.desc": {
-          "source": "Only returns transactions of the given type. One of: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund`, or `fee_credit_funding`.",
-          "message": "지정된 유형의 거래만 반환합니다. 다음 중 하나입니다: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund` 또는 `fee_credit_funding`."
+          "source": "Only returns transactions of the given type. One of: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_dispute_provisional_credit`, `issuing_dispute_provisional_credit_reversal`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund`, or `fee_credit_funding`.",
+          "message": "지정한 유형의 거래만 반환합니다. 다음 중 하나: `tax_fund`, `adjustment`, `advance`, `advance_funding`, `anticipation_repayment`, `application_fee`, `application_fee_refund`, `charge`, `climate_order_purchase`, `climate_order_refund`, `connect_collection_transfer`, `contribution`, `inbound_transfer`, `inbound_transfer_reversal`, `issuing_authorization_hold`, `issuing_authorization_release`, `issuing_dispute`, `issuing_dispute_provisional_credit`, `issuing_dispute_provisional_credit_reversal`, `issuing_transaction`, `obligation_outbound`, `obligation_reversal_inbound`, `payment`, `payment_failure_refund`, `payment_network_reserve_hold`, `payment_network_reserve_release`, `payment_refund`, `payment_reversal`, `payment_unreconciled`, `payout`, `payout_cancel`, `payout_failure`, `payout_minimum_balance_hold`, `payout_minimum_balance_release`, `refund`, `refund_failure`, `reserve_transaction`, `reserved_funds`, `reserve_hold`, `reserve_release`, `stripe_fee`, `stripe_fx_fee`, `stripe_balance_payment_debit`, `stripe_balance_payment_debit_reversal`, `tax_fee`, `topup`, `topup_reversal`, `transfer`, `transfer_cancel`, `transfer_failure`, `transfer_refund` 또는 `fee_credit_funding`."
         },
         "app.U3RyaXBl.action.bGlzdC1iYWxhbmNlLXRyYW5zYWN0aW9ucw.option.Y3VycmVuY3k.display_name": {
           "source": "Currency",
@@ -759,6 +759,10 @@
           "source": "Product description",
           "message": "제품 설명"
         },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YnVzaW5lc3NfcHJvZmlsZQ.field.c3BlY2lmaWVkX2NvbW1lcmNpYWxfdHJhbnNhY3Rpb25zX2FjdF91cmw.display_name": {
+          "source": "Specified commercial transactions act URL",
+          "message": "특정상거래법에 따른 표시 URL"
+        },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YnVzaW5lc3NfcHJvZmlsZQ.field.c3VwcG9ydF9hZGRyZXNz.display_name": {
           "source": "Support address",
           "message": "지원 주소"
@@ -820,12 +824,12 @@
           "message": "계정 토큰"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudF90b2tlbg.short_desc": {
-          "source": "An [account token](https://api.stripe.com#create_account_token), used to…",
-          "message": "[계정 토큰](https://api.stripe.com#create_account_token), 용도:…"
+          "source": "An [account token](https://docs.stripe.com/api#create_account_token), used to…",
+          "message": "[계정 토큰](https://docs.stripe.com/api#create_account_token)은 다음에 사용됩니다…"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YWNjb3VudF90b2tlbg.desc": {
-          "source": "An [account token](https://api.stripe.com#create_account_token), used to securely provide details to the account.",
-          "message": "계정에 세부 정보를 안전하게 제공하는 데 사용되는 [계정 토큰](https://api.stripe.com#create_account_token)입니다."
+          "source": "An [account token](https://docs.stripe.com/api#create_account_token), used to securely provide details to the account.",
+          "message": "[계정 토큰](https://docs.stripe.com/api#create_account_token)은 계정에 세부 정보를 안전하게 제공하는 데 사용됩니다."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.YnVzaW5lc3NfdHlwZQ.display_name": {
           "source": "Business type",
@@ -968,6 +972,14 @@
           "message": "블릭 결제"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipibGlrX3BheW1lbnRzIzc1ODU0MmYwYTczNDdiNzExYzJlZjVkNzFhNDg4YWI3M2Q1YWFhYjI4YzFmYTBmMWNkM2MxZTNjY2I0ZmU2NmY.field.cmVxdWVzdGVk.display_name": {
+          "source": "Requested",
+          "message": "요청됨"
+        },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.Ymxpa19yZWN1cnJpbmdfcGF5bWVudHM.display_name": {
+          "source": "Blik recurring payments",
+          "message": "Blik 정기 결제"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipibGlrX3JlY3VycmluZ19wYXltZW50cyM0NWZkNzEwM2I0ODJlNTFjNGEzYTA3YWNhN2QzMmE1ZDc2ZmU2N2NkZTJlZDExNWVlYmY5OGMyNWY2MGQ5OGYw.field.cmVxdWVzdGVk.display_name": {
           "source": "Requested",
           "message": "요청됨"
         },
@@ -1227,6 +1239,14 @@
           "source": "Requested",
           "message": "요청됨"
         },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.cGF5cGF5X3BheW1lbnRz.display_name": {
+          "source": "Paypay payments",
+          "message": "Paypay 결제"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjNTEwZDdlNjZmZGJiMThjNDkzNWUxMDA4MjZkNzdmZDk3YzQyZDAyZDg1MDg0MTFlNjBlYzVhNzViMTZmNmFhOQ.field.cmVxdWVzdGVk.display_name": {
+          "source": "Requested",
+          "message": "요청됨"
+        },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.cGF5dG9fcGF5bWVudHM.display_name": {
           "source": "Payto payments",
           "message": "Payto 지급"
@@ -1296,6 +1316,14 @@
           "message": "SEPA 디비트 결제"
         },
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzZXBhX2RlYml0X3BheW1lbnRzIzcwMzAzYThhNGQ1MWY1NGVmNzEwYzkzZjk4MzRlZWQzMDdlNWM4NDYwNTg2ZWI5Y2MxMDQxMTg5YjljOTM0N2U.field.cmVxdWVzdGVk.display_name": {
+          "source": "Requested",
+          "message": "요청됨"
+        },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.Y2FwYWJpbGl0aWVz.field.c2VxdXJhX3BheW1lbnRz.display_name": {
+          "source": "Sequra payments",
+          "message": "Sequra 결제"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzZXF1cmFfcGF5bWVudHMjZWY5OWM5ODU1ZGNmNWVlNGQ1MjQ1NjhiMWQzMTczNzI4MjBiNmNmM2JhZTgxY2M2MTQ4NGQ3YzQzYmVlNzI5Mw.field.cmVxdWVzdGVk.display_name": {
           "source": "Requested",
           "message": "요청됨"
         },
@@ -2370,6 +2398,70 @@
         "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlvdXRzI2ZhM2ExODZlNDM0NzdiZjc1N2FlMDJhMDc3MGQzMWQzYTFkOWJkNjQwN2JhMmZkMDEyMWY3MTcyNmY3YjkxYjQ.field.c3RhdGVtZW50X2Rlc2NyaXB0b3I.display_name": {
           "source": "Statement descriptor",
           "message": "명세서 기재사항"
+        },
+        "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.c2V0dGluZ3M.field.cGF5cGF5X3BheW1lbnRz.display_name": {
+          "source": "Paypay payments",
+          "message": "Paypay 결제"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.YWRkaXRpb25hbF9maWxlcw.display_name": {
+          "source": "Additional files",
+          "message": "추가 파일"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.Z29vZHNfdHlwZQ.display_name": {
+          "source": "Goods type",
+          "message": "상품 유형"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.Z29vZHNfdHlwZQ.allowed-value.c3RyaW5nOmRpZ2l0YWxfY29udGVudA.display_name": {
+          "source": "digital_content",
+          "message": "digital_content"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.Z29vZHNfdHlwZQ.allowed-value.c3RyaW5nOm90aGVy.display_name": {
+          "source": "other",
+          "message": "기타"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipwYXlwYXlfcGF5bWVudHMjN2M0MjMyNzdhNDBiZDZkYmMwMWU4MDQzNTZlN2I5MDkyM2QzNTExOTBjNGM0NzBiZTQwNmFkN2EyODM0YzY3OQ.field.c2l0ZQ.display_name": {
+          "source": "Site",
+          "message": "사이트"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.YWNjZXNzaWJsZQ.display_name": {
+          "source": "Accessible",
+          "message": "액세스 가능"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.aW5fZGV2ZWxvcG1lbnQ.display_name": {
+          "source": "In development",
+          "message": "개발 중"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbl9kZXZlbG9wbWVudCM0Y2U3M2VkNDBiNTU2YTk4YmVmODQ2NWIyOTU2MjQwMTFiMGYyMzZhMzFmZTJmNzFkNjc3YWU5Yzk4OTJmOTRl.field.cGFzc3dvcmQ.display_name": {
+          "source": "Password",
+          "message": "비밀번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOippbl9kZXZlbG9wbWVudCM0Y2U3M2VkNDBiNTU2YTk4YmVmODQ2NWIyOTU2MjQwMTFiMGYyMzZhMzFmZTJmNzFkNjc3YWU5Yzk4OTJmOTRl.field.dXNlcm5hbWU.display_name": {
+          "source": "Username",
+          "message": "사용자 이름"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.cmVzdHJpY3RlZA.display_name": {
+          "source": "Restricted",
+          "message": "제한됨"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipyZXN0cmljdGVkI2JjZjZjOTBkMDkzZDUwOGQ4OGI5NjcwYWNjMzBlYmQ0OGM3Njc1YWI0MzQyOWNiM2I1ZDA4OTU3MjU1NTQyNjQ.field.cGF5bWVudF9mbG93X2ZpbGU.display_name": {
+          "source": "Payment flow file",
+          "message": "결제 흐름 파일"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFjY2Vzc2libGU.display_name": {
+          "source": "accessible",
+          "message": "액세스 가능"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.allowed-value.c3RyaW5nOmluX2RldmVsb3BtZW50.display_name": {
+          "source": "in_development",
+          "message": "in_development"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtNWxZM1JsWkMxaFkyTnZkVzUwOipzaXRlIzU0NGJmNTM5YjE3YmMyMmM1ZjJiNDMwNzUzYWJlZTMyMmE1YzRkOGU1ZmQzODcxNDE0ODVhOTQ3MzU4YzQxMmQ.field.dHlwZQ.allowed-value.c3RyaW5nOnJlc3RyaWN0ZWQ.display_name": {
+          "source": "restricted",
+          "message": "제한됨"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWNvbm5lY3RlZC1hY2NvdW50.option.c2V0dGluZ3M.field.c2VwYV9kZWJpdF9wYXltZW50cw.display_name": {
           "source": "SEPA debit payments",
@@ -3788,8 +3880,8 @@
           "message": "청구를 즉시 캡처할지 여부"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWNoYXJnZQ.option.Y2FwdHVyZQ.desc": {
-          "source": "Whether to immediately capture the charge. Defaults to `true`. When `false`, the charge issues an authorization (or pre-authorization), and will need to be [captured](https://api.stripe.com#capture_charge) later. Uncaptured charges expire after a set number of days (7 by default). For more information, see the [authorizing charges and settling later](https://docs.stripe.com/charges/placing-a-hold) documentation.",
-          "message": "청구를 즉시 캡처할지 여부입니다. 기본값은 `true`입니다. `false`인 경우 청구 시 승인(또는 사전 승인)이 실행되며 나중에 [캡처](https://api.stripe.com#capture_charge)해야 합니다. 캡처되지 않은 청구는 정해진 일수(기본 7일)가 지나면 만료됩니다. 자세한 내용은 [청구 승인 및 추후 정산](https://docs.stripe.com/charges/placing-a-hold) 문서를 참조하세요."
+          "source": "Whether to immediately capture the charge. Defaults to `true`. When `false`, the charge issues an authorization (or pre-authorization), and will need to be [captured](https://docs.stripe.com/api#capture_charge) later. Uncaptured charges expire after a set number of days (7 by default). For more information, see the [authorizing charges and settling later](https://docs.stripe.com/charges/placing-a-hold) documentation.",
+          "message": "청구를 즉시 매입할지 여부입니다. 기본값은 `true`입니다. `false`이면 청구 시 승인(또는 사전 승인)만 발생하며 나중에 [매입](https://docs.stripe.com/api#capture_charge)해야 합니다. 매입되지 않은 청구는 정해진 일수(기본 7일)가 지나면 만료됩니다. 자세한 내용은 [청구 승인 및 나중에 정산하기](https://docs.stripe.com/charges/placing-a-hold) 문서를 참조하십시오."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWNoYXJnZQ.option.Y2FyZA.display_name": {
           "source": "Card",
@@ -4572,8 +4664,8 @@
           "message": "고유한 인보이스 번호를 생성하는 데 사용되는 고객용 접두사"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVy.option.aW52b2ljZV9wcmVmaXg.desc": {
-          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 3–12 uppercase letters or numbers.",
-          "message": "고유한 인보이스 번호를 생성하는 데 사용되는 고객용 접두사입니다. 3~12자의 대문자 또는 숫자여야 합니다."
+          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 1–12 uppercase letters or numbers.",
+          "message": "고유한 인보이스 번호를 생성하는 데 사용되는 고객 접두사입니다. 1–12자의 대문자 또는 숫자여야 합니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVy.option.aW52b2ljZV9zZXR0aW5ncw.display_name": {
           "source": "Invoice settings",
@@ -5632,8 +5724,8 @@
           "message": "고유한 인보이스 번호를 생성하는 데 사용되는 고객용 접두사"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWN1c3RvbWVy.option.aW52b2ljZV9wcmVmaXg.desc": {
-          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 3–12 uppercase letters or numbers.",
-          "message": "고유한 인보이스 번호를 생성하는 데 사용되는 고객용 접두사입니다. 3~12자의 대문자 또는 숫자여야 합니다."
+          "source": "The prefix for the customer used to generate unique invoice numbers. Must be 1–12 uppercase letters or numbers.",
+          "message": "고유한 인보이스 번호를 생성하는 데 사용되는 고객 접두사입니다. 1–12자의 대문자 또는 숫자여야 합니다."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWN1c3RvbWVy.option.aW52b2ljZV9zZXR0aW5ncw.display_name": {
           "source": "Invoice settings",
@@ -6403,6 +6495,14 @@
           "source": "Usage gte",
           "message": "사용량 Gte"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aXRlbXM.field.Y3VycmVudF90cmlhbA.display_name": {
+          "source": "Current trial",
+          "message": "현재 체험"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjdXJyZW50X3RyaWFsIzI3Yjc3YjZhYzM0ZTViMzRiNThkNmM5MzA2ZmFiNmY3Yjc2ZTY4M2VkZjQxYmVhMmJkOWFkOGJlZTlhNmQxYTc.field.dHJpYWxfb2ZmZXI.display_name": {
+          "source": "Trial offer",
+          "message": "체험 혜택"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.aXRlbXM.field.ZGlzY291bnRz.display_name": {
           "source": "Discounts",
           "message": "할인"
@@ -6540,8 +6640,8 @@
           "message": "체험 기간 종료를 나타내는 Unix 타임스탬프…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfZW5k.desc": {
-          "source": "Unix timestamp representing the end of the trial period the customer will get before being charged for the first time. If set, trial_end will override the default trial period of the plan the customer is being subscribed to. The special value `now` can be provided to end the customer's trial immediately. Can be at most two years from `billing_cycle_anchor`. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials) to learn more.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
-          "message": "고객에게 처음 청구되기 전에 제공되는 체험 기간의 종료를 나타내는 Unix 타임스탬프입니다. 설정된 경우 trial_end는 고객이 구독 중인 플랜의 기본 체험 기간을 재정의합니다. 고객의 체험을 즉시 종료하기 위해 특수 값 `now`을(를) 제공할 수 있습니다. `billing_cycle_anchor`로부터 최대 2년까지 설정할 수 있습니다. 자세한 내용은 [구독 시 체험 기간 사용](https://docs.stripe.com/billing/subscriptions/trials)을 참조하세요.\n\n이 값은 1970-01-01Z 이후의 초 단위 정수로 전송됩니다."
+          "source": "Unix timestamp representing the end of the trial period the customer will get before being charged for the first time. If set, trial_end will override the default trial period of the plan the customer is being subscribed to. The special value `now` can be provided to end the customer's trial immediately. Can be at most two years from `billing_cycle_anchor`. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials/free-trials) to learn more.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
+          "message": "고객에게 처음 요금이 청구되기 전에 제공되는 체험 기간의 종료 시점을 나타내는 Unix 타임스탬프입니다. 설정하면 trial_end가 고객이 구독하는 요금제의 기본 체험 기간보다 우선합니다. 특수 값 `now`를 지정하면 고객의 체험을 즉시 종료할 수 있습니다. `billing_cycle_anchor`로부터 최대 2년까지 가능합니다. 자세한 내용은 [구독에서 체험 기간 사용](https://docs.stripe.com/billing/subscriptions/trials/free-trials)을 참조하십시오.\n\n이 값은 1970-01-01Z 이후의 초를 나타내는 정수로 전송됩니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.YmlsbGluZ19jeWNsZV9hbmNob3I.display_name": {
           "source": "Billing cycle anchor",
@@ -6987,7 +7087,7 @@
           "source": "Payment method options",
           "message": "결제 수단 옵션"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.YWNzc19kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.YWNzc19kZWJpdA.display_name": {
           "source": "Acss debit",
           "message": "Acss Debit"
         },
@@ -7023,7 +7123,7 @@
           "source": "microdeposits",
           "message": "마이크로디포지트"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.YmFuY29udGFjdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.YmFuY29udGFjdA.display_name": {
           "source": "Bancontact",
           "message": "Bancontact"
         },
@@ -7047,7 +7147,127 @@
           "source": "nl",
           "message": "nl"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.Y2FyZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.YmlsbGll.display_name": {
+          "source": "Billie",
+          "message": "Billie"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipiaWxsaWVBbnlPZiM1YWVkMGE4ZDU1MjA4ZWJkNjExOWFhNmY5NmJmNGZjODYyMmI5MDMxMGRkMWM0OGJkZTIzMDA0NjU3MDllMWZk.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "회사 세부 정보"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "등록된 주소"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "도시"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "국가"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "라인1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "라인2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "우편번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipyZWdpc3RlcmVkX2FkZHJlc3NBbnlPZiM1YTIyNjA4Njk1Njc1MzNhM2RkNzJlNmE4NmU3MmQ5NGM0Zjk5ZDYzY2Q0MGMyYzk3YmI1M2U4N2UyYTVkMjZi.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "상태"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "등록 이름"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "등록 번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "등록 유형"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipjb21wYW55X2RldGFpbHNBbnlPZiM3OTljZWQ3NmJhNGE5ZWNiZjI5MGRkYzdlYWIzNTk0NmI3ZTExYzcwOTU1NjZlNTFiMzM5YzliN2VhZmNlNzll.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "부가가치세"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.Ymxpaw.display_name": {
+          "source": "Blik",
+          "message": "Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipibGlrQW55T2YjMTE1ODhmZDIwNmNiOTQ5YTE4ZDNkMTNmMGJkYWEyMzNhY2RkZGQ2ODIwOTZkNWFlZDYzOWZiNDMyZDkyY2IxYg.field.bWFuZGF0ZV9vcHRpb25z.display_name": {
+          "source": "Mandate options",
+          "message": "의무 옵션"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOiptYW5kYXRlX29wdGlvbnMjNTU1ODRkZmM5ODkxZTFiZGU5ZThhMmVlNWRhNzQzNzI3ZmQyMDg0MzYwNmQxZGI3NDAwZmU4ZDFlYWUwYThlOQ.field.ZXhwaXJlc19hdA.display_name": {
+          "source": "Expires at",
+          "message": "만료 일시"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.Y2FyZA.display_name": {
           "source": "Card",
           "message": "카드"
         },
@@ -7175,7 +7395,7 @@
           "source": "challenge",
           "message": "챌린지"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
           "source": "Customer balance",
           "message": "고객 잔액"
         },
@@ -7199,11 +7419,11 @@
           "source": "Funding type",
           "message": "자금 유형"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.a29uYmluaQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.a29uYmluaQ.display_name": {
           "source": "Konbini",
           "message": "Konbini"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.cGF5dG8.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
         },
@@ -7259,7 +7479,7 @@
           "source": "utility",
           "message": "유틸리티"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.cGl4.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.cGl4.display_name": {
           "source": "Pix",
           "message": "픽스"
         },
@@ -7291,6 +7511,10 @@
           "source": "End date",
           "message": "종료 날짜"
         },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.dXNfYmFua19hY2NvdW50.display_name": {
+          "source": "Us bank account",
+          "message": "미국 은행 계좌"
+        },
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOiptYW5kYXRlX29wdGlvbnMjYzhkMGE5YmJkZDczYWVlOGY0ZDVkYTM3NmQxMTQ4YTMwNTg3MjBmODEzYzkyZjFhODY3MmYxZGVhMDM4ZTkxMw.field.cGF5bWVudF9zY2hlZHVsZQ.display_name": {
           "source": "Payment schedule",
           "message": "지급 일정"
@@ -7315,21 +7539,17 @@
           "source": "yearly",
           "message": "연간"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.c2VwYV9kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.c2VwYV9kZWJpdA.display_name": {
           "source": "SEPA debit",
           "message": "SEPA 디비트"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.dXBp.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zIzQxOTM5M2RkZjA4YzA4ZmNjOTJmNDMyNDRhMzI0OGFmY2Y4YjcxY2UyZDBkNGZmNWZiMDJjOTUxNTVmMmU2Yzg.field.dXBp.display_name": {
           "source": "Upi",
           "message": "UPI"
         },
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOip1cGlBbnlPZiNhMGUxYTVmYzU4ZGI3NDljZjVjNWVmZDJkZDA0MDk0MDgyZmM4MmJhYjU2NTMzY2RkNGE5ODI0YWQyYjUzMzM3.field.bWFuZGF0ZV9vcHRpb25z.display_name": {
           "source": "Mandate options",
           "message": "의무 옵션"
-        },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOipwYXltZW50X21ldGhvZF9vcHRpb25zI2RlYWZmNjA2ZjQyMjI0OTJhYTM4OTZiMjJiYmQ5NTIyYzA3ZDdlZmU3YTNhODE3Zjc2YTdkN2YxNWQ5MGI0OTQ.field.dXNfYmFua19hY2NvdW50.display_name": {
-          "source": "Us bank account",
-          "message": "미국 은행 계좌"
         },
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOip1c19iYW5rX2FjY291bnRBbnlPZiNhMTYxNDk1N2I1OTJiODlhMmVhMjg3MGQyOTU1ZmM3ODkwOTE2YWQ3NGFlN2ZjNjM3YzA5OWFhMDY1ODhlNzI2.field.ZmluYW5jaWFsX2Nvbm5lY3Rpb25z.display_name": {
           "source": "Financial connections",
@@ -7472,8 +7692,8 @@
           "message": "요금제의 'trial_period_days'를 구독에 적용할지 여부"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfZnJvbV9wbGFu.desc": {
-          "source": "Indicates if a plan's `trial_period_days` should be applied to the subscription. Setting `trial_end` per subscription is preferred, and this defaults to `false`. Setting this flag to `true` together with `trial_end` is not allowed. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials) to learn more.",
-          "message": "플랜의 `trial_period_days`이(가) 구독에 적용되어야 하는지 여부를 나타냅니다. 구독별로 `trial_end`을(를) 설정하는 것이 권장되며, 이 값의 기본값은 `false`입니다. 이 플래그를 `true`(으)로 설정하고 `trial_end`와(과) 함께 사용하는 것은 허용되지 않습니다. 자세한 내용은 [구독 시 체험 기간 사용](https://docs.stripe.com/billing/subscriptions/trials)을 참조하세요."
+          "source": "Indicates if a plan's `trial_period_days` should be applied to the subscription. Setting `trial_end` per subscription is preferred, and this defaults to `false`. Setting this flag to `true` together with `trial_end` is not allowed. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials/free-trials) to learn more.",
+          "message": "요금제의 `trial_period_days`를 구독에 적용할지 여부를 나타냅니다. 구독별로 `trial_end`를 설정하는 방식을 권장하며 기본값은 `false`입니다. 이 플래그를 `true`로 설정하면서 `trial_end`를 함께 사용할 수는 없습니다. 자세한 내용은 [구독에서 체험 기간 사용](https://docs.stripe.com/billing/subscriptions/trials/free-trials)을 참조하십시오."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfcGVyaW9kX2RheXM.display_name": {
           "source": "Trial period days",
@@ -7484,8 +7704,8 @@
           "message": "청구 전 체험 기간 일수를 나타내는 정수…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfcGVyaW9kX2RheXM.desc": {
-          "source": "Integer representing the number of trial period days before the customer is charged for the first time. This will always overwrite any trials that might apply via a subscribed plan. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials) to learn more.",
-          "message": "고객에게 처음으로 청구되기 전까지의 평가판 기간 일수를 나타내는 정수입니다. 이는 구독한 요금제를 통해 적용될 수 있는 모든 평가판을 항상 덮어씁니다. 자세한 내용은 [구독 시 평가판 기간 사용](https://docs.stripe.com/billing/subscriptions/trials)을 참조하세요."
+          "source": "Integer representing the number of trial period days before the customer is charged for the first time. This will always overwrite any trials that might apply via a subscribed plan. See [Using trial periods on subscriptions](https://docs.stripe.com/billing/subscriptions/trials/free-trials) to learn more.",
+          "message": "고객에게 처음 요금이 청구되기 전의 체험 기간 일수를 나타내는 정수입니다. 구독한 요금제를 통해 적용될 수 있는 모든 체험보다 항상 우선합니다. 자세한 내용은 [구독에서 체험 기간 사용](https://docs.stripe.com/billing/subscriptions/trials/free-trials)을 참조하십시오."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWN1c3RvbWVyLXN1YnNjcmlwdGlvbg.option.dHJpYWxfc2V0dGluZ3M.display_name": {
           "source": "Trial settings",
@@ -7503,19 +7723,31 @@
           "source": "End behavior",
           "message": "종료 동작"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.YmlsbGluZ19jeWNsZV9hbmNob3I.display_name": {
+          "source": "Billing cycle anchor",
+          "message": "청구 주기 앵커"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.YmlsbGluZ19jeWNsZV9hbmNob3I.allowed-value.c3RyaW5nOm5vdw.display_name": {
+          "source": "now",
+          "message": "지금"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.YmlsbGluZ19jeWNsZV9hbmNob3I.allowed-value.c3RyaW5nOnVuY2hhbmdlZA.display_name": {
+          "source": "unchanged",
+          "message": "변경 없음"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.display_name": {
           "source": "Missing payment method",
           "message": "결제 수단 누락"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNhbmNlbA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNhbmNlbA.display_name": {
           "source": "cancel",
           "message": "취소"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNyZWF0ZV9pbnZvaWNl.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOmNyZWF0ZV9pbnZvaWNl.display_name": {
           "source": "create_invoice",
           "message": "청구서 생성"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciM3MTdhYjM4MWRjNWI5OTE4Mjg2NWEwOWZhYWNkMTBkOGY5ZTIyZDdkYmYyZWM3MWI0ZTI2YzBlNDkyOGU2NWI1.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOnBhdXNl.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdOMWMzUnZiV1Z5TFhOMVluTmpjbWx3ZEdsdmJnOmVuZF9iZWhhdmlvciNlODVlM2RkNDk2MjlmY2YzNTI3NGQ2YmE4MmYwZGJjNjhiZTU0OTYyMzRlZWY1M2I4ZTU5YTM2NTM4NjEwMWQ3.field.bWlzc2luZ19wYXltZW50X21ldGhvZA.allowed-value.c3RyaW5nOnBhdXNl.display_name": {
           "source": "pause",
           "message": "일시 정지"
         },
@@ -8155,7 +8387,7 @@
           "source": "Payment method options",
           "message": "결제 수단 옵션"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YWNzc19kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YWNzc19kZWJpdA.display_name": {
           "source": "Acss debit",
           "message": "Acss Debit"
         },
@@ -8191,7 +8423,7 @@
           "source": "microdeposits",
           "message": "마이크로디포지트"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YmFuY29udGFjdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmFuY29udGFjdA.display_name": {
           "source": "Bancontact",
           "message": "Bancontact"
         },
@@ -8215,7 +8447,123 @@
           "source": "nl",
           "message": "nl"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y2FyZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmlsbGll.display_name": {
+          "source": "Billie",
+          "message": "Billie"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "회사 세부 정보"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "등록된 주소"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "도시"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "국가"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "라인1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "라인2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "우편번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "상태"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "등록 이름"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "등록 번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "등록 유형"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "부가가치세"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.cmVmZXJlbmNl.display_name": {
+          "source": "Reference",
+          "message": "참조"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Ymxpaw.display_name": {
+          "source": "Blik",
+          "message": "Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y2FyZA.display_name": {
           "source": "Card",
           "message": "카드"
         },
@@ -8275,7 +8623,7 @@
           "source": "challenge",
           "message": "챌린지"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
           "source": "Customer balance",
           "message": "고객 잔액"
         },
@@ -8299,11 +8647,11 @@
           "source": "Funding type",
           "message": "자금 유형"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.a29uYmluaQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.a29uYmluaQ.display_name": {
           "source": "Konbini",
           "message": "Konbini"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGF5dG8.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
         },
@@ -8367,7 +8715,7 @@
           "source": "utility",
           "message": "유틸리티"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGl4.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGl4.display_name": {
           "source": "Pix",
           "message": "픽스"
         },
@@ -8387,11 +8735,11 @@
           "source": "Expires after seconds",
           "message": "초 수 후 만료"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.c2VwYV9kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.c2VwYV9kZWJpdA.display_name": {
           "source": "SEPA debit",
           "message": "SEPA 디비트"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXBp.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXBp.display_name": {
           "source": "Upi",
           "message": "UPI"
         },
@@ -8419,7 +8767,7 @@
           "source": "End date",
           "message": "종료 날짜"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXNfYmFua19hY2NvdW50.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXNfYmFua19hY2NvdW50.display_name": {
           "source": "Us bank account",
           "message": "미국 은행 계좌"
         },
@@ -8488,12 +8836,12 @@
           "message": "렌더링"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.cmVuZGVyaW5n.short_desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on…",
-          "message": "인보이스가 표시되는 방식을 제어하는 렌더링 설정…"
+          "source": "The rendering-related settings that control how invoices render in…",
+          "message": "인보이스가 렌더링되는 방식을 제어하는 렌더링 관련 설정으로, 다음에서…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.cmVuZGVyaW5n.desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on customer-facing surfaces such as PDF and Hosted Invoice Page.",
-          "message": "PDF 및 호스팅된 송장 페이지와 같은 고객 대면 영역에 송장이 표시되는 방식을 제어하는 렌더링 관련 설정입니다."
+          "source": "The rendering-related settings that control how invoices render in customer-facing interfaces such as the PDF or hosted invoice page.",
+          "message": "인보이스가 PDF나 호스팅 인보이스 페이지와 같은 고객용 인터페이스에서 렌더링되는 방식을 제어하는 렌더링 관련 설정입니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLWludm9pY2U.option.cmVuZGVyaW5n.field.YW1vdW50X3RheF9kaXNwbGF5.display_name": {
           "source": "Amount tax display",
@@ -9123,7 +9471,7 @@
           "source": "Payment method options",
           "message": "결제 수단 옵션"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YWNzc19kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YWNzc19kZWJpdA.display_name": {
           "source": "Acss debit",
           "message": "Acss Debit"
         },
@@ -9159,7 +9507,7 @@
           "source": "microdeposits",
           "message": "마이크로디포지트"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.YmFuY29udGFjdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmFuY29udGFjdA.display_name": {
           "source": "Bancontact",
           "message": "Bancontact"
         },
@@ -9183,7 +9531,123 @@
           "source": "nl",
           "message": "nl"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y2FyZA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.YmlsbGll.display_name": {
+          "source": "Billie",
+          "message": "Billie"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "회사 세부 정보"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "등록된 주소"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "도시"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "국가"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "라인1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "라인2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "우편번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "상태"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "등록 이름"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "등록 번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "등록 유형"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "부가가치세"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KmJpbGxpZUFueU9mIzRjNWIyZGJkMWI2MGY2YjRjODc2ZWE2OTljYzc5YTY4MmUwZmViZTgxYWNiYWE4NWRhOTlmZmYwMTgyMTUzNWE.field.cmVmZXJlbmNl.display_name": {
+          "source": "Reference",
+          "message": "참조"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Ymxpaw.display_name": {
+          "source": "Blik",
+          "message": "Blik"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y2FyZA.display_name": {
           "source": "Card",
           "message": "카드"
         },
@@ -9243,7 +9707,7 @@
           "source": "challenge",
           "message": "챌린지"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.Y3VzdG9tZXJfYmFsYW5jZQ.display_name": {
           "source": "Customer balance",
           "message": "고객 잔액"
         },
@@ -9267,11 +9731,11 @@
           "source": "Funding type",
           "message": "자금 유형"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.a29uYmluaQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.a29uYmluaQ.display_name": {
           "source": "Konbini",
           "message": "Konbini"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGF5dG8.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
         },
@@ -9335,7 +9799,7 @@
           "source": "utility",
           "message": "유틸리티"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.cGl4.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.cGl4.display_name": {
           "source": "Pix",
           "message": "픽스"
         },
@@ -9355,11 +9819,11 @@
           "source": "Expires after seconds",
           "message": "초 수 후 만료"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.c2VwYV9kZWJpdA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.c2VwYV9kZWJpdA.display_name": {
           "source": "SEPA debit",
           "message": "SEPA 디비트"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXBp.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXBp.display_name": {
           "source": "Upi",
           "message": "UPI"
         },
@@ -9387,7 +9851,7 @@
           "source": "End date",
           "message": "종료 날짜"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjZGVhZmY2MDZmNDIyMjQ5MmFhMzg5NmIyMmJiZDk1MjJjMDdkN2VmZTdhM2E4MTdmNzZhN2Q3ZjE1ZDkwYjQ5NA.field.dXNfYmFua19hY2NvdW50.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOmRYQmtZWFJsTFdsdWRtOXBZMlU6KnBheW1lbnRfbWV0aG9kX29wdGlvbnMjNDE5MzkzZGRmMDhjMDhmY2M5MmY0MzI0NGEzMjQ4YWZjZjhiNzFjZTJkMGQ0ZmY1ZmIwMmM5NTE1NWYyZTZjOA.field.dXNfYmFua19hY2NvdW50.display_name": {
           "source": "Us bank account",
           "message": "미국 은행 계좌"
         },
@@ -9436,12 +9900,12 @@
           "message": "렌더링"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.cmVuZGVyaW5n.short_desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on…",
-          "message": "인보이스가 표시되는 방식을 제어하는 렌더링 설정…"
+          "source": "The rendering-related settings that control how invoices render in…",
+          "message": "인보이스가 렌더링되는 방식을 제어하는 렌더링 관련 설정으로, 다음에서…"
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.cmVuZGVyaW5n.desc": {
-          "source": "The rendering-related settings that control how the invoice is displayed on customer-facing surfaces such as PDF and Hosted Invoice Page.",
-          "message": "PDF 및 호스팅된 송장 페이지와 같은 고객 대면 영역에 송장이 표시되는 방식을 제어하는 렌더링 관련 설정입니다."
+          "source": "The rendering-related settings that control how invoices render in customer-facing interfaces such as the PDF or hosted invoice page.",
+          "message": "인보이스가 PDF나 호스팅 인보이스 페이지와 같은 고객용 인터페이스에서 렌더링되는 방식을 제어하는 렌더링 관련 설정입니다."
         },
         "app.U3RyaXBl.action.dXBkYXRlLWludm9pY2U.option.cmVuZGVyaW5n.field.YW1vdW50X3RheF9kaXNwbGF5.display_name": {
           "source": "Amount tax display",
@@ -9876,8 +10340,8 @@
           "message": "이 PaymentIntent가 속한 Customer의 ID입니다(있는 경우)"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.Y3VzdG9tZXI.desc": {
-          "source": "ID of the Customer this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Customers cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Customer after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Customer instead.",
-          "message": "이 PaymentIntent가 속한 Customer의 ID입니다(있는 경우).\n\n다른 Customer에 연결된 결제 수단은 이 PaymentIntent와 함께 사용할 수 없습니다.\n\n[setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage)가 설정되어 있고 이 PaymentIntent의 결제 수단이 `card_present`이(가) 아닌 경우, PaymentIntent가 확인되고 사용자의 필수 작업이 완료된 후 결제 수단이 Customer에 연결됩니다. 결제 수단이 `card_present`이고 디지털 지갑이 아닌 경우 카드를 나타내는 [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) 결제 수단이 생성되어 Customer에 대신 연결됩니다."
+          "source": "ID of the Customer this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Customers cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Customer after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Customer instead.",
+          "message": "이 PaymentIntent가 속한 Customer의 ID입니다(있는 경우).\n\n다른 고객에게 연결된 결제 수단은 이 PaymentIntent에 사용할 수 없습니다.\n\n[setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage)가 설정되어 있고 이 PaymentIntent의 결제 수단이 `card_present`가 아니면, PaymentIntent가 확인되고 사용자의 필수 작업이 모두 완료된 후 결제 수단이 고객에게 연결됩니다. 결제 수단이 `card_present`이고 디지털 지갑이 아니면, 카드를 나타내는 [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) 결제 수단이 대신 생성되어 고객에게 연결됩니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -10180,8 +10644,8 @@
           "message": "이 PaymentIntent가 속한 고객을 나타내는 Account ID…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.Y3VzdG9tZXJfYWNjb3VudA.desc": {
-          "source": "ID of the Account representing the customer that this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Accounts cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Account after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Account instead.",
-          "message": "이 PaymentIntent가 속한 고객을 나타내는 Account의 ID입니다(있는 경우).\n\n다른 Account에 연결된 결제 수단은 이 PaymentIntent와 함께 사용할 수 없습니다.\n\n[setup_future_usage](https://api.stripe.com#payment_intent_object-setup_future_usage)가 설정되어 있고 이 PaymentIntent의 결제 수단이 `card_present`이(가) 아닌 경우, PaymentIntent가 확인되고 사용자의 필수 작업이 완료된 후 결제 수단이 Account에 연결됩니다. 결제 수단이 `card_present`이고 디지털 지갑이 아닌 경우 카드를 나타내는 [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) 결제 수단이 생성되어 Account에 대신 연결됩니다."
+          "source": "ID of the Account representing the customer that this PaymentIntent belongs to, if one exists.\n\nPayment methods attached to other Accounts cannot be used with this PaymentIntent.\n\nIf [setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage) is set and this PaymentIntent's payment method is not `card_present`, then the payment method attaches to the Account after the PaymentIntent has been confirmed and any required actions from the user are complete. If the payment method is `card_present` and isn't a digital wallet, then a [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) payment method representing the card is created and attached to the Account instead.",
+          "message": "이 PaymentIntent가 속한 고객을 나타내는 Account의 ID입니다(있는 경우).\n\n다른 계정에 연결된 결제 수단은 이 PaymentIntent에 사용할 수 없습니다.\n\n[setup_future_usage](https://docs.stripe.com/api#payment_intent_object-setup_future_usage)가 설정되어 있고 이 PaymentIntent의 결제 수단이 `card_present`가 아니면, PaymentIntent가 확인되고 사용자의 필수 작업이 모두 완료된 후 결제 수단이 계정에 연결됩니다. 결제 수단이 `card_present`이고 디지털 지갑이 아니면, 카드를 나타내는 [generated_card](https://docs.stripe.com/api/charges/object#charge_object-payment_method_details-card_present-generated_card) 결제 수단이 대신 생성되어 계정에 연결됩니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.ZXJyb3Jfb25fcmVxdWlyZXNfYWN0aW9u.display_name": {
           "source": "Error on requires action",
@@ -10356,8 +10820,8 @@
           "message": "결제 수단의 ID…"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Q.desc": {
-          "source": "ID of the payment method (a PaymentMethod, Card, or [compatible Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility) object) to attach to this PaymentIntent.\n\nIf you omit this parameter with `confirm=true`, `customer.default_source` attaches as this PaymentIntent's payment instrument to improve migration for users of the Charges API. We recommend that you explicitly provide the `payment_method` moving forward.\nIf the payment method is attached to a Customer, you must also provide the ID of that Customer as the [customer](https://api.stripe.com#create_payment_intent-customer) parameter of this PaymentIntent.",
-          "message": "이 PaymentIntent에 연결할 결제 수단(PaymentMethod, Card 또는 [호환 가능한 Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility) 객체)의 ID입니다.\n\n`confirm=true`과(와) 함께 이 매개변수를 생략하면 Charges API 사용자의 마이그레이션을 개선하기 위해 `customer.default_source`이(가) 이 PaymentIntent의 결제 수단으로 연결됩니다. 앞으로는 `payment_method`을(를) 명시적으로 제공하는 것이 좋습니다.\n결제 수단이 Customer에 연결되어 있는 경우 해당 Customer의 ID를 이 PaymentIntent의 [customer](https://api.stripe.com#create_payment_intent-customer) 매개변수로도 제공해야 합니다."
+          "source": "ID of the payment method (a PaymentMethod, Card, or [compatible Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility) object) to attach to this PaymentIntent.\n\nIf you omit this parameter with `confirm=true`, `customer.default_source` attaches as this PaymentIntent's payment instrument to improve migration for users of the Charges API. We recommend that you explicitly provide the `payment_method` moving forward.\nIf the payment method is attached to a Customer, you must also provide the ID of that Customer as the [customer](https://docs.stripe.com/api#create_payment_intent-customer) parameter of this PaymentIntent.",
+          "message": "이 PaymentIntent에 연결할 결제 수단(PaymentMethod, Card 또는 [호환 Source](https://docs.stripe.com/payments/payment-methods/transitioning#compatibility) 객체)의 ID입니다.\n\n`confirm=true`와 함께 이 매개변수를 생략하면 Charges API 사용자의 마이그레이션을 돕기 위해 `customer.default_source`가 이 PaymentIntent의 결제 수단으로 연결됩니다. 앞으로는 `payment_method`를 명시적으로 지정하는 것이 좋습니다.\n결제 수단이 고객에게 연결되어 있는 경우, 이 PaymentIntent의 [customer](https://docs.stripe.com/api#create_payment_intent-customer) 매개변수에 해당 고객의 ID도 제공해야 합니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfY29uZmlndXJhdGlvbg.display_name": {
           "source": "Payment method configuration",
@@ -11099,6 +11563,10 @@
           "source": "PayPal",
           "message": "PayPal"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.cGF5cGF5.display_name": {
+          "source": "Paypay",
+          "message": "Paypay"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
@@ -11154,6 +11622,10 @@
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcGFfZGViaXQjMDY1M2U1NmFmODI5YmJlNjY0NjU1ODZjYWRmZjk0NDdkNGE5MDg4ODM5N2IwZTI5ZTBmZjViNDNlZWZlY2Y1NQ.field.aWJhbg.display_name": {
           "source": "IBAN",
           "message": "IBAN"
+        },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.c2VxdXJh.display_name": {
+          "source": "Sequra",
+          "message": "Sequra"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.c29mb3J0.display_name": {
           "source": "Sofort",
@@ -11351,6 +11823,10 @@
           "source": "paypal",
           "message": "paypal"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnBheXBheQ.display_name": {
+          "source": "paypay",
+          "message": "paypay"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnBheXRv.display_name": {
           "source": "payto",
           "message": "payto"
@@ -11382,6 +11858,10 @@
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNlcGFfZGViaXQ.display_name": {
           "source": "sepa_debit",
           "message": "세파 디비트"
+        },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNlcXVyYQ.display_name": {
+          "source": "sequra",
+          "message": "sequra"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfZGF0YQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNvZm9ydA.display_name": {
           "source": "sofort",
@@ -11879,13 +12359,121 @@
           "source": "Billie",
           "message": "Billie"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mI2ViZjFjMWRjNTQ4NDFmODM5NDYzMmVlZGYwMzk1MGM3NGI3NTUyNzA1YWE1MDVmOWExZWUxYWI4OTIzNmRlYmI.field.Y2FwdHVyZV9tZXRob2Q.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.Y2FwdHVyZV9tZXRob2Q.display_name": {
           "source": "Capture method",
           "message": "캡처 방법"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mI2ViZjFjMWRjNTQ4NDFmODM5NDYzMmVlZGYwMzk1MGM3NGI3NTUyNzA1YWE1MDVmOWExZWUxYWI4OTIzNmRlYmI.field.Y2FwdHVyZV9tZXRob2Q.allowed-value.c3RyaW5nOm1hbnVhbA.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.Y2FwdHVyZV9tZXRob2Q.allowed-value.c3RyaW5nOm1hbnVhbA.display_name": {
           "source": "manual",
           "message": "수동"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.Y29tcGFueV9kZXRhaWxz.display_name": {
+          "source": "Company details",
+          "message": "회사 세부 정보"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9hZGRyZXNz.display_name": {
+          "source": "Registered address",
+          "message": "등록된 주소"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "도시"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "국가"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTE.display_name": {
+          "source": "Line1",
+          "message": "라인1"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.bGluZTI.display_name": {
+          "source": "Line2",
+          "message": "라인2"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.cG9zdGFsX2NvZGU.display_name": {
+          "source": "Postal code",
+          "message": "우편번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnJlZ2lzdGVyZWRfYWRkcmVzc0FueU9mIzVhMjI2MDg2OTU2NzUzM2EzZGQ3MmU2YTg2ZTcyZDk0YzRmOTlkNjNjZDQwYzJjOTdiYjUzZTg3ZTJhNWQyNmI.field.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "상태"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0ZXJlZF9uYW1l.display_name": {
+          "source": "Registered name",
+          "message": "등록 이름"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX251bWJlcg.display_name": {
+          "source": "Registration number",
+          "message": "등록 번호"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.display_name": {
+          "source": "Registration type",
+          "message": "등록 유형"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmNoX2Vpbg.display_name": {
+          "source": "ch_ein",
+          "message": "ch_ein"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRlX2hyYg.display_name": {
+          "source": "de_hrb",
+          "message": "de_hrb"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmRrX2N2cg.display_name": {
+          "source": "dk_cvr",
+          "message": "dk_cvr"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmVzX2NpZg.display_name": {
+          "source": "es_cif",
+          "message": "es_cif"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZpX3R1bm51cw.display_name": {
+          "source": "fi_tunnus",
+          "message": "fi_tunnus"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmVu.display_name": {
+          "source": "fr_siren",
+          "message": "fr_siren"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOmZyX3NpcmV0.display_name": {
+          "source": "fr_siret",
+          "message": "fr_siret"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOml0X3JlYQ.display_name": {
+          "source": "it_rea",
+          "message": "it_rea"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5sX2t2aw.display_name": {
+          "source": "nl_kvk",
+          "message": "nl_kvk"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX29yZ19udW1iZXI.display_name": {
+          "source": "no_org_number",
+          "message": "no_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOm5vX3Bubw.display_name": {
+          "source": "no_pno",
+          "message": "no_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX29yZ19udW1iZXI.display_name": {
+          "source": "se_org_number",
+          "message": "se_org_number"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnNlX3Bubw.display_name": {
+          "source": "se_pno",
+          "message": "se_pno"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.cmVnaXN0cmF0aW9uX3R5cGU.allowed-value.c3RyaW5nOnVrX2Nybg.display_name": {
+          "source": "uk_crn",
+          "message": "uk_crn"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmNvbXBhbnlfZGV0YWlsc0FueU9mIzc5OWNlZDc2YmE0YTllY2JmMjkwZGRjN2VhYjM1OTQ2YjdlMTFjNzA5NTU2NmU1MWIzMzljOWI3ZWFmY2U3OWU.field.dmF0.display_name": {
+          "source": "VAT",
+          "message": "부가가치세"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJpbGxpZUFueU9mIzEyZTViOWQzNGI0ODBlMGM5NTNkZWVhMWZkYjIwNTQ2NmQ0YWQ4YTNjZThhOGRmNDhmODBjNjYwOWRmMDExMmM.field.cmVmZXJlbmNl.display_name": {
+          "source": "Reference",
+          "message": "참조"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.Yml6dW0.display_name": {
           "source": "Bizum",
@@ -11895,17 +12483,29 @@
           "source": "Blik",
           "message": "Blik"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiM5ZDk5ZWUzMTQ0YjY4NDgxOGFiZTkyMjNiNWJkNzkyMTQ0NTZmMjc1OWVkYjlhYmJjYWRjMjEyMTE3YjUyMzE1.field.Y29kZQ.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.Y29kZQ.display_name": {
           "source": "Code",
           "message": "코드"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiM5ZDk5ZWUzMTQ0YjY4NDgxOGFiZTkyMjNiNWJkNzkyMTQ0NTZmMjc1OWVkYjlhYmJjYWRjMjEyMTE3YjUyMzE1.field.c2V0dXBfZnV0dXJlX3VzYWdl.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.bWFuZGF0ZV9vcHRpb25z.display_name": {
+          "source": "Mandate options",
+          "message": "의무 옵션"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6Km1hbmRhdGVfb3B0aW9ucyNkMTYzYmQ4OTBiOWIyMWE3YjMzZDUxZGU4YjQ2NjljMDNiZTYwNWM5ZGNhNjM3NTBjMDdiNTFmNjc1ZmVhNDgx.field.ZXhwaXJlc19hdA.display_name": {
+          "source": "Expires at",
+          "message": "만료 일시"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.c2V0dXBfZnV0dXJlX3VzYWdl.display_name": {
           "source": "Setup future usage",
           "message": "향후 사용 설정"
         },
-        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiM5ZDk5ZWUzMTQ0YjY4NDgxOGFiZTkyMjNiNWJkNzkyMTQ0NTZmMjc1OWVkYjlhYmJjYWRjMjEyMTE3YjUyMzE1.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
           "source": "none",
           "message": "none"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KmJsaWtBbnlPZiMxM2Q4ZWE1NjkyZDc0OTA4NmQ5NGRiMmUxMGNjZmMwMDUxNTJlMWNjNjU3MGQxZDFiOTU0Y2VkNzFlN2Q1Mjc1.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm9mZl9zZXNzaW9u.display_name": {
+          "source": "off_session",
+          "message": "off_session"
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.Ym9sZXRv.display_name": {
           "source": "Boleto",
@@ -13231,6 +13831,10 @@
           "source": "off_session",
           "message": "off_session"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.cGF5cGF5.display_name": {
+          "source": "Paypay",
+          "message": "Paypay"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.cGF5dG8.display_name": {
           "source": "Payto",
           "message": "Payto"
@@ -13535,6 +14139,26 @@
           "source": "Target date",
           "message": "목표일"
         },
+        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.c2VxdXJh.display_name": {
+          "source": "Sequra",
+          "message": "Sequra"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.Y2FwdHVyZV9tZXRob2Q.display_name": {
+          "source": "Capture method",
+          "message": "캡처 방법"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.Y2FwdHVyZV9tZXRob2Q.allowed-value.c3RyaW5nOm1hbnVhbA.display_name": {
+          "source": "manual",
+          "message": "수동"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.c2V0dXBfZnV0dXJlX3VzYWdl.display_name": {
+          "source": "Setup future usage",
+          "message": "향후 사용 설정"
+        },
+        "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnNlcXVyYUFueU9mI2ZlZjBlZDc3NDUwYmQ4ZWYyZDU5OWQzMmY4NjZjM2JjOWQ5MGJlZDcwNWY5NmNkMzllOTBlOGIyOGRjNzQzZmE.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
+          "source": "none",
+          "message": "none"
+        },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2Rfb3B0aW9ucw.field.c29mb3J0.display_name": {
           "source": "Sofort",
           "message": "Sofort"
@@ -13806,18 +14430,6 @@
         "app.U3RyaXBl.type.YWN0aW9uOlkzSmxZWFJsTFhCaGVXMWxiblF0YVc1MFpXNTA6KnppcEFueU9mIzg0OTAyYzRjZmI2MmQ2ZGNhODI5Y2RmY2RmMGI5MzRjNGQ2MjExZDZkNTZjNzVmOThkZTZmNWI4NTk2MDk2MGQ.field.c2V0dXBfZnV0dXJlX3VzYWdl.allowed-value.c3RyaW5nOm5vbmU.display_name": {
           "source": "none",
           "message": "none"
-        },
-        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfdHlwZXM.display_name": {
-          "source": "Payment method types",
-          "message": "결제 수단 유형"
-        },
-        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfdHlwZXM.short_desc": {
-          "source": "The list of payment method types (for example, a card) that this PaymentIntent…",
-          "message": "이 PaymentIntent가 지원하는 결제 수단 유형 목록(예: 카드)…"
-        },
-        "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cGF5bWVudF9tZXRob2RfdHlwZXM.desc": {
-          "source": "The list of payment method types (for example, a card) that this PaymentIntent can use. If you don't provide this, Stripe will dynamically show relevant payment methods from your [payment method settings](https://dashboard.stripe.com/settings/payment_methods). A list of valid payment method types can be found [here](https://docs.stripe.com/api/payment_methods/object#payment_method_object-type).",
-          "message": "이 PaymentIntent에서 사용할 수 있는 결제 수단 유형(예: 카드)의 목록입니다. 이를 제공하지 않으면 Stripe는 [결제 수단 설정](https://dashboard.stripe.com/settings/payment_methods)에서 관련 결제 수단을 동적으로 표시합니다. 유효한 결제 수단 유형 목록은 [여기](https://docs.stripe.com/api/payment_methods/object#payment_method_object-type)에서 확인할 수 있습니다."
         },
         "app.U3RyaXBl.action.Y3JlYXRlLXBheW1lbnQtaW50ZW50.option.cmFkYXJfb3B0aW9ucw.display_name": {
           "source": "Radar options",

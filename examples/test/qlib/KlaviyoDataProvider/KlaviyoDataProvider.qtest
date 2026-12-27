@@ -233,7 +233,9 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
                 "imageUrl", "lastName", "organization", "phoneNumber", "region", "title", "zip"),
             "get_campaign": ("id",),
             "get_profile": ("additionalFields", "id"),
-            "list_campaigns": ("channel", "cursor", "name", "pageSize", "sort"),
+            # without "channel": since revision 2026-10-15 a campaign has no channel of its own, and Klaviyo has no
+            # filter on it (qore#10251)
+            "list_campaigns": ("cursor", "name", "pageSize", "sort"),
             "list_lists": ("cursor", "filter", "sort"),
             "list_profiles": ("additionalFields", "cursor", "filter", "pageSize", "sort"),
             "list_segments": ("cursor", "filter", "sort"),
@@ -436,11 +438,11 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
             create.flatten(create.unflatten({"email": "ada@example.com"})),
             "an address left unset is not sent as an empty object");
 
-        # the campaign listing's required filter is published as the two options the application offered
+        # the filter of the campaign listing is published as an option for each field that it can compare
         RestSchemaActionOperation camp = set.getOperationEx("list_campaigns");
         *hash<string, AbstractDataField> cfields = camp.getRequestType().getFields();
-        assertTrue(exists cfields.channel, "the campaign channel is an option");
-        assertTrue(exists cfields.name, "so is the campaign name");
+        map assertTrue(exists cfields{$1}, sprintf("the campaign's %y is an option", $1)), ("name", "id", "archived");
+        assertNothing(cfields.channel, "a campaign has no channel of its own");
         assertEq(NOTHING, cfields.filter, "and Klaviyo's filter string is not");
     }
 
@@ -478,20 +480,18 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
             set.getOperationEx("list_tags").unflatten({"filter": {"name": "news"}}).req.query.filter,
             "the operator belongs to the field");
 
-        # the campaign channel is the required predicate Klaviyo will not list campaigns without
+        # the options of the campaign listing build one filter, in the order in which they are declared
         RestSchemaActionOperation camp = set.getOperationEx("list_campaigns");
-        # "messages.channel" is the one field whose only permitted operator is "equals", measured against
-        # the live API, so a listing covers one channel and the dropdown makes two calls
-        assertEq("equals(messages.channel,\"email\")",
-            camp.unflatten({"channel": "email"}).req.query.filter,
-            "the channel becomes the predicate the endpoint requires");
-        assertEq("equals(messages.channel,\"email\"),contains(name,\"launch\")",
-            camp.unflatten({"channel": "email", "name": "launch"}).req.query.filter,
-            "and both options build one filter, in declaration order");
+        assertFalse(camp.unflatten({}).req.hasKey("query"), "all campaigns are listed without a filter");
+        assertEq("contains(name,\"launch\"),equals(archived,true)",
+            camp.unflatten({"archived": True, "name": "launch"}).req.query.filter);
+        assertEq("equals(archived,false)", camp.unflatten({"archived": False}).req.query.filter,
+            "a false value is a filter as well");
         # every predicate is read back, also with a comma, a bracket or a quote in a value (qore#10047)
         foreach hash<auto> req in (
-            {"channel": "email", "name": "launch"},
-            {"channel": "sms", "name": "a, (b) [\"c\"] é"},
+            {"name": "launch", "id": ("01A", "01B")},
+            {"name": "a, (b) [\"c\"] é", "archived": False},
+            {"archived": True},
         ) {
             assertEq(req, camp.flatten(camp.unflatten(req)){req.keys()});
         }
@@ -544,7 +544,7 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
         assertTrue(info.tags.supports_native_search);
         assertTrue(info.events.supports_native_search);
         assertFalse(info.campaigns.supports_native_search,
-            "the channel argument is the whole of what Klaviyo's campaign filter can carry");
+            "the campaign filter is built from single options, and not from an expression");
         assertFalse(info.metrics.supports_native_search,
             "Klaviyo filters metrics only on fields a metric record does not have");
 
@@ -559,10 +559,12 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
         assertTrue(info.profiles.expressions{DP_SEARCH_OP_GT}.supports_pushdown);
         assertTrue(info.events.expressions{DP_SEARCH_OP_GE}.supports_pushdown);
 
-        # the channel identifies the collection, so a search without it cannot be answered at all
+        # the campaigns of all channels are one collection
         RestSchemaTableDataProvider campaigns(set, KlaviyoRecordTables::CampaignsTable);
-        assertTrue(campaigns.getInfo().search_options.channel.required,
-            "the channel is a required search option");
+        assertNothing(campaigns.getInfo().search_options.channel);
+        hash<string, AbstractDataField> ct = campaigns.getRecordType();
+        map assertTrue(exists ct{$1}, $1), ("id", "name", "description", "archived", "send_settings", "created_at");
+        assertNothing(ct.definition, "the definition is not a column");
     }
 
     private tableQueryTest() {
@@ -698,12 +700,8 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
         assertEq("id", rd{KlaviyoManifest::RefMetricId}.value_field,
             "the trigger filters by metric ID");
 
-        # the campaign dropdown reads both channels: Klaviyo accepts only "equals" on the message channel,
-        # so an account's campaigns come one channel at a time and a picker offering only e-mail campaigns
-        # would be missing half the account
-        assertEq(("email", "sms"),
-            (map $1.channel, rd{KlaviyoManifest::RefCampaign}.option_sets),
-            "the campaign dropdown reads both channels, one call each");
+        # one listing has the campaigns of all channels
+        assertNothing(rd{KlaviyoManifest::RefCampaign}.option_sets, "one call reads all campaigns");
     }
 
     private relationshipTest() {

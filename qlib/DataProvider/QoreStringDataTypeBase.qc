@@ -112,13 +112,21 @@ public class QoreStringDataTypeBase inherits QoreDataType {
         if (custom_type_conversion) {
             return QoreDataType::acceptsValue(value);
         }
-        if (exists value && value.typeCode() != NT_STRING && Priv::getFlexibleTypeHandling()) {
-            value = SuperSoftStringDataType::getStringValue(value);
-            checkConstraints(value);
-            return value;
-        }
-        if (exists value && value !== NULL) {
-            if (value.typeCode() != NT_STRING) {
+        if (exists value) {
+            # a string is the usual case, so it is tested first
+            if (value.typeCode() == NT_STRING) {
+                if (options."string.encoding" && (value.encoding() != options."string.encoding")) {
+                    value = string(value, options."string.encoding");
+                }
+            } else {
+                if (exists Priv::FlexibleTypeSlot && SandboxManager::getScopedThreadValue(Priv::FlexibleTypeSlot)) {
+                    value = SuperSoftStringDataType::getStringValue(value);
+                    checkConstraints(value);
+                    return value;
+                }
+                if (value === NULL) {
+                    return QoreDataType::acceptsValue(value);
+                }
                 if (!accept_type_hash_simple{value.type()}) {
                     throw "TYPE-VALUE-ERROR", sprintf("value of type %y cannot be converted to type %y (val: %y)",
                         value.type(), getName(), value);
@@ -132,8 +140,6 @@ public class QoreStringDataTypeBase inherits QoreDataType {
                         value = DataProvider::getExactNumberText(value);
                         break;
                 }
-                value = string(value, options."string.encoding");
-            } else if (options."string.encoding" && (value.encoding() != options."string.encoding")) {
                 value = string(value, options."string.encoding");
             }
             if (options."string.empty_to_nothing" && !value.val() && return_type_hash."nothing") {

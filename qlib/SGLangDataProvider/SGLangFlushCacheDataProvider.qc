@@ -46,7 +46,7 @@ public class SGLangFlushCacheResponseDataType inherits HashDataType {
 
 #! Data provider for the SGLang <tt>/flush_cache</tt> administrative endpoint
 /** Instructs the server to flush its KV cache.  Useful after switching workloads or
-    to free memory.  Safe to call at any time; does not interrupt in-flight requests.
+    to free memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.
 */
 public class SGLangFlushCacheDataProvider inherits SGLangDataProviderCommon {
     public {
@@ -98,7 +98,9 @@ public class SGLangFlushCacheDataProvider inherits SGLangDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("POST", "flush_cache", {}).body;
+        auto body = doNativeCommand("POST", SGLangRestClient::SGLangRestClientBase::FlushCacheEndpoint, {}).body;
+        # the server answers with a plain text
+        return body.typeCode() == NT_HASH ? body : {"message": body.typeCode() == NT_BINARY ? body.toString() : body};
     }
 }
 }

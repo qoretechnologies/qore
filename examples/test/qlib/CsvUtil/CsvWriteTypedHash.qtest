@@ -158,6 +158,9 @@ public class CsvWriteTypedHashTest inherits QUnit::Test {
         assertEq("sku,note,type\nA-1,,\n", output(opts, (<OptionalRecord>{"sku": "A-1"},)));
         assertEq("sku,note,type\nA-1,new,\n", output(opts, (<OptionalRecord>{"sku": "A-1", "note": "new"},)));
         assertEq("sku,note,type\nA-1,,box\n", output(opts, (<OptionalRecord>{"sku": "A-1", "type": "box"},)));
+        # one of the two has a value, and the other one is there without a value: still a record of a single type
+        assertEq("type,record,qty\nbox,,3\n", output(NOTHING, ({"type": "box", "record": NOTHING, "qty": 3},)));
+        assertEq("type,record,qty\n,12,3\n", output(NOTHING, ({"type": NOTHING, "record": 12, "qty": 3},)));
     }
 
     multiTypeTest() {

@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  StringTypeCheck.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires reflection
+
+%exec-class StringTypeCheckTest
+
+#! A type with a conversion of its own
+class OwnConversionType inherits Type {
+    constructor() : Type("softstring") {
+    }
+
+    auto acceptsValue(auto value) {
+        return sprintf("own: %y", value);
+    }
+}
+
+#! What the string types accept and return for each kind of value, with and without flexible type handling
+class StringTypeCheckTest inherits QUnit::Test {
+    constructor() : Test("StringTypeCheckTest", "1.0", \ARGV) {
+        addTestCase("strings", \stringTest());
+        addTestCase("other values", \otherTest());
+        addTestCase("no value and NULL", \noValueTest());
+        addTestCase("options", \optionTest());
+        addTestCase("constraints", \constraintTest());
+        addTestCase("a type with a conversion of its own", \ownConversionTest());
+        set_return_value(main());
+    }
+
+    #! a string is returned as it is by all string types, whatever the type handling
+    private stringTest() {
+        foreach string name in ("string", "softstring", "*string", "*softstring") {
+            AbstractDataProviderType t = AbstractDataProviderTypeMap{name};
+            assertEq("abc", t.acceptsValue("abc"), name);
+            assertEq("", t.acceptsValue(""), name + ": empty");
+            FlexibleTypeHandlingHelper fth();
+            assertEq("abc", t.acceptsValue("abc"), name + ": flexible");
+            assertEq("", t.acceptsValue(""), name + ": empty: flexible");
+        }
+    }
+
+    #! another value is converted by a soft type, and by every string type with flexible type handling
+    private otherTest() {
+        list<auto> others = (42, 2.5, 3.25n, True, {"a": 1}, (1, 2));
+        foreach string name in ("string", "*string") {
+            AbstractDataProviderType t = AbstractDataProviderTypeMap{name};
+            foreach auto v in (others) {
+                assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (v,), sprintf("%s: %y", name, v));
+            }
+        }
+        foreach string name in ("softstring", "*softstring") {
+            AbstractDataProviderType t = AbstractDataProviderTypeMap{name};
+            assertEq("42", t.acceptsValue(42), name + ": int");
+            assertEq("0.1234567890123", t.acceptsValue(0.1234567890123), name + ": float");
+            assertEq("3.25", t.acceptsValue(3.25n), name + ": number");
+            assertEq("1", t.acceptsValue(True), name + ": bool");
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), ({"a": 1},), name + ": hash");
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (<abcd>,), name + ": binary");
+        }
+        foreach string name in ("string", "softstring", "*string", "*softstring") {
+            AbstractDataProviderType t = AbstractDataProviderTypeMap{name};
+            {
+                FlexibleTypeHandlingHelper fth();
+                assertEq("42", t.acceptsValue(42), name + ": int: flexible");
+                assertEq("0.1234567890123", t.acceptsValue(0.1234567890123), name + ": float: flexible");
+                assertEq("3.25", t.acceptsValue(3.25n), name + ": number: flexible");
+                assertEq("true", t.acceptsValue(True), name + ": bool: flexible");
+                assertEq("{a: 1}", t.acceptsValue({"a": 1}), name + ": hash: flexible");
+                assertEq("[1, 2]", t.acceptsValue((1, 2)), name + ": list: flexible");
+                assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (<abcd>,), name + ": binary: flexible");
+            }
+            # the handling ends with the helper
+            if (name =~ /soft/) {
+                assertEq("1", t.acceptsValue(True), name + ": after the helper");
+            } else {
+                assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (True,), name + ": after the helper");
+            }
+        }
+    }
+
+    #! NOTHING never takes part in the flexible handling; NULL is refused by it, as it has no text
+    private noValueTest() {
+        foreach string name in ("string", "softstring", "*string", "*softstring") {
+            AbstractDataProviderType t = AbstractDataProviderTypeMap{name};
+            foreach bool flexible in (False, True) {
+                *FlexibleTypeHandlingHelper fth = flexible ? new FlexibleTypeHandlingHelper() : NOTHING;
+                string label = sprintf("%s: flexible: %y", name, flexible);
+                if (name =~ /^\*/) {
+                    assertNothing(t.acceptsValue(NOTHING), label + ": NOTHING");
+                } else {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (NOTHING,), label + ": NOTHING");
+                }
+                if (flexible) {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (NULL,), label + ": NULL");
+                } else if (name =~ /^\*/) {
+                    assertNothing(t.acceptsValue(NULL), label + ": NULL");
+                } else {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (NULL,), label + ": NULL");
+                }
+            }
+        }
+    }
+
+    #! the encoding option applies to strings and to converted values
+    private optionTest() {
+        QoreSoftStringDataType t({"string.encoding": "iso-8859-1"});
+        string s = t.acceptsValue("\xc3\xa9");
+        assertEq("ISO-8859-1", s.encoding());
+        assertEq(1, s.strlen());
+        s = t.acceptsValue(42);
+        assertEq("42", s);
+        assertEq("ISO-8859-1", s.encoding());
+        s = "abc";
+        assertEq("abc", t.acceptsValue(s));
+
+        QoreSoftStringOrNothingDataType tn({"string.empty_to_nothing": True});
+        assertNothing(tn.acceptsValue(""));
+        assertEq("a", tn.acceptsValue("a"));
+        assertEq("0", tn.acceptsValue(0));
+
+        # the flexible handling converts other values only, so the options still apply to a string
+        FlexibleTypeHandlingHelper fth();
+        s = t.acceptsValue("\xc3\xa9");
+        assertEq("ISO-8859-1", s.encoding());
+        assertEq(1, s.strlen());
+        assertNothing(tn.acceptsValue(""));
+    }
+
+    #! the constraints apply to strings and to converted values, whatever the type handling
+    private constraintTest() {
+        AbstractDataProviderType t = (new QoreSoftStringDataType()).copyWithConstraints(<DataTypeConstraintInfo>{
+            "max_length": 2,
+        });
+        foreach bool flexible in (False, True) {
+            *FlexibleTypeHandlingHelper fth = flexible ? new FlexibleTypeHandlingHelper() : NOTHING;
+            assertEq("ab", t.acceptsValue("ab"));
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), ("abc",), "too long");
+            assertEq("42", t.acceptsValue(42));
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (420,), "too long: int");
+        }
+    }
+
+    #! the conversion of the type comes before all others
+    private ownConversionTest() {
+        QoreStringDataTypeBase t(new OwnConversionType());
+        foreach bool flexible in (False, True) {
+            *FlexibleTypeHandlingHelper fth = flexible ? new FlexibleTypeHandlingHelper() : NOTHING;
+            assertEq("own: \"a\"", t.acceptsValue("a"));
+            assertEq("own: 42", t.acceptsValue(42));
+            assertEq("own: True", t.acceptsValue(True));
+        }
+    }
+}

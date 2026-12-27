@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.8.1";
+    version = "1.9";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_9 McpClient v1.9
+    - sandboxed code registers callbacks only with a client that its sandbox created
+    - added @ref McpClient::McpClient::getCallbackSetter() "McpClient::getCallbackSetter()"
 
     @subsection McpClient_1_8_1 McpClient v1.8.1
     - fixed sending a notification with parameters to the server with the streamable HTTP transport

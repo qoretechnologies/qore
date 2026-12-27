@@ -30,8 +30,8 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.31
-%requires(reexport) RestSchemaActions >= 1.1
-%requires KlaviyoRestClient
+%requires(reexport) RestSchemaActions >= 1.10
+%requires KlaviyoRestClient >= 1.2
 %requires RestClientIo
 
 %requires json
@@ -39,7 +39,7 @@
 module KlaviyoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Klaviyo";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -196,6 +196,20 @@ module KlaviyoDataProvider {
 /** @page klaviyodataproviderrelnotes Release Notes
 
 
+    @section klaviyodataproviderv1_3 KlaviyoDataProvider v1.3
+    - updated the module to revision \c 2026-10-15 of the Klaviyo API, in which a campaign can send on several
+      channels (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>):
+      - \c list_campaigns lists the campaigns of all channels and has no \c channel option; it can be narrowed
+        by \c id and \c archived as well
+      - \c create_campaign takes the new form of \c audiences, and \c messages instead of
+        \c campaignMessages
+      - \c create_campaign and \c update_campaign have the options \c send_settings, \c description, \c color,
+        \c archived and \c builder instead of \c sendStrategy, \c sendOptions and \c trackingOptions
+      - a campaign carries \c send_settings, \c description, \c color and \c builder instead of
+        \c audiences, \c send_strategy, \c send_options, \c tracking_options, \c status, \c scheduled_at and
+        \c send_time; the \c campaigns table has the same columns and no \c channel option
+      - profiles have \c hashed_email and \c hashed_phone_number, and a metric has \c metric_type
+
     @section klaviyodataproviderv1_2 KlaviyoDataProvider v1.2
     - fixed the reading of a filter with more than one predicate, which was not divided into its predicates
       (<a href="https://github.com/qoretechnologies/qore/issues/10047">issue 10047</a>)
@@ -232,15 +246,15 @@ properties beside the identity, so a result carries \c email rather than <tt>att
 
     @section klaviyodataprovider_pinned The Pinned Schema, and the Revision With It
 
-    Klaviyo versions its API by a dated revision - \c 2026-07-15 here - sent as a \c revision header, and
+    Klaviyo versions its API by a dated revision - \c 2026-10-15 here - sent as a \c revision header, and
     carries it in the description's <tt>info.version</tt>.  So pinning the description pins the API version as
     well, and the two move together:
 
     |!Property|!Value
     |Source|https://github.com/klaviyo/openapi <tt>openapi/stable.json</tt>
-    |Revision|\c 2026-07-15
-    |Stable until|2027-07-15, removed 2028-07-15
-    |Imported|2026-08-13
+    |Revision|\c 2026-10-15
+    |Stable until|2027-10-15, removed 2028-10-15
+    |Imported|2026-12-27
 
     Klaviyo declares the \c revision header <b>required</b> on 344 of its 345 operations, so
     @ref KlaviyoRestClient::KlaviyoRestClientBase "KlaviyoRestClientBase" always sends it and sends the one
@@ -308,7 +322,7 @@ properties beside the identity, so a result carries \c email rather than <tt>att
     |\c lists|list, get|create, update, delete|yes
     |\c segments|list, get|create, update, delete|yes
     |\c tags|list, get|create, update, delete|yes
-    |\c campaigns|list, get|create, update, delete|no - narrowed by name within one channel
+    |\c campaigns|list, get|create, update, delete|no - narrowed by name
     |\c metrics|list, get|-|no - Klaviyo filters them only on their integration
     |\c events|list, get|-|yes - over the timestamps
 
@@ -326,7 +340,7 @@ properties beside the identity, so a result carries \c email rather than <tt>att
     evaluated here rather than sent as something Klaviyo would answer differently.
 
     @see @ref KlaviyoDataProvider::KlaviyoRecordTables "KlaviyoRecordTables" for the whole of it, including
-    why campaigns are scoped rather than searched and why a profile is not deleted here.
+    why campaigns are narrowed rather than searched and why a profile is not deleted here.
 
 */
 /** @page klaviyodataprovider_examples KlaviyoDataProvider Examples

@@ -76,7 +76,7 @@ public class MewsRestDataProvider inherits MewsRestDataProviderBase {
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
-        rest = MewsRestDataProvider::getRestConnection(copts);
+        initRestClient(MewsRestDataProvider::getRestConnection(copts));
     }
 
     #! Creates the object from the REST client

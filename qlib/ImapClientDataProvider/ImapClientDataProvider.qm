@@ -38,7 +38,7 @@
 module ImapClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for IMAP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -278,6 +278,11 @@ module ImapClientDataProvider {
     The name of the IMAP data provider factory is <b><tt>imap</tt></b>.
 
     @section imapclientdataprovider_relnotes ImapClientDataProvider Release Notes
+
+    @subsection imapclientdataprovider_v1_6 ImapClientDataProvider 1.6
+    - sandboxed code that a data provider was lent to changes the public members of the provider only with data and not
+      with an object, such as a client of its own (see
+      @ref Qore::SandboxManager::restrictBorrowedMemberChanges() "SandboxManager::restrictBorrowedMemberChanges()")
 
     @subsection imapclientdataprovider_v1_5 ImapClientDataProvider 1.5
     - the \c attachment_glob option is compared with the whole name, also if the name contains a line break

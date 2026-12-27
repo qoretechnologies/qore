@@ -71,6 +71,26 @@ class TestNetSuiteRestClient inherits NetSuiteRestClient {
     }
 }
 
+#! A connection whose provider names the account in the redirect
+class TestRedirectConnection inherits RestConnection {
+    public {
+        hash<auto> resp;
+        list<string> names = ("account",);
+    }
+
+    constructor(hash<auto> config) : RestConnection(config) {
+    }
+
+    private *list<string> getOAuth2RedirectNames() {
+        return names;
+    }
+
+    private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
+        self.resp = resp;
+        return RestConnection::processOAuth2TokenResponseImpl(resp);
+    }
+}
+
 class OAuth2AnswerValuesTest inherits QUnit::Test {
     private {
         const Tokens = {"access_token": "token-1", "refresh_token": "refresh-1", "token_type": "Bearer",
@@ -82,6 +102,7 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
 
     constructor() : Test("values of an OAuth2 answer", "1.0") {
         addTestCase("the URL of a connection", \urlTest());
+        addTestCase("the values of the redirect", \redirectTest());
         addTestCase("the URL of a client", \clientUrlTest());
         addTestCase("Salesforce", \salesforceTest());
         addTestCase("Salesforce: an XML answer", \salesforceXmlTest());
@@ -91,6 +112,7 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
         addTestCase("GoHighLevel clients", \goHighLevelClientTest());
         addTestCase("NetSuite account IDs", \netSuiteTest());
         addTestCase("NetSuite client", \netSuiteClientTest());
+        addTestCase("NetSuite client: a number", \netSuiteNumberTest());
         set_return_value(main());
     }
 
@@ -125,6 +147,44 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
         }, {"url": "https://other.example.com/x"}));
         assertEq({}, process("SalesforceRestConnection", "sfrests://login.salesforce.com", OAuth,
             {"url": "https://other.example.com/x"}));
+    }
+
+    redirectTest() {
+        hash<auto> redirect = {"account": "one", "other": "two", "access_token": "token-2",
+            "refresh_token": "refresh-2", "expires_in": 1, "instance_url": Instance, "id": Id,
+            "locationId": "abc", "context": "stores/abc"};
+        hash<auto> config = {"name": "test", "desc": "test", "url": "rests://api.example.com/v1", "opts": OAuth};
+        # only the named value is taken from the redirect, and one of the answer comes first
+        TestRedirectConnection conn(config);
+        conn.processOAuth2TokenResponse(Tokens - "refresh_token", redirect);
+        assertEq(Tokens - "refresh_token" + {"account": "one"}, conn.resp);
+        conn.processOAuth2TokenResponse(Tokens + {"account": "three"}, redirect);
+        assertEq(Tokens + {"account": "three"}, conn.resp);
+        conn.processOAuth2TokenResponse(Tokens);
+        assertEq(Tokens, conn.resp);
+        conn.processOAuth2TokenResponse(Tokens, {"other": "two"});
+        assertEq(Tokens, conn.resp);
+        # the values that only a token response gives are never taken from the redirect, also if the class names them
+        conn.names = ("account", "access_token", "refresh_token", "id_token", "token_type", "expires_in", "OAuth");
+        conn.processOAuth2TokenResponse({"scope": "a"}, redirect + {"id_token": "i", "token_type": "t",
+            "OAuth": {"access_token": "token-3"}});
+        assertEq({"scope": "a", "account": "one"}, conn.resp);
+        # the connections of the providers name none
+        foreach hash<auto> i in (
+            {"cls": "RestConnection", "url": "rests://api.example.com/v1"},
+            {"cls": "SalesforceRestConnection", "url": "sfrests://login.salesforce.com"},
+            {"cls": "GoHighLevelRestConnection", "url": "gohighlevelres://services.leadconnectorhq.com"},
+            {"cls": "BigCommerceRestConnection", "url": "bigcommerceres://api.bigcommerce.com/stores/x",
+                "opts": {"store_hash": "x"}},
+        ) {
+            RestConnection c = create_object(i.cls, config + {"url": i.url, "opts": OAuth + i.opts});
+            hash<auto> stored;
+            c.setUpdateOptionsCode(sub (hash<auto> new_opts) { stored += new_opts; });
+            stored = {};
+            c.processOAuth2TokenResponse(Tokens - "refresh_token", redirect);
+            assertEq(("oauth2_token_expiry", "token"), sort(keys stored), i.cls);
+            assertEq("token-1", stored.token, i.cls);
+        }
     }
 
     clientUrlTest() {
@@ -259,6 +319,14 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
         NetSuiteRestConnection conn({"name": "test", "desc": "test", "url": "netsuite://1.example.com",
             "opts": OAuth + {"account_id": ""}});
         assertRegex("^https://system\\.", conn.getAuthUrl());
+    }
+
+    netSuiteNumberTest() {
+        TestNetSuiteRestClient client(OAuth + {"token": "token-0", "account_id": "1234567"}, True);
+        string url = client.getURL();
+        client.got(Tokens + {"company": 7654321});
+        assertEq("token-1", client.getToken());
+        assertEq(replace(url, "1234567", "7654321"), client.getURL());
     }
 
     netSuiteClientTest() {

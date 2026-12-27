@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.10";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -428,15 +428,71 @@ module RestSchemaActions {
     adopted or one that needs a decision:
 
     |!Adoptable|!Needs review
-    |a new option|an option removed, moved, or changed type
+    |a new option that is not required|a new required option
+    |an option that is not required any more|an option removed, moved, or changed type, or becoming required
+    |an option that gets more allowed values, or whose list of them is dropped|an option that gets a list of allowed \
+        values, or loses one of them
     |a new operation on an exported path|an operation removed or its \c operationId renamed
-    |a documentation change|an option becoming required, or losing an allowed value
-    ||the request content type or the published response changing
+    |a new optional member of an object in an option (not reported)|a new required member of an object in an option, or \
+        a member that becomes required
+    |a new output field|an output field removed, or an output field that can now have a value that the old schema does \
+        not describe
+    |a documentation change|the request content type or the response code of the output changing
+
+    The rules for allowed values are the same for the values of an option and for the elements of its list.
+
+    What a caller gives and what a reader gets are judged in opposite directions.  The new schema has to accept every
+    request that the old one accepted, and the old schema has to describe every value that the new one can return.  The
+    fields of the output, and the members and list elements in them, are therefore compared as follows:
+
+    |!Compatible for a reader|!Breaking for a reader
+    |a field that now always has a value|a field that always had a value and can now be without one
+    |a number that becomes an integer|any other change of the type, such as a plain value that becomes an object or a \
+        list, a string that becomes a date, or an integer that becomes a number
+    |a field of any type that gets a type|a field with a type that can now have any type
+    |one of several alternative types dropped|a new alternative type
+    |a new member (reported only for the output itself)|a member removed
+
+    Another name for a type with the same contents is no difference for a reader, and is not reported.
+
+    A difference inside an object or a list is reported once for each option or output, with its shortest path: in
+    <tt>filter.items[].id</tt>, \c [] stands for the elements of a list, and a name such as <tt>\<Page\></tt> after a
+    field tells which of several alternative objects is meant.  Types can refer to themselves.
+
+    Inside the objects of an option, only required members are compared: a member that is removed, changes its type, or
+    gets other allowed values is not reported.  Changed allowed values of the output are not reported either.
 
     An update is then: import a named revision, run the report, adopt it or stop.
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_10 RestSchemaActions v1.10
+    - an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before it changes anything if the
+      condition compares a field for a date with a number or a boolean value, also if a record has no value in the field;
+      the description has \c WHERE-ERROR and the name of the field
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - a search does not find a record that has no value in a field for a date if the condition compares this field with
+      a number or a boolean value
+    - fixed the values of an object inside an object that are both merged into the one that contains them with
+      @ref RestSchemaActions::RestSchemaFieldOverlayInfo::merge "merge": the type had the inner properties in the
+      enclosing object, but the value kept them in the inner one
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+    - a merged property and a property of the enclosing object with the same name are refused in either order; if the
+      latter came later in the document, it replaced the merged one
+    - a property that a merged object has but does not declare no longer replaces one of the enclosing object
+    - @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift" compares the allowed values of list elements and the
+      types of the output fields, and reports a new required member of an object in an option with its path (see
+      @ref restschemaactions_drift)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10259">issue 10259</a>)
+
+    @section restschemaactionsv1_9 RestSchemaActions v1.9
+    - the import of a vendor's document can keep operations that a new document does not declare any more (see
+      @ref RestSchemaActions::RestSchemaNormalizationInfo::retain_operations "retain_operations")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+    - @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift" reports a new option that is required, and an option
+      that gets a list of allowed values, as breaking, and an option whose list is dropped as compatible
+      (<a href="https://github.com/qoretechnologies/qore/issues/10256">issue 10256</a>)
 
     @section restschemaactionsv1_7 RestSchemaActions v1.7
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

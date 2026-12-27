@@ -52,15 +52,14 @@ public namespace KlaviyoDataProvider {
 
     @section klaviyocodecs_campaign The Campaign Listing Is the Reason for the lift Overlay
 
-    \c "GET /api/campaigns" declares \c filter <b>required</b>, because Klaviyo will not list campaigns across
-    channels: a request has to say \c "equals(messages.channel,\"email\")" or the SMS equivalent.  The
-    superseded application therefore published \c channel and \c name rather than a filter, and folded them
-    into the predicate itself.
+    The superseded application published the campaign \c name as an option of the listing rather than a filter,
+    and publishing a \c filter option here would have renamed it.  Instead the campaign filter codec presents
+    the argument as an object of \c name, \c id and \c archived, and the manifest marks it
+    @ref RestSchemaActions::RestSchemaFieldOverlayInfo::lift "lift", which publishes them as options of the
+    action.  The codec then assembles the filter from them.
 
-    Publishing a \c filter option here would have renamed both.  Instead the campaign filter codec presents
-    the argument as an object of \c channel and \c name, and the manifest marks it
-    @ref RestSchemaActions::RestSchemaFieldOverlayInfo::lift "lift", which publishes those two as options of
-    the action.  The codec then assembles the predicate from them.
+    There is no \c channel option: as of revision \c 2026-10-15 a campaign has no channel - each of its
+    messages has one - and Klaviyo has no filter on it.
 
     @section klaviyocodecs_registration Registration
 
@@ -96,7 +95,7 @@ public class KlaviyoCodecs {
 
         #! The fields each filter codec publishes
         /** Each entry names the field as Klaviyo spells it on the wire, the operator its predicate uses,
-            and whether the option takes a list of values or one.  The key is the option name, which is the
+            whether the option takes a list of values or one, and whether that one is a boolean.  The key is the option name, which is the
             name the superseded application used.
         */
         const FilterSpecs = {
@@ -181,31 +180,6 @@ public class KlaviyoCodecs {
                 },
             },
             CampaignFilter: {
-                "channel": {
-                    "wire_field": "messages.channel",
-                    "operator": "equals",
-                    "list": False,
-                    "required": True,
-                    "display_name": "Channel",
-                    "short_desc": "The channel whose campaigns to list",
-                    "desc": "The channel whose campaigns to list.\n\n"
-                        "Klaviyo will not list campaigns without being told which channel to look at, and "
-                        "accepts only one: `messages.channel` is the one field whose only permitted "
-                        "operator is `equals`, measured against the live API. A listing across both "
-                        "channels is two calls, which is what the campaign dropdown makes.",
-                    "allowed_values": (
-                        <AllowedValueInfo>{
-                            "value": "email",
-                            "display_name": "E-mail",
-                            "desc": "E-mail campaigns",
-                        },
-                        <AllowedValueInfo>{
-                            "value": "sms",
-                            "display_name": "SMS",
-                            "desc": "SMS campaigns",
-                        },
-                    ),
-                },
                 "name": {
                     "wire_field": "name",
                     "operator": "contains",
@@ -213,6 +187,24 @@ public class KlaviyoCodecs {
                     "display_name": "Name",
                     "short_desc": "Text the campaign name must contain",
                     "desc": "Return only campaigns whose name contains this text",
+                },
+                "id": {
+                    "wire_field": "id",
+                    "operator": "any",
+                    "list": True,
+                    "display_name": "ID",
+                    "short_desc": "Campaign IDs to match",
+                    "desc": "Return only the campaigns with these IDs",
+                },
+                "archived": {
+                    "wire_field": "archived",
+                    "operator": "equals",
+                    "list": False,
+                    "bool": True,
+                    "display_name": "Archived",
+                    "short_desc": "Whether to list archived campaigns or the others",
+                    "desc": "Return only archived campaigns if true, or only campaigns that are not archived if "
+                        "false",
                 },
             },
         };
@@ -316,7 +308,8 @@ public class KlaviyoCodecs {
                 "type": i.value."list"
                     ? AbstractDataProviderType::get(new Type(i.value.required
                         ? "softlist<string>" : "*softlist<string>"))
-                    : AbstractDataProviderTypeMap{i.value.required ? "string" : "*string"},
+                    : AbstractDataProviderTypeMap{(i.value.required ? "" : "*")
+                        + (i.value.bool ? "bool" : "string")},
             };
             if (i.value.allowed_values) {
                 # a list-valued option constrains its elements, not the list
@@ -381,6 +374,11 @@ public class KlaviyoCodecs {
                 # could not filter on a single value at all
                 parts += sprintf("%s(%s,%s)", i.value.operator, i.value.wire_field,
                     make_json((map $1.toString(), values)));
+                continue;
+            }
+            # an unset boolean is no predicate, but False is one
+            if (i.value.bool) {
+                parts += sprintf("%s(%s,%s)", i.value.operator, i.value.wire_field, make_json(value.toBool()));
                 continue;
             }
             if (!value.toString().val()) {

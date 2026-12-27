@@ -912,8 +912,8 @@
           "message": "Wyczyść pamięć podręczną KV serwera SGLang"
         },
         "app.U0dMYW5n.action.Zmx1c2gtY2FjaGU.desc": {
-          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  Safe to call at any time; does not interrupt in-flight requests.",
-          "message": "Instruuje serwer SGLang, aby wyczyścił pamięć podręczną KV. Przydatne po zmianie obciążeń lub w celu zwolnienia pamięci. Bezpieczne do wywołania w dowolnym momencie; nie przerywa trwających żądań."
+          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.",
+          "message": "Instruuje serwer SGLang, aby wyczyścił pamięć podręczną KV. Przydatne po zmianie obciążeń lub w celu zwolnienia pamięci. Dopóki jakieś żądania są wykonywane lub oczekują, SGLang odrzuca wywołanie z błędem i nie przerywa tych żądań."
         }
       }
     }

@@ -8,7 +8,7 @@
 #
 # Klaviyo versions its API by a dated revision sent as the "revision" header, and its own description
 # carries that revision in "info.version".  The combined "openapi/stable.json" therefore pins the API
-# version as well, which is why KlaviyoRestClient sends 2026-07-15 and this file names it: the two must
+# version as well, which is why KlaviyoRestClient sends 2026-10-15 and this file names it: the two must
 # move together, and moving them is a re-import rather than an edit.
 #
 # Klaviyo publishes per-category slices alongside the combined document.  The combined one is used because
@@ -20,7 +20,7 @@
 # for a generated action to be able to ask for page two.
 documents:
   - name: Klaviyo
-    source: https://raw.githubusercontent.com/klaviyo/openapi/main/openapi/stable.json
+    source: https://raw.githubusercontent.com/klaviyo/openapi/af8334d58420d03956329a7109f59fab93864456/openapi/stable.json
     output: klaviyo-openapi.json
     manifest: KlaviyoDataProvider:KlaviyoManifest::Manifest
     provenance: KlaviyoSchema.qc

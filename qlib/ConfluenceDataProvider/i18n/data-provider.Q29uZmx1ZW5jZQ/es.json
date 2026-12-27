@@ -2588,8 +2588,8 @@
           "message": "Listar los espacios del sitio"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.desc": {
-          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects archived spaces as well as current ones.",
-          "message": "Enumera los espacios.\n\n`type` separa un espacio personal de uno global, y `status` selecciona tanto los espacios archivados como los actuales."
+          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects current, archived or trashed spaces.",
+          "message": "Lista los espacios.\n\n`type` distingue los espacios personales de los globales y `status` selecciona los actuales, los archivados o los que están en la papelera."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.a2V5cw.display_name": {
           "source": "Keys",
@@ -3730,6 +3730,10 @@
         "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
           "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
           "message": "Se activa para cada nuevo archivo adjunto.\n\nEl evento incluye el registro del archivo adjunto que devuelve Confluence: su ID, nombre de archivo, tipo de medio, tamaño y el contenido al que está adjunto. **List Attachments** lee los mismos registros, lo cual la aplicación a la que reemplaza este módulo no podía hacer en absoluto."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
         }
       }
     }

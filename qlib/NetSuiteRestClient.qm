@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module NetSuiteRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Oracle NetSuite REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,9 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section NetSuiterestclientrelnotes Release Notes
+
+    @subsection NetSuiterestclientv1_5 NetSuiteRestClient v1.5
+    - an account ID that a token response gives as a number is used as a string
 
     @subsection NetSuiterestclientv1_4 NetSuiteRestClient v1.4
     - the clients of a connection with the \c account_id option get the OAuth2 URLs of this account if the options
@@ -338,18 +341,19 @@ NetSuiteRestClient rest(opts);
     private setOAuth2LoginInfo(hash<auto> h) {
         # the account ID, which the login response gives, is checked before anything is changed; an answer to a refresh
         # can be without one (qore#9124)
+        *string company;
         if (h.company.val()) {
-            NetSuiteRestClientBase::checkAccountId(h.company);
+            company = NetSuiteRestClientBase::checkAccountId(h.company);
         }
         RestClient::setOAuth2LoginInfo(h);
-        if (h.company.val() && h.company != account_id) {
+        if (company && company != account_id) {
             # the URL of the account that the login response gave is another origin than the URL of the client
             # unless it is on its origin: the TLS settings of the client that apply only to its origin are not used
             # for it; the account is set only when the client is pointed at it, so that a refusal is repeated at the
             # next login (qore#9124)
-            setServerGivenURL(getAccountUrl(h.company.toString()));
-            account_id = h.company;
-            debug("NetSuiteRestClient: set account ID to %y from OAuth2 response", h.company);
+            setServerGivenURL(getAccountUrl(company));
+            account_id = company;
+            debug("NetSuiteRestClient: set account ID to %y from OAuth2 response", company);
         }
     }
 
@@ -379,18 +383,18 @@ NetSuiteRestClient rest(opts);
     */
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
         *hash<auto> new_opts = RestClient::getUpdateOptionsAfterLogin(h);
-        if (h.company) {
+        if (h.company.val()) {
             # the account ID, which the login response gives, is checked before it is put into any host (qore#9124)
-            NetSuiteRestClientBase::checkAccountId(h.company);
+            string company = NetSuiteRestClientBase::checkAccountId(h.company);
             # the account, which the login response gives, is given as the account_id option of the client only on
             # the origin of the client's URL: a client made from the options would take its URL for its configured
             # origin, to which an opt-out added to the options later would apply; it is given as login_account_id,
             # whose URL is another origin (qore#9124)
-            bool other_origin = isOtherOrigin(getAccountUrl(h.company.toString()));
-            if (h.company != account_id) {
+            bool other_origin = isOtherOrigin(getAccountUrl(company));
+            if (company != account_id) {
                 # the account is set only when the client is pointed at it (qore#9124)
-                setServerGivenURL(getAccountUrl(h.company.toString()));
-                account_id = h.company;
+                setServerGivenURL(getAccountUrl(company));
+                account_id = company;
                 if (other_origin) {
                     new_opts.login_account_id = account_id;
                 } else {

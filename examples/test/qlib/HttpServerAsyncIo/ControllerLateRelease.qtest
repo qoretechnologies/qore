@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An HttpAsyncSocketIoController that is released only when the program ends, after the static variables of its module,
+# is stopped without an error.  The program is a child process, as an error is only reported on stderr and in the exit
+# code then.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../LoaderWarnings.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class ControllerLateReleaseTest
+
+class ControllerLateReleaseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ControllerLateRelease", "1.0") {
+        map addTestCase(sprintf("a controller that was %s is released at the end of the program", $1.value),
+            \lateReleaseTest(), $1.key), {
+                "started": "started",
+                "new": "never started",
+            }.pairIterator();
+        set_return_value(main());
+    }
+
+    lateReleaseTest(string state) {
+        int rc;
+        string out = backquote(sprintf("'%s' %s '%s/controller-late-release-child.q' %s 2>&1",
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), get_script_dir(), state), \rc);
+        # the controller is stopped, and no step of its stop fails, which would only be logged
+        assertEq("end of the program\nAsync HTTP controller stopping: closing 0 connection(s)\n",
+            LoaderWarnings::strip_loader_warnings(out).substr(0, 4000));
+        assertEq(0, rc);
+    }
+}

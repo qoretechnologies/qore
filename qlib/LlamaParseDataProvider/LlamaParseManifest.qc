@@ -42,7 +42,7 @@ public namespace LlamaParseDataProvider {
     here, and all three were found by generating the actions rather than by reading the document:
 
     - Several list parameters name their permitted values in prose and type the elements as bare
-      strings: \c expand on four operations, \c order_by on the file listing.  Those values are
+      strings: \c expand on job and file operations, \c order_by on the file listing.  Those values are
       restored as element allowed values, because a list field enumerates what its <b>elements</b> may
       be.
     - \c project_id and \c organization_id appear on almost every operation and are opaque IDs; they
@@ -53,11 +53,8 @@ public namespace LlamaParseDataProvider {
 
     @par What is not exported
 
-    The vendor offers two multipart uploads - \c POST \c /api/v2/parse/upload and
-    \c POST \c /api/v1/beta/files.  Neither can be generated: the first declares no request body at
-    all, and @ref restschemaactionsintro "RestSchemaActions" has no multipart support, so a generated
-    action would send JSON where the server expects a multipart body.  Both are hand-written instead;
-    see @ref LlamaParseDataProvider::LlamaParseUploadFileDataProvider "LlamaParseUploadFileDataProvider".
+    The standalone file upload remains hand-written so that it can read a local file on behalf
+    of the caller.  The parse and directory upload actions use the document's multipart schemas.
 
     The v1 extraction agents under \c /api/v1/extraction are not exported either.  They are the older
     stateful form of what \c /api/v2/extract does with a saved configuration, and exporting both would
@@ -193,6 +190,37 @@ public class LlamaParseManifest {
             <AllowedValueInfo>{"value": "images_content_metadata",
                 "display_name": "Images download URL"},
         );
+
+        #! The extra fields named by the parse job and completion endpoints
+        const ParseExpandOverlay = <RestSchemaFieldOverlayInfo>{
+            "display_name": "Include",
+            "short_desc": "Extra fields to include in the job response",
+            "element_allowed_values": ParseExpandValues,
+            "element_allowed_values_creatable": True,
+            "preselected": True,
+        };
+
+        #! The extra fields named by the extract job and completion endpoints
+        const ExtractExpandOverlay = <RestSchemaFieldOverlayInfo>{
+            "display_name": "Include",
+            "short_desc": "Extra fields to include in the job response",
+            "element_allowed_values": (
+                <AllowedValueInfo>{"value": "configuration", "display_name": "Configuration used"},
+                <AllowedValueInfo>{"value": "extract_metadata", "display_name": "Per-field metadata"},
+                <AllowedValueInfo>{"value": "usage", "display_name": "Usage"},
+            ),
+            "element_allowed_values_creatable": True,
+        };
+
+        #! The extra fields named by the classify job and completion endpoints
+        const ClassifyExpandOverlay = <RestSchemaFieldOverlayInfo>{
+            "display_name": "Include",
+            "short_desc": "Extra fields to include in the job response",
+            "element_allowed_values": (
+                <AllowedValueInfo>{"value": "usage", "display_name": "Usage"},
+            ),
+            "element_allowed_values_creatable": True,
+        };
 
         #! How a file listing may be ordered, named in the parameter's prose and typed as string
         /** The vendor rejects anything else, including an explicit \c asc / \c desc modifier, so the
@@ -454,17 +482,7 @@ public class LlamaParseManifest {
                         "ref_data": RefParseJob,
                         "preselected": True,
                     },
-                    "expand": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include",
-                        "short_desc": "The output formats to include in the response",
-                        "desc": "The output formats to include in the response.  Without this the job "
-                            "comes back with its status and no parsed content.",
-                        # the vendor types these as bare strings and names the permitted values only
-                        # in the parameter's description
-                        "element_allowed_values": ParseExpandValues,
-                        "element_allowed_values_creatable": True,
-                        "preselected": True,
-                    },
+                    "expand": ParseExpandOverlay,
                     "image_filenames": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Image filenames",
                         "short_desc": "Restrict returned image metadata to these filenames",
@@ -833,6 +851,7 @@ public class LlamaParseManifest {
                         "ref_data": RefExtractJob,
                         "preselected": True,
                     },
+                    "expand": ExtractExpandOverlay,
                 },
             },
             <RestSchemaActionInfo>{
@@ -1034,6 +1053,7 @@ public class LlamaParseManifest {
                         "ref_data": RefClassifyJob,
                         "preselected": True,
                     },
+                    "expand": ClassifyExpandOverlay,
                 },
             },
             <RestSchemaActionInfo>{
@@ -1805,6 +1825,195 @@ public class LlamaParseManifest {
                     "job.",
                 "groups": (GroupAccount,),
                 "fields": {},
+            },
+            <RestSchemaActionInfo>{
+                "action": "wait-for-parse-job",
+                "method": "GET",
+                "path": "/api/v2/parse/{job_id}/completion",
+                "display_name": "Wait for parse job",
+                "short_desc": "Wait for the parse job to meet the condition or time out",
+                "desc": "Wait for the parse job to meet the condition or time out.",
+                "groups": (GroupParse,),
+                "fields": CommonFields + {
+                    "job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Parse job",
+                        "short_desc": "The parse job to use",
+                        "ref_data": RefParseJob,
+                    },
+                    "expand": ParseExpandOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-parse-job",
+                "method": "DELETE",
+                "path": "/api/v2/parse/{job_id}",
+                "display_name": "Delete parse job",
+                "short_desc": "Delete a parse job by ID",
+                "desc": "Delete a parse job by ID.",
+                "groups": (GroupParse,),
+                "fields": CommonFields + {
+                    "job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Parse job",
+                        "short_desc": "The parse job to use",
+                        "ref_data": RefParseJob,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "wait-for-extract-job",
+                "method": "GET",
+                "path": "/api/v2/extract/{job_id}/completion",
+                "display_name": "Wait for extraction job",
+                "short_desc": "Wait for the extraction job to meet the condition or time out",
+                "desc": "Wait for the extraction job to meet the condition or time out.",
+                "groups": (GroupExtract,),
+                "fields": CommonFields + {
+                    "job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Extraction job",
+                        "short_desc": "The extraction job to use",
+                        "ref_data": RefExtractJob,
+                    },
+                    "expand": ExtractExpandOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "wait-for-classify-job",
+                "method": "GET",
+                "path": "/api/v2/classify/{job_id}/completion",
+                "display_name": "Wait for classification job",
+                "short_desc": "Wait for the classification job to meet the condition or time out",
+                "desc": "Wait for the classification job to meet the condition or time out.",
+                "groups": (GroupClassify,),
+                "fields": CommonFields + {
+                    "job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Classification job",
+                        "short_desc": "The classification job to use",
+                        "ref_data": RefClassifyJob,
+                    },
+                    "expand": ClassifyExpandOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-classify-job",
+                "method": "DELETE",
+                "path": "/api/v2/classify/{job_id}",
+                "display_name": "Delete classification job",
+                "short_desc": "Delete a classification job by ID",
+                "desc": "Delete a classification job by ID.",
+                "groups": (GroupClassify,),
+                "fields": CommonFields + {
+                    "job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Classification job",
+                        "short_desc": "The classification job to use",
+                        "ref_data": RefClassifyJob,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "wait-for-split-job",
+                "method": "GET",
+                "path": "/api/v1/split/jobs/{split_job_id}/completion",
+                "display_name": "Wait for split job",
+                "short_desc": "Wait for the split job to meet the condition or time out",
+                "desc": "Wait for the split job to meet the condition or time out.",
+                "groups": (GroupSplit,),
+                "fields": CommonFields + {
+                    "split_job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Split job",
+                        "short_desc": "The split job to use",
+                        "ref_data": RefSplitJob,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-organization",
+                "method": "GET",
+                "path": "/api/v2/organizations/{organization_id}",
+                "display_name": "Get organization",
+                "short_desc": "Get one organization by ID",
+                "desc": "Get one organization by ID.",
+                "groups": (GroupAccount,),
+                "fields": {
+                    "organization_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Organization",
+                        "short_desc": "The organization to use",
+                        "ref_data": RefOrganization,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-page-figure",
+                "method": "GET",
+                "path": "/api/v1/files/{id}/page-figures/{page_index}/{figure_name}",
+                "display_name": "Get page figure",
+                "short_desc": "Get a named figure from a page of a file",
+                "desc": "Get a named figure from a page of a file.",
+                "groups": (GroupParse,),
+                "fields": CommonFields + {
+                    "id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "File",
+                        "short_desc": "The file to use",
+                        "ref_data": RefFile,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-page-figure-url",
+                "method": "POST",
+                "path": "/api/v1/files/{id}/page-figures/{page_index}/{figure_name}/presigned_url",
+                "display_name": "Get page figure URL",
+                "short_desc": "Generate a temporary download URL for a page figure",
+                "desc": "Generate a temporary download URL for a page figure.",
+                "groups": (GroupParse,),
+                "fields": CommonFields + {
+                    "id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "File",
+                        "short_desc": "The file to use",
+                        "ref_data": RefFile,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-page-screenshot-url",
+                "method": "POST",
+                "path": "/api/v1/files/{id}/page_screenshots/{page_index}/presigned_url",
+                "display_name": "Get page screenshot URL",
+                "short_desc": "Generate a temporary download URL for a page screenshot",
+                "desc": "Generate a temporary download URL for a page screenshot.",
+                "groups": (GroupParse,),
+                "fields": CommonFields + {
+                    "id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "File",
+                        "short_desc": "The file to use",
+                        "ref_data": RefFile,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "parse-upload",
+                "method": "POST",
+                "path": "/api/v2/parse/upload",
+                "display_name": "Upload and parse a document",
+                "short_desc": "Start a parse job with a file and a JSON configuration string",
+                "desc": "Start a parse job with a file and a JSON configuration string.",
+                "groups": (GroupParse,),
+                "fields": CommonFields,
+            },
+            <RestSchemaActionInfo>{
+                "action": "upload-directory-file",
+                "method": "POST",
+                "path": "/api/v1/beta/directories/{directory_id}/files/upload",
+                "display_name": "Upload a directory file",
+                "short_desc": "Upload a file directly to a directory",
+                "desc": "Upload a file directly to a directory.",
+                "groups": (GroupDirectories,),
+                "fields": CommonFields + {
+                    "directory_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Directory",
+                        "short_desc": "The directory to use",
+                        "ref_data": RefDirectory,
+                    },
+                },
             },
         );
     }

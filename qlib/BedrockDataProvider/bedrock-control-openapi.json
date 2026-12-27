@@ -2735,6 +2735,15 @@
               "$ref": "#/components/schemas/InferenceProfileType"
             },
             "description": "Filters for inference profiles that match the type you specify.\n\n- `SYSTEM_DEFINED` – The inference profile is defined by Amazon Bedrock. You can route inference requests across regions with these inference profiles.\n\n- `APPLICATION` – The inference profile was created by a user. This type of inference profile can track metrics and costs when invoking the model in it. The inference profile may route requests to one or multiple regions."
+          },
+          {
+            "name": "projectIdentifier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProjectIdentifier"
+            },
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining which system-defined inference profiles to return. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. Specifying a project other than `default` with `typeEquals` set to `APPLICATION` also causes a `ValidationException`. Omit `typeEquals` or set it to `SYSTEM_DEFINED` to list system-defined inference profiles for the project."
           }
         ]
       }
@@ -5838,6 +5847,15 @@
               "$ref": "#/components/schemas/InferenceProfileIdentifier"
             },
             "description": "The ID or Amazon Resource Name (ARN) of the inference profile."
+          },
+          {
+            "name": "projectIdentifier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProjectIdentifier"
+            },
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining whether to return a system-defined inference profile. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. Specifying a project other than `default` for an application inference profile also causes a `ValidationException`."
           }
         ]
       }
@@ -7822,6 +7840,15 @@
               "$ref": "#/components/schemas/GetFoundationModelIdentifier"
             },
             "description": "The model identifier."
+          },
+          {
+            "name": "projectIdentifier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProjectIdentifier"
+            },
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining whether to return the model. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. A model outside the project's available model catalog causes a `ResourceNotFoundException`."
           }
         ]
       }
@@ -9375,6 +9402,15 @@
               "$ref": "#/components/schemas/InferenceType"
             },
             "description": "Return models that support the inference type that you specify. For more information, see [Provisioned Throughput](https://docs.aws.amazon.com/bedrock/latest/userguide/prov-throughput.html) in the [Amazon Bedrock User Guide](https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-service.html)."
+          },
+          {
+            "name": "projectIdentifier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProjectIdentifier"
+            },
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining which models to return. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance. A project that doesn't exist or is archived causes a `ValidationException`."
           }
         ]
       }
@@ -10778,6 +10814,95 @@
           "ModelEvaluation",
           "RagEvaluation"
         ]
+      },
+      "ArchiveProjectRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The id or ARN of the project to archive."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectIdentifier"
+        ],
+        "description": "Identifies the project to archive."
+      },
+      "ArchiveProjectResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectResourceId"
+              }
+            ],
+            "description": "The project ID. The account's default project uses `default`; a named project's generated ID starts with `proj_`."
+          },
+          "arn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the project."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The project's display name. Project names do not have to be unique."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              }
+            ],
+            "description": "The project's lifecycle status."
+          },
+          "createdAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was created."
+          },
+          "archivedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was archived."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's data retention setting. A mode of `inherit` defers to the account setting or model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "arn",
+          "name",
+          "status",
+          "createdAt",
+          "dataRetention"
+        ],
+        "description": "The project after the archive operation."
       },
       "Arn": {
         "type": "string",
@@ -13003,7 +13128,7 @@
         "writeOnly": true,
         "minLength": 1,
         "maxLength": 64,
-        "pattern": "[A-Za-z][A-Za-z0-9_]*"
+        "pattern": "\\p{L}[\\p{L}\\p{M}0-9_]*( [\\p{L}\\p{M}0-9_]+)*"
       },
       "AutomatedReasoningPolicyDefinitionTypeNameList": {
         "type": "array",
@@ -13059,7 +13184,7 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 64,
-        "pattern": "[A-Za-z][A-Za-z0-9_]*"
+        "pattern": "\\p{L}[\\p{L}\\p{M}0-9_]*( [\\p{L}\\p{M}0-9_]+)*"
       },
       "AutomatedReasoningPolicyDefinitionTypeValuePair": {
         "type": "object",
@@ -13154,7 +13279,7 @@
         "writeOnly": true,
         "minLength": 1,
         "maxLength": 64,
-        "pattern": "[A-Za-z][A-Za-z0-9_]*"
+        "pattern": "\\p{L}[\\p{L}\\p{M}0-9_]*( [\\p{L}\\p{M}0-9_]+)*"
       },
       "AutomatedReasoningPolicyDefinitionVariableNameList": {
         "type": "array",
@@ -16763,6 +16888,111 @@
           "jobArn"
         ]
       },
+      "CreateProjectRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The display name for the project. Project names do not have to be unique."
+          },
+          "tags": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TagList"
+              }
+            ],
+            "description": "The tags to associate with the project."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's data-retention mode. If you omit this field, Amazon Bedrock sets the mode to `inherit`. The project then uses the account setting or the model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "description": "The display name, optional tags, and optional data retention setting for the new project."
+      },
+      "CreateProjectResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectResourceId"
+              }
+            ],
+            "description": "The project ID. The account's default project uses `default`; a named project's generated ID starts with `proj_`."
+          },
+          "arn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the project."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The project's display name. Project names do not have to be unique."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              }
+            ],
+            "description": "The project's lifecycle status."
+          },
+          "createdAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was created."
+          },
+          "archivedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was archived."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's data retention setting. A mode of `inherit` defers to the account setting or model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "arn",
+          "name",
+          "status",
+          "createdAt",
+          "dataRetention"
+        ],
+        "description": "The newly created project."
+      },
       "CreatePromptRouterRequest": {
         "type": "object",
         "properties": {
@@ -17378,6 +17608,107 @@
         ],
         "description": "The data retention mode for the account. Valid values are:\n\n- `default` – The standard data handling for the model applies.\n\n- `none` – Zero data retention.\n\n- `aws_review` – Amazon Web Services may review the request data. The data is not shared with the model provider. A model must support this mode to be invoked under it.\n\n- `provider_data_share` – Data may be shared with the model provider.\n\n- `inherit` – No data retention mode is set at this scope."
       },
+      "DataRetentionStorageBucketArn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "pattern": "arn:aws(-[^:]+)?:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
+        "description": "The Amazon Resource Name (ARN) of the Amazon S3 bucket for retained data."
+      },
+      "DataRetentionStorageConfiguration": {
+        "type": "object",
+        "properties": {
+          "kmsKeyArn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/KmsKeyArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the customer managed AWS Key Management Service (AWS KMS) key you use to encrypt retained data. Specify an enabled symmetric encryption key in the AWS Region where you register the configuration. You cannot specify a key alias."
+          },
+          "s3BucketArn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageBucketArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the Amazon S3 bucket that receives retained data. The bucket must be in the AWS Region where you register the configuration."
+          },
+          "s3BucketOwner": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AccountId"
+              }
+            ],
+            "description": "The AWS account ID of the destination bucket's owner. You must specify the owner, even when the bucket belongs to another account. Amazon Bedrock uses this ID to verify bucket ownership for each delivery request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kmsKeyArn",
+          "s3BucketArn",
+          "s3BucketOwner"
+        ],
+        "description": "You provide the Amazon S3 destination and AWS Key Management Service (AWS KMS) key for retained data.\n\nBefore saving a customer-managed destination, Amazon Bedrock validates that you can use the bucket and key and that their resource policies permit the required Amazon Bedrock access. If validation fails, Amazon Bedrock rejects the configuration without saving it.\n\nYou need `s3:PutObject`, `s3:GetObject`, `kms:GenerateDataKey`, and `kms:Decrypt` permissions. The Amazon S3 bucket policy must allow the Amazon Bedrock service principal, `bedrock.amazonaws.com`, to put, get, and delete objects with conditions appropriate to the configuration scope.\n\nUse `aws:SourceAccount` for account scope, `aws:SourceOrgID` for organization scope, and both `aws:SourceAccount` and the project's `aws:SourceArn` for project scope. Validation rejects resource policies that allow the service principal to access the destination without the required scope conditions.\n\nThe key policy must permit `kms:GenerateDataKey` and `kms:Decrypt` for both uses of the key: direct use by Amazon Bedrock with the scope conditions, and use through Amazon S3 with a `kms:ViaService` condition for the bucket's Region and `kms:EncryptionContext:aws:s3:arn` scoped to the bucket."
+      },
+      "DataRetentionStorageDestination": {
+        "type": "string",
+        "enum": [
+          "customer_managed",
+          "amazon_managed"
+        ],
+        "description": "Where a scope's retained data is delivered. Clients must tolerate unknown values."
+      },
+      "DataRetentionStorageModelProvider": {
+        "type": "string",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "description": "Model provider owning a retention storage configuration. Clients must tolerate unknown values."
+      },
+      "DataRetentionStorageResourceStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "active",
+          "access_denied"
+        ],
+        "description": "Validation state of a configured destination resource. Clients must tolerate unknown values."
+      },
+      "DataRetentionStorageScope": {
+        "type": "string",
+        "enum": [
+          "account",
+          "organization",
+          "project"
+        ],
+        "description": "Scope addressed by a retention storage operation. Clients must tolerate unknown values."
+      },
+      "DeleteAccountDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "modelProvider"
+        ],
+        "description": "Identifies the model provider whose account retention storage configuration to delete."
+      },
+      "DeleteAccountDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "A successful deletion returns no response fields."
+      },
       "DeleteAutomatedReasoningPolicyBuildWorkflowRequest": {
         "type": "object",
         "properties": {
@@ -17681,6 +18012,63 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
+      },
+      "DeleteOrganizationDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "modelProvider"
+        ],
+        "description": "Identifies the model provider whose organization retention storage configuration to delete."
+      },
+      "DeleteOrganizationDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "A successful deletion returns no response fields."
+      },
+      "DeleteProjectDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or ARN of a named project owned by the calling account in this AWS Region. The default project is not supported; use the account-level retention storage operations instead."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectIdentifier",
+          "modelProvider"
+        ],
+        "description": "Identifies the project and model provider whose retention storage configuration to delete."
+      },
+      "DeleteProjectDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "A successful deletion returns no response fields."
       },
       "DeletePromptRouterRequest": {
         "type": "object",
@@ -19202,6 +19590,93 @@
           "mode"
         ]
       },
+      "GetAccountDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "modelProvider"
+        ],
+        "description": "Identifies the model provider whose account retention storage configuration to retrieve."
+      },
+      "GetAccountDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageScope"
+              }
+            ],
+            "description": "Scope addressed by the operation that returned this record."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "Model provider this configuration applies to."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where this record delivers retained data."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "The stored destination and key. Present only when storageDestination is customer_managed."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Time the stored record last changed."
+          },
+          "kmsKeyStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the KMS key. Present only when storageDestination is customer_managed."
+          },
+          "s3BucketStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the bucket. Present only when storageDestination is customer_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "modelProvider",
+          "storageDestination",
+          "updatedAt"
+        ],
+        "description": "The calling account's stored retention storage configuration for the requested model provider."
+      },
       "GetAdvancedPromptOptimizationJobRequest": {
         "type": "object",
         "properties": {
@@ -20357,6 +20832,14 @@
               }
             ],
             "description": "The model identifier."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining whether to return the model. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. A model outside the project's available model catalog causes a `ResourceNotFoundException`."
           }
         },
         "additionalProperties": false,
@@ -20693,6 +21176,14 @@
               }
             ],
             "description": "The ID or Amazon Resource Name (ARN) of the inference profile."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining whether to return a system-defined inference profile. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. Specifying a project other than `default` for an application inference profile also causes a `ValidationException`."
           }
         },
         "additionalProperties": false,
@@ -21491,6 +21982,287 @@
         },
         "additionalProperties": false
       },
+      "GetOrganizationDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "modelProvider"
+        ],
+        "description": "Identifies the model provider whose organization retention storage configuration to retrieve."
+      },
+      "GetOrganizationDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageScope"
+              }
+            ],
+            "description": "Scope addressed by the operation that returned this record."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "Model provider this configuration applies to."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where this record delivers retained data."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "The stored destination and key. Present only when storageDestination is customer_managed."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Time the stored record last changed."
+          },
+          "kmsKeyStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the KMS key. Present only when storageDestination is customer_managed."
+          },
+          "s3BucketStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the bucket. Present only when storageDestination is customer_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "modelProvider",
+          "storageDestination",
+          "updatedAt"
+        ],
+        "description": "The organization's stored retention storage configuration for the requested model provider."
+      },
+      "GetProjectDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or ARN of a named project owned by the calling account in this AWS Region. The default project is not supported; use the account-level retention storage operations instead."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectIdentifier",
+          "modelProvider"
+        ],
+        "description": "Identifies the project and model provider whose retention storage configuration to retrieve."
+      },
+      "GetProjectDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageScope"
+              }
+            ],
+            "description": "Scope addressed by the operation that returned this record."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "Model provider this configuration applies to."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where this record delivers retained data."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "The stored destination and key. Present only when storageDestination is customer_managed."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Time the stored record last changed."
+          },
+          "kmsKeyStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the KMS key. Present only when storageDestination is customer_managed."
+          },
+          "s3BucketStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the bucket. Present only when storageDestination is customer_managed."
+          },
+          "projectArn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "ARN of the configured project."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "modelProvider",
+          "storageDestination",
+          "updatedAt",
+          "projectArn"
+        ],
+        "description": "The project's stored retention storage configuration for the requested model provider."
+      },
+      "GetProjectRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The id or ARN of the project to retrieve."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectIdentifier"
+        ],
+        "description": "Identifies the project to retrieve."
+      },
+      "GetProjectResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectResourceId"
+              }
+            ],
+            "description": "The project ID. The account's default project uses `default`; a named project's generated ID starts with `proj_`."
+          },
+          "arn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the project."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The project's display name. Project names do not have to be unique."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              }
+            ],
+            "description": "The project's lifecycle status."
+          },
+          "createdAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was created."
+          },
+          "archivedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was archived."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's data retention setting. A mode of `inherit` defers to the account setting or model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "arn",
+          "name",
+          "status",
+          "createdAt",
+          "dataRetention"
+        ],
+        "description": "The requested project's details and data retention setting."
+      },
       "GetPromptRouterRequest": {
         "type": "object",
         "properties": {
@@ -21772,6 +22544,295 @@
           }
         },
         "additionalProperties": false
+      },
+      "GetTrustedAccessProgramAccountEnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "The identifier of the trusted access program."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier"
+        ],
+        "description": "Identifies the trusted access program whose saved account enrollment preference to retrieve."
+      },
+      "GetTrustedAccessProgramAccountEnrollmentResponse": {
+        "type": "object",
+        "properties": {
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Stored preference at the addressed scope. A missing enrollment returns inherit without updatedAt."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Last change to the stored enrollment. Present whenever a row exists, including an explicitly stored inherit setting."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "optIn"
+        ],
+        "description": "The account's stored enrollment. updatedAt is present whenever a row exists, including an explicit inherit setting."
+      },
+      "GetTrustedAccessProgramOrganizationEnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "The identifier of the trusted access program."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier"
+        ],
+        "description": "Identifies the trusted access program whose saved organization enrollment preference to retrieve."
+      },
+      "GetTrustedAccessProgramOrganizationEnrollmentResponse": {
+        "type": "object",
+        "properties": {
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Stored preference at the addressed scope. A missing enrollment returns inherit without updatedAt."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Last change to the stored enrollment. Present whenever a row exists, including an explicitly stored inherit setting."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "optIn"
+        ],
+        "description": "The organization's stored enrollment. updatedAt is present whenever a row exists, including an explicit inherit setting."
+      },
+      "GetTrustedAccessProgramProjectEnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "The identifier of the trusted access program."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The id or ARN of the named Bedrock project. The default project is not supported; use GetTrustedAccessProgramAccountEnrollment for account-level enrollment. An ARN from another account, Region, or partition returns ValidationException. A project that does not exist in the calling account returns ResourceNotFoundException."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier",
+          "projectIdentifier"
+        ],
+        "description": "Identifies the trusted access program and named project whose saved enrollment preference to retrieve."
+      },
+      "GetTrustedAccessProgramProjectEnrollmentResponse": {
+        "type": "object",
+        "properties": {
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Stored preference at the addressed scope. A missing enrollment returns inherit without updatedAt."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Last change to the stored enrollment. Present whenever a row exists, including an explicitly stored inherit setting."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "optIn"
+        ],
+        "description": "The project's stored enrollment. updatedAt is present whenever a row exists, including an explicit inherit setting."
+      },
+      "GetTrustedAccessProgramRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "Identifier of the trusted access program."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or ARN of a named Bedrock project owned by the calling account in this Region. When omitted, resolves participation for the calling account, including participation inherited from its current organization. When specified, resolves participation for the project, including participation inherited from the account and its current organization. You cannot specify the default project. Omit this field to resolve its inherited participation. An ARN from another account, Region, or partition returns ValidationException. A project that does not exist in the calling account returns ResourceNotFoundException."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier"
+        ],
+        "description": "Identifies the trusted access program and optional named project for which to resolve participation."
+      },
+      "GetTrustedAccessProgramResponse": {
+        "type": "object",
+        "properties": {
+          "programId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramId"
+              }
+            ],
+            "description": "Identifier of the trusted access program."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramName"
+              }
+            ],
+            "description": "Display name of the program."
+          },
+          "description": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/String"
+              }
+            ],
+            "description": "Description of the program and its effects on model access or data handling."
+          },
+          "providerName": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BrandedName"
+              }
+            ],
+            "description": "Name of the model provider offering the program."
+          },
+          "detailsUrl": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramUrl"
+              }
+            ],
+            "description": "URL with program details, terms, and instructions for obtaining access."
+          },
+          "enrollmentUrl": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramUrl"
+              }
+            ],
+            "description": "Provider application intake URL. Omitted when the program has no customer-facing intake URL."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramStatus"
+              }
+            ],
+            "description": "Participation status resolved for the account and optional project context."
+          },
+          "statusReason": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/String"
+              }
+            ],
+            "description": "Nonempty explanation for requestable or revoked status. Omitted for other statuses."
+          },
+          "source": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramScope"
+              }
+            ],
+            "description": "Scope deciding the status. This can differ from the scope supplying the resolved opt-in preference and enrollment timestamps."
+          },
+          "eligibilityScope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramScope"
+              }
+            ],
+            "description": "Scope supplying the applicable approval or most-specific revocation. Omitted when no approval or revocation applies."
+          },
+          "resolvedFor": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessResolutionContext"
+              }
+            ],
+            "description": "Account and optional project context for which participation was resolved."
+          },
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Resolved customer preference, preserved independently of eligibility, including while revoked."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Last change to the enrollment supplying the resolved opt-in. Present for enabled or disabled, including while revoked; omitted for inherit."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programId",
+          "name",
+          "description",
+          "providerName",
+          "detailsUrl",
+          "status",
+          "source",
+          "resolvedFor",
+          "optIn"
+        ],
+        "description": "The program's details and participation resolved for the calling account or requested project."
       },
       "GetUseCaseForModelAccessRequest": {
         "type": "object",
@@ -22371,6 +23432,14 @@
               }
             ],
             "description": "The filter details for the guardrails contextual grounding policy."
+          },
+          "tier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GuardrailContextualGroundingTier"
+              }
+            ],
+            "description": "The tier that your guardrail uses for contextual grounding."
           }
         },
         "additionalProperties": false,
@@ -22389,6 +23458,14 @@
               }
             ],
             "description": "The filter configuration details for the guardrails contextual grounding policy."
+          },
+          "tierConfig": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GuardrailContextualGroundingTierConfig"
+              }
+            ],
+            "description": "The tier that your guardrail uses for contextual grounding."
           }
         },
         "additionalProperties": false,
@@ -22396,6 +23473,51 @@
           "filtersConfig"
         ],
         "description": "The policy configuration details for the guardrails contextual grounding policy."
+      },
+      "GuardrailContextualGroundingTier": {
+        "type": "object",
+        "properties": {
+          "tierName": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GuardrailContextualGroundingTierName"
+              }
+            ],
+            "description": "The tier that your guardrail uses for contextual grounding. Valid values include:\n\n- `CLASSIC` tier – Provides established contextual grounding functionality supporting English, French, and Spanish languages.\n\n- `STANDARD` tier – Provides a more robust solution than the `CLASSIC` tier, with support for reasoning, conversational content and more comprehensive language support. This tier requires that your guardrail use [cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region.html)."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tierName"
+        ],
+        "description": "Specifies the tier that your guardrail uses for contextual grounding checks."
+      },
+      "GuardrailContextualGroundingTierConfig": {
+        "type": "object",
+        "properties": {
+          "tierName": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GuardrailContextualGroundingTierName"
+              }
+            ],
+            "description": "The tier that your guardrail uses for contextual grounding. Valid values include:\n\n- `CLASSIC` tier – Provides established contextual grounding functionality supporting English, French, and Spanish languages.\n\n- `STANDARD` tier – Provides a more robust solution than the `CLASSIC` tier, with support for reasoning, conversational content and more comprehensive language support. This tier requires that your guardrail use [cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region.html)."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tierName"
+        ],
+        "description": "Specifies the tier that your guardrail uses for contextual grounding checks."
+      },
+      "GuardrailContextualGroundingTierName": {
+        "type": "string",
+        "format": "password",
+        "writeOnly": true,
+        "enum": [
+          "CLASSIC",
+          "STANDARD"
+        ]
       },
       "GuardrailCrossRegionConfig": {
         "type": "object",
@@ -23014,7 +24136,7 @@
           "$ref": "#/components/schemas/GuardrailRegexConfig"
         },
         "minItems": 1,
-        "maxItems": 10
+        "maxItems": 30
       },
       "GuardrailSensitiveInformationAction": {
         "type": "string",
@@ -25280,6 +26402,14 @@
               }
             ],
             "description": "Return models that support the inference type that you specify. For more information, see [Provisioned Throughput](https://docs.aws.amazon.com/bedrock/latest/userguide/prov-throughput.html) in the [Amazon Bedrock User Guide](https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-service.html)."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining which models to return. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance. A project that doesn't exist or is archived causes a `ValidationException`."
           }
         },
         "additionalProperties": false
@@ -25463,6 +26593,14 @@
               }
             ],
             "description": "Filters for inference profiles that match the type you specify.\n\n- `SYSTEM_DEFINED` – The inference profile is defined by Amazon Bedrock. You can route inference requests across regions with these inference profiles.\n\n- `APPLICATION` – The inference profile was created by a user. This type of inference profile can track metrics and costs when invoking the model in it. The inference profile may route requests to one or multiple regions."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining which system-defined inference profiles to return. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. Specifying a project other than `default` with `typeEquals` set to `APPLICATION` also causes a `ValidationException`. Omit `typeEquals` or set it to `SYSTEM_DEFINED` to list system-defined inference profiles for the project."
           }
         },
         "additionalProperties": false
@@ -25925,6 +27063,63 @@
         },
         "additionalProperties": false
       },
+      "ListProjectsRequest": {
+        "type": "object",
+        "properties": {
+          "nextToken": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationToken"
+              }
+            ],
+            "description": "Continuation token from a previous ListProjects response."
+          },
+          "maxResults": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectMaxResults"
+              }
+            ],
+            "description": "The maximum number of projects to return in one response, from 1 to 100. The default is 20."
+          },
+          "statusFilter": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              }
+            ],
+            "description": "Returns only the projects in this lifecycle status. When absent, no status filtering is applied and every project is returned. New lifecycle states extend the `ProjectStatus` enum, and with it this filter, compatibly."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The page size, continuation token, and optional lifecycle status filter for listing projects."
+      },
+      "ListProjectsResponse": {
+        "type": "object",
+        "properties": {
+          "projectSummaries": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSummaryList"
+              }
+            ],
+            "description": "The projects returned for this page, including their details and data retention settings."
+          },
+          "nextToken": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationToken"
+              }
+            ],
+            "description": "Continuation token; present only when more results exist. Pass it in the next request to fetch the following page."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectSummaries"
+        ],
+        "description": "A page of projects and a continuation token when more results are available."
+      },
       "ListPromptRoutersRequest": {
         "type": "object",
         "properties": {
@@ -26107,6 +27302,63 @@
           }
         },
         "additionalProperties": false
+      },
+      "ListTrustedAccessProgramsRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or ARN of a named Bedrock project owned by the calling account in this Region. When omitted, resolves participation for the calling account, including participation inherited from its current organization. When specified, resolves participation for the project, including participation inherited from the account and its current organization. You cannot specify the default project. Omit this field to resolve its inherited participation. An ARN from another account, Region, or partition returns ValidationException. A project that does not exist in the calling account returns ResourceNotFoundException."
+          },
+          "maxResults": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MaxResults"
+              }
+            ],
+            "description": "Reserved for future pagination support. Currently ignored; the response includes all visible programs."
+          },
+          "nextToken": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationToken"
+              }
+            ],
+            "description": "Reserved for future pagination support. Omit this field."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The optional named project for which to resolve participation in visible trusted access programs."
+      },
+      "ListTrustedAccessProgramsResponse": {
+        "type": "object",
+        "properties": {
+          "programSummaries": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramSummaries"
+              }
+            ],
+            "description": "All visible programs with resolved participation, ordered by program ID. Always present, including an empty array when no programs are visible."
+          },
+          "nextToken": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PaginationToken"
+              }
+            ],
+            "description": "Reserved for future pagination support. Currently omitted because the response contains the complete list."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programSummaries"
+        ],
+        "description": "The visible trusted access programs and their resolved participation statuses."
       },
       "LogGroupName": {
         "type": "string",
@@ -27493,6 +28745,152 @@
         ],
         "description": "Describes the usage-based pricing term."
       },
+      "ProjectArn": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "pattern": "arn:aws(-[^:]+)?:bedrock:[0-9a-z-]{1,20}:[0-9]{12}:project/[a-zA-Z0-9_-]+",
+        "description": "The ARN of a project."
+      },
+      "ProjectDataRetention": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionMode"
+              }
+            ],
+            "description": "The project's data retention mode. Use `inherit` to defer to the account setting or model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "description": "A project's data-retention setting: the project-scope mode, which may be `inherit` to defer to the account scope or the model default. Uses the same mode space as the account-level data-retention operations; the effective mode for a request resolves project, then account, then model default."
+      },
+      "ProjectIdentifier": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "pattern": "([a-zA-Z0-9_-]+|arn:aws(-[^:]+)?:bedrock:[0-9a-z-]{1,20}:[0-9]{12}:project/[a-zA-Z0-9_-]+)",
+        "description": "Identifies a project by bare id or by full project ARN. An ARN must belong to the caller's account and this Region. When sent in a request path, an ARN's slash must be percent-encoded."
+      },
+      "ProjectMaxResults": {
+        "type": "integer",
+        "format": "int32",
+        "minimum": 1,
+        "maximum": 100,
+        "description": "The number of projects to request in one response. The value must be from 1 to 100."
+      },
+      "ProjectName": {
+        "type": "string",
+        "format": "password",
+        "writeOnly": true,
+        "minLength": 1,
+        "maxLength": 127,
+        "pattern": ".*\\S.*",
+        "description": "The display name you choose for a project. Project names do not have to be unique. Include at least one non-whitespace character. The length limit counts Unicode characters, not bytes."
+      },
+      "ProjectResourceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "[a-zA-Z0-9_-]+",
+        "description": "The id of a project: `default` for the account's default project, or a created project's generated id (`proj_` followed by its suffix)."
+      },
+      "ProjectStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "archived"
+        ],
+        "description": "The lifecycle status of a project. An `archived` project rejects new inference requests and mutations; its stored data remains readable until it expires. There is no delete: archive is the terminal state."
+      },
+      "ProjectSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectResourceId"
+              }
+            ],
+            "description": "The project ID. The account's default project uses `default`; a named project's generated ID starts with `proj_`."
+          },
+          "arn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the project."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The project's display name. Project names do not have to be unique."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              }
+            ],
+            "description": "The project's lifecycle status."
+          },
+          "createdAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was created."
+          },
+          "archivedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was archived."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's data retention setting. A mode of `inherit` defers to the account setting or model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "arn",
+          "name",
+          "status",
+          "createdAt",
+          "dataRetention"
+        ],
+        "description": "A project. The same field set every project-returning operation uses: create, get, update, and archive all return the full project, and list returns one per project."
+      },
+      "ProjectSummaryList": {
+        "type": "array",
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProjectSummary"
+            }
+          ],
+          "description": "A project's details and data retention setting."
+        },
+        "description": "A list of projects and their details."
+      },
       "PromptRouterArn": {
         "type": "string",
         "minLength": 1,
@@ -27863,6 +29261,110 @@
           "mode"
         ]
       },
+      "PutAccountDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where retained data is delivered for this scope. customer_managed requires storageConfiguration; amazon_managed forbids it."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "Destination bucket and key. Required when storageDestination is customer_managed; rejected with ValidationException when amazon_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "modelProvider",
+          "storageDestination"
+        ],
+        "description": "The model provider and retention storage destination to configure for the calling account."
+      },
+      "PutAccountDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageScope"
+              }
+            ],
+            "description": "Scope addressed by the operation that returned this record."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "Model provider this configuration applies to."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where this record delivers retained data."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "The stored destination and key. Present only when storageDestination is customer_managed."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Time the stored record last changed."
+          },
+          "kmsKeyStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the KMS key. Present only when storageDestination is customer_managed."
+          },
+          "s3BucketStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the bucket. Present only when storageDestination is customer_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "modelProvider",
+          "storageDestination",
+          "updatedAt"
+        ],
+        "description": "The stored configuration after the write."
+      },
       "PutEnforcedGuardrailConfigurationRequest": {
         "type": "object",
         "properties": {
@@ -27940,6 +29442,232 @@
         "properties": {},
         "additionalProperties": false
       },
+      "PutOrganizationDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where retained data is delivered for this scope. customer_managed requires storageConfiguration; amazon_managed forbids it."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "Destination bucket and key. Required when storageDestination is customer_managed; rejected with ValidationException when amazon_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "modelProvider",
+          "storageDestination"
+        ],
+        "description": "The model provider and retention storage destination to configure for the organization."
+      },
+      "PutOrganizationDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageScope"
+              }
+            ],
+            "description": "Scope addressed by the operation that returned this record."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "Model provider this configuration applies to."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where this record delivers retained data."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "The stored destination and key. Present only when storageDestination is customer_managed."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Time the stored record last changed."
+          },
+          "kmsKeyStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the KMS key. Present only when storageDestination is customer_managed."
+          },
+          "s3BucketStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the bucket. Present only when storageDestination is customer_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "modelProvider",
+          "storageDestination",
+          "updatedAt"
+        ],
+        "description": "The organization's stored retention storage configuration after the write."
+      },
+      "PutProjectDataRetentionStorageRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The ID or ARN of a named project owned by the calling account in this AWS Region. The default project is not supported; use the account-level retention storage operations instead."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "The model provider whose retention storage configuration is addressed by this request."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where retained data is delivered for this scope. customer_managed requires storageConfiguration; amazon_managed forbids it."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "Destination bucket and key. Required when storageDestination is customer_managed; rejected with ValidationException when amazon_managed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectIdentifier",
+          "modelProvider",
+          "storageDestination"
+        ],
+        "description": "The project, model provider, and retention storage destination to configure."
+      },
+      "PutProjectDataRetentionStorageResponse": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageScope"
+              }
+            ],
+            "description": "Scope addressed by the operation that returned this record."
+          },
+          "modelProvider": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageModelProvider"
+              }
+            ],
+            "description": "Model provider this configuration applies to."
+          },
+          "storageDestination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageDestination"
+              }
+            ],
+            "description": "Where this record delivers retained data."
+          },
+          "storageConfiguration": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageConfiguration"
+              }
+            ],
+            "description": "The stored destination and key. Present only when storageDestination is customer_managed."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Time the stored record last changed."
+          },
+          "kmsKeyStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the KMS key. Present only when storageDestination is customer_managed."
+          },
+          "s3BucketStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DataRetentionStorageResourceStatus"
+              }
+            ],
+            "description": "Validation state of the bucket. Present only when storageDestination is customer_managed."
+          },
+          "projectArn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "ARN of the configured project."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "modelProvider",
+          "storageDestination",
+          "updatedAt",
+          "projectArn"
+        ],
+        "description": "The project's stored retention storage configuration after the write."
+      },
       "PutResourcePolicyRequest": {
         "type": "object",
         "properties": {
@@ -27979,6 +29707,177 @@
           }
         },
         "additionalProperties": false
+      },
+      "PutTrustedAccessProgramAccountEnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "The identifier of the trusted access program."
+          },
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "The enrollment preference to store. A transition to enabled accepts the program's terms. Changing the preference records a new updatedAt. Repeating the same stored preference preserves updatedAt."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier",
+          "optIn"
+        ],
+        "description": "The trusted access program and enrollment preference to save for the calling account."
+      },
+      "PutTrustedAccessProgramAccountEnrollmentResponse": {
+        "type": "object",
+        "properties": {
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Stored preference at the addressed scope. A missing enrollment returns inherit without updatedAt."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the stored enrollment setting last changed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "optIn",
+          "updatedAt"
+        ],
+        "description": "The account's resulting stored enrollment setting. An initial inherit write creates a stored setting with updatedAt."
+      },
+      "PutTrustedAccessProgramOrganizationEnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "The identifier of the trusted access program."
+          },
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "The enrollment preference to store for the organization. A transition to enabled accepts the program's terms. Changing the preference records a new updatedAt. Repeating the same stored preference preserves updatedAt."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier",
+          "optIn"
+        ],
+        "description": "The trusted access program and enrollment preference to save for the organization."
+      },
+      "PutTrustedAccessProgramOrganizationEnrollmentResponse": {
+        "type": "object",
+        "properties": {
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Stored preference at the addressed scope. A missing enrollment returns inherit without updatedAt."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the stored enrollment setting last changed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "optIn",
+          "updatedAt"
+        ],
+        "description": "The organization's resulting stored enrollment setting. An initial inherit write creates a stored setting with updatedAt."
+      },
+      "PutTrustedAccessProgramProjectEnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "The identifier of the trusted access program."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The id or ARN of the named Bedrock project. The default project is not supported; use PutTrustedAccessProgramAccountEnrollment for account-level enrollment. An ARN from another account, Region, or partition returns ValidationException. A project that does not exist in the calling account returns ResourceNotFoundException."
+          },
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "The enrollment preference to store. A transition to enabled accepts the program's terms. Changing the preference records a new updatedAt. Repeating the same stored preference preserves updatedAt."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier",
+          "projectIdentifier",
+          "optIn"
+        ],
+        "description": "The trusted access program, named project, and enrollment preference to save."
+      },
+      "PutTrustedAccessProgramProjectEnrollmentResponse": {
+        "type": "object",
+        "properties": {
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Stored preference at the addressed scope. A missing enrollment returns inherit without updatedAt."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the stored enrollment setting last changed."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "optIn",
+          "updatedAt"
+        ],
+        "description": "The project's resulting stored enrollment setting. An initial inherit write creates a stored setting with updatedAt."
       },
       "PutUseCaseForModelAccessRequest": {
         "type": "object",
@@ -28725,7 +30624,7 @@
                     "$ref": "#/components/schemas/FilterAttribute"
                   }
                 ],
-                "description": "Knowledge base data sources are returned if they contain a metadata attribute whose name matches the key and whose value is a list that contains the value as one of its members.\n\nThe following example would return data sources with an animals attribute that is a list containing a cat member (for example, `[\"dog\", \"cat\"] `): `\"listContains\": { \"key\": \"animals\", \"value\": \"cat\" }`"
+                "description": "Knowledge base data sources are returned if they contain a metadata attribute whose name matches the key and whose value is a list that contains the value as one of its members.\n\nThe following example would return data sources with an animals attribute that is a list containing a cat member (for example, `[\"dog\", \"cat\"]`): `\"listContains\": { \"key\": \"animals\", \"value\": \"cat\" }`"
               }
             },
             "required": [
@@ -29254,6 +31153,123 @@
           "policyArn"
         ]
       },
+      "StartTrustedAccessProgramAccountApplicationRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "Identifier of the trusted access program."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier"
+        ],
+        "description": "Identifies the trusted access program for which to prepare an account application handoff."
+      },
+      "StartTrustedAccessProgramAccountApplicationResponse": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramApplicationResult"
+              }
+            ],
+            "description": "Provider handoff for the calling account."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "result"
+        ],
+        "description": "The information needed to continue the account's application with the provider."
+      },
+      "StartTrustedAccessProgramOrganizationApplicationRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "Identifier of the trusted access program."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier"
+        ],
+        "description": "Identifies the trusted access program for which to prepare an organization application handoff."
+      },
+      "StartTrustedAccessProgramOrganizationApplicationResponse": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramApplicationResult"
+              }
+            ],
+            "description": "Provider handoff for the calling account's current organization."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "result"
+        ],
+        "description": "The information needed to continue the organization's application with the provider."
+      },
+      "StartTrustedAccessProgramProjectApplicationRequest": {
+        "type": "object",
+        "properties": {
+          "programIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramIdentifier"
+              }
+            ],
+            "description": "Identifier of the trusted access program."
+          },
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The id or ARN of the named Bedrock project. The default project is not supported; use StartTrustedAccessProgramAccountApplication for an account-level application. An ARN from another account, Region, or partition returns ValidationException. A project that does not exist in the calling account returns ResourceNotFoundException."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programIdentifier",
+          "projectIdentifier"
+        ],
+        "description": "Identifies the trusted access program and named project for which to prepare an application handoff."
+      },
+      "StartTrustedAccessProgramProjectApplicationResponse": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramApplicationResult"
+              }
+            ],
+            "description": "Provider handoff for the named project."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "result"
+        ],
+        "description": "The information needed to continue the project's application with the provider."
+      },
       "Status": {
         "type": "string",
         "enum": [
@@ -29504,7 +31520,7 @@
         "type": "string",
         "minLength": 20,
         "maxLength": 1011,
-        "pattern": ".*(^[a-zA-Z0-9][a-zA-Z0-9\\-]*$)|(^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:custom-model/(imported)/[a-z0-9]{12}$)|(^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:([0-9]{12}|)((:(fine-tuning-job|model-customization-job|custom-model)/[a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([a-z0-9-]{1,63}[.]){0,2}[a-z0-9-]{1,63}([:][a-z0-9-]{1,63}){0,2}(/[a-z0-9]{12})$)|(:guardrail/[a-z0-9]+$)|(:automated-reasoning-policy/[a-zA-Z0-9]+(:[a-zA-Z0-9]+)?$)|(:(inference-profile|application-inference-profile)/[a-zA-Z0-9-:.]+$)|(:(provisioned-model|model-invocation-job|model-evaluation-job|evaluation-job|model-import-job|imported-model|async-invoke|provisioned-model-v2|provisioned-model-reservation|prompt-router|custom-model-deployment)/[a-z0-9]{12}$))).*"
+        "pattern": ".*(^[a-zA-Z0-9][a-zA-Z0-9\\-]*$)|(^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}:custom-model/(imported)/[a-z0-9]{12}$)|(^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:([0-9]{12}|)((:(fine-tuning-job|model-customization-job|custom-model)/[a-z0-9-]{1,63}[.]{1}[a-z0-9-]{1,63}([a-z0-9-]{1,63}[.]){0,2}[a-z0-9-]{1,63}([:][a-z0-9-]{1,63}){0,2}(/[a-z0-9]{12})$)|(:guardrail/[a-z0-9]+$)|(:automated-reasoning-policy/[a-zA-Z0-9]+(:[a-zA-Z0-9]+)?$)|(:(inference-profile|application-inference-profile)/[a-zA-Z0-9-:.]+$)|(:project/(proj_[a-z2-7]{20}|default)$)|(:(provisioned-model|model-invocation-job|model-evaluation-job|evaluation-job|model-import-job|imported-model|async-invoke|provisioned-model-v2|provisioned-model-reservation|prompt-router|custom-model-deployment)/[a-z0-9]{12}$))).*"
       },
       "TeacherModelConfig": {
         "type": "object",
@@ -29733,6 +31749,287 @@
         },
         "additionalProperties": false,
         "description": "Metrics associated with the custom job."
+      },
+      "TrustedAccessProgramApplicationResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "providerHandoff": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TrustedAccessProgramProviderHandoff"
+                  }
+                ],
+                "description": "Information for continuing the application with the provider."
+              }
+            },
+            "required": [
+              "providerHandoff"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Result of preparing an application. A provider handoff does not submit an application, grant eligibility, or change enrollment. Clients must tolerate unknown union members."
+      },
+      "TrustedAccessProgramApplicationToken": {
+        "type": "string",
+        "format": "password",
+        "writeOnly": true,
+        "minLength": 1,
+        "description": "Opaque application token to pass unchanged to the provider. Do not log this token."
+      },
+      "TrustedAccessProgramId": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 64,
+        "pattern": "[a-z0-9]+-[a-z0-9-]+",
+        "description": "Provider-prefixed identifier of a trusted access program. This is the final component of the program ARN."
+      },
+      "TrustedAccessProgramIdentifier": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 115,
+        "pattern": "([a-z0-9]+-[a-z0-9-]+|arn:aws(-[^:]+)?:bedrock::aws:trusted-access-program/[a-z0-9]+-[a-z0-9-]+)",
+        "description": "A trusted access program ID or its system-owned global ARN, arn::bedrock::aws:trusted-access-program/. The program ID must contain 3 to 64 characters. An ARN must use this request's AWS partition."
+      },
+      "TrustedAccessProgramName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "Display name of a trusted access program."
+      },
+      "TrustedAccessProgramOptIn": {
+        "type": "string",
+        "enum": [
+          "inherit",
+          "enabled",
+          "disabled"
+        ],
+        "description": "Customer preference for a trusted access program. Clients must tolerate unknown values."
+      },
+      "TrustedAccessProgramProviderHandoff": {
+        "type": "object",
+        "properties": {
+          "enrollmentUrl": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramUrl"
+              }
+            ],
+            "description": "Provider intake URL. When present, open it and paste the complete application token into the provider's token field. Omitted when the provider receives the application token through a separate integration."
+          },
+          "applicationToken": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramApplicationToken"
+              }
+            ],
+            "description": "Opaque token binding the application to the authenticated customer, requested program, and scope."
+          },
+          "applicationTokenExpiresAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Deadline for the provider to accept the application context. Start another application handoff if the token expires before acceptance."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "applicationToken",
+          "applicationTokenExpiresAt"
+        ],
+        "description": "Information needed to continue an application with the provider."
+      },
+      "TrustedAccessProgramScope": {
+        "type": "string",
+        "enum": [
+          "organization",
+          "account",
+          "project",
+          "program_default"
+        ],
+        "description": "Scope supplying a trusted access decision. Clients must tolerate unknown values."
+      },
+      "TrustedAccessProgramStatus": {
+        "type": "string",
+        "enum": [
+          "requestable",
+          "eligible",
+          "enabled",
+          "disabled",
+          "revoked"
+        ],
+        "description": "Resolved participation status for a trusted access program. Clients must tolerate unknown values."
+      },
+      "TrustedAccessProgramSummaries": {
+        "type": "array",
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/TrustedAccessProgramSummary"
+            }
+          ],
+          "description": "A visible trusted access program and its resolved participation status."
+        },
+        "description": "Visible programs, ordered by program ID. An empty array is returned when no programs are visible."
+      },
+      "TrustedAccessProgramSummary": {
+        "type": "object",
+        "properties": {
+          "programId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramId"
+              }
+            ],
+            "description": "Identifier of the trusted access program."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramName"
+              }
+            ],
+            "description": "Display name of the program."
+          },
+          "description": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/String"
+              }
+            ],
+            "description": "Description of the program and its effects on model access or data handling."
+          },
+          "providerName": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BrandedName"
+              }
+            ],
+            "description": "Name of the model provider offering the program."
+          },
+          "detailsUrl": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramUrl"
+              }
+            ],
+            "description": "URL with program details, terms, and instructions for obtaining access."
+          },
+          "enrollmentUrl": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramUrl"
+              }
+            ],
+            "description": "Provider application intake URL. Omitted when the program has no customer-facing intake URL."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramStatus"
+              }
+            ],
+            "description": "Participation status resolved for the account and optional project context."
+          },
+          "statusReason": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/String"
+              }
+            ],
+            "description": "Nonempty explanation for requestable or revoked status. Omitted for other statuses."
+          },
+          "source": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramScope"
+              }
+            ],
+            "description": "Scope deciding the status. This can differ from the scope supplying the resolved opt-in preference and enrollment timestamps."
+          },
+          "eligibilityScope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramScope"
+              }
+            ],
+            "description": "Scope supplying the applicable approval or most-specific revocation. Omitted when no approval or revocation applies."
+          },
+          "resolvedFor": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessResolutionContext"
+              }
+            ],
+            "description": "Account and optional project context for which participation was resolved."
+          },
+          "optIn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrustedAccessProgramOptIn"
+              }
+            ],
+            "description": "Resolved customer preference, preserved independently of eligibility, including while revoked."
+          },
+          "updatedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "Last change to the enrollment supplying the resolved opt-in. Present for enabled or disabled, including while revoked; omitted for inherit."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "programId",
+          "name",
+          "description",
+          "providerName",
+          "detailsUrl",
+          "status",
+          "source",
+          "resolvedFor",
+          "optIn"
+        ],
+        "description": "Program details and participation resolved for the calling account and optional named project."
+      },
+      "TrustedAccessProgramUrl": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "https://[^\\s]+",
+        "description": "HTTPS URL for trusted access program details or provider application intake."
+      },
+      "TrustedAccessResolutionContext": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AccountId"
+              }
+            ],
+            "description": "AWS account for which the program status was resolved, including applicable organization settings."
+          },
+          "projectArn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "The canonical ARN of the authorized named project for which participation was resolved. Omitted when the request has no project context."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "accountId"
+        ],
+        "description": "Account and optional project context evaluated when resolving a trusted access program's status."
       },
       "UntagResourceRequest": {
         "type": "object",
@@ -30295,6 +32592,111 @@
         "required": [
           "marketplaceModelEndpoint"
         ]
+      },
+      "UpdateProjectRequest": {
+        "type": "object",
+        "properties": {
+          "projectIdentifier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectIdentifier"
+              }
+            ],
+            "description": "The id or ARN of the project to update."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The project's new display name. Specify this field only when `dataRetention` is omitted. Project names do not have to be unique."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's new data-retention mode. Must be set on its own."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "projectIdentifier"
+        ],
+        "description": "Identifies the project and the field to update. Specify exactly one of `name` or `dataRetention`."
+      },
+      "UpdateProjectResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectResourceId"
+              }
+            ],
+            "description": "The project ID. The account's default project uses `default`; a named project's generated ID starts with `proj_`."
+          },
+          "arn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectArn"
+              }
+            ],
+            "description": "The Amazon Resource Name (ARN) of the project."
+          },
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectName"
+              }
+            ],
+            "description": "The project's display name. Project names do not have to be unique."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectStatus"
+              }
+            ],
+            "description": "The project's lifecycle status."
+          },
+          "createdAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was created."
+          },
+          "archivedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              }
+            ],
+            "description": "The time the project was archived."
+          },
+          "dataRetention": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDataRetention"
+              }
+            ],
+            "description": "The project's data retention setting. A mode of `inherit` defers to the account setting or model default."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "arn",
+          "name",
+          "status",
+          "createdAt",
+          "dataRetention"
+        ],
+        "description": "The project after the update."
       },
       "UpdateProvisionedModelThroughputRequest": {
         "type": "object",

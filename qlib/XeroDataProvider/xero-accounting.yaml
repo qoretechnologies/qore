@@ -1,7 +1,7 @@
 openapi: "3.0.0"
 info:
   title: "Xero Accounting API"
-  version: "16.2.0"
+  version: "21.0.0"
   termsOfService: "https://developer.xero.com/xero-developer-platform-terms-conditions/"
   contact:
     name: "Xero Platform Team"
@@ -43,7 +43,7 @@ paths:
         schema:
           type: "string"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Accounts array with 0 to n Account"
           content:
             application/json:
@@ -120,7 +120,7 @@ paths:
           items:
             type: "string"
       responses:
-        200:
+        "200":
           description: "Success - return response of type BankTransactions array with 0 to n BankTransaction"
           content:
             application/json:
@@ -375,7 +375,7 @@ paths:
       - $ref: "#/components/parameters/unitdp"
       - $ref: "#/components/parameters/idempotencyKey"
       responses:
-        200:
+        "200":
           description: "Success - return response of type BankTransactions array with new BankTransaction"
           content:
             application/json:
@@ -464,7 +464,7 @@ paths:
                   StatusAttributeString: "ERROR"
                   ValidationErrors:
                   - Message: "The Contact must contain at least 1 of the following elements to identify the contact: Name, ContactID, ContactNumber"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -553,7 +553,7 @@ paths:
           type: "string"
       - $ref: "#/components/parameters/pageSize"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Contacts array with 0 to N Contact"
           content:
             application/json:
@@ -759,7 +759,7 @@ paths:
       - $ref: "#/components/parameters/summarizeErrors"
       - $ref: "#/components/parameters/idempotencyKey"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Contacts array with newly created Contact"
           content:
             application/json:
@@ -822,7 +822,7 @@ paths:
                       Type: "DAYSAFTERBILLMONTH"
                   ContactPersons: []
                   HasValidationErrors: false
-        400:
+        "400":
           description: "Validation Error - some data was incorrect returns response of type Error"
           content:
             application/json:
@@ -928,7 +928,7 @@ paths:
       - $ref: "#/components/parameters/unitdp"
       - $ref: "#/components/parameters/pageSize"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Credit Notes array of CreditNote"
           content:
             application/json:
@@ -1093,7 +1093,7 @@ paths:
       - $ref: "#/components/parameters/summarizeErrors"
       - $ref: "#/components/parameters/idempotencyKey"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Allocations array with newly created Allocation for specific Credit Note"
           content:
             application/json:
@@ -1122,7 +1122,7 @@ paths:
                     ID: "7be578f5-63af-45c8-9b00-dcc4732baf0b"
                     LineItems: []
                   ValidationErrors: []
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         description: "Allocations with array of Allocation object in body of request."
@@ -1252,7 +1252,7 @@ paths:
       - $ref: "#/components/parameters/pageSize"
       - $ref: "#/components/parameters/searchTerm"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Invoices array with all Invoices"
           content:
             application/json:
@@ -1573,7 +1573,7 @@ paths:
       - $ref: "#/components/parameters/idempotencyKey"
       - $ref: "#/components/parameters/allowBackorders"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Invoices array with newly created Invoice"
           content:
             application/json:
@@ -1676,7 +1676,7 @@ paths:
                   UpdatedDateUTCString: "2019-03-11T17:58:46Z"
                   CurrencyCode: "NZD"
                   StatusAttributeString: "OK"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -1722,10 +1722,10 @@ paths:
       - $ref: "#/components/parameters/idempotencyKey"
       - $ref: "#/components/parameters/InvoiceID"
       responses:
-        204:
+        "204":
           description: "Success - return response 204 no content"
           x-isEmpty: true
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -1749,7 +1749,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/InvoiceID"
       responses:
-        200:
+        "200":
           $ref: "#/components/responses/HistoryRetrieved"
     put:
       security:
@@ -1791,9 +1791,9 @@ paths:
       - $ref: "#/components/parameters/idempotencyKey"
       - $ref: "#/components/parameters/InvoiceID"
       responses:
-        200:
+        "200":
           $ref: "#/components/responses/HistoryRecordCreated"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         $ref: "#/components/requestBodies/historyRecords"
@@ -1825,7 +1825,7 @@ paths:
           type: "string"
       - $ref: "#/components/parameters/unitdp"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Items array with all Item"
           content:
             application/json:
@@ -1929,7 +1929,7 @@ paths:
       - $ref: "#/components/parameters/unitdp"
       - $ref: "#/components/parameters/idempotencyKey"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Items array with newly created Item"
           content:
             application/json:
@@ -1953,7 +1953,7 @@ paths:
                   IsPurchased: true
                   ValidationErrors:
                   - Message: "Price List Item with Code ''abc'' already exists"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -2004,7 +2004,7 @@ paths:
           type: "integer"
       - $ref: "#/components/parameters/pageSize"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Payments array for all Payments"
           content:
             application/json:
@@ -2203,7 +2203,7 @@ paths:
         csharp: "Payment"
         object: "payment"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Payments array for newly created Payment"
           content:
             application/json:
@@ -2274,7 +2274,7 @@ paths:
                   HasValidationErrors: true
                   ValidationErrors:
                   - Message: "Payment amount exceeds the amount outstanding on this document"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -2347,7 +2347,7 @@ paths:
           type: "integer"
       - $ref: "#/components/parameters/pageSize"
       responses:
-        200:
+        "200":
           description: "Success - return response of type PurchaseOrder array of all PurchaseOrder"
           content:
             application/json:
@@ -2609,7 +2609,7 @@ paths:
       - $ref: "#/components/parameters/summarizeErrors"
       - $ref: "#/components/parameters/idempotencyKey"
       responses:
-        200:
+        "200":
           description: "Success - return response of type Quotes array with updated or created Quote"
           content:
             application/json:
@@ -2650,7 +2650,7 @@ paths:
                   UpdatedDateUTC: "/Date(1580607783467)/"
                   LineAmountTypes: "EXCLUSIVE"
                   StatusAttributeString: "OK"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -2684,7 +2684,7 @@ paths:
       - $ref: "#/components/parameters/summarizeErrors"
       - $ref: "#/components/parameters/idempotencyKey"
       responses:
-        200:
+        "200":
           description: "Success - return response of type RepeatingInvoices array with newly created RepeatingInvoice"
           content:
             application/json:
@@ -2738,7 +2738,7 @@ paths:
                   TotalTax: 750.0
                   Total: 5750.0
                   CurrencyCode: "NZD"
-        400:
+        "400":
           $ref: "#/components/responses/400Error"
       requestBody:
         required: true
@@ -2808,7 +2808,7 @@ paths:
         schema:
           type: "string"
       responses:
-        200:
+        "200":
           description: "Success - return response of type TaxRates array with TaxRates"
           content:
             application/json:
@@ -3268,6 +3268,12 @@ components:
           example: "false"
         UpdatedDateUTC:
           description: "Last modified date UTC format"
+          type: "string"
+          x-is-msdate-time: true
+          example: "/Date(1573755038314)/"
+          readOnly: true
+        CreatedDateUTC:
+          description: "Created date UTC format. Only returned by GET Accounts and GET Accounts/{AccountID}, not on POST or PUT responses"
           type: "string"
           x-is-msdate-time: true
           example: "/Date(1573755038314)/"
@@ -4116,7 +4122,6 @@ components:
           type: "string"
         SentToContact:
           description: "Boolean to set whether the credit note in the Xero app should be marked as “sent”. This can be set only on credit notes that have been approved"
-          readOnly: true
           type: "boolean"
         CurrencyRate:
           description: "The currency rate for a multicurrency invoice. If no rate is specified, the XE.com day rate is used"
@@ -4702,26 +4707,33 @@ components:
           readOnly: true
           x-is-money: true
         SubTotal:
-          description: "Total of invoice excluding taxes"
-          readOnly: true
+          description: "Total of invoice excluding taxes. Calculated automatically by Xero from the invoice's line items. Only for ACCPAY and ACCREC invoices, where this opt-in capability is enabled for your organisation, can SubTotal be supplied on write – on a SUBMITTED or AUTHORISED invoice supplied together with TotalTax and Total, it is validated against the calculated line item totals (see RoundingAmount); it is ignored in all other cases. This write behaviour, and the returned value reflecting it, only applies to the Create and Update endpoints (POST/PUT) and to retrieving a single invoice by ID (GET by ID) – it does not apply when listing invoices (GET)\n"
           type: "number"
           format: "double"
           x-is-money: true
         TotalTax:
-          description: "Total tax on invoice"
-          readOnly: true
+          description: "Total tax on invoice. Calculated automatically by Xero from the invoice's line items. Only for ACCPAY and ACCREC invoices, where this opt-in capability is enabled for your organisation, can TotalTax be supplied on write – on a SUBMITTED or AUTHORISED invoice supplied together with SubTotal and Total, it is validated against the calculated line item totals (see RoundingAmount); it is ignored in all other cases. This write behaviour, and the returned value reflecting it, only applies to the Create and Update endpoints (POST/PUT) and to retrieving a single invoice by ID (GET by ID) – it does not apply when listing invoices (GET)\n"
           type: "number"
           format: "double"
           x-is-money: true
         Total:
-          description: "Total of Invoice tax inclusive (i.e. SubTotal + TotalTax). This will be ignored if it doesn’t equal the sum of the LineAmounts"
-          readOnly: true
+          description: "Total of Invoice tax inclusive (i.e. SubTotal + TotalTax + RoundingAmount). Calculated automatically by Xero from the invoice's line items. Only for ACCPAY and ACCREC invoices, where this opt-in capability is enabled for your organisation, can Total be supplied on write – on a SUBMITTED or AUTHORISED invoice supplied together with SubTotal and TotalTax, it is validated against the calculated line item totals plus RoundingAmount; in all other cases this will be ignored if it does not equal the sum of the LineAmounts. This write behaviour, and the returned value reflecting it, only applies to the Create and Update endpoints (POST/PUT) and to retrieving a single invoice by ID (GET by ID) – it does not apply when listing invoices (GET)\n"
           type: "number"
           format: "double"
           x-is-money: true
         TotalDiscount:
           description: "Total of discounts applied on the invoice line items"
           readOnly: true
+          type: "number"
+          format: "double"
+          x-is-money: true
+        RoundingAmount:
+          description: "An optional rounding adjustment added to SubTotal + TotalTax to give Total (i.e. Total = SubTotal + TotalTax + RoundingAmount). Only applies to ACCPAY and ACCREC invoices, and only if this opt-in capability has been enabled for your organisation. Not validated while the invoice is DRAFT. For SUBMITTED and AUTHORISED invoices, RoundingAmount is only applied when SubTotal, TotalTax and Total are all supplied together, and must be between -0.10 and 0.10 – values outside this range are rejected with a validation error (on DRAFT invoices, an out-of-range value is ignored instead). This field is only settable and only returned via the Create and Update endpoints (POST/PUT) and when retrieving a single invoice by ID (GET by ID) – it is not returned when listing invoices (GET)\n"
+          type: "number"
+          format: "double"
+          x-is-money: true
+        EnteredTotal:
+          description: "The total amount as originally entered for the invoice, before any RoundingAmount adjustment is applied. Only applies to ACCPAY and ACCREC invoices, and only if this opt-in capability has been enabled for your organisation. Can only be set while the invoice is DRAFT; once the invoice is no longer DRAFT this reflects Total. This field is only settable and only returned via the Create and Update endpoints (POST/PUT) and when retrieving a single invoice by ID (GET by ID) – it is not returned when listing invoices (GET)\n"
           type: "number"
           format: "double"
           x-is-money: true
