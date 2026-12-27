@@ -134,8 +134,8 @@ public class QoreDateDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreDateDataTypeBase(or_nothing_type ? SoftDateOrNothingType : SoftDateType,
-            getOptions()).copyWithConstraints(constraints);
+        return keepNullOption(new QoreDateDataTypeBase(or_nothing_type ? SoftDateOrNothingType : SoftDateType,
+            getOptions())).copyWithConstraints(constraints);
     }
 }
 }

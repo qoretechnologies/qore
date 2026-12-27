@@ -169,7 +169,9 @@ public class QoreDataType inherits AbstractDataProviderType {
         const hash<string, hash<DataProviderTypeOptionInfo>> SupportedOptions = {
             "qore.no_null": <DataProviderTypeOptionInfo>{
                 "type": Type::Boolean,
-                "desc": "if `True` then `NULL` is not supported on input if `NOTHING` is also not accepted",
+                "desc": "if `True` then `NULL` is not accepted on input; an optional type made from a type with this "
+                    "option accepts `NOTHING` but not `NULL`; string types excepted, a type created as an "
+                    "optional type ignores the option",
             },
         };
 
@@ -471,7 +473,8 @@ public class QoreDataType inherits AbstractDataProviderType {
             # check if a soft type exists
             *Type soft_type = SoftTypeMap{type.getName()};
             if (soft_type) {
-                return (new QoreDataType(soft_type, options, tags, default_value)).copyWithConstraints(constraints);
+                return keepNullOption(new QoreDataType(soft_type, options, tags, default_value))
+                    .copyWithConstraints(constraints);
             }
         }
         return self;
@@ -497,9 +500,33 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
             rv.type = type.getOrNothingType();
             rv.setOwnClass();
+            if (options."qore.no_null") {
+                # the option can have been set after the type was created
+                rv.refuseNull();
+            }
             return rv;
         }
         return self;
+    }
+
+    #! Makes the type refuse @ref null, as the option \c qore.no_null does for a type created with it
+    /** An optional type does not support the option itself (see getSupportedOptions()), so it has to be given to an
+        optional type that is made from a type with the option
+    */
+    private refuseNull() {
+        options."qore.no_null" = True;
+        remove accept_type_hash."null";
+        remove accept_type_hash_simple."null";
+        blacklist_type_hash{NT_NULL} = True;
+    }
+
+    #! Returns the type given, made by a conversion of this type; if this type is optional and has the option
+    #! \c qore.no_null, the type given gets it as well
+    private QoreDataType keepNullOption(QoreDataType rv) {
+        if (or_nothing_type && options."qore.no_null") {
+            rv.refuseNull();
+        }
+        return rv;
     }
 
     #! Returns a mandatory (i.e. not "or nothing") type equivalent to the current type

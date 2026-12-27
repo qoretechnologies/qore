@@ -40,7 +40,7 @@ public class QoreSignedByteDataType inherits QoreIntDataTypeBase {
 
     #! returns the type name
     string getName() {
-        return "byte";
+        return or_nothing_type ? "*byte" : "byte";
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -50,9 +50,9 @@ public class QoreSignedByteDataType inherits QoreIntDataTypeBase {
         @return a "soft" type equivalent to the current type, with the same validation constraints
     */
     AbstractDataProviderType getSoftType() {
-        return (or_nothing_type
-            ? new QoreSoftSignedByteOrNothingDataType()
-            : new QoreSoftSignedByteDataType()).copyWithConstraints(constraints);
+        return keepNullOption(or_nothing_type
+            ? new QoreSoftSignedByteOrNothingDataType(options)
+            : new QoreSoftSignedByteDataType(options)).copyWithConstraints(constraints);
     }
 }
 }

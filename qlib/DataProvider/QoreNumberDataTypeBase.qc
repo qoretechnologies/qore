@@ -87,8 +87,8 @@ public class QoreNumberDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreNumberDataTypeBase(or_nothing_type ? SoftNumberOrNothingType : SoftNumberType,
-            getOptions()).copyWithConstraints(constraints);
+        return keepNullOption(new QoreNumberDataTypeBase(or_nothing_type ? SoftNumberOrNothingType : SoftNumberType,
+            getOptions())).copyWithConstraints(constraints);
     }
 }
 }

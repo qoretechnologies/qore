@@ -2441,6 +2441,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       record's soft type; a @ref mapperintro "Mapper" mapping with an output data provider that sets \c mand to
       @ref True for such a field is refused now, as for any other optional field, and one that sets it to @ref False is
       accepted (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
+    - the type option \c qore.no_null is kept by all conversions of a type: an optional type made from a type with the
+      option refused @ref null only if the option was given when the type was created, and the soft types of optional
+      records and optional records restored from their description lost it; the optional and soft forms of the byte
+      types keep their options and have the names of optional types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10330">issue 10330</a>)
 
     @section dataprovider_v3_63 DataProvider v3.63
     - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:

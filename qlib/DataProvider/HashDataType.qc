@@ -981,6 +981,7 @@ response.setFieldList((id_field, name_field));
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
         HashDataType rv(type, name, options, tags, default_value);
+        keepNullOption(rv);
         rv.constraints = constraints;
         # publish the new type before converting fields: a field reaching this type again (a recursive type, or any
         # other path to it in the graph) then uses this object instead of converting this type a second time
@@ -1131,6 +1132,8 @@ response.setFieldList((id_field, name_field));
             return_type_hash_simple."nothing" = return_type_hash."nothing" = True;
             if (!options."qore.no_null") {
                 accept_type_hash_simple."null" = accept_type_hash."null" = True;
+            } else {
+                refuseNull();
             }
             return;
         }

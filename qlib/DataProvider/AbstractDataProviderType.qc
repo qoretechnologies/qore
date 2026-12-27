@@ -2577,6 +2577,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             }
             rv.setFields(AbstractDataProviderType::getDataFields(info.fields ?? {}));
             AbstractDataProviderType::setHashDataTypeInfo(rv, info);
+            if (!info.mandatory && info.options."qore.no_null") {
+                rv.refuseNull();
+            }
             return rv;
         }
         if ((info.base_type == "list" || info.name =~ /^.?list</) && info.element_type) {
@@ -2621,6 +2624,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 remove rctx.pending{key};
             }
             rv.updateElementType(Priv::get_data_type(info.element_type), True);
+            if (!info.mandatory && info.options."qore.no_null") {
+                rv.refuseNull();
+            }
             return rv;
         }
         # from here on, the name is read as the name of a Qore type
@@ -2704,6 +2710,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         AbstractDataProviderType rv = adt.copy();
         rv.setOptions(info.options);
+        if (info.options."qore.no_null" && rv.isOrNothingType()) {
+            rv.refuseNull();
+        }
         return rv;
     }
 
@@ -2903,6 +2912,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     #! sets the given option without any validation of the option
     private setOptionIntern(string opt, auto value) {
         options{opt} = value;
+    }
+
+    #! Makes the type refuse @ref null; the base class method does nothing
+    /** @since DataProvider 3.64
+    */
+    private refuseNull() {
     }
 
     #! Returns a list of allowed value entries for all field names in the given type

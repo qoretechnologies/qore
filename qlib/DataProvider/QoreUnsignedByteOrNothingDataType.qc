@@ -32,7 +32,7 @@ public class QoreUnsignedByteOrNothingDataType inherits QoreIntDataTypeBase {
 
     #! returns the type name
     string getName() {
-        return "*ubyte";
+        return or_nothing_type ? "*ubyte" : "ubyte";
     }
 
     #! Returns a "soft" type equivalent to the current type
@@ -42,7 +42,9 @@ public class QoreUnsignedByteOrNothingDataType inherits QoreIntDataTypeBase {
         @return a "soft" type equivalent to the current type, with the same validation constraints
     */
     AbstractDataProviderType getSoftType() {
-        return new QoreSoftUnsignedByteOrNothingDataType().copyWithConstraints(constraints);
+        return keepNullOption(or_nothing_type
+            ? new QoreSoftUnsignedByteOrNothingDataType(options)
+            : new QoreSoftUnsignedByteDataType(options)).copyWithConstraints(constraints);
     }
 }
 }
