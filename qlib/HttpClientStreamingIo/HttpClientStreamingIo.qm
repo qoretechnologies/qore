@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.8";
+    version = "1.9";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,11 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_9 HttpClientStreamingIo v1.9
+    - an @ref HttpClientStreamingIo::SseObservable "SseObservable" with the serialization \c "json" reads events with
+      at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns; a deeper event raises
+      \c JSON-PARSE-ERROR like other invalid JSON
 
     @subsection httpclientstreamingio_v1_8 HttpClientStreamingIo v1.8
     - an @ref HttpClientStreamingIo::SseObservable "SseObservable" closes with the reason \c "validation-error" also

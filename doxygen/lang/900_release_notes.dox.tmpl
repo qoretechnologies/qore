@@ -212,8 +212,14 @@
     handlers and the receivers of webhooks read JSON and YAML documents of a client with at most 224 nesting levels; a
     deeper one is an error of the client.  Earlier releases had no limit.
 
-    Clients read JSON and YAML documents of a server with the same limit.  Local files, and texts that the program
-    gives itself, keep the general limit of 256 levels.
+    These clients read JSON documents of a server with the same limit: RestClient, RestClientIo, JsonRpcClientIo,
+    McpClient, A2aClient, AgUi, Connect, DataStreamClientIo, OneRecordClient, ServerSentEventClient,
+    HttpClientStreamingIo, WebSocketClient, DiscordWebSocketClient, SewioWebSocketClient, AzureAuth, GcpAuth and the
+    loader of JsonLd for documents of a server.
+
+    YAML documents of a server, and the JSON documents that the modules Swagger, OpenApi3, AsyncApi,
+    RestSchemaValidator and DataStreamUtil read for a client, have this limit, too.  Every other reader, also one for
+    local files or for texts of the program, keeps the general limit of 256 levels.
 
     Code that receives such documents itself can use the same limit with
     @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()" and

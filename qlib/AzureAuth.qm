@@ -32,7 +32,7 @@
 %requires Util >= 3.13
 
 module AzureAuth {
-    version = "1.2";
+    version = "1.3";
     desc = "Entra (Azure AD) OAuth2 token broker: client_credentials flow and "
         "managed-identity (IMDS-for-Azure) token retrieval with caching";
     author = "Qore Technologies, s.r.o.";
@@ -114,6 +114,10 @@ string token = AzureAuth::getEntraTokenClientCredentials(
     @endcode
 
     @section azureauthrelnotes Release Notes
+
+    @subsection azureauth_v1_3 AzureAuth v1.3
+    - token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper response raises \c AZURE-AUTH-ERROR like other invalid JSON
 
     @subsection azureauth_v1_2 AzureAuth v1.2
     - added @ref AzureAuth::getEntraTokenInfoClientCredentials() "getEntraTokenInfoClientCredentials()" and
@@ -553,7 +557,7 @@ list<auto> sub parseTokenResponse(auto body) {
     hash<auto> data;
     if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
         try {
-            data = parse_json(body.toString("UTF-8"));
+            data = parse_json(body.toString("UTF-8"), json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             if (CallerEndErrors{ex.err}) {
                 rethrow;

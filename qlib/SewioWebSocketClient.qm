@@ -38,7 +38,7 @@
 %requires json
 
 module SewioWebSocketClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for providing client support for the WebSocket protocol for Sewio.net RTLS Studio servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -90,6 +90,10 @@ c.waitForZero();
     @endcode
 
     @section sewiowebsocketclient_relnotes SewioWebSocketClient Module Release History
+
+    @subsection swsc_v1_5 v1.5
+    - messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns; a
+      deeper message raises \c JSON-PARSE-ERROR like other invalid JSON
 
     @subsection swsc_v1_4 v1.4
     - fixed @ref SewioWebSocketClient::SewioWebSocketConnection::startPollConnect() "startPollConnect()" to map
@@ -217,7 +221,7 @@ SewioWebSocketClient ws(\event(), ("url": "ws://example.com:8080/path"));
     #! our callback wrapper to parse the JSON and call the user's callback with the deserialized data
     private static code getCallback(code cb) {
         return sub (*string json) {
-            cb(json.val() ? parse_json(json) : NOTHING);
+            cb(json.val() ? parse_json(json, json_peer_parse_options()) : NOTHING);
         };
     }
 }
