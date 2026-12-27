@@ -402,8 +402,9 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     }
 
     #! Discards any pending buffered data without emitting or writing it
-    /** Called by @ref DataProviderPipeline when a pipeline aborts or fails so processors with buffered output
-        (such as bulk writers) can discard unwritten records instead of leaving them buffered.
+    /** Called by @ref DataProviderPipeline when a pipeline aborts or fails, or is deleted before its run has
+        ended, so processors with buffered output (such as bulk writers) can discard unwritten records instead of
+        leaving them buffered.
 
         Sets thread-local data before running and clears on exit if any is set.
 
@@ -1378,7 +1379,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         }
     }
 
-    #! Discards any pending buffered data when a pipeline aborts or fails
+    #! Discards any pending buffered data when a pipeline aborts, fails, or is deleted before its run has ended
     /** The default implementation does nothing; subclasses that buffer output (such as bulk output operations)
         override this method to discard unwritten data.
 
