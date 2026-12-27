@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.32";
+    version = "1.33";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,12 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_33 PgsqlSqlUtilBase v1.33
+    - a string in a condition on a column of a type such as \c uuid, \c inet, \c bit, \c money, a range or an
+      enumeration is converted to the type of the column, in a where clause and in an expression; PostgreSQL refused it
+      with "operator does not exist"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
 
     @section pgsqlsqlutilbasev1_32 PgsqlSqlUtilBase v1.32
     - a string given to an insert, update or upsert of one row is converted to a column type such as \c uuid,
@@ -7347,6 +7353,61 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         #! Expression map for PostgreSQL
         const PgsqlExpressionMap = DefaultExpressionMap + {
+            # a string compared with a column of a type such as uuid is cast to the type of the column
+            OP_LT: DefaultExpressionMap{OP_LT} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_LT, args)
+                        ?? DefaultExpressionMap{OP_LT}.code(\info, role, args);
+                },
+            },
+            OP_LE: DefaultExpressionMap{OP_LE} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_LE, args)
+                        ?? DefaultExpressionMap{OP_LE}.code(\info, role, args);
+                },
+            },
+            OP_GT: DefaultExpressionMap{OP_GT} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_GT, args)
+                        ?? DefaultExpressionMap{OP_GT}.code(\info, role, args);
+                },
+            },
+            OP_GE: DefaultExpressionMap{OP_GE} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_GE, args)
+                        ?? DefaultExpressionMap{OP_GE}.code(\info, role, args);
+                },
+            },
+            OP_EQ: DefaultExpressionMap{OP_EQ} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_EQ, args)
+                        ?? DefaultExpressionMap{OP_EQ}.code(\info, role, args);
+                },
+            },
+            OP_NE: DefaultExpressionMap{OP_NE} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_NE, args)
+                        ?? DefaultExpressionMap{OP_NE}.code(\info, role, args);
+                },
+            },
+            OP_BETWEEN: DefaultExpressionMap{OP_BETWEEN} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_BETWEEN, args)
+                        ?? DefaultExpressionMap{OP_BETWEEN}.code(\info, role, args);
+                },
+            },
+            OP_IN: DefaultExpressionMap{OP_IN} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, OP_IN, args)
+                        ?? DefaultExpressionMap{OP_IN}.code(\info, role, args);
+                },
+            },
+            DP_OP_NOT_IN: DefaultExpressionMap{DP_OP_NOT_IN} + {
+                "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
+                    return info.table.getStringComparisonExpression(\info, role, DP_OP_NOT_IN, args)
+                        ?? DefaultExpressionMap{DP_OP_NOT_IN}.code(\info, role, args);
+                },
+            },
             # PostgreSQL server-side digest: sha2 family via the built-in shaNNN(bytea) functions
             # (no pgcrypto required) and md5 via the built-in md5(text) function; sha1 is not a
             # built-in (it requires the pgcrypto extension) so it is rejected here.
@@ -8279,6 +8340,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "interval": True, "ARRAY": True,
         };
 
+        #! The SQL operators for a column compared with a string that is cast to the type of the column
+        const StringComparisonSql = {
+            OP_EQ: "=", OP_NE: "!=", OP_LT: "<", OP_LE: "<=", OP_GT: ">", OP_GE: ">=",
+        };
+
         #! The types that update() compares a value with, by the cast of the column, where they are not the column's
         /** The driver binds a date with its time and time zone, a float with double precision and a string as text; all
             of these comparisons can use an index on the column
@@ -8362,6 +8428,21 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return cast<PgsqlColumn>(col).user_type
             ?? BulkCastTypes{col.native_type}
             ?? getBindCastType(col.getNativeTypeString());
+    }
+
+    #! Returns the type that a string for the column is cast to, or @ref nothing if it is bound without a cast
+    private *string getStringCastType(AbstractColumn col) {
+        return AssignedTypes{col.native_type} || columnTakesListImpl(col) ? NOTHING : getValueCastType(col);
+    }
+
+    #! Returns the type that a string compared with the column is cast to, or @ref nothing if it is bound without a cast
+    /** PostgreSQL compares \c "char" and \c citext with \c text by itself: a cast would cut the string to one character
+        or change whether upper and lower case are different
+    */
+    private *string getConditionCastType(AbstractColumn col) {
+        return col.native_type == "\"char\"" || cast<PgsqlColumn>(col).user_type =~ /\."citext"$/
+            ? NOTHING
+            : getStringCastType(col);
     }
 
     #! Returns the type of the elements of the array that a list of values of the column is bound as
@@ -8734,7 +8815,23 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
             return getArrayPlaceholder(c);
         }
-        return !c || AssignedTypes{c.native_type} || columnTakesListImpl(c) ? "%v" : "%v::" + getValueCastType(c);
+        *string cast_type = c ? getStringCastType(c) : NOTHING;
+        return cast_type ? "%v::" + cast_type : "%v";
+    }
+
+    #! Returns the placeholder of a value that a key column is compared with, in find() and in an upsert
+    /** A string is bound as \c text, which PostgreSQL does not compare by itself with types such as \c uuid
+
+        @param column the name of the column
+
+        @return the placeholder, cast to the column's type if PostgreSQL does not compare a string with it by itself
+
+        @since PgsqlSqlUtilBase 1.33
+    */
+    private string getKeyValuePlaceholder(string column) {
+        *AbstractColumn c = columns{column};
+        *string cast_type = c ? getConditionCastType(c) : NOTHING;
+        return cast_type ? "%v::" + cast_type : "%v";
     }
 
     #! Overrides the default doReturningImpl to return all rows for bulk operations
@@ -9381,6 +9478,94 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 return cn + " = " + getArrayPlaceholder(col);
             }
         }
+        # a string is bound as "text", which PostgreSQL does not compare with a type such as uuid by itself
+        bool range = op == OP_BETWEEN && arg.typeCode() == NT_LIST && arg.size() == 2
+            && arg[0].typeCode() == NT_STRING && arg[1].typeCode() == NT_STRING;
+        if (!range && (arg.typeCode() != NT_STRING || !StringComparisonSql{op})) {
+            return;
+        }
+        *AbstractColumn col = getWhereColumnIntern(info, column_name, cprefix);
+        *string cast_type = col ? getConditionCastType(col) : NOTHING;
+        if (!cast_type) {
+            return;
+        }
+        if (range) {
+            info.args += arg;
+            return sprintf("%s between %%v::%s and %%v::%s", cn, cast_type, cast_type);
+        }
+        push info.args, arg;
+        string sql = sprintf("%s %s %%v::%s", cn, StringComparisonSql{op}, cast_type);
+        # op_ne() is also true for a column without a value
+        return op == OP_NE ? sprintf("(%s or %s is null)", sql, cn) : sql;
+    }
+
+    #! Returns the SQL comparing a column with strings in an expression
+    /** Each string is cast to the type of the column where PostgreSQL does not compare \c text with the type by itself,
+        such as \c uuid or an enumeration
+
+        @param info the query information; a value bound in the returned SQL is appended to \c info.args
+        @param role the role of the expression
+        @param op the code of a comparison operator, @ref SqlUtil::OP_BETWEEN "OP_BETWEEN",
+        @ref SqlUtil::OP_IN "OP_IN" or @ref DataProvider::DP_OP_NOT_IN "DP_OP_NOT_IN"
+        @param args the arguments of the operator
+
+        @return the SQL of the comparison, or @ref nothing if the arguments are not such a column and strings, in which
+        case the generic comparison is used
+
+        @note this method is called by the comparison operators of the expression map; it is not meant to be called
+        directly
+
+        @since PgsqlSqlUtilBase 1.33
+    */
+    *string getStringComparisonExpression(reference<hash<QueryInfo>> info, int role, string op, list<auto> args) {
+        *string sql_op = StringComparisonSql{op};
+        # a value can also be compared with a column
+        int pos = sql_op && !(args[0] instanceof hash<DataProviderFieldReference>) ? 1 : 0;
+        if (!(args[pos] instanceof hash<DataProviderFieldReference>)) {
+            return;
+        }
+        *AbstractColumn col = getWhereColumnIntern(info, args[pos].field);
+        *string cast_type = col ? getConditionCastType(col) : NOTHING;
+        if (!cast_type) {
+            return;
+        }
+        string placeholder = "%v::" + cast_type;
+        if (sql_op) {
+            if (args[1 - pos].typeCode() != NT_STRING) {
+                return;
+            }
+            string column = getExpressionArg(\info, role, args[pos], AbstractDataProviderTypeMap."any");
+            push info.args, args[1 - pos];
+            return pos ? sprintf("%s %s %s", placeholder, sql_op, column)
+                : sprintf("%s %s %s", column, sql_op, placeholder);
+        }
+        list<auto> values = args[1..];
+        # the values of "in" are given as one list or as the other arguments
+        if (op != OP_BETWEEN && values.size() == 1 && values[0].typeCode() == NT_LIST) {
+            values = values[0];
+        }
+        # without a string, or with an expression or another value, the generic comparison is used
+        bool found;
+        foreach auto v in (values) {
+            switch (v.typeCode()) {
+                case NT_STRING:
+                    found = True;
+                    break;
+                case NT_NOTHING:
+                case NT_NULL:
+                    break;
+                default:
+                    return;
+            }
+        }
+        if (!found) {
+            return;
+        }
+        string column = getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+        info.args += values;
+        return op == OP_BETWEEN
+            ? sprintf("%s between %s and %s", column, placeholder, placeholder)
+            : sprintf("%s %s (%s)", column, op == OP_IN ? "in" : "not in", join(",", (map placeholder, values)));
     }
 
     #! Returns @ref True "True" if the column is an array column, or a column of a vector type of pgvector

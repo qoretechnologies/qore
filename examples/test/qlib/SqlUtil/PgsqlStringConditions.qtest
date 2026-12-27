@@ -1,0 +1,380 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a string in a condition is converted to the type of the column that it is compared with
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires SqlUtil
+%requires DataProvider
+%requires DbDataProvider
+%requires PgsqlSqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class PgsqlStringConditionsTest
+
+public class PgsqlStringConditionsTest inherits QUnit::Test {
+    private {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        #! two values for each column type, as the database gives them as text
+        const Values = {
+            "uuid": ("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"),
+            "inet": ("10.0.0.1/32", "10.0.0.2/32"),
+            "cidr": ("10.0.0.0/8", "11.0.0.0/8"),
+            "macaddr": ("08:00:2b:01:02:03", "08:00:2b:01:02:04"),
+            "bit(3)": ("101", "111"),
+            "varbit(5)": ("101", "1111"),
+            "xml": ("<a/>", "<b/>"),
+            "point": ("(1,2)", "(1,3)"),
+            "json": ("{}", "[]"),
+            "jsonb": ("{}", "{\"a\": 1}"),
+            "tsvector": ("'a'", "'b'"),
+            "int4range": ("[1,5)", "[2,5)"),
+            "letter": ("a", "b"),
+            "\"Odd Schema\".\"Odd \"\"Type\"": ("x", "y"),
+            "letter_domain": ("a", "b"),
+            "uuid_domain": ("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"),
+            "pair": ("(1,2)", "(1,3)"),
+        };
+
+        #! types without an equality comparison in the database
+        const UncomparableTypes = {"xml": True, "point": True, "json": True, "letter_domain": True};
+
+        #! types that the driver cannot read
+        const UnreadableTypes = {
+            "tsvector": True, "int4range": True, "letter": True, "\"Odd Schema\".\"Odd \"\"Type\"": True,
+            "letter_domain": True, "pair": True,
+        };
+
+        #! the expression operators and the rows that they select with the first value of the type, of rows with the
+        #! first value, the second one and none
+        const Compare = {
+            DP_SEARCH_OP_EQ: (1,), DP_SEARCH_OP_NE: (2,), DP_SEARCH_OP_LT: (), DP_SEARCH_OP_LE: (1,),
+            DP_SEARCH_OP_GT: (2,), DP_SEARCH_OP_GE: (1, 2),
+        };
+
+        #! the same with the value as the first operand
+        const CompareReversed = {
+            DP_SEARCH_OP_EQ: (1,), DP_SEARCH_OP_NE: (2,), DP_SEARCH_OP_LT: (2,), DP_SEARCH_OP_LE: (1, 2),
+            DP_SEARCH_OP_GT: (), DP_SEARCH_OP_GE: (1,),
+        };
+
+        *Datasource ds;
+    }
+
+    constructor() : Test("PgsqlStringConditions", "1.0", \ARGV, MyOpts) {
+        addTestCase("where clauses", \whereTest());
+        addTestCase("expressions", \expressionTest());
+        addTestCase("updates, deletes and upserts by a key", \keyTest());
+        addTestCase("joins", \joinTest());
+        addTestCase("data providers", \providerTest());
+        addTestCase("other types", \otherTypeTest());
+        addTestCase("values that do not fit", \errorTest());
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "the PostgreSQL connection string", OptionColumn);
+    }
+
+    globalSetUp() {
+        if (*string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(connstr, "PgsqlStringConditions");
+            ds = new Datasource(connstr);
+        }
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+            ds.close();
+        }
+        PgsqlRunSchema::teardown();
+    }
+
+    setUp() {
+        if (!ds) {
+            testSkip("no PostgreSQL connection; set QORE_DB_CONNSTR_PGSQL or use --conn");
+        }
+        ds.exec("create type letter as enum ('a', 'b')");
+        ds.exec("create domain letter_domain as letter");
+        ds.exec("create domain uuid_domain as uuid");
+        ds.exec("create type pair as (a integer, b integer)");
+        # a type outside the schemas that the connection searches; the transaction is rolled back
+        ds.exec("create schema \"Odd Schema\"");
+        ds.exec("create type \"Odd Schema\".\"Odd \"\"Type\" as enum ('x', 'y')");
+    }
+
+    tearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    #! creates the table with a row with each value and one without a value
+    private AbstractTable createTable(string type) {
+        ds.exec("create table string_conditions (id integer primary key, v " + type + ")");
+        AbstractTable t = (new Table(ds, "string_conditions")).getTable();
+        t.insert({"id": (1, 2, 3), "v": (Values{type}[0], Values{type}[1], NULL)});
+        return t;
+    }
+
+    private dropTable() {
+        ds.exec("drop table string_conditions");
+    }
+
+    private static hash<DataProviderExpression> exp(string op, auto args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    #! returns the IDs of the rows that the condition selects
+    private static list<auto> ids(AbstractTable t, hash<auto> cond) {
+        return map $1.id, t.selectRows({"columns": ("id",), "where": cond, "orderby": "id"});
+    }
+
+    whereTest() {
+        foreach hash<auto> i in (Values.pairIterator()) {
+            if (UncomparableTypes{i.key}) {
+                continue;
+            }
+            AbstractTable t = createTable(i.key);
+            on_exit dropTable();
+            (string a, string b) = i.value;
+            foreach hash<auto> h in ((
+                {"cond": a, "ids": (1,)},
+                {"cond": op_eq(b), "ids": (2,)},
+                # op_ne() is also true for a row without a value
+                {"cond": op_ne(a), "ids": (2, 3)},
+                {"cond": op_lt(b), "ids": (1,)},
+                {"cond": op_le(b), "ids": (1, 2)},
+                {"cond": op_gt(a), "ids": (2,)},
+                {"cond": op_ge(a), "ids": (1, 2)},
+                {"cond": op_between(a, a), "ids": (1,)},
+                {"cond": op_between(a, b), "ids": (1, 2)},
+                {"cond": op_not(op_eq(a)), "ids": (2,)},
+                {"cond": op_in(a, b), "ids": (1, 2)},
+                {"cond": NULL, "ids": (3,)},
+                {"cond": op_ne(NULL), "ids": (1, 2)},
+            )) {
+                assertEq(h.ids, PgsqlStringConditionsTest::ids(t, {"v": h.cond}), sprintf("%s: %y", i.key, h.cond));
+            }
+            assertEq((1, 2), PgsqlStringConditionsTest::ids(t, wop_or({"v": a}, {"v": b})), i.key + ": or");
+            assertEq((), PgsqlStringConditionsTest::ids(t, {"v": a, "0:v": b}), i.key + ": twice");
+        }
+    }
+
+    expressionTest() {
+        hash<DataProviderFieldReference> v = <DataProviderFieldReference>{"field": "v"};
+        foreach hash<auto> i in (Values.pairIterator()) {
+            if (UncomparableTypes{i.key}) {
+                continue;
+            }
+            AbstractTable t = createTable(i.key);
+            on_exit dropTable();
+            (string a, string b) = i.value;
+            foreach hash<auto> h in (Compare.pairIterator()) {
+                assertEq(h.value, PgsqlStringConditionsTest::ids(t, PgsqlStringConditionsTest::exp(h.key, (v, a))),
+                    sprintf("%s: column %s value", i.key, h.key));
+            }
+            foreach hash<auto> h in (CompareReversed.pairIterator()) {
+                assertEq(h.value, PgsqlStringConditionsTest::ids(t, PgsqlStringConditionsTest::exp(h.key, (a, v))),
+                    sprintf("%s: value %s column", i.key, h.key));
+            }
+            foreach hash<auto> h in ((
+                {"op": DP_SEARCH_OP_BETWEEN, "args": (v, a, b), "ids": (1, 2)},
+                {"op": DP_SEARCH_OP_BETWEEN, "args": (v, b, b), "ids": (2,)},
+                {"op": DP_SEARCH_OP_IN, "args": (v, (a, b)), "ids": (1, 2)},
+                {"op": DP_SEARCH_OP_IN, "args": (v, b), "ids": (2,)},
+                {"op": DP_SEARCH_OP_IN, "args": (v, a, b), "ids": (1, 2)},
+                {"op": DP_SEARCH_OP_IN, "args": (v, (b, NULL)), "ids": (2,)},
+                {"op": DP_SEARCH_OP_IN, "args": (v, ()), "ids": ()},
+                {"op": DP_OP_NOT_IN, "args": (v, (a,)), "ids": (2,)},
+                {"op": DP_OP_NOT_IN, "args": (v, a, b), "ids": ()},
+                {"op": DP_SEARCH_OP_EQ, "args": (v, NULL), "ids": (3,)},
+                {"op": DP_SEARCH_OP_EQ, "args": (v, v), "ids": (1, 2)},
+                {"op": DP_SEARCH_OP_NOT, "args": (PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ, (v, a)),),
+                    "ids": (2,)},
+                {"op": DP_OP_AND, "args": (PgsqlStringConditionsTest::exp(DP_SEARCH_OP_GE, (v, a)),
+                    PgsqlStringConditionsTest::exp(DP_SEARCH_OP_IN, (v, (b, a))),
+                    PgsqlStringConditionsTest::exp(DP_SEARCH_OP_NE, (a, v))), "ids": (2,)},
+            )) {
+                assertEq(h.ids, PgsqlStringConditionsTest::ids(t, PgsqlStringConditionsTest::exp(h.op, h.args)),
+                    sprintf("%s: %s %y", i.key, h.op, h.args));
+            }
+        }
+    }
+
+    keyTest() {
+        foreach string type in (("uuid", "inet", "macaddr", "letter", "\"Odd Schema\".\"Odd \"\"Type\"", "int4range")) {
+            (string a, string b) = Values{type};
+            ds.exec("create table string_conditions (v " + type + " primary key, n integer)");
+            on_exit dropTable();
+            AbstractTable t = (new Table(ds, "string_conditions")).getTable();
+            t.insert({"v": (a, b), "n": (1, 2)});
+            assertEq(1, t.update({"n": 5}, {"v": a}), type);
+            assertEq((5, 2), map $1.n, ds.selectRows("select n from string_conditions order by v"), type + ": update");
+            foreach hash<auto> s in (AbstractTable::UpsertStrategyMap.pairIterator()) {
+                int code = s.key.toInt();
+                if (code == AbstractTable::UpsertInsertOnly
+                    || (code == AbstractTable::UpsertSelectFirst && UnreadableTypes{type})) {
+                    continue;
+                }
+                t.upsert({"v": b, "n": 10 + code}, code);
+                assertEq((5, 10 + code), map $1.n, ds.selectRows("select n from string_conditions order by v"),
+                    type + ": " + s.value);
+            }
+            assertEq((5,), map $1.n, t.selectRows({"columns": ("n",), "where": {"v": a}}), type + ": select");
+            if (!UnreadableTypes{type}) {
+                assertEq(5, t.findSingle({"v": a}).n, type + ": findSingle");
+                assertEq(5, t.find(a).n, type + ": find by value");
+                assertEq(5, t.find({"v": a}).n, type + ": find by hash");
+                assertEq(NOTHING, t.find({"v": a, "n": 6}), type + ": find by hash with another column");
+                assertEq((5,), map $1.n, t.find((a,)), type + ": find by list");
+            }
+            assertEq(1, t.del({"v": a}), type);
+            assertEq(1, t.del(PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ,
+                (<DataProviderFieldReference>{"field": "v"}, b))), type);
+            assertEq(0, t.rowCount(), type + ": delete");
+        }
+
+        # a key of a type that is converted by its declaration and one that is not; "delete_others" looks them up
+        ds.exec("create table string_conditions (u uuid, m numeric(5,1), n integer, primary key (u, m))");
+        on_exit dropTable();
+        AbstractTable t = (new Table(ds, "string_conditions")).getTable();
+        (string a, string b) = Values.uuid;
+        t.insert({"u": (a, b), "m": (1.5n, 2.5n), "n": (1, 2)});
+        # the key as given is not the text that the database returns for it
+        t.upsertFromIterator(({"u": "{" + a + "}", "m": 1.52n, "n": 9},).iterator(),
+            AbstractTable::UpsertUpdateFirst, {"delete_others": True});
+        assertEq(({"m": 1.5n, "n": 9},), ds.selectRows("select m, n from string_conditions"), "delete_others");
+    }
+
+    joinTest() {
+        AbstractTable t = createTable("uuid");
+        on_exit dropTable();
+        ds.exec("create table string_conditions_2 (id integer primary key, k letter, v text)");
+        on_exit ds.exec("drop table string_conditions_2");
+        Table other(ds, "string_conditions_2");
+        other.insert({"id": (1, 2), "k": ("a", "b"), "v": ("x", "y")});
+        (string a, string b) = Values.uuid;
+        # the type is that of the column of the table that the alias names: both have a column "v"
+        foreach hash<auto> h in ((
+            {"cond": {"t2.k": "b"}, "ids": (2,)},
+            {"cond": {"t2.v": "x"}, "ids": (1,)},
+            {"cond": {"v": b}, "ids": (2,)},
+            {"cond": {"v": a, "t2.k": "b"}, "ids": ()},
+        )) {
+            string sql;
+            list<auto> rows = t.selectRows({"columns": ("id",),
+                "join": join_inner(other.getTable(), "t2", {"id": "id"}), "where": h.cond, "orderby": "id"}, \sql);
+            assertEq(h.ids, map $1.id, rows, sprintf("%y: %s", h.cond, sql));
+        }
+        # a condition of the join
+        assertEq((2,), map $1.id, t.selectRows({"columns": ("id",),
+            "join": join_inner(other.getTable(), "t2", {"id": "id"}, {"k": "b"})}));
+        # it names the column of the joined table, also when the first table has a column with the name
+        assertEq((1,), map $1.id, t.selectRows({"columns": ("id",),
+            "join": join_inner(other.getTable(), "t2", {"id": "id"}, {"v": "x"})}));
+        assertEq((2,), map $1.id, other.selectRows({"columns": ("id",),
+            "join": join_inner(t, "t2", {"id": "id"}, {"v": b})}));
+    }
+
+    providerTest() {
+        hash<DataProviderFieldReference> v = <DataProviderFieldReference>{"field": "v"};
+        foreach string type in (("uuid", "inet", "macaddr", "uuid_domain")) {
+            (string a, string b) = Values{type};
+            AbstractTable t = createTable(type);
+            on_exit dropTable();
+            DbTableDataProvider provider(t);
+            foreach hash<auto> h in ((
+                {"cond": {"v": a}, "ids": (1,)},
+                {"cond": {"v": op_gt(a)}, "ids": (2,)},
+                {"cond": PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ, (v, b)), "ids": (2,)},
+                {"cond": PgsqlStringConditionsTest::exp(DP_SEARCH_OP_IN, (v, (a, b))), "ids": (1, 2)},
+            )) {
+                assertEq(h.ids, map $1.id, provider.searchRecords(h.cond, {"orderby": "id"}),
+                    sprintf("%s: %y", type, h.cond));
+            }
+            assertEq(1, provider.updateRecords({"id": 7}, {"v": a}), type + ": update");
+            assertEq(1, provider.deleteRecords({"v": b}), type + ": delete");
+            assertEq((3, 7), map $1.id, ds.selectRows("select id from string_conditions order by id"), type);
+        }
+    }
+
+    otherTypeTest() {
+        hash<DataProviderFieldReference> v = <DataProviderFieldReference>{"field": "v"};
+        # PostgreSQL compares these types with the bound value itself: the SQL has no conversion
+        foreach hash<auto> i in ({
+            "text": "ab", "varchar(5)": "ab", "char(2)": "ab", "name": "ab", "\"char\"": "a", "integer": 5,
+            "numeric(10,2)": 1.5n, "boolean": True, "date": 2001-02-03, "timestamptz": 2001-02-03T04:05:06Z,
+        }.pairIterator()) {
+            ds.exec("create table string_conditions (id integer primary key, v " + i.key + ")");
+            on_exit dropTable();
+            AbstractTable t = (new Table(ds, "string_conditions")).getTable();
+            t.insert({"id": 1, "v": i.value});
+            foreach hash<auto> cond in ({"v": i.value}, {"v": op_ge(i.value)}, {"v": op_between(i.value, i.value)},
+                    PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ, (v, i.value)),
+                    PgsqlStringConditionsTest::exp(DP_SEARCH_OP_IN, (v, (i.value,)))) {
+                string sql;
+                assertEq(({"id": 1},), t.selectRows({"columns": ("id",), "where": cond}, \sql), i.key);
+                assertRegex("%v", sql, i.key);
+                assertNRegex("::", sql, i.key);
+            }
+        }
+        # a string is not cut to the length of the type
+        ds.exec("create table string_conditions (id integer primary key, v \"char\", b bit(3))");
+        on_exit dropTable();
+        AbstractTable t = (new Table(ds, "string_conditions")).getTable();
+        t.insert({"id": 1, "v": "a", "b": "101"});
+        assertEq((), PgsqlStringConditionsTest::ids(t, {"v": "ab"}));
+        assertEq((), PgsqlStringConditionsTest::ids(t, {"b": "1011"}));
+        assertEq((1,), PgsqlStringConditionsTest::ids(t, {"b": "101"}));
+
+        # a string compared with a "citext" column distinguishes upper and lower case, as before
+        if (ds.selectRow("select 1 from pg_available_extensions where name = 'citext'")) {
+            ds.exec("create extension if not exists citext with schema public");
+            ds.exec("create table string_conditions_2 (id integer primary key, v public.citext)");
+            on_exit ds.exec("drop table string_conditions_2");
+            t = (new Table(ds, "string_conditions_2")).getTable();
+            t.insert({"id": (1, 2), "v": ("ab", "AB")});
+            assertEq((1,), PgsqlStringConditionsTest::ids(t, {"v": "ab"}));
+            assertEq((2,), PgsqlStringConditionsTest::ids(t,
+                PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ, (v, "AB"))));
+        }
+    }
+
+    errorTest() {
+        hash<DataProviderFieldReference> v = <DataProviderFieldReference>{"field": "v"};
+        foreach string type in (("uuid", "letter", "inet")) {
+            AbstractTable t = createTable(type);
+            on_exit dropTable();
+            foreach hash<auto> cond in ({"v": "?"}, {"v": op_in("?")},
+                    PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ, (v, "?"))) {
+                ds.exec("savepoint wrong_value");
+                assertThrows("DBI:PGSQL:ERROR", "invalid input", sub () { t.selectRows({"where": cond}); }, NOTHING,
+                    type);
+                ds.exec("rollback to savepoint wrong_value");
+            }
+        }
+        # a string is not converted to a number
+        ds.exec("create table string_conditions (id integer primary key, v integer)");
+        on_exit dropTable();
+        AbstractTable t = (new Table(ds, "string_conditions")).getTable();
+        ds.exec("savepoint wrong_value");
+        assertThrows("DBI:PGSQL:ERROR", "operator does not exist: integer = text", sub () {
+            t.selectRows({"where": {"v": "5"}});
+        });
+        ds.exec("rollback to savepoint wrong_value");
+    }
+}

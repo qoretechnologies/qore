@@ -5768,6 +5768,9 @@
     - a string inserted, updated or upserted in a PostgreSQL column of a type such as \c uuid, \c inet, \c bit, \c xml or
       an enumeration is converted to that type; the server refused it before (see @ref pgsqlsqlutilbasev1_32
       "PgsqlSqlUtilBase v1.32", <a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+    - a string compared with a PostgreSQL column of such a type in a where clause, a join, an expression or a key is
+      converted to that type; the server refused it before (see @ref pgsqlsqlutilbasev1_33 "PgsqlSqlUtilBase v1.33",
+      <a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
     - PostgreSQL tables no longer list the indexes backing primary keys and unique constraints as separate indexes
       when the indexes load first (see @ref pgsqlsqlutilbasev1_23 "PgsqlSqlUtilBase v1.23",
       <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)

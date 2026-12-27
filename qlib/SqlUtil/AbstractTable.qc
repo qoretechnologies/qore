@@ -5573,6 +5573,20 @@ table.insert(row);
         return "%v";
     }
 
+    #! Returns the placeholder of a value that a key column is compared with, in find() and in an upsert
+    /** The default implementation returns \c "%v"; a driver whose database does not compare a string with the type of a
+        column by itself overrides it (ex: PostgreSQL's \c uuid)
+
+        @param column the name of the column
+
+        @return the placeholder for the value in SQL
+
+        @since %SqlUtil 3.36
+    */
+    private string getKeyValuePlaceholder(string column) {
+        return "%v";
+    }
+
     private hash<auto> getPlaceholdersAndValues(hash<auto> row) {
         hash<auto> im;
         # placeholder list
@@ -7455,7 +7469,9 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
                     continue;
                 }
                 *string ct = casts{col} ? getDeleteOthersKeyCastType(casts{col}, v) : NOTHING;
-                cond += cn + " = " + (ct ? getKeyCastExpr("%v", ct) : "%v");
+                cond += cn + " = " + (ct
+                    ? getKeyCastExpr("%v", ct)
+                    : (v.typeCode() == NT_STRING ? getKeyValuePlaceholder(col) : "%v"));
                 push args, v;
             }
             conds += "(" + cond.join(" and ") + ")";
@@ -8693,7 +8709,8 @@ string sql = table.getSelectSql(sh, \args);
                 "args": info.args,
             };
             on_success info.args = join_info.args;
-            jel += jt.getWhereClauseListIntern(\join_info, jh.cond, an);
+            # the condition names columns of the joined table
+            jel += t.getWhereClauseListIntern(\join_info, jh.cond, an);
         }
 
         return sprintf(" %s join %s%s on (%s)", JopMap{jh.jop}, t.getSelectSqlName(jh.opt),
@@ -12272,7 +12289,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     */
     private string getUpsertValuePlaceholder(Columns cols, hash<auto> example_row, string col) {
         *string ct = getUpsertKeyCastType(cols, example_row, col);
-        return ct ? getKeyCastExpr("%v", ct) : "%v";
+        return ct ? getKeyCastExpr("%v", ct) : getKeyValuePlaceholder(col);
     }
 
     #! returns the type that an upsert converts the bound value of a key column to, or @ref nothing (issue #6676)
@@ -17036,7 +17053,8 @@ string sql = table.getAlignSqlString(table2);
     *hash find(auto id) {
         string cname = getPrimaryKeyColumn();
 
-        return ds.selectRow("select * from %s where %s = %v", getSqlName(), getColumnSqlName(cname), id);
+        return ds.vselectRow(sprintf("select * from %s where %s = %s", getSqlName(), getColumnSqlName(cname),
+            id.typeCode() == NT_STRING ? getKeyValuePlaceholder(cname) : "%v"), (id,));
     }
 
     #! finds rows in the table with the given primary key values; if no row matches any primary key value passed then @ref nothing is returned
@@ -17115,7 +17133,8 @@ string sql = table.getAlignSqlString(table2);
         # only a column that takes a list as its value can be compared with one
         sql += foldl $1 + " and " + $2, (map row{$1} instanceof list<auto>
             ? getFindListSql($1, row{$1})
-            : sprintf("%s = %v", getColumnSqlName($1)), keys row);
+            : sprintf("%s = %s", getColumnSqlName($1),
+                row{$1}.typeCode() == NT_STRING ? getKeyValuePlaceholder($1) : "%v"), keys row);
         return ds.vselectRow(sql, row.values());
     }
 

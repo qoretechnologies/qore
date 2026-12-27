@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.35";
+    version = "3.36";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_36 SqlUtil v3.36
+    - a key value given as a string to @ref SqlUtil::AbstractTable::find() "AbstractTable::find()" and to an upsert is
+      converted to the type of a column that the database does not compare with a string by itself (ex: \c uuid on
+      PostgreSQL), and the condition of a join uses the types of the columns of the joined table
+      (<a href="https://github.com/qoretechnologies/qore/issues/10279">issue 10279</a>)
 
     @section sqlutilv3_35 SqlUtil v3.35
     - the default value of a data field for a column (@ref SqlUtil::AbstractTable::getColumnDataField()
