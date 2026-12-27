@@ -85,6 +85,8 @@ class MapperBulkFlushTest inherits QUnit::Test {
         addTestCase("submapper bulk flush, reuse, double-flush idempotency, and error discard", \submapperBulkTest());
         addTestCase("direct submit caught error preserves earlier records; pipeline discards them",
             \directSubmitCaughtErrorTest());
+        addTestCase("pipeline deleted without waitDone or abort discards buffered bulk output",
+            \pipelineDeletedWithoutEndTest());
         set_return_value(main());
     }
 
@@ -359,6 +361,41 @@ class MapperBulkFlushTest inherits QUnit::Test {
             assertEq(0, out.created.size(), sprintf("pipeline wrote nothing after 3rd-record error (sync=%y)", sync));
             m.flushOutput();
             assertEq(0, out.created.size(), sprintf("pipeline discarded buffer after 3rd-record error (sync=%y)", sync));
+        }
+    }
+
+    pipelineDeletedWithoutEndTest() {
+        foreach bool sync in (False, True) {
+            BulkTestProvider out();
+            Counter processed(3);
+            Mapper m({"a": {"type": "int", "code": int sub (auto v, hash<auto> rec) {
+                if (v < 3) {
+                    processed.dec();
+                }
+                return v;
+            }}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            {
+                DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": sync});
+                p.append(m);
+                p.submit({"a": 0});
+                p.submit({"a": 1});
+                p.submit({"a": 2});
+                # Wait until all 3 records are buffered in m before deleting the pipeline without waitDone/abort
+                assertEq(0, processed.waitForZero(5s), sprintf("first 3 records buffered (sync=%y)", sync));
+                delete p;
+            }
+            assertEq(0, out.created.size(), sprintf("deleted pipeline wrote nothing (sync=%y)", sync));
+            # Reusing the same mapper in a new pipeline must write only the new records, not [0, 1, 2]
+            DataProviderPipeline p2(<PipelineOptionInfo>{"synchronous": sync});
+            p2.append(m);
+            p2.submit({"a": 100});
+            p2.submit({"a": 101});
+            p2.waitDone();
+            assertEq((100, 101), (map $1.a, out.created),
+                sprintf("reused mapper after deleted pipeline writes only new records (sync=%y)", sync));
         }
     }
 }

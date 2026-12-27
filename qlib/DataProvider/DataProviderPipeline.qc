@@ -3036,6 +3036,9 @@ public class DataProviderPipeline {
             cnt.done();
         }
         cnt.wait();
+        if (locked) {
+            discardProcessorsIntern();
+        }
         if (metrics_collector && !metrics_collector.isShutDown()) {
             metrics_collector.forceCallback();
             metrics_collector.shutdown();
