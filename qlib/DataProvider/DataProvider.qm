@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.51";
+    version = "3.59";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2403,6 +2403,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_59 DataProvider v3.59
+    - columnar filters, the group-by processor and processors that work on blocks give a DataFrame also for a DataFrame
+      that is lent to a sandboxed Program that cannot use reflection, instead of \c REFLECTION-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section dataprovider_v3_51 DataProvider v3.51
     - data types also convert enum and code values in a sandboxed Program that cannot use reflection
