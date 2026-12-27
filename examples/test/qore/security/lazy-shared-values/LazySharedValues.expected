@@ -31,6 +31,7 @@ the tenant after the pause: builds: 8
 the host builds it: "fails", "failing value"; then the tenant: "fails", "failing value"
 an error that the caller's state causes: ["SANDBOX-TIMEOUT", "SANDBOX-TIMEOUT", "SANDBOX-TIMEOUT"], builds: 3
 a thread that is refused: ["THREAD-CREATION-FAILURE", "THREAD-CREATION-FAILURE", "THREAD-CREATION-FAILURE"], builds: 3
+a short error: host: "E1", tenant: E1, builds: 6, the description: True
 a check that the caller's state stops: ["SHARED-INIT-ERROR", "\"check-stopped\""], builds: 2
 a publication that the caller's state stops (check): SANDBOX-REGISTRATION-ERROR; the next caller: "published check", builds: 2
 a publication that the caller's state stops (marks): SANDBOX-REGISTRATION-ERROR; the next caller: "published marks", builds: 2

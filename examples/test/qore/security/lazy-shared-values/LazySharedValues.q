@@ -358,6 +358,12 @@ string sub try_host(code c, *softlist<auto> args) {
         LazySharedProbe::Probe::builds("fails-for-caller"));
     errs = map tenant.callFunction("get_key", "no-thread"), xrange(3);
     printf("a thread that is refused: %y, builds: %d\n", errs, LazySharedProbe::Probe::builds("no-thread"));
+    # an error with a short code and a short text; the host's builds make the pause the longest one
+    errs = map try_host(\LazySharedProbe::Probe::get(), "fails-short"), xrange(6);
+    printf("a short error: host: %y, tenant: %s, builds: %d, the description: %y\n", errs.last(),
+        tenant.callFunction("get_key", "fails-short"), LazySharedProbe::Probe::builds("fails-short"),
+        tenant.callFunction("failure_desc", "fails-short")
+            =~ /^no; the build failed before; .* tried again after a pause of at most 10 seconds$/);
     # a limit of the calling code that stops the check of the value gives the error of a value that is refused
     errs = map tenant.callFunction("get_key", "check-stopped"), xrange(2);
     printf("a check that the caller's state stops: %y, builds: %d\n", errs,

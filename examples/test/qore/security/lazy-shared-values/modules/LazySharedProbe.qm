@@ -39,7 +39,7 @@ public class Probe {
         #! the keys that the builder knows
         const Keys = ("tenant", "restricted", "trusted", "deputy", "hidden", "module-thread", "race", "fail-once",
             "self", "tenant-object", "cycA", "cycB", "fails", "fails-for-caller", "no-thread",
-            "check-stopped");
+            "check-stopped", "fails-short");
 
         #! the limit in ms of each wait of the test, after which it fails instead of hanging
         const WaitTimeout = 120000;
@@ -282,6 +282,8 @@ public class Probe {
                     throw "BUILD-FAILED", "the first build fails";
                 }
                 break;
+            case "fails-short":
+                throw "E1", "no";
             case "fails":
                 if (fails) {
                     throw "BUILD-FAILED", sprintf("build %d fails", Probe::builds(key));

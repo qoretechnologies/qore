@@ -518,20 +518,21 @@ void QoreLazySharedBase::keepFailure(const std::string& key, ExceptionSink* xsin
     // no exception: the builder ended its thread
     const QoreValue err = xsink->getExceptionErr();
     const QoreValue desc = xsink->getExceptionDesc();
-    if (err.getType() != NT_STRING) {
+    // a short code or text can be stored in the value itself
+    const QoreStringDataHelper e(err);
+    if (!e) {
         return;
     }
     try {
-        const QoreStringNode* e = err.get<const QoreStringNode>();
-        std::string err_str(e->c_str(), e->size());
+        std::string err_str(e.c_str(), e.size());
         if (lazy_shared_failure_of_caller(err_str)) {
             return;
         }
         lazy_shared_cut_text(err_str, MAX_FAILURE_ERR);
         std::string desc_str;
         if (desc.getType() == NT_STRING) {
-            const QoreStringNode* d = desc.get<const QoreStringNode>();
-            TempEncodingHelper utf8(d, QCS_UTF8, nullptr);
+            QoreStringNodeValueHelper d(desc);
+            TempEncodingHelper utf8(*d, QCS_UTF8, nullptr);
             if (utf8) {
                 desc_str.assign(utf8->c_str(), utf8->size());
                 lazy_shared_cut_text(desc_str, MAX_FAILURE_DESC);
