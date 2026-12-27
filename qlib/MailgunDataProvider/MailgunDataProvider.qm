@@ -637,7 +637,7 @@ printf("Sent: %s\n", result.id);
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
     - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the
       webhook signing key from the client, and the domain and region from the client's options, unless they are given
-      as options of their own; \c apikey is only required if the client has no key
+      as options of their own with a value; \c apikey is only required if the client has no key
       (<a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
 
     @subsection mailgundataproviderv1_5 MailgunDataProvider v1.5

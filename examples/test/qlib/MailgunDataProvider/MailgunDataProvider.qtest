@@ -90,6 +90,21 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Options with an API key only
+hashdecl MailgunTestKeyOnly {
+    string apikey;
+}
+
+#! Options with a domain only
+hashdecl MailgunTestDomainOnly {
+    string api_domain;
+}
+
+#! Options with the options of the client only
+hashdecl MailgunTestClientOnly {
+    hash<auto> mailgunrestclient_options;
+}
+
 public class MailgunDataProviderTest inherits QUnit::Test {
     private {
         string local_url;
@@ -193,9 +208,38 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq("other.example.com", prov.getApiDomain());
         assertRegex("api.mailgun.net", prov.getRestClient().getUrl());
 
+        # the domain of the client
+        prov = new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient": rest});
+        assertEq("mg.example.com", prov.getApiDomain());
+
+        # an option without a value does not replace the client's
+        foreach auto none in (("", NOTHING)) {
+            foreach hash<auto> opts in ({"mailgunrestclient_options": client_opts}, {"mailgunrestclient": rest}) {
+                string label = sprintf("%y, %y", opts.firstKey(), none);
+                prov = new MailgunDataProvider::MailgunDataProvider(opts + {"apikey": none, "api_domain": none});
+                assertEq("k1", prov.getWebhookSigningKey(), label);
+                assertEq("k1", prov.getRestClient().getConstructorOptions().password, label);
+                assertEq("mg.example.com", prov.getApiDomain(), label);
+            }
+        }
+
+        # typed hashes that have only some of the options
+        prov = new MailgunDataProvider::MailgunDataProvider(<MailgunTestKeyOnly>{"apikey": "k3"});
+        assertEq("k3", prov.getWebhookSigningKey());
+        prov = new MailgunDataProvider::MailgunDataProvider(<MailgunTestClientOnly>{
+            "mailgunrestclient_options": client_opts});
+        assertEq(("k1", "mg.example.com"), (prov.getWebhookSigningKey(), prov.getApiDomain()));
+        prov = new MailgunDataProvider::MailgunDataProvider({
+            "mailgunrestclient_options": <MailgunTestKeyOnly>{"apikey": "k3"}});
+        assertEq("k3", prov.getWebhookSigningKey());
+        prov = new MailgunDataProvider::MailgunDataProvider({"apikey": "k3",
+            "mailgunrestclient_options": <MailgunTestDomainOnly>{"api_domain": "mg.example.com"}});
+        assertEq(("k3", "mg.example.com"), (prov.getWebhookSigningKey(), prov.getApiDomain()));
+
         # the key is required if there is none
         foreach hash<auto> opts in ({}, {"mailgunrestclient_options": {"api_region": "EU"}},
-                {"mailgunrestclient_options": {"apikey": ""}}) {
+                {"mailgunrestclient_options": {"apikey": ""}},
+                {"mailgunrestclient_options": <MailgunTestDomainOnly>{"api_domain": "mg.example.com"}}) {
             assertThrows("CONSTRUCTOR-ERROR", "apikey", sub () { new MailgunDataProvider::MailgunDataProvider(opts); });
         }
     }

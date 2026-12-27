@@ -131,33 +131,40 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     #! Creates the object with options
     /** The \c apikey option is only required if neither the \c mailgunrestclient option nor an API key in the
         \c mailgunrestclient_options option is given.  The webhook signing key is the \c apikey option, if given, or the
-        API key of the REST client
+        API key of the REST client; the domain and the region are those of the REST client's options unless they are
+        given.  An option without a value counts as not given
     */
     constructor(*hash<auto> options) {
         hash<string, hash<DataProviderOptionInfo>> supported = BaseConstructorOptions;
-        if (options.mailgunrestclient || (options.mailgunrestclient_options.typeCode() == NT_HASH
-            && options.mailgunrestclient_options.apikey)) {
+        # plain copies: a key that a typed hash of the caller does not have cannot be read from it
+        hash<auto> opts += options;
+        hash<auto> client_opts;
+        if (opts.mailgunrestclient_options.typeCode() == NT_HASH) {
+            client_opts += opts.mailgunrestclient_options;
+        }
+        if (opts.mailgunrestclient || client_opts.apikey) {
             supported.apikey.required = False;
         }
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", supported, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", supported, opts);
         if (copts.mailgunrestclient) {
             rest = copts.mailgunrestclient;
-            api_domain = copts.api_domain;
+            hash<auto> rest_opts = rest.getConstructorOptions();
+            api_domain = copts.api_domain ? copts.api_domain : rest_opts.api_domain;
             if (copts.apikey) {
                 webhook_signing_key = copts.apikey;
             } else {
-                webhook_signing_key = rest.getConstructorOptions().password;
+                webhook_signing_key = rest_opts.password;
                 # the key is the client's: the provider has no owner of its own (qore#7945)
                 remove secret_owner;
             }
             return;
         }
-        hash<auto> client_opts = {} + copts.mailgunrestclient_options;
         # the default region does not replace the region of the client's options
-        if (options.api_region || !client_opts.api_region) {
+        if (opts.api_region || !client_opts.api_region) {
             client_opts.api_region = copts.api_region;
         }
-        client_opts += copts{"apikey", "api_domain"};
+        # nor does an option without a value replace the client's
+        client_opts += map {$1: copts{$1}}, ("apikey", "api_domain"), copts{$1};
         rest = new MailgunRestClient::MailgunRestClientIo(client_opts);
         webhook_signing_key = client_opts.apikey;
         api_domain = client_opts.api_domain;
