@@ -1,0 +1,341 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# LZ4 streams have the LZ4 frame format and hold data of any size, written and read in calls of any size (qore#10302)
+
+%enable-debug
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class Lz4StreamTest
+
+class Lz4StreamTest inherits QUnit::Test {
+    private {
+        const SmallSizes = (0, 1, 15, 16, 17) + range(4095, 4161) + (5000, 16000);
+        const LargeSizes = (65535, 65536, 65537, 1024 * 1024);
+
+        #! The sizes of the parts for data written or read in many calls
+        const PartSizes = (1, 17, 1000, 4096, 5000);
+
+        #! The magic number at the start of an LZ4 frame
+        const FrameMagic = <04224d18>;
+
+        #! "LZ4 frame " 20 times as made by LZ4F_compressFrame() without any optional field
+        const FrameMinimal = <04224d1860408214000000af4c5a34206672616d65200a00a65072616d652000000000>;
+        #! The same data with independent blocks of up to 4 MB, checksums of the blocks and the data and the data size
+        const FrameFull = <04224d187c40c8000000000000002c14000000af4c5a34206672616d65200a00a65072616d6520215a7edf00000000afae741a>;
+
+        #! Data that cannot be compressed, and data that can
+        hash<string, binary> sources = {
+            "random": get_random_bytes(1024 * 1024),
+            "text": getText(1024 * 1024),
+        };
+    }
+
+    constructor() : Test("Lz4StreamTest", "1.0", \ARGV) {
+        addTestCase("sizes", \sizesTest());
+        addTestCase("data written and read in many calls", \partsTest());
+        addTestCase("frame format", \formatTest());
+        addTestCase("acceleration", \accelerationTest());
+        addTestCase("truncated data", \truncatedTest());
+        addTestCase("changed data", \changedTest());
+        addTestCase("extra data", \extraDataTest());
+        addTestCase("skippable frames", \skippableFrameTest());
+        addTestCase("maximum size", \maxSizeTest());
+        addTestCase("end of the stream", \endTest());
+        addTestCase("compression and encryption", \encryptionTest());
+
+        set_return_value(main());
+    }
+
+    sizesTest() {
+        foreach hash<auto> i in (sources.pairIterator()) {
+            list<string> failed = ();
+            foreach int size in (SmallSizes + LargeSizes) {
+                binary plain = i.value.substr(0, size);
+                foreach hash<auto> c in ({
+                    "output": compressOutput(plain),
+                    "input": compressInput(plain),
+                }.pairIterator()) {
+                    if (decompressOutput(c.value) != plain) {
+                        failed += sprintf("%d: %s stream to output stream", size, c.key);
+                    }
+                    if (decompressInput(c.value) != plain) {
+                        failed += sprintf("%d: %s stream to input stream", size, c.key);
+                    }
+                    # data that cannot be compressed is stored with a header for each block of 64 KB
+                    if (c.value.size() > size + 64 + size / 4096) {
+                        failed += sprintf("%d: %s stream has %d bytes", size, c.key, c.value.size());
+                    }
+                }
+            }
+            assertEq((), failed, i.key);
+        }
+        # the parts are compressed as well as all the text at once with lz4(), which has no header or checksum
+        assertLt(lz4(sources.text).size() * 101 / 100, compressOutput(sources.text).size());
+    }
+
+    partsTest() {
+        foreach hash<auto> i in (sources.pairIterator()) {
+            binary plain = i.value.substr(0, 150000);
+            binary compressed = compressOutput(plain);
+            foreach int part in (PartSizes) {
+                string label = sprintf("%s in parts of %d bytes", i.key, part);
+                assertTrue(decompressOutput(compressOutput(plain, part)) == plain, label + " compressed");
+                assertTrue(decompressOutput(compressed, part) == plain, label + " decompressed");
+                assertTrue(readAll(new TransformInputStream(new BinaryInputStream(compressed),
+                    get_decompressor(COMPRESSION_ALG_LZ4)), part) == plain, label + " read");
+            }
+        }
+
+        # calls of different sizes, and empty ones
+        BinaryOutputStream out();
+        TransformOutputStream os(out, get_compressor(COMPRESSION_ALG_LZ4));
+        binary plain = sources.random.substr(0, 300000);
+        int offset = 0;
+        foreach int size in ((0, 1, 200000, 0, 70000, 5, 29994)) {
+            os.write(size ? plain.substr(offset, size) : binary());
+            offset += size;
+        }
+        assertEq(plain.size(), offset);
+        os.close();
+        assertTrue(decompressOutput(out.getData()) == plain, "calls of different sizes");
+    }
+
+    formatTest() {
+        assertEq(FrameMagic, compressOutput(binary("abc")).substr(0, 4));
+        assertEq(FrameMagic, compressOutput(binary()).substr(0, 4), "a stream without data is a complete frame");
+
+        # frames of other programs with other options
+        binary plain = binary(strmul("LZ4 frame ", 20));
+        foreach binary frame in ((FrameMinimal, FrameFull)) {
+            assertEq(plain, decompressOutput(frame));
+            assertEq(plain, decompressOutput(frame, 1));
+            assertEq(plain, decompressInput(frame));
+        }
+
+        # lz4() and unlz4_to_binary() have the block format
+        assertThrows("LZ4-ERROR", \decompressOutput(), lz4(plain));
+        assertThrows("LZ4-ERROR", \unlz4_to_binary(), (compressOutput(plain), 1000));
+        assertEq(plain, unlz4_to_binary(lz4(plain), 1000));
+        # other formats
+        assertThrows("LZ4-ERROR", \decompressOutput(), gzip(plain));
+        assertThrows("LZ4-ERROR", \decompressInput(), gzip(plain));
+    }
+
+    accelerationTest() {
+        binary plain = sources.text;
+        hash<string, int> sizes = map {$1.toString(): compressOutput(plain, NOTHING, $1).size()},
+            (COMPRESSION_LEVEL_DEFAULT, LZ4_MIN_ACCELERATION, LZ4_MAX_ACCELERATION);
+        assertEq(sizes{LZ4_MIN_ACCELERATION}, sizes{COMPRESSION_LEVEL_DEFAULT}, "the default is 1");
+        assertGt(sizes{LZ4_MIN_ACCELERATION}, sizes{LZ4_MAX_ACCELERATION}, "a higher value compresses less");
+        foreach int level in ((LZ4_MIN_ACCELERATION, 2, 100, LZ4_MAX_ACCELERATION)) {
+            assertTrue(decompressOutput(compressOutput(plain, NOTHING, level)) == plain,
+                sprintf("acceleration %d", level));
+        }
+        foreach int level in ((-2, 0, LZ4_MAX_ACCELERATION + 1)) {
+            assertThrows("LZ4-LEVEL-ERROR", "between 1 - 65537", \get_compressor(), (COMPRESSION_ALG_LZ4, level));
+        }
+    }
+
+    truncatedTest() {
+        foreach hash<auto> i in (sources.pairIterator()) {
+            binary compressed = compressOutput(i.value.substr(0, 100));
+            for (int size = 1; size < compressed.size(); ++size) {
+                binary part = compressed.substr(0, size);
+                assertThrows("LZ4-ERROR", "Unexpected end", \decompressOutput(), part, sprintf("%d bytes", size));
+                assertThrows("LZ4-ERROR", "Unexpected end", \decompressInput(), part, sprintf("%d bytes", size));
+            }
+
+            # more than a block
+            compressed = compressOutput(i.value);
+            foreach int size in ((compressed.size() / 2, compressed.size() - 8, compressed.size() - 1)) {
+                binary part = compressed.substr(0, size);
+                assertThrows("LZ4-ERROR", "Unexpected end", \decompressOutput(), part, sprintf("%d bytes", size));
+                assertThrows("LZ4-ERROR", "Unexpected end", \decompressInput(), part, sprintf("%d bytes", size));
+            }
+        }
+        # no data at all is not a frame
+        assertThrows("LZ4-ERROR", "Unexpected end", \decompressOutput(), binary());
+        assertThrows("LZ4-ERROR", "Unexpected end", \decompressInput(), binary());
+    }
+
+    changedTest() {
+        # the header, the blocks and the data have checksums or are checked otherwise, so any changed byte is found
+        foreach hash<auto> i in (sources.pairIterator()) {
+            binary compressed = compressOutput(i.value.substr(0, 100));
+            for (int offset = 0; offset < compressed.size(); ++offset) {
+                string label = sprintf("%s: byte %d", i.key, offset);
+                assertThrows("LZ4-ERROR", \decompressOutput(), flipByte(compressed, offset), label);
+                assertThrows("LZ4-ERROR", \decompressInput(), flipByte(compressed, offset), label);
+            }
+            compressed = compressOutput(i.value);
+            foreach int offset in ((0, 5, 1000, compressed.size() / 2, compressed.size() - 1)) {
+                string label = sprintf("%s, large: byte %d", i.key, offset);
+                assertThrows("LZ4-ERROR", \decompressOutput(), flipByte(compressed, offset), label);
+                assertThrows("LZ4-ERROR", \decompressInput(), flipByte(compressed, offset), label);
+            }
+        }
+
+        # the error is raised again if the stream is used after it
+        BinaryOutputStream out();
+        TransformOutputStream os(out, get_decompressor(COMPRESSION_ALG_LZ4));
+        assertThrows("LZ4-ERROR", \os.write(), binary("this is not an LZ4 frame"));
+        assertThrows("LZ4-ERROR", \os.write(), FrameMinimal);
+        assertThrows("LZ4-ERROR", \os.close());
+        assertEq(binary(), out.getData());
+    }
+
+    #! Data after the end of the frame is an error as with the other algorithms, also if it is another frame
+    extraDataTest() {
+        foreach string alg in ((COMPRESSION_ALG_LZ4, COMPRESSION_ALG_GZIP, COMPRESSION_ALG_ZSTD)) {
+            string err = {"lz4": "LZ4-ERROR", "gzip": "ZLIB-ERROR", "zstd": "ZSTD-ERROR"}{alg};
+            binary compressed = write(get_compressor(alg), binary("some data"));
+            foreach binary extra in ((<00>, compressed)) {
+                assertThrows(err, "Unexpected extra bytes", \write(), (get_decompressor(alg), compressed + extra), alg);
+                assertThrows(err, "Unexpected extra bytes", \read(), (get_decompressor(alg), compressed + extra), alg);
+
+                BinaryOutputStream out();
+                TransformOutputStream os(out, get_decompressor(alg));
+                os.write(compressed);
+                assertThrows(err, "Unexpected extra bytes", \os.write(), extra, alg);
+                assertEq(binary("some data"), out.getData());
+            }
+        }
+    }
+
+    #! A stream is one frame: a skippable frame alone gives no data, and one before or after another frame is an error
+    skippableFrameTest() {
+        # the magic number of a skippable frame, the size of its data and the data
+        binary skippable = <502a4d180300000000ff01>;
+        assertEq(binary(), write(get_decompressor(COMPRESSION_ALG_LZ4), skippable));
+        assertEq(binary(), read(get_decompressor(COMPRESSION_ALG_LZ4), skippable));
+        foreach binary data in ((skippable + FrameMinimal, FrameMinimal + skippable, skippable + skippable)) {
+            assertThrows("LZ4-ERROR", "Unexpected extra bytes", \write(), (get_decompressor(COMPRESSION_ALG_LZ4),
+                data));
+            assertThrows("LZ4-ERROR", "Unexpected extra bytes", \read(), (get_decompressor(COMPRESSION_ALG_LZ4),
+                data));
+        }
+    }
+
+    maxSizeTest() {
+        binary compressed = compressOutput(sources.text);
+        int size = sources.text.size();
+        assertTrue(write(get_decompressor(COMPRESSION_ALG_LZ4, size), compressed) == sources.text);
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \write(), (get_decompressor(COMPRESSION_ALG_LZ4, size - 1),
+            compressed));
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \read(), (get_decompressor(COMPRESSION_ALG_LZ4, 5000),
+            compressed));
+    }
+
+    endTest() {
+        foreach int size in ((0, 3, 200000)) {
+            Transform t = get_compressor(COMPRESSION_ALG_LZ4);
+            TransformInputStream is(new BinaryInputStream(sources.random.substr(0, size)), t);
+            readAll(is);
+            assertNothing(is.read(100), "the end is read again");
+            assertEq(-1, is.peek());
+
+            # a finished compressor takes no more data
+            TransformInputStream second(new BinaryInputStream(binary("second")), t);
+            assertThrows("LZ4-ERROR", "finished", \second.read(), 100);
+        }
+
+        # the data of a block is available before the stream is closed
+        BinaryOutputStream out();
+        TransformOutputStream os(out, get_decompressor(COMPRESSION_ALG_LZ4));
+        binary compressed = compressOutput(sources.text);
+        os.write(compressed.substr(0, compressed.size() - 8));
+        assertTrue(out.getData() == sources.text);
+        os.write(compressed.substr(compressed.size() - 8));
+        os.close();
+        assertEq(binary(), out.getData());
+    }
+
+    encryptionTest() {
+        binary key = get_random_bytes(32);
+        binary iv = get_random_bytes(16);
+        foreach hash<auto> i in (sources.pairIterator()) {
+            binary mac;
+            BinaryOutputStream encrypted();
+            TransformOutputStream enc(encrypted, get_encryptor("aes-256-gcm", key, iv, \mac, 16));
+            TransformOutputStream zip(enc, get_compressor(COMPRESSION_ALG_LZ4));
+            zip.write(i.value);
+            zip.close();
+            enc.close();
+
+            BinaryOutputStream out();
+            TransformOutputStream unzip(out, get_decompressor(COMPRESSION_ALG_LZ4));
+            TransformOutputStream dec(unzip, get_decryptor("aes-256-gcm", key, iv, mac));
+            dec.write(encrypted.getData());
+            dec.close();
+            unzip.close();
+            assertTrue(out.getData() == i.value, i.key);
+        }
+    }
+
+    #! Returns text that repeats words, but not in the same order
+    private static binary getText(int size) {
+        list<string> words = ("stream", "frame", "block", "data", "of", "any", "size", "in", "one", "call");
+        BinaryOutputStream out();
+        int n = 1;
+        for (int written = 0; written < size;) {
+            n = (n * 1103515245 + 12345) & 0x7fffffff;
+            binary word = binary(words[(n >> 16) % words.size()] + " ");
+            out.write(word);
+            written += word.size();
+        }
+        return out.getData().substr(0, size);
+    }
+
+    private static binary compressOutput(binary plain, *int part, int level = COMPRESSION_LEVEL_DEFAULT) {
+        return write(get_compressor(COMPRESSION_ALG_LZ4, level), plain, part);
+    }
+
+    private static binary compressInput(binary plain) {
+        return read(get_compressor(COMPRESSION_ALG_LZ4), plain);
+    }
+
+    private static binary decompressOutput(binary compressed, *int part) {
+        return write(get_decompressor(COMPRESSION_ALG_LZ4), compressed, part);
+    }
+
+    private static binary decompressInput(binary compressed) {
+        return read(get_decompressor(COMPRESSION_ALG_LZ4), compressed);
+    }
+
+    #! Writes the data in one call or in parts of the given size to an output stream with the transform
+    private static binary write(Transform t, binary data, *int part) {
+        BinaryOutputStream out();
+        TransformOutputStream os(out, t);
+        if (!part) {
+            os.write(data);
+        } else {
+            for (int offset = 0; offset < data.size(); offset += part) {
+                os.write(data.substr(offset, part));
+            }
+        }
+        os.close();
+        return out.getData();
+    }
+
+    #! Reads the data from an input stream with the transform
+    private static binary read(Transform t, binary data) {
+        return readAll(new TransformInputStream(new BinaryInputStream(data), t));
+    }
+
+    private static binary readAll(InputStream is, int part = 65536) {
+        BinaryOutputStream out();
+        while (*binary b = is.read(part)) {
+            out.write(b);
+        }
+        return out.getData();
+    }
+
+    #! Returns the data with one byte changed
+    private static binary flipByte(binary b, int offset) {
+        return b.substr(0, offset) + parse_hex_string(sprintf("%02x", b[offset] ^ 0x55)) + b.substr(offset + 1);
+    }
+}

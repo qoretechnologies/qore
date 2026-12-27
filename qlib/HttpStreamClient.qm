@@ -422,7 +422,7 @@ stream.close();
             whatever its \c Content-Encoding and \c Content-Length, and an empty body are not decoded: no data is
             returned, as when the body is read at once.
 
-            By default, this method handles decompression (gzip, deflate, bzip2, br, zstd) transparently,
+            By default, this method handles decompression (gzip, deflate, bzip2, br, zstd, lz4) transparently,
             consistent with readServerSentEvent(). Set \a decompress to False to get raw bytes.
 
             The data held in memory is limited: the data decompressed from one chunk is limited to the value of
@@ -766,6 +766,15 @@ stream.close();
             return tolower(rv);
         }
 
+        #! @private Decompresses a body with a decompression stream
+        private static binary decompressStream(binary body, string alg, int max_size) {
+            BinaryOutputStream out();
+            TransformOutputStream stream(out, get_decompressor(alg, max_size));
+            stream.write(body);
+            stream.close();
+            return out.getData();
+        }
+
         #! @private Decompress a binary body based on content encoding
         /** @param body the compressed body
             @param max_size the maximum size of the decoded body; <= 0 means no limit
@@ -789,9 +798,8 @@ stream.close();
                 case "zstd":
                     return unzstd_to_binary(body, max_size);
                 case "lz4":
-                    # an LZ4 block has no size header, so it is decompressed into a buffer of the maximum size, and a
-                    # larger block fails with LZ4-ERROR
-                    return unlz4_to_binary(body, max_size);
+                    # the LZ4 frame format, as for a body that is read in parts
+                    return decompressStream(body, COMPRESSION_ALG_LZ4, max_size);
                 case NOTHING:
                 case "identity":
                     return body;

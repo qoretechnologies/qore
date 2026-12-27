@@ -156,6 +156,7 @@ class CompressedSseHandler inherits AbstractHttpRequestHandler {
             case "deflate": compressed = compress(stream); break;
             case "br": compressed = brotli(stream); break;
             case "zstd": compressed = zstd(stream); break;
+            case "lz4": compressed = lz4_frame(stream); break;
         }
         return <HttpResponseInfo>{
             "code": 200,
@@ -251,6 +252,40 @@ class GzipContentLengthHandler inherits AbstractHttpRequestHandler {
             },
             "body": compressed,
         };
+    }
+}
+
+#! Returns the data in the LZ4 frame format
+binary sub lz4_frame(data d) {
+    BinaryOutputStream out();
+    TransformOutputStream stream(out, get_compressor(COMPRESSION_ALG_LZ4));
+    stream.write(binary(d));
+    stream.close();
+    return out.getData();
+}
+
+#! Returns a body of 100000 bytes compressed with LZ4 with a Content-Length, or chunked if the path ends with "chunked"
+class Lz4Handler inherits AbstractHttpRequestHandler {
+    public {
+        const Body = strmul("0123456789", 10000);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        binary compressed = lz4_frame(Body);
+        hash<HttpResponseInfo> rv = <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "text/plain",
+                "Content-Encoding": "lz4",
+            },
+        };
+        if (hdr.path =~ /chunked$/) {
+            rv.hdr."Transfer-Encoding" = "chunked";
+            rv.chunked_body = new BinaryInputStream(compressed);
+        } else {
+            rv.body = compressed;
+        }
+        return rv;
     }
 }
 
@@ -353,6 +388,7 @@ class HttpStreamClientTest inherits QUnit::Test {
         m_http.setHandler("/brotli-chunked", "/brotli-chunked", MimeTypeHtml, new BrotliChunkedHandler());
         m_http.setHandler("/plain-cl", "/plain-cl", MimeTypeHtml, new PlainContentLengthHandler());
         m_http.setHandler("/gzip-cl", "/gzip-cl", MimeTypeHtml, new GzipContentLengthHandler());
+        m_http.setHandler("/frame-body", "/frame-body", MimeTypeHtml, new Lz4Handler());
         m_http.setHandler("/encoded-events", "/encoded-events/", MimeTypeHtml, new CompressedSseHandler());
         m_http.setHandler("/bomb-chunked", "/bomb-chunked", MimeTypeHtml, new BombChunkedHandler());
         m_http.setHandler("/large-body", "/large-body", MimeTypeHtml, new BigContentLengthHandler(False));
@@ -796,7 +832,7 @@ class HttpStreamClientTest inherits QUnit::Test {
 
     limitTests() {
         # compressed event streams with LF, CRLF, and CR line endings
-        foreach string enc in (("gzip", "deflate", "br", "zstd")) {
+        foreach string enc in (("gzip", "deflate", "br", "zstd", "lz4")) {
             HTTPResponseStream stream = getStream("/encoded-events/" + enc);
             on_exit stream.close();
             list<string> data = ();
@@ -824,6 +860,23 @@ class HttpStreamClientTest inherits QUnit::Test {
         }
         {
             HTTPResponseStream stream = getStream("/large-encoded-body", 1000);
+            on_exit stream.close();
+            assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "decoded response body", \stream.readChunk(), 5s);
+        }
+        # an LZ4 body is decoded in the same way when it is read at once and in parts
+        foreach string path in (("/frame-body", "/frame-body-chunked")) {
+            HTTPResponseStream stream = getStream(path);
+            on_exit stream.close();
+            assertEq("lz4", stream.getInfo().content_encoding, path);
+            assertEq(path == "/frame-body-chunked", stream.getInfo().chunked, path);
+            binary body;
+            while (*binary chunk = stream.readChunk(5s)) {
+                body += chunk;
+            }
+            assertEq(Lz4Handler::Body, body.toString(), path);
+        }
+        {
+            HTTPResponseStream stream = getStream("/frame-body", 1000);
             on_exit stream.close();
             assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "decoded response body", \stream.readChunk(), 5s);
         }
