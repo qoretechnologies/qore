@@ -624,10 +624,10 @@ public:
         FunctionalOperator* iterator_func = nullptr, const QoreProgramLocation* loc = nullptr);
     QoreIRIteratorCreateInstruction* createIteratorCreateIterate(QoreIRValue iterable,
         const QoreProgramLocation* loc = nullptr);
-    //! Creates the iterator of a foreach statement over keys, a slice or a list of indices; see
+    //! Creates the iterator of a foreach statement over keys, a slice or a list of indices, or of map or select; see
     //! QoreIROpcode::IteratorCreateSource
     /** @param operand the evaluated operand: the operand of keys, or the sequence
-        @param kind the operator
+        @param kind the operator or the kind of source
         @param flags the QoreIRListSelectorFlag flags: of a list of indices (StringIndexChar, NegativeOffsets), and
         Elements for the source of a streaming operator
         @param first the start of a slice, or the list of indices; invalid for keys

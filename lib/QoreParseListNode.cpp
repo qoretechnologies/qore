@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreParseListNode.h"
+#include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreAmbientDateLiteral.h"
@@ -228,6 +229,8 @@ QoreValue QoreParseListNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) c
     const QoreTypeInfo* vtype = nullptr;
     // try to find a common value type, if any
     bool vcommon = false;
+    // keeps the declarations that the type names when a value is stored without its type (issue #6419)
+    QoreTypeDeclPin vtype_pin;
 
     for (size_t i = 0; i < values.size(); ++i) {
         ValueEvalOptimizedRefHolder v(values[i], xsink);
@@ -252,6 +255,7 @@ QoreValue QoreParseListNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) c
             // expression allows its value; when the parse type is wrong (an expression whose type was computed
             // incorrectly), it raises the type error: the list is not built, as for an exception raised by the
             // evaluation of the element above (qore#5891)
+            vtype_pin.set(vtype);
             QoreTypeInfo::acceptAssignment(this->vtype, "<type folding>", val, xsink);
             if (xsink && *xsink) {
                 // the value was not taken by the list

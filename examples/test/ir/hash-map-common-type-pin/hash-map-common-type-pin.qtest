@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in child processes that set their own execution mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class HashMapCommonTypePinTest
+
+#! the hash map operator keeps the declarations that the common type of its values names while it runs
+/** A value can replace the last value of the common type (a key that is set again), so the values do not keep the
+    declarations of the type.  They are released when the operator ends: with its result, by an exception, or when the
+    thread ends or is cancelled.  Nothing is kept for a type that names no user declaration.
+*/
+class HashMapCommonTypePinTest inherits QUnit::Test {
+    private {
+        #! the output of rows.q
+        const Expected = 'one key=hash<string, hash<Rec>>, [0, 1, 1], after 0
+keys=hash<string, hash<Rec>>, [0, 1, 1], after 0
+lists=hash<string, list<hash<Rec>>>, [0, 1, 1], after 0
+objects=hash<string, object<Item>>, [0, 1, 1], after 0
+enum values=hash<string, enum<Color>>, [0, 1, 1], after 0
+ints=hash<string, int>, [0, 0, 0], after 0
+optional=hash<string, *hash<Rec>>, [0, 1, 1], after 0
+no common type at the end=hash<auto>, [0, 1, 1], after 0
+two declarations=hash<string, hash<auto>>, [0, 1, 0], after 0
+iterator=hash<string, hash<Rec>>, [0, 1, 1], after 0
+single value=hash<string, hash<Rec>>, [0], after 0
+condition=hash<string, hash<Rec>>, [0, 1, 1], after 0
+condition, first rejected=hash<auto>, [0, 0], after 0
+condition, iterator=hash<string, hash<Rec>>, [0, 1, 1], after 0
+nested=hash<string, hash<Rec>>, [0, 1, 1, 2, 1, 2], after 0
+exception=ROW-ERROR, [0, 1, 1], after 0
+exception, iterator=ROW-ERROR, [0, 1, 1], after 0
+exception, condition=ROW-ERROR, [0, 1], after 0
+exception handled=hash<ExceptionInfo>, [0, 1, 1, 0], after 0
+list, one key=hash<string, hash<Rec>>, [0, 1, 1], after 0
+list, enum values=hash<string, enum<Color>>, [0, 1, 1], after 0
+list, no common type at the end=hash<auto>, [0, 1, 1], after 0
+list, exception=ROW-ERROR, [0, 1, 1], after 0
+list, exception handled=hash<ExceptionInfo>, [0, 1, 1, 0], after 0
+list, condition=hash<string, hash<Rec>>, [0, 1, 1], after 0
+list, condition, no common type at the end=hash<auto>, [0, 1], after 0
+list, condition, exception=ROW-ERROR, [0, 1], after 0
+list, condition, exception handled=hash<ExceptionInfo>, [0, 1, 0], after 0
+thread exit=[0, 1, 1], after 0
+thread cancelled=[0, 1, -1], after 0
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! the IR interpreter from the first call
+        const IrEnv = "QORE_IR_THRESHOLD=1";
+        #! the IR interpreter and native code from the first call, compiled in the background
+        const TieredEnv = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 5;
+
+        string qore_bin;
+        string env;
+        TmpDir dir("hash-map-common-type-pin-");
+        string script;
+        string expected;
+    }
+
+    constructor() : QUnit::Test("HashMapCommonTypePinTest", "1.0", \ARGV) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("skipped", sub () { testSkip("the counts are available only with a debug library"); });
+            set_return_value(main());
+            return;
+        }
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/rows.q";
+        expected = strmul(Expected, Rounds);
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("ir from the first call", \modeTest(), ("ir", IrEnv));
+        addTestCase("tiered from the first call", \modeTest(), ("tiered", TieredEnv));
+        addTestCase("jit, synchronous compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("tiered, synchronous compilation", \modeTest(), ("tiered", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode,
+            script, Rounds), NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/hash-map-common-type-pin-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING,
+                DefaultEnv).out, sprintf("qcc -O%d", opt));
+        }
+    }
+}

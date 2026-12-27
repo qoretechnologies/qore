@@ -264,7 +264,12 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
             return QoreValue();
 
         if (ref_rv) {
-            const QoreTypeInfo* vtype = arg_val->getTypeInfo();
+            // the type is that of the value stored: storing the value can convert it
+            const QoreTypeInfo* vtype;
+            if (qore_hash_private::setMappedKeyValue<Lexical>(**ret_val, str_util.c_str(),
+                    arg_val.takeReferencedValue(), vtype, xsink, getSemanticPolicy()) || *xsink) {
+                return QoreValue();
+            }
             printd(5, "QoreHashMapSelectOperatorNode::evalImpl() (v) vcommon: %d vtype: %p '%s' valueType: %p '%s'\n",
                 vcommon, vtype, QoreTypeInfo::getName(vtype), valueType, QoreTypeInfo::getName(valueType));
 
@@ -272,14 +277,6 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
                 valueType = vtype;
                 value_type_pin.set(valueType);
                 vcommon = true;
-            }
-
-            // Insert key-Value pair to the hash
-            if constexpr (Lexical) {
-                qore_hash_private::setKeyValueLexical(**ret_val, str_util.c_str(), arg_val.takeReferencedValue(), xsink,
-                    getSemanticPolicy());
-            } else {
-                qore_hash_private::setKeyValueCanonical(**ret_val, str_util.c_str(), arg_val.takeReferencedValue(), xsink);
             }
         }
     } else { // List of values
@@ -314,7 +311,12 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
                     return QoreValue();
 
                 if (ref_rv) {
-                    const QoreTypeInfo* vtype = val->getTypeInfo();
+                    // the type is that of the value stored: storing the value can convert it
+                    const QoreTypeInfo* vtype;
+                    if (qore_hash_private::setMappedKeyValue<Lexical>(**ret_val, key.c_str(),
+                            val.takeReferencedValue(), vtype, xsink, getSemanticPolicy()) || *xsink) {
+                        return QoreValue();
+                    }
                     printd(5, "QoreHashMapSelectOperatorNode::evalImpl() i: %d vcommon: %d vtype: %p '%s' " \
                         "valueType: %p '%s'\n", (int)(li.index()), vcommon, vtype, QoreTypeInfo::getName(vtype), valueType,
                         QoreTypeInfo::getName(valueType));
@@ -326,13 +328,6 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
                         }
                     } else if (vcommon && !qore_match_common_type_pinned(valueType, vtype, value_type_pin)) {
                         vcommon = false;
-                    }
-
-                    if constexpr (Lexical) {
-                        qore_hash_private::setKeyValueLexical(**ret_val, key.c_str(), val.takeReferencedValue(), xsink,
-                            getSemanticPolicy());
-                    } else {
-                        qore_hash_private::setKeyValueCanonical(**ret_val, key.c_str(), val.takeReferencedValue(), xsink);
                     }
                 }
             }
@@ -411,7 +406,12 @@ QoreValue QoreHashMapSelectOperatorNode::mapIterator(AbstractIteratorHelper& h, 
                 return QoreValue();
 
             if (ref_rv) {
-                const QoreTypeInfo* vtype = val->getTypeInfo();
+                // the type is that of the value stored: storing the value can convert it
+                const QoreTypeInfo* vtype;
+                if (qore_hash_private::setMappedKeyValue<Lexical>(**rv, key.c_str(),
+                        val.takeReferencedValue(), vtype, xsink, getSemanticPolicy()) || *xsink) {
+                    return QoreValue();
+                }
                 printd(5, "QoreHashMapSelectOperatorNode::mapIterator() i: %d vcommon: %d vtype: %p '%s' " \
                     "valueType: %p '%s'\n", (int)i, vcommon, vtype, QoreTypeInfo::getName(vtype), valueType,
                     QoreTypeInfo::getName(valueType));
@@ -423,13 +423,6 @@ QoreValue QoreHashMapSelectOperatorNode::mapIterator(AbstractIteratorHelper& h, 
                     }
                 } else if (vcommon && !qore_match_common_type_pinned(valueType, vtype, value_type_pin)) {
                     vcommon = false;
-                }
-
-                if constexpr (Lexical) {
-                    qore_hash_private::setKeyValueLexical(**rv, key.c_str(), val.takeReferencedValue(), xsink,
-                        getSemanticPolicy());
-                } else {
-                    qore_hash_private::setKeyValueCanonical(**rv, key.c_str(), val.takeReferencedValue(), xsink);
                 }
             }
         }

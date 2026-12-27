@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapReferenceSourcesTest
+
+#! qore#9859: a source of the type reference<T> can be a list, an iterator, a single value or no value
+/** rows.q has map, select and chains of them in methods of generic classes over parameters of such types, and maps over
+    an optional source whose body gives an object that a member or a variable holds: it shows when the objects are
+    destroyed, also if an exception is raised.
+*/
+class MapReferenceSourcesTest inherits QUnit::Test {
+    private {
+        const Expected = 'mapped, list: [2 3 4], 3 calls
+mapped, empty list: [], 0 calls
+mapped, int: 6, 1 calls
+mapped, no value: null, 0 calls
+mapped, iterator: [2 3], 2 calls
+mapped, object: <Pair>, 1 calls
+statement, list: 3, 3 calls
+statement, empty list: 0, 0 calls
+statement, int: 1, 1 calls
+statement, no value: 0, 0 calls
+statement, iterator: 2, 2 calls
+statement, object: 1, 1 calls
+condition, list: [2 3 4], 6 calls
+condition, empty list: [], 0 calls
+condition, int: 6, 2 calls
+condition, no value: null, 0 calls
+condition, iterator: [2 3], 4 calls
+condition, object: <Pair>, 2 calls
+selected, list: [1 2 3], 3 calls
+selected, empty list: [], 0 calls
+selected, int: 5, 1 calls
+selected, no value: null, 0 calls
+selected, iterator: [1 2], 2 calls
+selected, object: <Pair>, 1 calls
+chained, list: [3 4 5], 6 calls
+chained, empty list: [], 0 calls
+chained, int: 7, 2 calls
+chained, no value: null, 0 calls
+chained, iterator: [3 4], 4 calls
+chained, object: <Pair>, 2 calls
+folded, list: 9, 3 calls
+folded, empty list: null, 0 calls
+folded, int: 6, 1 calls
+folded, no value: null, 0 calls
+folded, iterator: 5, 2 calls
+folded, object: <Pair>, 1 calls
+optional, list: [2 3 4], 3 calls
+optional, empty list: [], 0 calls
+optional, int: 6, 1 calls
+optional, no value: null, 0 calls
+optional, iterator: [2 3], 2 calls
+optional, object: <Pair>, 1 calls
+optional_statement, list: 3, 3 calls
+optional_statement, empty list: 0, 0 calls
+optional_statement, int: 1, 1 calls
+optional_statement, no value: 0, 0 calls
+optional_statement, iterator: 2, 2 calls
+optional_statement, object: 1, 1 calls
+optional_selected, list: [1 2 3], 3 calls
+optional_selected, empty list: [], 0 calls
+optional_selected, int: 5, 1 calls
+optional_selected, no value: null, 0 calls
+optional_selected, iterator: [1 2], 2 calls
+optional_selected, object: <Pair>, 1 calls
+optional_reference, list: [2 3 4], 3 calls
+optional_reference, empty list: [], 0 calls
+optional_reference, int: 6, 1 calls
+optional_reference, no value: null, 0 calls
+optional_reference, iterator: [2 3], 2 calls
+optional_reference, object: <Pair>, 1 calls
+local, list: [2 3 4], 3 calls
+local, empty list: [], 0 calls
+local, int: 6, 1 calls
+local, no value: null, 0 calls
+local, iterator: [2 3], 2 calls
+local, object: <Pair>, 1 calls
+mapped, union with a list: [2 3 4], 3 calls
+mapped, union with a string: "a", 1 calls
+mapped, union without a value: null, 0 calls
+statement, union with a list: 3, 3 calls
+statement, union with a string: 1, 1 calls
+statement, union without a value: 0, 0 calls
+selected, union with a list: [1 2 3], 3 calls
+selected, union with a string: "a", 1 calls
+selected, union without a value: null, 0 calls
+member, value: "b", 0 calls ~a ~b
+member, no value: "none", 0 calls ~a ~b
+variable, value: "a", 0 calls ~a
+variable, no value: "none", 0 calls ~a
+element, value: "b", 0 calls ~a ~b
+element, no value: "none", 0 calls ~a ~b
+created, value: "a", 0 calls ~a
+created, no value: "none", 0 calls
+assigned, value: "b", 0 calls ~b ~a
+assigned, no value: "none", 0 calls ~b ~a
+returned, value: <Item>, 0 calls ~a ~b
+returned, no value: null, 0 calls ~a ~b
+unused, value: null, 1 calls ~a ~b
+unused, no value: null, 0 calls ~a ~b
+member, throw, value: FAILED, 0 calls ~a ~b
+member, throw, no value: FAILED, 0 calls ~a ~b
+variable, throw, value: FAILED, 0 calls ~a
+variable, throw, no value: FAILED, 0 calls ~a
+created, throw, value: FAILED, 0 calls ~a
+created, throw, no value: FAILED, 0 calls
+throw in the body, value: FAILED, 0 calls ~a ~b
+throw in the body, no value: "none", 0 calls ~a ~b
+throw in a try block, value: "end", 0 calls caught ~a ~b
+throw in a try block, no value: "end", 0 calls caught ~a ~b
+same string, value: "a string that is not stored inline 5", 0 calls
+same string, no value: null, 0 calls
+same hash, value: 1, 0 calls ~a
+same hash, no value: 0, 0 calls
+same string, throw, value: FAILED, 0 calls
+same string, throw, no value: FAILED, 0 calls
+same hash, throw, value: FAILED, 0 calls ~a
+same hash, throw, no value: FAILED, 0 calls
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-reference-sources-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("MapReferenceSourcesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/rows.q";
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-reference-sources-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

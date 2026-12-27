@@ -1,0 +1,280 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class MapSourcesWithoutValueTest
+
+#! qore#9859: a map does not run its body for a source without a value, whatever the declared type of the source
+/** A variable or a member that is not assigned or that was removed has no value also if its type takes none, and so
+    do the results of other operators.  The script counts the calls of the body.
+*/
+class MapSourcesWithoutValueTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+hashdecl Decl { int a = 1; }
+class Item {
+    public { hash<auto> h; hash<Decl> d; int i; string s; list<int> l; }
+}
+our int calls = 0;
+auto sub act(auto v) { ++calls; return v ?? "none"; }
+
+auto sub int_never() { int x; return map act($1), x; }
+auto sub string_never() { string x; return map act($1), x; }
+auto sub hash_never() { hash<auto> x; return map act($1), x; }
+auto sub int_removed() { int x = 5; remove x; return map act($1), x; }
+auto sub hash_removed() { hash<auto> x = {"a": 1}; remove x; return map act($1), x; }
+auto sub string_deleted() { string x = "a"; delete x; return map act($1), x; }
+auto sub member_never() { Item o(); return map act($1), o.i; }
+auto sub member_removed() { Item o(); o.h = {"a": 1}; remove o.h; return map act($1), o.h; }
+auto sub member_value() { Item o(); o.i = 5; return map act($1), o.i; }
+auto sub removed_in_a_loop() {
+    int x = 5;
+    auto rv = ();
+    foreach int i in (1, 2) {
+        rv += (map act($1), x) ?? "no value";
+        remove x;
+    }
+    return rv;
+}
+auto sub assigned_in_a_branch(int n) { int x; if (n) { x = n; } return map act($1), x; }
+auto sub parameter(int x) { return map act($1), x; }
+auto sub parameter_removed(int x) { remove x; return map act($1), x; }
+auto sub reference_removed() { int x = 5; clear(\x); return map act($1), x; }
+sub clear(reference<auto> r) { remove r; }
+auto sub closure_removed() { int x = 5; code c = sub () { remove x; }; c(); return map act($1), x; }
+auto sub removed_by_a_handler(int x) { { on_exit remove x; } return map act($1), x; }
+auto sub removed_by_on_error(int x) { try { on_error remove x; throw "A"; } catch () { } return map act($1), x; }
+auto sub removed_in_an_expression(int x) { return (map act($1), x) + ((remove x) ?? 0) + ((map act($1), x) ?? 100); }
+auto sub removed_in_a_list(int x) { return ((remove x), (map act($1), x) ?? "no value"); }
+auto sub removed_in_a_map(int x) { return map ((map act($1), x) ?? "no value") + ((remove x) ?? "-"), (1, 2, 3); }
+# operators that change a variable, and leave one without a value without it
+auto sub trimmed(int n) { string x; if (n) { x = " a "; } trim x; return map act($1), x; }
+auto sub chomped(int n) { string x; if (n) { x = "a\n"; } chomp x; return map act($1), x; }
+auto sub substituted(int n) { string x; if (n) { x = "a"; } x =~ s/a/b/; return map act($1), x; }
+auto sub transliterated(int n) { string x; if (n) { x = "a"; } x =~ tr/a/b/; return map act($1), x; }
+auto sub key_removed(int n) { hash<auto> x; if (n) { x = {"a": 1, "b": 2}; } remove x.a; return map act($1), x; }
+auto sub key_deleted(int n) { hash<auto> x; if (n) { x = {"a": 1, "b": 2}; } delete x.a; return map act($1), x; }
+auto sub nothing_subtracted(int n) {
+    float x;
+    if (n) {
+        x = 1.5;
+    }
+    x -= act(NOTHING) == "none" ? NOTHING : 1;
+    return map act($1), x;
+}
+auto sub parameter_trimmed(string x) { trim x; return map act($1), x; }
+auto sub initial_value(int n) { int x = n; ++x; return map act($1), x; }
+auto sub declared_in_a_condition(int n) { if (n && (int x = n)) { return map act($1), x; } }
+auto sub declared_in_an_operand(int n) { bool y = n && (int x = n); return map act($1), x; }
+auto sub reference_parameter(int n) { int x; if (n) { x = n; } return by_reference(\x); }
+auto sub by_reference(reference<int> x) { return map act($1), x; }
+auto sub literal() { return map act($1), 5; }
+auto sub long_string() { return map act($1), "a string of more than six bytes"; }
+auto sub hash_literal(int n) { return map act($1), {"a": n}; }
+auto sub fold_of_nothing(list<int> l) { return map act($1), (foldl $1 + $2, l); }
+auto sub hash_map_of_nothing(*list<int> l) { return map act($1), (map {$1: 1}, l); }
+auto sub hash_map_not_met(int x) { return map act($1), (map {string($1): 1}, x, $1 > 9); }
+auto sub select_not_met(int x) { return map act($1), (select x, $1 > 9); }
+auto sub map_of_nothing(*int x) { return map act($1), (map $1 + 1, x); }
+auto sub conditional(int n) { return map act($1), (n ? n : NOTHING); }
+auto sub result_used(int n) { int x; if (n) { x = n; } return (map $1 + 1, x) ?? "no value"; }
+
+sub show(string name, code c) {
+    auto rv;
+    for (int i = 0; i < 3; ++i) {
+        calls = 0;
+        try {
+            rv = c();
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    printf("%s: %y, %d calls\n", name, rv, calls);
+}
+show("int_never", auto sub () { return int_never(); });
+show("string_never", auto sub () { return string_never(); });
+show("hash_never", auto sub () { return hash_never(); });
+show("int_removed", auto sub () { return int_removed(); });
+show("hash_removed", auto sub () { return hash_removed(); });
+show("string_deleted", auto sub () { return string_deleted(); });
+show("member_never", auto sub () { return member_never(); });
+show("member_removed", auto sub () { return member_removed(); });
+show("member_value", auto sub () { return member_value(); });
+show("removed_in_a_loop", auto sub () { return removed_in_a_loop(); });
+show("assigned_in_a_branch 0", auto sub () { return assigned_in_a_branch(0); });
+show("assigned_in_a_branch 5", auto sub () { return assigned_in_a_branch(5); });
+show("parameter 5", auto sub () { return parameter(5); });
+show("parameter_removed 5", auto sub () { return parameter_removed(5); });
+show("reference_removed", auto sub () { return reference_removed(); });
+show("closure_removed", auto sub () { return closure_removed(); });
+show("removed_by_a_handler 5", auto sub () { return removed_by_a_handler(5); });
+show("removed_by_on_error 5", auto sub () { return removed_by_on_error(5); });
+show("removed_in_an_expression 5", auto sub () { return removed_in_an_expression(5); });
+show("removed_in_a_list 5", auto sub () { return removed_in_a_list(5); });
+show("removed_in_a_map 5", auto sub () { return removed_in_a_map(5); });
+show("trimmed 0", auto sub () { return trimmed(0); });
+show("trimmed 5", auto sub () { return trimmed(5); });
+show("chomped 0", auto sub () { return chomped(0); });
+show("chomped 5", auto sub () { return chomped(5); });
+show("substituted 0", auto sub () { return substituted(0); });
+show("substituted 5", auto sub () { return substituted(5); });
+show("transliterated 0", auto sub () { return transliterated(0); });
+show("transliterated 5", auto sub () { return transliterated(5); });
+show("key_removed 0", auto sub () { return key_removed(0); });
+show("key_removed 5", auto sub () { return key_removed(5); });
+show("key_deleted 0", auto sub () { return key_deleted(0); });
+show("key_deleted 5", auto sub () { return key_deleted(5); });
+show("nothing_subtracted 0", auto sub () { return nothing_subtracted(0); });
+show("nothing_subtracted 5", auto sub () { return nothing_subtracted(5); });
+show("parameter_trimmed abcd", auto sub () { return parameter_trimmed("abcd"); });
+show("initial_value 0", auto sub () { return initial_value(0); });
+show("initial_value 5", auto sub () { return initial_value(5); });
+show("declared_in_a_condition 0", auto sub () { return declared_in_a_condition(0); });
+show("declared_in_a_condition 5", auto sub () { return declared_in_a_condition(5); });
+show("declared_in_an_operand 0", auto sub () { return declared_in_an_operand(0); });
+show("declared_in_an_operand 5", auto sub () { return declared_in_an_operand(5); });
+show("reference_parameter 0", auto sub () { return reference_parameter(0); });
+show("reference_parameter 5", auto sub () { return reference_parameter(5); });
+show("literal", auto sub () { return literal(); });
+show("long_string", auto sub () { return long_string(); });
+show("hash_literal 0", auto sub () { return hash_literal(0); });
+show("hash_literal 5", auto sub () { return hash_literal(5); });
+show("fold_of_nothing ()", auto sub () { return fold_of_nothing(()); });
+show("fold_of_nothing (1, 2)", auto sub () { return fold_of_nothing((1, 2)); });
+show("hash_map_of_nothing NOTHING", auto sub () { return hash_map_of_nothing(NOTHING); });
+show("hash_map_of_nothing ()", auto sub () { return hash_map_of_nothing(()); });
+show("hash_map_of_nothing (1, 2)", auto sub () { return hash_map_of_nothing((1, 2)); });
+show("hash_map_not_met 5", auto sub () { return hash_map_not_met(5); });
+show("select_not_met 5", auto sub () { return select_not_met(5); });
+show("map_of_nothing NOTHING", auto sub () { return map_of_nothing(NOTHING); });
+show("map_of_nothing 5", auto sub () { return map_of_nothing(5); });
+show("conditional 0", auto sub () { return conditional(0); });
+show("conditional 5", auto sub () { return conditional(5); });
+show("result_used 0", auto sub () { return result_used(0); });
+show("result_used 5", auto sub () { return result_used(5); });
+';
+
+        const Expected = 'int_never: null, 0 calls
+string_never: null, 0 calls
+hash_never: null, 0 calls
+int_removed: null, 0 calls
+hash_removed: null, 0 calls
+string_deleted: null, 0 calls
+member_never: null, 0 calls
+member_removed: null, 0 calls
+member_value: 5, 1 calls
+removed_in_a_loop: [5, "no value"], 1 calls
+assigned_in_a_branch 0: null, 0 calls
+assigned_in_a_branch 5: 5, 1 calls
+parameter 5: 5, 1 calls
+parameter_removed 5: null, 0 calls
+reference_removed: null, 0 calls
+closure_removed: null, 0 calls
+removed_by_a_handler 5: null, 0 calls
+removed_by_on_error 5: null, 0 calls
+removed_in_an_expression 5: 110, 1 calls
+removed_in_a_list 5: [5, "no value"], 0 calls
+removed_in_a_map 5: [10, "no value-", "no value-"], 1 calls
+trimmed 0: null, 0 calls
+trimmed 5: "a", 1 calls
+chomped 0: null, 0 calls
+chomped 5: "a", 1 calls
+substituted 0: null, 0 calls
+substituted 5: "b", 1 calls
+transliterated 0: null, 0 calls
+transliterated 5: "b", 1 calls
+key_removed 0: null, 0 calls
+key_removed 5: {b: 2}, 1 calls
+key_deleted 0: null, 0 calls
+key_deleted 5: {b: 2}, 1 calls
+nothing_subtracted 0: null, 1 calls
+nothing_subtracted 5: 1.5, 2 calls
+parameter_trimmed abcd: "abcd", 1 calls
+initial_value 0: 1, 1 calls
+initial_value 5: 6, 1 calls
+declared_in_a_condition 0: null, 0 calls
+declared_in_a_condition 5: 5, 1 calls
+declared_in_an_operand 0: null, 0 calls
+declared_in_an_operand 5: 5, 1 calls
+reference_parameter 0: null, 0 calls
+reference_parameter 5: 5, 1 calls
+literal: 5, 1 calls
+long_string: "a string of more than six bytes", 1 calls
+hash_literal 0: {a: 0}, 1 calls
+hash_literal 5: {a: 5}, 1 calls
+fold_of_nothing (): null, 0 calls
+fold_of_nothing (1, 2): 3, 1 calls
+hash_map_of_nothing NOTHING: null, 0 calls
+hash_map_of_nothing (): {}, 1 calls
+hash_map_of_nothing (1, 2): {1: 1, 2: 1}, 1 calls
+hash_map_not_met 5: null, 0 calls
+select_not_met 5: null, 0 calls
+map_of_nothing NOTHING: null, 0 calls
+map_of_nothing 5: 6, 1 calls
+conditional 0: null, 0 calls
+conditional 5: 5, 1 calls
+result_used 0: "no value", 0 calls
+result_used 5: 6, 0 calls
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-sources-without-value-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("MapSourcesWithoutValueTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/map-sources-without-value.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-sources-without-value-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

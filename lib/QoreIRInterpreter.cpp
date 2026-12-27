@@ -10821,6 +10821,9 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::ElementsAny:
         case QoreIROpcode::ElementsInt: {
             QoreValue val = inv->operands.empty() ? QoreValue() : getIRValue(values, inv->operands[0]);
+            if (op == QoreIROpcode::IsCollectionType && inv->operands.size() > 1) {
+                return QoreValue(static_cast<bool>(qore_rt_is_collection_slice(toBits(val))));
+            }
             return QoreIRInterpreter::evalUnary(op, val, xsink);
         }
         case QoreIROpcode::ToStringChecked:
@@ -23625,7 +23628,10 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 QoreValue val = getIRValue(values, inst->operands[0]);
-                QoreValue res = QoreIRInterpreter::evalUnary(inst->opcode, val, xsink);
+                // a second operand marks a slice (see QoreIROpcode::IsCollectionType)
+                QoreValue res = inst->opcode == QoreIROpcode::IsCollectionType && inst->operands.size() > 1
+                    ? QoreValue(static_cast<bool>(qore_rt_is_collection_slice(toBits(val))))
+                    : QoreIRInterpreter::evalUnary(inst->opcode, val, xsink);
                 if (xsink && *xsink) {
                     unwindForException();
                     cleanupLocalCaches();

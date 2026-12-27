@@ -48982,7 +48982,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* val = getVal(inst->operands[0].id, error);
             if (!val) { return false; }
             llvm::Value* val_boxed = boxValue(val, inst->operands[0].id);
-            auto helper = module.getOrInsertFunction("qore_rt_is_collection_type",
+            // a second operand marks a slice, for which a buffer is a collection
+            auto helper = module.getOrInsertFunction(inst->operands.size() > 1 ? "qore_rt_is_collection_slice"
+                    : "qore_rt_is_collection_type",
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
             llvm::Value* result_int = builder->CreateCall(helper, {val_boxed});
             // Result is native i64 (0 or 1), treat as native int (not nanboxed)

@@ -52,6 +52,19 @@ int QoreSquareBracketsRangeOperatorNode::getAsString(QoreString &str, int foff, 
     return 0;
 }
 
+//! Returns true if values of the type can be of more than one of the types string, binary and buffer
+/** A type parameter can be any of them
+*/
+static bool can_be_several_sequences(const QoreTypeInfo* ti) {
+    int count = QoreTypeInfo::returnsTypeParameter(ti) ? 1 : 0;
+    for (qore_type_t t : {NT_STRING, NT_BINARY, NT_BUFFER}) {
+        if (QoreTypeInfo::parseReturns(ti, t) != QTI_NOT_EQUAL) {
+            ++count;
+        }
+    }
+    return count > 1;
+}
+
 int QoreSquareBracketsRangeOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
     // turn off "return value ignored" flags
@@ -121,6 +134,9 @@ int QoreSquareBracketsRangeOperatorNode::parseInitImpl(QoreValue& val, QoreParse
         else if (QoreTypeInfo::isType(typeInfo0, NT_BUFFER))
             typeInfo = typeInfo0;
         else if (QoreTypeInfo::parseReturns(typeInfo0, NT_LIST))
+            typeInfo = get_or_nothing_type_check(typeInfo0);
+        else if (can_be_several_sequences(typeInfo0))
+            // the value decides whether the slice is a string, binary data or a buffer, as for the type data
             typeInfo = get_or_nothing_type_check(typeInfo0);
         else if (QoreTypeInfo::parseReturns(typeInfo0, NT_STRING))
             typeInfo = stringOrNothingTypeInfo;
@@ -412,8 +428,8 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getSliceIterat
         if (res->getType() == NT_LIST) {
             return new QoreFunctionalListOperator(true, res.releaseAs<QoreListNode>(), xsink);
         }
-        value_type = single;
-        return new QoreFunctionalSingleValueOperator(res.release(), xsink);
+        // an empty slice of a buffer has no elements either, although a buffer is a single value for map and select
+        return new QoreFunctionalBufferOperator(true, res.releaseAs<QoreBufferNode>(), xsink);
     }
 
     // any other sequence: its value is made from the sequence and the indices

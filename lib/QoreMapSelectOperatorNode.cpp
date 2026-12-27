@@ -246,15 +246,16 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreMapSelectOperatorNode::evalIntern(bool& 
         }
 
         if (ref_rv) {
-            QoreValue val = iv.takeReferencedValue();
-            if (rv->empty()) {
-                vtype = val.getTypeInfo();
-                vcommon = true;
-            } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, val.getTypeInfo())) {
-                vcommon = false;
+            // the type is taken from the element stored: storing the value can convert it
+            if (!qore_list_private::pushCanonical(**rv, iv.takeReferencedValue(), xsink)) {
+                const QoreTypeInfo* stype = rv->retrieveEntry(rv->size() - 1).getTypeInfo();
+                if (rv->size() == 1) {
+                    vtype = stype;
+                    vcommon = true;
+                } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, stype)) {
+                    vcommon = false;
+                }
             }
-
-            qore_list_private::pushCanonical(**rv, val, xsink);
         }
     }
 

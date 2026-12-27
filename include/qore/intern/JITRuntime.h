@@ -1725,8 +1725,10 @@ int64_t qore_rt_iterator_element_type(void* iterator);
 void* qore_rt_iterator_create_iterate(uint64_t iterable_bits, ExceptionSink* xsink);
 void* qore_rt_iterator_create_iterate_throwing(uint64_t iterable_bits, ExceptionSink* xsink);
 
-//! Create the iterator of a foreach statement over keys, a slice or a list of indices (QoreIROpcode::IteratorCreateSource)
-/** @param kind the QoreIRIteratorSourceKind
+//! Create the iterator of a foreach statement over keys, a slice or a list of indices, or of map or select
+/** See QoreIROpcode::IteratorCreateSource.
+
+    @param kind the QoreIRIteratorSourceKind
     @param flags the QoreIRListSelectorFlag flags of a list of indices
     @return the opaque iterator pointer, or nullptr if there is nothing to iterate or an exception was raised
 */
@@ -1916,6 +1918,11 @@ uint64_t qore_rt_select_hash_key_positive_int_prehashed(uint64_t list_val,
     object of another class, is a single value, as with the AST interpreter
 */
 int64_t qore_rt_is_collection_type(uint64_t val);
+
+//! Returns 1 if map and select iterate a slice that is their source and give a list
+/** As qore_rt_is_collection_type(), but also for a buffer
+*/
+int64_t qore_rt_is_collection_slice(uint64_t val);
 
 //! Map a hash member while retaining the common runtime element type.
 /** @param list_val borrowed NaN-boxed input list

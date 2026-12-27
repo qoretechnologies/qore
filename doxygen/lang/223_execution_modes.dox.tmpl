@@ -681,8 +681,8 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v59. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v58 or earlier. The linker and runtime refuse
+    The current AOT format is v60. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
+    executables, if they were produced by a development compiler using v59 or earlier. The linker and runtime refuse
     those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
     reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
     that a loop sets once (map, select and map-select); version 58 records which closures read the implicit arguments
@@ -690,7 +690,8 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     from source is, records whether the \c + and \c - operators of a serialized expression (ex: a default value) add
     or subtract an integer as a timeout in milliseconds to or from a date, as in the source, and has a second word of
     required features in its header (68 bytes); version 59 can record the type of a cast to a class with type
-    parameters in its type arguments.
+    parameters in its type arguments; in version 60, map and select take a buffer as one value, and iterate the
+    elements of a slice of a buffer, as in the interpreter.
 
     Common \c qcc options:
 

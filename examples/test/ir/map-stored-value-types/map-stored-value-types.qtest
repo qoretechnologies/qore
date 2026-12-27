@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in child processes that set their own execution mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapStoredValueTypesTest
+
+#! the result of map, select and hash map has the common type of its values as they are stored
+/** The values are converted to the declared type of the expression when they are stored.  The type of the result was
+    taken from the values before that: a map with an expression of the type softstring whose values were ints gave a
+    list<int> that held strings, so a variable of the type list<int> took it.
+*/
+class MapStoredValueTypesTest inherits QUnit::Test {
+    private {
+        #! the output of rows.q
+        const Expected = 'map=list<string>, string 5, string 6
+map, typed source=list<string>, string 5, string 6
+map, iterator=list<string>, string 5, string 6
+map, values of two types=list<string>, string 5, string a, string 1.5
+map, strings=list<string>, string a, string b
+map, int=list<int>, integer 5, integer 6
+map, int, values of two types=list<int>, integer 5, integer 6
+map, optional=list<*string>, string 5, nothing
+map, optional, nothing first=list<*string>, nothing, string 5
+map with a condition=list<string>, string 5, string 6
+map with a condition, iterator=list<string>, string 5, string 6
+map with a condition, int=list<int>, integer 5, integer 6
+map over select=list<string>, string 5, string 6
+map over select, iterator=list<string>, string 5, string 6
+select over map=list<string>, string 5, string 6
+hash map=hash<string, string>, k0: string 5, k1: string 6
+hash map, iterator=hash<string, string>, k0: string 5, k1: string 6
+hash map, single value=hash<string, string>, k0: string 5
+hash map, values of two types=hash<string, string>, k0: string 5, k1: string a
+hash map, int=hash<string, int>, k0: integer 5, k1: integer 6
+hash map, optional=hash<string, *string>, k0: string 5, k1: nothing
+hash map, one key=hash<string, string>, k: string 6
+hash map with a condition=hash<string, string>, k5: string 5, k6: string 6
+hash map with a condition, iterator=hash<string, string>, k5: string 5, k6: string 6
+hash map with a condition, single value=hash<string, string>, k5: string 5
+assigned to list<int>=RUNTIME-TYPE-ERROR
+assigned to list<string>=accepted 2
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! the IR interpreter from the first call
+        const IrEnv = "QORE_IR_THRESHOLD=1";
+        #! the IR interpreter and native code from the first call, compiled in the background
+        const TieredEnv = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 5;
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-stored-value-types-");
+        string script;
+        string expected;
+    }
+
+    constructor() : QUnit::Test("MapStoredValueTypesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/rows.q";
+        expected = strmul(Expected, Rounds);
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("ir from the first call", \modeTest(), ("ir", IrEnv));
+        addTestCase("tiered from the first call", \modeTest(), ("tiered", TieredEnv));
+        addTestCase("jit, synchronous compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("tiered, synchronous compilation", \modeTest(), ("tiered", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode,
+            script, Rounds), NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-stored-value-types-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING,
+                DefaultEnv).out, sprintf("qcc -O%d", opt));
+        }
+    }
+}
