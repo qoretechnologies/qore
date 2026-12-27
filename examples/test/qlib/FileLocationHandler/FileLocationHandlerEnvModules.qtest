@@ -162,7 +162,10 @@ public class FileLocationHandlerEnvModulesTest inherits QUnit::Test {
         if (modules !~ /\//) {
             env.QORE_MODULE_DIR = ModuleDir + PathSep + (getenv("QORE_MODULE_DIR") ?? "");
         }
-        hash<auto> previous = map {$1: getenv($1)}, keys env;
+        hash<auto> previous = {
+            "QORE_FILE_LOCATION_HANDLERS": getenv("QORE_FILE_LOCATION_HANDLERS"),
+            "QORE_MODULE_DIR": getenv("QORE_MODULE_DIR"),
+        };
         on_exit {
             foreach hash<auto> i in (previous.pairIterator()) {
                 if (exists i.value) {
