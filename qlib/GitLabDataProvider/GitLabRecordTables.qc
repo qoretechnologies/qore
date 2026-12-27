@@ -54,13 +54,10 @@ public namespace GitLabDataProvider {
     A CI variable is addressed by its \c key, a branch by its name, a wiki page by its \c slug and a member by
     its \c id, because that is what each of those paths takes.
 
-    @section gitlabrecord_type GitLab Declares a Collection as One Entity
+    @section gitlabrecord_type Record Types of Collections
 
-    GitLab's published description declares the 200 response of every listing it exports as a <b>single</b>
-    entity - \c APIEntitiesIssue rather than an array of it - though the body it returns is an array.  That
-    is an upstream defect, and it is why these tables derive their record type from the response's own fields
-    rather than from an element type there is none of.  Nothing else depends on it: the body really is an
-    array at run time, and that is what the tables read.
+    A listing returns a JSON array. The record type of each table comes from the fields of the array
+    element that GitLab declares for the listing.
 
     @section gitlabrecord_wikis Wiki Pages Are Not Paged
 
