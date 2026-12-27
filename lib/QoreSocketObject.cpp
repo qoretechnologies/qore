@@ -2403,7 +2403,7 @@ public:
                 // the reference is the session's from the call
                 Queue* q = queue;
                 queue = nullptr;
-                session->registerDatagramQueue(stream_id, q, xsink);
+                session->registerDatagramQueue(stream_id, q);
                 if (!*xsink) {
                     output = 0;
                 }
@@ -2411,7 +2411,7 @@ public:
             }
 
             case Action::UnregisterDatagramQueue:
-                session->unregisterDatagramQueue(stream_id, xsink);
+                session->unregisterDatagramQueue(stream_id);
                 if (!*xsink) {
                     output = 0;
                 }

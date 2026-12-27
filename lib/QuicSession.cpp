@@ -10651,10 +10651,9 @@ void QuicSession::noteDatagramsDropped(int64_t stream_id, size_t count) {
         (long long)session_id_, (long long)stream_id);
 }
 
-void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
-                                         ExceptionSink* xsink) {
+void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue) {
     if (!queue) {
-        unregisterDatagramQueue(stream_id, xsink);
+        unregisterDatagramQueue(stream_id);
         return;
     }
 
@@ -10751,7 +10750,7 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
     }
 }
 
-void QuicSession::unregisterDatagramQueue(int64_t stream_id, ExceptionSink* /* xsink */) {
+void QuicSession::unregisterDatagramQueue(int64_t stream_id) {
     // released after the lock
     EndedQuicConsumer ended(mtx_);
     ended.queue = takeDatagramRegistration(stream_id);

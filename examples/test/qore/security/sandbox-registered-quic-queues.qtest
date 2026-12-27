@@ -166,6 +166,22 @@ class RegisteringValue {
     }
 }
 
+#! Raises an exception when it is destroyed
+class ThrowingValue {
+    private {
+        Queue results;
+    }
+
+    constructor(Queue results) {
+        self.results = results;
+    }
+
+    destructor() {
+        results.push("destroyed");
+        throw "TEST-DESTRUCTOR";
+    }
+}
+
 #! Its construction fails after it was registered: it is released without its destructor, so its value stays in it
 class FailingQueue inherits Queue {
     constructor(code reg, auto value) {
@@ -239,6 +255,7 @@ code sub tenant_closure() {
         foreach string kind in (keys getKinds()) {
             addTestCase(kind + ": a value of sandboxed code", \valueTest(), kind);
             addTestCase(kind + ": a Queue that is replaced", \replaceTest(), kind);
+            addTestCase(kind + ": an exception of a released value is no error of the call", \throwTest(), kind);
             addTestCase(kind + ": a value is released without the lock of the Queues", \releaseTest(), kind);
             addTestCase(kind + ": a value is released without the lock of the session", \cleanupTest(), kind);
             addTestCase(kind + ": a value is released without the lock of a socket that is closed", \closeReleaseTest(),
@@ -335,6 +352,31 @@ code sub tenant_closure() {
         assertAccepted(s, "the Queue was deleted");
     }
 
+    #! a value of a Queue that is released raises an exception: the call that ends the registration does not raise it
+    throwTest(string kind) {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<string, code> k = getKinds(){kind};
+        Queue released();
+        code reg_value = sub () {
+            assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+                new FailingQueue(sub (Queue q) {
+                    k.reg(s, req.session_id, q);
+                }, new ThrowingValue(released));
+            });
+            assertEq(0, released.size(), "the session has the Queue");
+        };
+        reg_value();
+        Queue q();
+        k.reg(s, req.session_id, q);
+        assertEq("destroyed", released.get(HangGuard), "replaced");
+        reg_value();
+        assertEq(0, released.size());
+        k.dereg(s, req.session_id);
+        assertEq("destroyed", released.get(HangGuard), "deregistered");
+    }
+
     replaceTest(string kind) {
         PendingRequest req = pendingRequest();
         on_exit req.end();
@@ -370,7 +412,8 @@ code sub tenant_closure() {
         };
         add();
         assertEq(0, results.size(), "the session holds the Queue");
-        k.reg(s, req.session_id, new Queue());
+        Queue q();
+        k.reg(s, req.session_id, q);
         assertEq("checked", results.get(HangGuard), "replaced");
         add();
         k.dereg(s, req.session_id);
