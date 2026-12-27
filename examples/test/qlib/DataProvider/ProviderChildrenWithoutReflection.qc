@@ -105,12 +105,6 @@ const Exceptions = {
     "ServerSentEventClient": "its class is no data provider",
 };
 
-#! The children that a tenant may not get from a provider that is lent to it, with the error that it gets then
-/** The child for a generic call of the REST API needs the client of the provider, which most providers read by
-    reflection: a tenant may not do that with an object of the host
-*/
-const RefusedChildren = {"__call__": "INVALID-CHILD-PROVIDER"};
-
 class ProviderChildrenWithoutReflectionBase inherits QUnit::Test {
     private {
         #! the part of the cases that this test runs (see addPartCase())
@@ -287,7 +281,7 @@ class ProviderChildrenWithoutReflectionBase inherits QUnit::Test {
                 expected = ex.err;
             }
             string actual = p.callFunction("child", dp, name);
-            if (actual != expected && actual != RefusedChildren{name}) {
+            if (actual != expected) {
                 differences{child_path} = sprintf("host: %s, tenant: %s", expected, actual);
             }
             if (child && depth) {

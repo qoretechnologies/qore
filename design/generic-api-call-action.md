@@ -74,6 +74,31 @@ which defines `restDoRequest()`.
 Reference: `qlib/DataProvider/AbstractDataProvider.qc`, search for
 `getRestClientForGenericCallImpl`.
 
+### Providers that the host lends to restricted code
+
+Who borrows a provider may use everything that its connection can do, so restricted code gets the `__call__` child of a
+provider of the host as well, but not the client that the child uses:
+
+- `getRestClientForGenericCall()` returns `NOTHING` if the caller does not own the provider
+  (`SandboxManager::isObjectOwnedByCaller()`), also for a provider that overrides the `Impl` method and returns a client
+  with the login (LinkedIn).
+- `hasGenericApiCallChild()` and `buildGenericApiCallChild()` call the `Impl` method themselves; the client goes only to
+  the registered child builder, which is library code.
+- Reflection refuses a private member of an object of the host to restricted code and to library code that acts for it.
+  `getGenericApiCallMember()` (`private:internal`) therefore reads it with a capability of
+  `SandboxManager::createTrustedBuildCall()` that is created when the module is loaded and runs only
+  `readGenericApiCallMember()`: it takes one of the two reserved member names, reads the member of an object and calls
+  no other code. It is used only for an object that no sandbox governed at its creation and whose class is not from a
+  sandboxed `Program`; any other object is read with the rights of the caller, as before.
+- Everything after the read (`conn.getAsync(False)`, the copy of a synchronous client, the request) runs for the caller,
+  so its network policy and its limits apply. The path of a generic call cannot name another server, and a redirect to
+  another server is made without the login and only if the policy allows it.
+
+The class of the provider must be in a module: the capability runs with the rights of the `DataProvider` module, which
+reflection does not let read the objects of a class of a `Program` with more rights, such as a class in a host script.
+
+Tests: `examples/test/qlib/RestClientDataProvider/GenericApiCallLentProvider.qtest`.
+
 ### Reserved names
 
 ```qore
@@ -112,7 +137,7 @@ conditions gate `hasGenericApiCallChild()`:
 1. the provider is not inside a subtree that already exposes the child
 2. a child builder has been registered
 3. the provider has not opted out via `hasGenericApiCallChildImpl()`
-4. `getRestClientForGenericCall()` returns a REST client
+4. `getRestClientForGenericCallImpl()` returns a REST client
 
 Condition 1 is what makes the injection root-scoped. The reflective discovery
 in `getRestClientForGenericCallImpl()` matches *every* provider in an app's

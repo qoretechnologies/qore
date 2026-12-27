@@ -2540,6 +2540,13 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         #! flag if callbacks are locked
         static bool callbacks_locked = False;
 
+        #! reads the member with the REST client of a provider that the host lent to restricted code
+        /** A capability that the module creates when it is loaded, or @ref nothing if it was loaded by code that may
+            not create it; see getGenericApiCallMember() (qore#9939)
+        */
+        static *code<*object(AbstractDataProvider, string)> read_host_member
+            = AbstractDataProvider::initHostMemberReader();
+
         #! static callback the returns a bool if the value needs dynamic resolution
         static code cb_value_needs_resolution;
 
@@ -5424,11 +5431,16 @@ if (provider.supportsRequestObservation()) {
         the generic API call child builder registered via @ref setGenericApiCallChildBuilder().
 
         @return the REST client object that backs the generic API call action, or @ref NOTHING if this
-        provider is not REST-based
+        provider is not REST-based, or if the caller is restricted, or acts for restricted code, whose sandbox did
+        not create this provider: such code gets the generic API call child of the provider and makes its calls with
+        it, but not the client itself
 
         @since DataProvider 3.5
     */
     *object getRestClientForGenericCall() {
+        if (!SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
         return getRestClientForGenericCallImpl();
     }
 
@@ -5441,7 +5453,10 @@ if (provider.supportsRequestObservation()) {
           direct construction are treated as roots
         - a generic API call child builder has been registered via @ref setGenericApiCallChildBuilder()
         - the provider has not opted out via @ref hasGenericApiCallChildImpl()
-        - @ref getRestClientForGenericCall() returns a non-NOTHING value
+        - the provider has a REST client (see @ref getRestClientForGenericCallImpl())
+
+        This is also so for a provider that the host lent to restricted code: the code gets the child, whose calls
+        are made with the host's client under the network policy and the limits of the code.
 
         @return @ref True if this provider exposes the framework-injected generic API call child;
         @ref False otherwise
@@ -5452,7 +5467,7 @@ if (provider.supportsRequestObservation()) {
         return !generic_api_call_suppressed
             && cb_build_generic_api_call_child
             && hasGenericApiCallChildImpl()
-            && exists getRestClientForGenericCall();
+            && exists getRestClientForGenericCallImpl();
     }
 
     #! Sets the static builder used to construct the framework-injected generic API call child provider
@@ -5540,7 +5555,7 @@ if (provider.supportsRequestObservation()) {
         if (!cb_build_generic_api_call_child) {
             return;
         }
-        *object rest = getRestClientForGenericCall();
+        *object rest = getRestClientForGenericCallImpl();
         if (!rest) {
             return;
         }
@@ -9723,28 +9738,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @return the underlying REST client object, or @ref NOTHING if no compatible REST client can be
         discovered on this provider
 
-        @note Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
-        lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+        @note
+        - Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
+          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+        - This method is also called for restricted code that the host lent the provider to; the value that it returns
+          is used for the generic API call child only and is not given to that code
 
         @since DataProvider 3.5
     */
     private *object getRestClientForGenericCallImpl() {
-        Reflection::Class cls;
-        try {
-            cls = Reflection::Class::getClass(self);
-        } catch (hash<ExceptionInfo> ex) {
-            return NOTHING;
-        }
-
         # 1. Try the direct REST client member (qore qlib convention)
         try {
-            *Reflection::AbstractClassMember m = cls.getMember(GenericApiCallRestMemberName);
-            if (m) {
-                auto val = m.getValue(self);
-                if (val.typeCode() == NT_OBJECT
-                    && cast<object>(val).hasCallableMethod("restDoRequest")) {
-                    return val;
-                }
+            *object val = getGenericApiCallMember(GenericApiCallRestMemberName);
+            if (val && val.hasCallableMethod("restDoRequest")) {
+                return val;
             }
         } catch (hash<ExceptionInfo> ex) {
             # ignore; fall through to the connection-member fallback
@@ -9756,28 +9763,24 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         # to inspect the type; the async client is preferred, and the sync client is only used by
         # connections without one
         try {
-            *Reflection::AbstractClassMember m = cls.getMember(GenericApiCallConnectionMemberName);
-            if (m) {
-                auto val = m.getValue(self);
-                if (val.typeCode() == NT_OBJECT) {
-                    object conn = cast<object>(val);
-                    if (conn.hasCallableMethod("getAsync")) {
-                        try {
-                            object client = conn.getAsync(False);
-                            if (client.hasCallableMethod("restDoRequest")) {
-                                return client;
-                            }
-                        } catch (hash<ExceptionInfo> ex) {
-                            if (ex.err != "CONNECTION-ASYNC-UNSUPPORTED") {
-                                rethrow;
-                            }
-                        }
-                    }
-                    if (conn.hasCallableMethod("get")) {
-                        object client = conn.get(False);
-                        if (exists client && client.hasCallableMethod("restDoRequest")) {
+            *object conn = getGenericApiCallMember(GenericApiCallConnectionMemberName);
+            if (conn) {
+                if (conn.hasCallableMethod("getAsync")) {
+                    try {
+                        object client = conn.getAsync(False);
+                        if (client.hasCallableMethod("restDoRequest")) {
                             return client;
                         }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "CONNECTION-ASYNC-UNSUPPORTED") {
+                            rethrow;
+                        }
+                    }
+                }
+                if (conn.hasCallableMethod("get")) {
+                    object client = conn.get(False);
+                    if (exists client && client.hasCallableMethod("restDoRequest")) {
+                        return client;
                     }
                 }
             }
@@ -9785,6 +9788,59 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             # silent fall-through; reflection or connection issues just mean "no rest client discovered"
         }
         return NOTHING;
+    }
+
+    #! Returns the object in the given member of this provider, or @ref nothing if there is none
+    /** Code that owns this provider reads the member by reflection.  Restricted code that the host lent the provider to
+        may not do that, also not trusted code that acts for it, so the member of an object of the host is read with a
+        capability that only reads the two members that hold a REST client or a connection.  Everything that is done
+        with the value is done for the caller, under its sandbox.
+
+        @param name @ref GenericApiCallRestMemberName or @ref GenericApiCallConnectionMemberName
+
+        @return the object in the member; its caller does not give it to restricted code
+
+        @since DataProvider 3.60
+    */
+    private:internal *object getGenericApiCallMember(string name) {
+        if (SandboxManager::isObjectOwnedByCaller(self)) {
+            return AbstractDataProvider::readGenericApiCallMember(self, name);
+        }
+        # not for an object that a sandbox made, or whose class is a tenant's: only the host lends its objects
+        if (!read_host_member || SandboxManager::isGovernedObject(self)
+            || SandboxManager::isFromSandboxedProgram(self)) {
+            return;
+        }
+        return read_host_member(self, name);
+    }
+
+    #! Reads the object in the given member of the given provider by reflection
+    private:internal static *object readGenericApiCallMember(AbstractDataProvider dp, string name) {
+        if (name != GenericApiCallRestMemberName && name != GenericApiCallConnectionMemberName) {
+            throw "DATA-PROVIDER-MEMBER-ERROR", sprintf("member %y does not hold a REST client", name);
+        }
+        *AbstractClassMember m = Class::getClass(dp).getMember(name);
+        if (!m) {
+            return;
+        }
+        auto val = m.getValue(dp);
+        return val.typeCode() == NT_OBJECT ? val : NOTHING;
+    }
+
+    #! Creates the capability that reads a member of a provider of the host
+    /** The method is called by name, so that the module can be loaded by any %Program, as for the capability of the
+        catalog worker (see DataProviderActionCatalog).
+
+        @return the capability, or @ref nothing if the module is loaded by code that may not create it; restricted code
+        then does not get the generic API call child of a provider that is lent to it
+    */
+    private:internal static *code<*object(AbstractDataProvider, string)> initHostMemberReader() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \AbstractDataProvider::readGenericApiCallMember());
+        } catch (hash<ExceptionInfo> ex) {
+            # as without the capability
+        }
     }
 
     #! Returns @ref True if this provider may expose the framework-injected generic API call child
