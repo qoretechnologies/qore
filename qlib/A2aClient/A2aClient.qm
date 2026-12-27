@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.7";
+    version = "1.8";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,10 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_8 A2aClient v1.8
+    - sandboxed code registers callbacks only with a client that its sandbox created
+    - added @ref A2aClient::A2aClient::getCallbackSetter() "A2aClient::getCallbackSetter()"
 
     @subsection A2aClient_1_7 A2aClient v1.7
     - agent cards, responses and events of the server are read with at most 224 nesting levels, as

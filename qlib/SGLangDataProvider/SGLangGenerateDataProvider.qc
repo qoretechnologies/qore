@@ -88,20 +88,30 @@ public class SGLangGenerateDataProvider inherits SGLangDataProviderCommon {
     }
 
     #! Makes a request and returns the response
-    /** A single prompt is answered with a hash, and a list of prompts with a list of such hashes.
+    /** A single prompt is answered with a hash with the text.  When the server gives several answers (for a list of
+        prompts, or when \c n in \c sampling_params is more than 1), \c results has a list of such hashes.
 
         Merges any flattened sampling-parameter convenience fields into <tt>sampling_params</tt>
         before dispatching.  The <tt>/generate</tt> endpoint does not take a <tt>model</tt> field —
         the server serves exactly one model, so there is nothing to override per-request.
+
+        @throw SGLANG-REQUEST-ERROR not exactly one of \c text and \c input_ids is given
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         if (req.typeCode() == NT_HASH) {
+            if (req.text.val() == req.input_ids.val()) {
+                throw "SGLANG-REQUEST-ERROR", sprintf("exactly one of \"text\" and \"input_ids\" is required; got %s",
+                    req.text.val() ? "both" : "neither");
+            }
+            # the server answers a request that also has the other field with an empty list with no result
+            remove req{req.text.val() ? "input_ids" : "text"};
             # the server answers a list of prompts with a list, also if it has one prompt only; the type of the field makes
             # a list of a single prompt
             if (req.text.typeCode() == NT_LIST && req.text.size() == 1) {
                 req.text = req.text[0];
             }
-            hash<auto> sampling = req.sampling_params.typeCode() == NT_HASH ? req.sampling_params : {};
+            # "auto!": the caller's hash may be narrowed, ex: to hash<string, int> for {"n": 2}, which takes no float
+            hash<auto!> sampling = req.sampling_params.typeCode() == NT_HASH ? req.sampling_params : {};
             foreach string k in (FlatSamplingKeys) {
                 # a temperature of 0 is a value (greedy decoding); an empty string is a constraint left empty
                 if (exists req{k} && req{k} !== "") {
@@ -113,7 +123,8 @@ public class SGLangGenerateDataProvider inherits SGLangDataProviderCommon {
                 req.sampling_params = sampling;
             }
         }
-        return doNativeCommand("POST", SGLangRestClient::SGLangRestClientBase::GenerateEndpoint, req).body;
+        auto body = doNativeCommand("POST", SGLangRestClient::SGLangRestClientBase::GenerateEndpoint, req).body;
+        return body.typeCode() == NT_LIST ? {"results": body} : body;
     }
 }
 }

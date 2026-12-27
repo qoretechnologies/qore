@@ -912,8 +912,8 @@
           "message": "Очищення кешу KV сервера SGLang"
         },
         "app.U0dMYW5n.action.Zmx1c2gtY2FjaGU.desc": {
-          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  Safe to call at any time; does not interrupt in-flight requests.",
-          "message": "Дає команду серверу SGLang очистити свій кеш KV. Корисно після зміни робочих навантажень або для звільнення пам'яті. Безпечно викликати в будь-який час; не перериває виконання поточних запитів."
+          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.",
+          "message": "Дає команду серверу SGLang очистити свій кеш KV. Корисно після зміни робочих навантажень або для звільнення пам'яті. Поки є запити, що виконуються або очікують, SGLang відхиляє виклик з помилкою і не перериває ці запити."
         }
       }
     }

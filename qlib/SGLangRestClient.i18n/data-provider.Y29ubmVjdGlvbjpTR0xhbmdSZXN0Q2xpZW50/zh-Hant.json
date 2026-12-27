@@ -4,8 +4,8 @@
     "zh-Hant": {
       "messages": {
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.desc": {
-          "source": "A connection to an [SGLang](https://github.com/sgl-project/sglang) model server.\n\nSGLang exposes an OpenAI-compatible API at `/v1/*` plus SGLang-native endpoints (`/generate` for constrained decoding, `/get_server_info`, `/flush_cache`).\n\nThe target instance serves exactly one model; the `model` option is required.  If the deployment requires authentication, set `apikey`.\n\nThe connection uses the `sglang://` URL scheme for plain HTTP and `sglangs://` for servers behind TLS.",
-          "message": "連接到 [SGLang](https://github.com/sgl-project/sglang) 模型伺服器的連線。\n\nSGLang 在 `/v1/*` 提供 OpenAI 兼容 API，並支援 SGLang 原生端點（`/generate` 用於限制解碼，`/get_server_info`，`/flush_cache`）。\n\n目標執行個體僅服務一個模型；必須設定 `model` 選項。若部署需要驗證，請設定 `apikey`。\n\n連線使用 `sglang://` URL 方案進行純 HTTP，以及 `sglangs://` 用於 TLS 後的伺服器。"
+          "source": "A connection to an [SGLang](https://github.com/sgl-project/sglang) model server.\n\nSGLang exposes an OpenAI-compatible API at `/v1/*` plus SGLang-native endpoints (`/generate` for constrained decoding, `/server_info`, `/flush_cache`).\n\nThe target instance serves exactly one model; the `model` option is required.  If the deployment requires authentication, set `apikey`.\n\nThe connection uses the `sglang://` URL scheme for plain HTTP and `sglangs://` for servers behind TLS.",
+          "message": "連接到 [SGLang](https://github.com/sgl-project/sglang) 模型伺服器的連線。\n\nSGLang 在 `/v1/*` 提供 OpenAI 兼容 API，並支援 SGLang 原生端點（`/generate` 用於限制解碼，`/server_info`，`/flush_cache`）。\n\n目標執行個體僅服務一個模型；必須設定 `model` 選項。若部署需要驗證，請設定 `apikey`。\n\n連線使用 `sglang://` URL 方案進行純 HTTP，以及 `sglangs://` 用於 TLS 後的伺服器。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
           "source": "SGLang REST connection",
