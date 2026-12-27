@@ -91,6 +91,18 @@ string sub ask_governed(string kind) {
         case "host":
             printf("first=%s\n", ask());
             break;
+        case "no-thread":
+            # the first load of the module fails as if there were no thread for it
+            setenv("ENV_HANDLER_NO_THREAD", "1");
+            printf("first=%s\n", ask());
+            break;
+        case "cycle-direct":
+            load_module(getenv("QORE_FILE_LOCATION_HANDLERS"));
+            # fall through
+        case "cycle":
+            printf("first=%s\n", FileLocationHandler::isSchemeSupported("envcycle") ? "known" : "unknown");
+            printf("lookup=%s\n", getenv("ENV_CYCLE_LOOKUP") ?? "none");
+            break;
         case "stack":
             ask_deep();
             # the first answers must be errors, or the module was not needed with too little stack

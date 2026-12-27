@@ -914,7 +914,8 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
       reported to the pipeline's error log, and the pipeline goes on with the other records.  If the pipeline has
       several branches, some of them can have processed the record already.  Any other error of a processor aborts the
       pipeline, whoever submitted the record, as does an interrupt or a limit of the sandbox whose own code created the
-      pipeline
+      pipeline while it processes a record of its own; one that comes while it processes a record of other sandboxed
+      code is counted as if it were the submitter's
     - the @ref DataProvider::PipelineOptionInfo::thread_callback "thread callback" and the flush of the processors run
       without it
 

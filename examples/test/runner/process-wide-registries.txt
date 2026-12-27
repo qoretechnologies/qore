@@ -483,6 +483,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 entry never-handed-out+code qlib/DataProvider/DataProviderPipeline.qc DataProviderPipeline::setTestHooks
 gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::constructor
 gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::isOtherSubmitter
+gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::submit
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck

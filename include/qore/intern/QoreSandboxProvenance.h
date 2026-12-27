@@ -298,6 +298,14 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& des
     bool* provenance_failure = nullptr, bool governed = false, bool* bound_callback = nullptr,
     bool* sandboxed_capability = nullptr, bool* stopped = nullptr);
 
+//! Returns how many walks of values the state of the calling thread's code has stopped in the thread (qore#7002)
+/** Such a walk (of the check of a registration, a publication or the value of a lazy build, or of the marking of
+    registered objects) ends at a checkpoint for a cancellation or an interrupt of the thread, or a limit of the sandbox
+    of its code.  The error that it causes can have the code of a refusal of the value; a caller that keeps an error for
+    others compares the counts before and after the call.
+*/
+DLLLOCAL unsigned qore_value_check_stops();
+
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
     whose build is trusted: the calling code's admission does not apply (the get() of any caller commits it), and the

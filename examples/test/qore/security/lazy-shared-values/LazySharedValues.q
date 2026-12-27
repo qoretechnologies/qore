@@ -110,6 +110,10 @@ string sub failing_value() {
     return try_it(auto sub () { return LazySharedProbe::Probe::getFailing().obj.name; });
 }
 
+string sub published_value(string kind) {
+    return try_it(auto sub () { return LazySharedProbe::Probe::getPublished(kind).obj.name; });
+}
+
 string sub failure_desc(string key) {
     try {
         LazySharedProbe::Probe::get(key);
@@ -332,7 +336,7 @@ string sub try_host(code c, *softlist<auto> args) {
         LazySharedProbe::Probe::builds("fails"), value_errs, LazySharedProbe::Probe::builds("failing value"),
         LazySharedProbe::Probe::size() - before);
     printf("the description: %y\n", tenant.callFunction("failure_desc", "fails")
-        =~ /^build 6 fails; the build failed before; .* tried again in [0-9]+ ms$/);
+        =~ /^build 6 fails; the build failed before; .* tried again after a pause of at most 10 seconds$/);
     # a restricted Program that no sandbox governs is host code
     printf("restricted code without a sandbox: %s, builds: %d\n", restricted.callFunction("get_key", "fails"),
         LazySharedProbe::Probe::builds("fails"));
@@ -358,6 +362,20 @@ string sub try_host(code c, *softlist<auto> args) {
     errs = map tenant.callFunction("get_key", "check-stopped"), xrange(2);
     printf("a check that the caller's state stops: %y, builds: %d\n", errs,
         LazySharedProbe::Probe::builds("check-stopped"));
+    # the same in the walks of the publication of the value
+    LazySharedProbe::Probe::setPublicationClasses();
+    foreach string kind in ("check", "marks") {
+        # the first caller has a thread of its own, which can end cancelled
+        string first = "none";
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            first = tenant.callFunction("published_value", kind);
+        }();
+        done.waitForZero();
+        printf("a publication that the caller's state stops (%s): %s; the next caller: %s, builds: %d\n", kind, first,
+            tenant.callFunction("published_value", kind), LazySharedProbe::Probe::builds("published " + kind));
+    }
 }
 # what is kept of a failure is limited, whatever the caller gives as the key
 {

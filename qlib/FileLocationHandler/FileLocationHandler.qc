@@ -2680,7 +2680,7 @@ hash<FileResourceResult> res = op.getOutput();
         try {
             error = handler_modules.get(mod);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "SHARED-INIT-ERROR" || ex.err == "SHARED-INIT-CYCLE") {
+            if (ex.err == "SHARED-INIT-ERROR" || ModuleLoadCycleErrors{ex.err}) {
                 return False;
             }
             rethrow;
@@ -2744,7 +2744,7 @@ hash<FileResourceResult> res = op.getOutput();
         path
 
         @return an empty string if the module is loaded, the text of its error, or nothing if it cannot be loaded by
-        this caller, or is being loaded by this thread
+        this caller, or is being loaded by this thread, or by one that waits for this thread
     */
     private:internal static *string loadOtherModule(string mod) {
         string tid = gettid().toString();
@@ -2762,8 +2762,8 @@ hash<FileResourceResult> res = op.getOutput();
             }
         }
         if (refused) {
-            FileLocationHandler::reportNotLoaded(mod, "the module is not found in the module path of the process; it is "
-                "loaded for the first caller that is not restricted");
+            FileLocationHandler::reportNotLoaded(mod, "the module cannot be loaded from the module path of the "
+                "process; it is loaded for the first caller that is not restricted");
             return;
         }
         *string error;
@@ -2780,7 +2780,11 @@ hash<FileResourceResult> res = op.getOutput();
             load_module(mod);
             error = "";
         } catch (hash<ExceptionInfo> ex) {
-            if (LocationOptionStopErrors{ex.err} || ex.err == "SHARED-INIT-CYCLE") {
+            # not loaded yet, as for a module of the module path (see checkHandlerModule())
+            if (ModuleLoadCycleErrors{ex.err}) {
+                return;
+            }
+            if (LocationOptionStopErrors{ex.err}) {
                 rethrow;
             }
             error = get_exception_string(ex);
@@ -2798,7 +2802,7 @@ hash<FileResourceResult> res = op.getOutput();
         try {
             load_module(mod);
         } catch (hash<ExceptionInfo> ex) {
-            if (LocationOptionStopErrors{ex.err} || ex.err == "SHARED-INIT-CYCLE") {
+            if (LocationOptionStopErrors{ex.err} || ModuleLoadCycleErrors{ex.err}) {
                 rethrow;
             }
             # a trusted build loads only library code
@@ -2949,6 +2953,15 @@ const LocationOptionStopErrors = {
     "PARSE-STACK-LIMIT-EXCEEDED": True,
     "OUT-OF-MEMORY": True,
     "MEMORY-ALLOCATION-ERROR": True,
+    "THREAD-CREATION-FAILURE": True,
+};
+
+#! The errors of a module load that would wait for a thread that waits for the loading thread
+/** Another order of the threads avoids them, so they are not the module's own errors: a later call loads the module
+*/
+const ModuleLoadCycleErrors = {
+    "CIRCULAR-MODULE-DEPENDENCY": True,
+    "SHARED-INIT-CYCLE": True,
 };
 
 #! Reads the options of a location, without the location

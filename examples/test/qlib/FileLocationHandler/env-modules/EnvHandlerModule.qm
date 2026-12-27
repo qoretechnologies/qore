@@ -13,11 +13,14 @@ module EnvHandlerModule {
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
     license = "MIT";
-    domains = "THREAD_CONTROL";
+    domains = "THREAD_CONTROL,EXTERNAL_PROCESS";
     init = sub () { EnvHandlerModule::EnvTestHandler::init(); };
 }
 
 public namespace EnvHandlerModule {
+#! computed when the module is loaded, before its initialization, whose failure the module loader keeps
+const ThreadCheck = EnvTestHandler::checkThread();
+
 #! The handler of the scheme "envtest"
 /** The location "second" gives the answer that another thread got during the initialization of the module, and "loads"
     how often the module was initialized
@@ -50,6 +53,15 @@ public class EnvTestHandler inherits FileLocationHandler::AbstractFileLocationHa
         if (exists answer) {
             answers.push(answer);
         }
+    }
+
+    #! Fails once if the environment asks for it, as if no thread could be started
+    static bool checkThread() {
+        if (getenv("ENV_HANDLER_NO_THREAD") == "1") {
+            setenv("ENV_HANDLER_NO_THREAD", "0");
+            throw "THREAD-CREATION-FAILURE", "no thread for the module (test)";
+        }
+        return True;
     }
 
     #! Reports if the scheme is known

@@ -665,6 +665,11 @@ class PipelineQueue {
         */
         *code governed_start;
 
+        #! Makes a call under the sandbox of the submission whose record the queue's thread processes, if there was one
+        /** Used only by the queue's thread; not set for data that is flushed
+        */
+        *code record_caller;
+
         #! Capability that starts a queue thread that no sandbox governs, for a caller that a sandbox governs
         /** If a sandbox governed the creation of the queue, that thread starts the queue's thread with
             @ref governed_start.  @ref nothing if the module was loaded by code that cannot create it; the thread then
@@ -774,6 +779,52 @@ class PipelineQueue {
         return call_function_args(c, args);
     }
 
+    #! Returns the data to put in the queue for a submission that a sandbox governs (see submit())
+    private:internal auto bindSubmission(auto qdata) {
+        return isOtherSubmitter()
+            ? new PipelineBoundData(qdata, SandboxManager::bindCall(\PipelineQueue::runCall()))
+            : qdata;
+    }
+
+    #! Returns the data of a submission, whose processing runs under its sandbox until @ref record_caller is removed
+    private:internal auto takeSubmission(PipelineBoundData bound) {
+        record_caller = bound.caller;
+        return bound.data;
+    }
+
+    #! Makes a call that processes the current record under the sandbox of its submission
+    /** The method that is called can be the one that calls this method: @ref record_caller is not set meanwhile
+    */
+    private:internal auto callForSubmitter(code c, list<auto> args) {
+        code caller = remove record_caller;
+        on_exit record_caller = caller;
+        return caller(c, args);
+    }
+
+    #! Submits the results for a record to the child queues, under the sandbox of its submission if there was one
+    private:internal submitToChildren(list<auto> children, softlist<auto> data_recs) {
+        foreach auto data_elem in (data_recs) {
+            if (record_caller) {
+                foreach PipelineQueue child in (children) {
+                    callForSubmitter(\child.submit(), (data_elem,));
+                }
+            } else {
+                map $1.submit(data_elem), children;
+            }
+        }
+    }
+
+    #! Reports the error of a record that the queue's thread processed
+    /** An interrupt or a limit of a submitter that does not own the pipeline ends only its own record
+    */
+    private:internal reportRecordError(auto qdata, hash<ExceptionInfo> ex) {
+        if (record_caller && isSandboxStop(ex)) {
+            reportStoppedRecord(qdata, ex);
+        } else {
+            reportErrorToPipeline(ex);
+        }
+    }
+
     #! Returns the starter for the queue's thread; see @ref governed_start
     private:internal code getThreadStart() {
         # a thread that a sandbox starts is also governed by that sandbox: the thread of another creator's queue is
@@ -797,6 +848,9 @@ class PipelineQueue {
             case "SANDBOX-TIMEOUT":
             case "SANDBOX-MEMORY-LIMIT":
                 return True;
+            case "STACK-LIMIT-EXCEEDED":
+                # the limit of the thread itself has no argument
+                return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("max_stack_size");
             case "THREAD-CREATION-FAILURE":
                 # also raised if the process or the system has no thread left
                 return ex.desc =~ /sandbox/;
@@ -1016,8 +1070,9 @@ class PipelineQueue {
                 "down", shared.name);
         }
 
-        if (isOtherSubmitter()) {
-            qdata = new PipelineBoundData(qdata, SandboxManager::bindCall(\PipelineQueue::runCall()));
+        # code without a sandbox is no other submitter: no method call for each of its records
+        if (SandboxManager::isSandboxed()) {
+            qdata = bindSubmission(qdata);
         }
 
         # Enqueue data; when metrics are enabled, wrap in a hash with the enqueue timestamp
@@ -1397,6 +1452,9 @@ class PipelineQueue {
 
     #! Processes one shaped input value through a processor
     private softlist<auto> processShapedData(AbstractDataProcessor processor, auto data) {
+        if (record_caller) {
+            return callForSubmitter(\processShapedData(), (processor, data));
+        }
         softlist<auto> results;
         DataProviderShape current_shape = AbstractDataProcessor::detectShape(data);
         DataProviderShape processor_shape = chooseProcessorShape(processor, current_shape);
@@ -1458,6 +1516,10 @@ class PipelineQueue {
 
     #! Emits terminal output callback records from a list of shaped values
     private emitOutputRecords(softlist<auto> values) {
+        if (record_caller) {
+            callForSubmitter(\emitOutputRecords(), (values,));
+            return;
+        }
         foreach auto value in (values) {
             emitOutputValue(value);
         }
@@ -1546,13 +1608,6 @@ class PipelineQueue {
             } else {
                 qdata = qentry;
             }
-            # runs the calls that process the data under the sandbox of its submission
-            *code caller;
-            if (qdata instanceof PipelineBoundData) {
-                PipelineBoundData bound = qdata;
-                caller = bound.caller;
-                qdata = bound.data;
-            }
             if (queue_waiting) {
                 cond.broadcast();
             }
@@ -1564,6 +1619,12 @@ class PipelineQueue {
                     cond.broadcast();
                 }
                 continue;
+            }
+
+            # the calls below that process the data run under the sandbox of its submission; the code for it is in methods
+            # of its own, as code in this loop costs time for every record, also where it does not run
+            if (qdata instanceof PipelineBoundData) {
+                qdata = takeSubmission(qdata);
             }
 
             softlist<auto> data_recs;
@@ -1612,9 +1673,7 @@ class PipelineQueue {
                         }
 
                         foreach auto data_elem in (data_recs) {
-                            softlist<auto> new_elem_recs = caller
-                                ? caller(\processShapedData(), (processor, data_elem))
-                                : processShapedData(processor, data_elem);
+                            softlist<auto> new_elem_recs = processShapedData(processor, data_elem);
                             new_recs += new_elem_recs;
                             logDebugToPipeline("queue %d data processor %y output: %y", id,
                                 processor.className(), new_elem_recs);
@@ -1639,11 +1698,7 @@ class PipelineQueue {
 
                         # Invoke output callback for terminal processor output records
                         if (output_callback && elem_index == elem_count - 1) {
-                            if (caller) {
-                                caller(\emitOutputRecords(), (new_recs,));
-                            } else {
-                                emitOutputRecords(new_recs);
-                            }
+                            emitOutputRecords(new_recs);
                         }
                         data_recs = new_recs;
                     }
@@ -1660,15 +1715,7 @@ class PipelineQueue {
                     if (!queue_stop && !queue_abort) {
                         list<auto> children = elems[proc_count];
                         fan_out = True;
-                        foreach auto data_elem in (data_recs) {
-                            if (caller) {
-                                foreach PipelineQueue child in (children) {
-                                    caller(\child.submit(), (data_elem,));
-                                }
-                            } else {
-                                map $1.submit(data_elem), children;
-                            }
-                        }
+                        submitToChildren(children, data_recs);
                         fan_out = False;
                     }
                 }
@@ -1706,6 +1753,7 @@ class PipelineQueue {
                 # them without the lock (to interrupt iterators that submit data), the pipeline's before any queue's,
                 # so a child queue can refuse the record before the flag of this queue is set
                 if (fan_out && ex.err == "PIPELINE-SUBMISSION-ABORTED" && (queue_abort || shared.abort_flag)) {
+                    remove record_caller;
                     processing = False;
                     if (queue_waiting) {
                         cond.broadcast();
@@ -1715,12 +1763,11 @@ class PipelineQueue {
                 if (mc_cache) {
                     mc_cache.recordError(error_elem >= 0 ? elem_ids[error_elem] : id_str);
                 }
-                # an interrupt or a limit of a submitter that does not own the pipeline ends only its own record
-                if (caller && isSandboxStop(ex)) {
-                    reportStoppedRecord(qdata, ex);
-                } else {
-                    reportErrorToPipeline(ex);
-                }
+                reportRecordError(qdata, ex);
+            }
+
+            if (record_caller) {
+                remove record_caller;
             }
 
             # Mark processing complete and wake waitDone() if waiting
@@ -3643,7 +3690,10 @@ public class DataProviderPipeline {
     /** Must be called with the lock held
     */
     private:internal checkSubmitIntern() {
-        finishRunEndIntern();
+        # tested here first, as the method does nothing then: this runs for each record
+        if (!locked) {
+            finishRunEndIntern();
+        }
         if (!locked) {
             if (!pmap."0".elems) {
                 throw "PIPELINE-ERROR", sprintf("pipeline %y has no elements", name);

@@ -32,6 +32,8 @@ the host builds it: "fails", "failing value"; then the tenant: "fails", "failing
 an error that the caller's state causes: ["SANDBOX-TIMEOUT", "SANDBOX-TIMEOUT", "SANDBOX-TIMEOUT"], builds: 3
 a thread that is refused: ["THREAD-CREATION-FAILURE", "THREAD-CREATION-FAILURE", "THREAD-CREATION-FAILURE"], builds: 3
 a check that the caller's state stops: ["SHARED-INIT-ERROR", "\"check-stopped\""], builds: 2
+a publication that the caller's state stops (check): SANDBOX-REGISTRATION-ERROR; the next caller: "published check", builds: 2
+a publication that the caller's state stops (marks): SANDBOX-REGISTRATION-ERROR; the next caller: "published marks", builds: 2
 a long key that fails: the whole description: True; in the pause: a short one: True, with the same start: True, builds: 1
 another long key with the same start: builds: 2
 tenant asks for 50 unknown keys: errors: ["UNKNOWN-KEY"], new entries: 0

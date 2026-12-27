@@ -22,6 +22,8 @@ public class FileLocationHandlerEnvModulesTest inherits QUnit::Test {
         addTestCase("restricted code needs a module given by its path first", \otherModuleTest());
         addTestCase("the first caller reaches its time limit", \timeTest());
         addTestCase("the first caller has too little stack", \stackTest());
+        addTestCase("the module cannot start a thread for the first caller", \noThreadTest());
+        addTestCase("a lookup in a cycle of module loads", \cycleTest());
         addTestCase("a module that cannot be loaded", \failingTest());
         addTestCase("restricted code needs a module with an error first", \brokenModuleTest());
         set_return_value(main());
@@ -56,8 +58,8 @@ public class FileLocationHandlerEnvModulesTest inherits QUnit::Test {
             checkLater(rv, kind);
             # two sandboxed callers may need it before the host loads it, but the refusal is reported once
             assertEq(1, messages.size(), kind);
-            assertRegex("^error loading FileLocationHandler module \"EnvHandlerModule\\.qm\": the module is not found in "
-                "the module path", messages[0] ?? "", kind);
+            assertRegex("^error loading FileLocationHandler module \"EnvHandlerModule\\.qm\": the module cannot be "
+                "loaded from the module path", messages[0] ?? "", kind);
             assertFalse((messages[0] ?? "") =~ /\//, kind + ": the report for a sandbox names no path");
         }
     }
@@ -84,6 +86,32 @@ public class FileLocationHandlerEnvModulesTest inherits QUnit::Test {
         hash<string, string> rv = runChild("time", ModuleName);
         assertEq("SANDBOX-TIMEOUT", rv.first);
         checkLater(rv);
+    }
+
+    #! no thread for a moment is no error of the module: the next caller loads it
+    noThreadTest() {
+        foreach string mod in (ModuleName, ModulePath) {
+            hash<string, string> rv = runChild("no-thread", mod);
+            assertEq("THREAD-CREATION-FAILURE", rv.first, mod);
+            checkLater(rv, mod);
+        }
+    }
+
+    #! a lookup that waits for a module whose load waits for the lookup's thread goes on without the module
+    cycleTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test waits for a module load with a debug hook of the library");
+        }
+        # a module that is not library code is loaded by the application itself here
+        foreach hash<auto> i in ({
+            "cycle": CycleModuleName,
+            "cycle-direct": ModuleDir + DirSep + CycleModuleName + ".qm",
+        }.pairIterator()) {
+            string mod = i.value;
+            hash<string, string> rv = runChild(i.key, mod);
+            assertEq("known", rv.first, mod);
+            assertEq("unknown", rv.lookup, mod);
+        }
     }
 
     #! qore#7002: the module was not loaded again in the process
@@ -120,6 +148,9 @@ public class FileLocationHandlerEnvModulesTest inherits QUnit::Test {
 
         #! a module in the module path of the child whose initialization fails
         const BrokenModuleName = "EnvBrokenModule";
+
+        #! a module that loads a module whose initialization looks up a scheme in another thread
+        const CycleModuleName = "EnvCycleModule";
 
         #! the same module given by its path, with its directory outside of the module path: not library code
         const ModulePath = ModuleDir + DirSep + "EnvHandlerModule.qm";

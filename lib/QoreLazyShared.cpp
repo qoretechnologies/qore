@@ -42,7 +42,6 @@
 
 #include <openssl/evp.h>
 
-
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -250,10 +249,7 @@ private:
     too (fails closed).  A provenance refusal keeps the origin clause; a limit refusal names the limit that the value
     exceeds, the limits of the check and a remedy for a lazy value (qore#8245)
 */
-/** @param stopped set to true if the state of the calling code (an interrupt or a limit) stopped the check
-*/
-int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool governed, bool& stopped,
-        ExceptionSink* xsink) {
+int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool governed, ExceptionSink* xsink) {
     // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
     // restrictions of the creating code, no code of a sandboxed Program; for a value that code which a sandbox
     // governs created, also no callback bound to an object or of a kind that the check does not know, as for a
@@ -263,7 +259,7 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool
         bool provenance_failure = false;
         bool bound_callback = false;
         bool sandboxed_capability = false;
-        stopped = false;
+        bool stopped = false;
         if (qore_sandbox_value_is_detached(v, desc, deep, "split the value into smaller values that are built "
                 "separately, for example the entries of a LazySharedMap", &provenance_failure, governed,
                 &bound_callback, &sandboxed_capability, &stopped)) {
@@ -460,7 +456,8 @@ static bool lazy_shared_failure_of_caller(const std::string& err) {
     static constexpr const char* errs[] = {
         "PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "SANDBOX-ERROR",
         "STACK-LIMIT-EXCEEDED", "PARSE-STACK-LIMIT-EXCEEDED", "INVALID-FUNCTION-ACCESS", "SHARED-INIT-CYCLE",
-        "SANDBOX-REGISTRATION-BUSY", "OUT-OF-MEMORY", "MEMORY-ALLOCATION-ERROR", "THREAD-CREATION-FAILURE",
+        "CIRCULAR-MODULE-DEPENDENCY", "SANDBOX-REGISTRATION-BUSY", "OUT-OF-MEMORY", "MEMORY-ALLOCATION-ERROR",
+        "THREAD-CREATION-FAILURE",
     };
     for (const char* e : errs) {
         if (err == e) {
@@ -596,10 +593,10 @@ bool QoreLazySharedBase::raiseKeptFailure(const std::string& key, ExceptionSink*
     }
     SimpleRefHolder<QoreStringNode> desc(new QoreStringNode(QCS_UTF8));
     desc->concat(f.desc.c_str(), f.desc.size());
-    // not when the build failed: that would tell when another caller asked for the value
-    desc->sprintf("%sthe build failed before; for code that a sandbox governs it is tried again in %lld ms",
-        f.desc.empty() ? "" : "; ",
-        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(f.until - now).count()) + 1);
+    // neither when the build failed nor when the pause ends, which would tell when another caller asked for the value
+    desc->sprintf("%sthe build failed before; for code that a sandbox governs it is tried again after a pause of at "
+        "most %lld seconds", f.desc.empty() ? "" : "; ",
+        static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(MAX_PAUSE).count()));
     xsink->raiseException(f.err.c_str(), desc.release());
     return true;
 }
@@ -686,6 +683,9 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     // and restrictions, whoever calls get(), and its value crosses no trust boundary
     ResolvedCallReferenceNode* call = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
     ValueHolder value(xsink);
+    // an error that the state of the calling code causes is not kept for others: if that state stops a walk of the
+    // builder or of the checks below, the error is that of a value that is refused
+    const unsigned check_stops = qore_value_check_stops();
     {
         // the build of a value that code which a trusted (governed) sandbox governs created is detached from that
         // sandbox (qore#7745): the builder still runs governed by it (it runs its creator's code), but what it creates
@@ -702,13 +702,10 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
             value = call->invoke(args, xsink);
         }
     }
-    // an error that the state of the calling code causes is not kept for others: a check that it stops raises
-    // SHARED-INIT-ERROR, as for a value that is refused
-    bool check_stopped = false;
     if (!*xsink && build_cap) {
         // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
         // registration of such code (qore#7745)
-        lazy_shared_check_value(*value, what, deep_publish, created_by_sandboxed, check_stopped, xsink);
+        lazy_shared_check_value(*value, what, deep_publish, created_by_sandboxed, xsink);
         // the process-shared commit publishes the value: it is registered and the objects of the classes selected
         // are frozen before it is stored; a refusal stores nothing (qore#6945).  The classes are read without the
         // lock: they are set only while no build runs (see setPublicationClasses())
@@ -727,7 +724,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     entry->builder_tid.store(0, std::memory_order_release);
     if (*xsink) {
         // nothing is published: the waiters build the value again, or fail on their own
-        if (build_cap && !check_stopped) {
+        if (build_cap && qore_value_check_stops() == check_stops) {
             keepFailure(entry->key, xsink);
         }
         buildFailed(entry);

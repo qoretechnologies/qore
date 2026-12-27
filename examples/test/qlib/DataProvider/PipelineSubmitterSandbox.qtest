@@ -117,6 +117,14 @@ class RecordingProcessor inherits DataProvider::AbstractDataProcessor {
         if (_data == "error") {
             throw "PROCESSOR-ERROR", "the record is refused";
         }
+        if (_data == "stack") {
+            RecordingProcessor::recurse(0);
+        }
+        if (_data == "thread") {
+            # one of the two is over the limit
+            background rec.release.waitForZero(HangGuard);
+            background rec.release.waitForZero(HangGuard);
+        }
         # with the bulk API the data is a hash of lists
         rec.add(sprintf("%s %s", name, _data.typeCode() == NT_HASH
             ? (_data.v.typeCode() == NT_LIST ? _data.v[0] : _data.v)
@@ -129,6 +137,11 @@ class RecordingProcessor inherits DataProvider::AbstractDataProcessor {
 
     private flushImpl(code<nothing(auto)> enqueue) {
         rec.add(name + " flush");
+    }
+
+    #! ends with the error of the stack limit
+    private static int recurse(int depth) {
+        return RecordingProcessor::recurse(depth + 1) + 1;
     }
 
     private bool supportsBulkApiImpl() {
@@ -248,6 +261,7 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
         addTestCase("two sandboxes", \twoTenantsTest());
         addTestCase("the sandbox of the submitter", \submitterSandboxTest());
         addTestCase("limits of the submitter", \submitterLimitTest());
+        addTestCase("the stack and thread limits of the submitter", \submitterResourceTest());
         addTestCase("a stopped record in several branches", \stoppedBranchTest());
         addTestCase("errors that abort the pipeline", \abortTest());
         addTestCase("a pipeline without threads", \synchronousTest());
@@ -398,6 +412,46 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
             assertEq(1, rec.errors.size(), "the pipeline's log has one line for the record");
             assertRegex("1 record not processed: the sandbox of the submitter stopped the processing: SANDBOX-TIMEOUT",
                 rec.errors[0]);
+        }
+    }
+
+    #! the stack and thread limits of a sandbox that only submits end its record, the thread's own stack limit does not
+    submitterResourceTest() {
+        hash<string, string> errs = {
+            "stack": "STACK-LIMIT-EXCEEDED",
+            "thread": "THREAD-CREATION-FAILURE",
+        };
+        foreach hash<auto> opts in ({"log": True}, {"log": True, "metrics": True}, {"log": True, "synchronous": True}) {
+            foreach hash<auto> i in (errs.pairIterator()) {
+                string label = sprintf("%s %y", i.key, opts);
+                Recorder rec();
+                Tenant t();
+                DataProviderPipeline p = make_pipeline(rec, opts);
+                if (i.key == "stack") {
+                    t.sm.setMaxStackSize(256 * 1024);
+                } else {
+                    t.sm.setMaxThreads(1);
+                }
+                Queue q = t.start("submit", p, i.key);
+                q.get(HangGuard);
+                submit_record(p, "host");
+                p.waitDone();
+                rec.release.dec();
+                assertTrue(rec.take().hasKey("output host"), label);
+                assertEq(1, p.getInfo().stopped_record_count, label);
+                assertRegex("the sandbox of the submitter stopped the processing: " + i.value,
+                    rec.errors[0] ?? "", label);
+            }
+            {
+                # no limit of a sandbox: the thread's own limit is an error of the processor
+                Recorder rec();
+                Tenant t();
+                DataProviderPipeline p = make_pipeline(rec, opts);
+                Queue q = t.start("submit", p, "stack");
+                q.get(HangGuard);
+                assertThrows("PIPELINE-FAILED", \p.waitDone());
+                assertEq(0, p.getInfo().stopped_record_count);
+            }
         }
     }
 
