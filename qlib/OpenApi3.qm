@@ -2778,7 +2778,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient members are initialized here, as this method is defined; they, and the inherited one for the
+        # logger, are never taken from the data
+        unresolved_mappings = ();
+        schema_depth = 0;
+        pending_compositions = ();
+        self += members - ("unresolved_mappings", "schema_depth", "pending_compositions", "logger");
         # the schema objects of a serialized document were complete, with their resolved mappings (qore#6947)
         load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
@@ -3488,7 +3493,8 @@ public class PathComponent inherits Qore::Serializable {
         component (see getTemplateRegex(); qore#6947)
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient member is never taken from the data
+        self += members - "template_res";
         if (templates) {
             template_res = map {$1: new Regex($1)}, keys templates;
             # the data can come from a version that kept the order of the document
@@ -4071,7 +4077,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! A deserialized operation compiles its path template again, as the pattern is not serialized (qore#6947)
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient member is never taken from the data
+        self += members - "path_template_re";
         compilePathTemplate();
     }
 
@@ -7594,7 +7601,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient members are never taken from the data (mappings_restored is set below), nor are the caches of
+        # the base class, whose own part of the data has been restored before
+        self += members - ("shared_object", "pattern_cache", "mappings_restored", "pending_composition", "composing",
+            "pending_copy", "dataType", "orNothingDataType", "fieldmap", "usemap", "holds_opaque_type_caches");
         mappings_restored = boolean(mappedSchemas);
         if (SandboxManager::createsSharedObjects()) {
             remove alternativeDataType;

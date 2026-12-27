@@ -1618,9 +1618,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
     */
     private:internal deserializeMembers(*hash<auto> members) {
-        # the transient member is initialized here, as this method is defined
+        # the transient members are initialized here, as this method is defined; they, and the inherited one for the
+        # logger, are never taken from the data
         response_types = {};
-        self += members;
+        schema_depth = 0;
+        pending_compositions = ();
+        self += members - ("response_types", "schema_depth", "pending_compositions", "logger");
         # the schema objects of a serialized document were complete (qore#9810)
         load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
@@ -3276,7 +3279,8 @@ public class PathComponent inherits Qore::Serializable {
 
     #! A deserialized component compiles the patterns of its partial templates again, as they are not serialized
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient member is never taken from the data
+        self += members - "template_res";
         if (templates) {
             template_res = map {$1: new Regex($1)}, keys templates;
         }
@@ -3933,7 +3937,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
     #! A deserialized operation compiles its path template again, as the pattern is not serialized (qore#6947)
     private:internal deserializeMembers(*hash<auto> members) {
-        self += members;
+        # the transient member is never taken from the data
+        self += members - "path_template_re";
         compilePathTemplate();
     }
 
@@ -5522,6 +5527,16 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             "externalDocs": True,
             "xml": True,
         };
+    }
+
+    #! Restores the object
+    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
+    */
+    private:internal deserializeMembers(*hash<auto> members) {
+        # the transient members are never taken from the data, nor are the caches of the base class, whose own part of
+        # the data has been restored before
+        self += members - ("shared_object", "pattern_cache", "pending_composition", "composing", "pending_copy",
+            "dataType", "orNothingDataType", "fieldmap", "usemap", "holds_opaque_type_caches");
     }
 
     #! private constructor; use newSchemaObject() instead

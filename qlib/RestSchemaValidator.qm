@@ -1476,7 +1476,8 @@ public namespace RestSchemaValidator {
 
         #! Restores the object and compiles its pattern, as the cache is not serialized (qore#6947)
         private:internal deserializeMembers(*hash<auto> members) {
-            self += members;
+            # the transient cache of the patterns is never taken from the data
+            self += members - "pattern_cache";
             checkPattern();
         }
 
@@ -2601,7 +2602,8 @@ public namespace RestSchemaValidator {
         */
         private:internal deserializeMembers(*hash<auto> members) {
             shared_object = SandboxManager::createsSharedObjects();
-            self += members;
+            # the transient members are never taken from the data
+            self += members - ("shared_object", "pattern_cache");
             if (shared_object) {
                 remove dataType;
                 remove orNothingDataType;
@@ -4491,7 +4493,10 @@ public namespace RestSchemaValidator {
             type_build_commit_id = 0;
             in_type_build = False;
             type_build_stage_hit = False;
-            self += members;
+            # the transient members, and the inherited one for the logger, are never taken from the data
+            self += members - ("type_build_lock", "type_build_undo", "type_build_undoing", "opaque_type_caches",
+                "opaque_type_cache_holders", "release_opaque_type_caches", "type_build_id", "type_build_cached",
+                "type_build_committing", "type_build_commit_id", "in_type_build", "type_build_stage_hit", "logger");
             # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(self);
