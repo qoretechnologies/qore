@@ -82,7 +82,8 @@ string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
     is used as additional authenticated data, as the \a iv argument is if it is given.
 
     With any other cipher, the result is that of @ref Qore::encrypt() "encrypt()": the encrypted data only.  If no \a iv
-    argument is given, the default of that function is used, which is always the same.
+    argument is given, the default of that function is used, which is always the same; it is too short for some ciphers,
+    which raise an exception without one (ex: AES in CBC mode; see @ref initialization_vectors).
 
     @param cipher the name of the cipher; a short name such as \c "aes256" must be given in lower case (see
     @ref cipher_names)
