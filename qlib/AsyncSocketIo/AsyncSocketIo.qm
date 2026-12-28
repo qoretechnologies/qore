@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.7";
+    version = "3.8";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,11 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_8 AsyncSocketIo 3.8
+    - added @ref AsyncSocketIo::AbstractStreamContext::isIdle() "AbstractStreamContext::isIdle()", which tells an idle
+      WebSocket stream from one whose data waits unread
+      (<a href="https://github.com/qoretechnologies/qore/issues/10351">issue 10351</a>)
 
     @subsection asyncsocketio_3_7 AsyncSocketIo 3.7
     - added @ref AsyncSocketIo::AbstractStreamContext::hasUnreadFrames() "AbstractStreamContext::hasUnreadFrames()":

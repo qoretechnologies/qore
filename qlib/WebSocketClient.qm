@@ -39,7 +39,7 @@
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo
 %requires ProducerClose
-%requires HttpClientIo >= 1.31
+%requires HttpClientIo >= 1.44
 %requires HttpUtil
 %requires AsyncApi >= 1.2
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.21";
+    version = "2.22";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -455,6 +455,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_22 v2.22
+    - a connection whose data was not read yet, because its I/O thread is late, is not closed by the idle timeout
+      (<a href="https://github.com/qoretechnologies/qore/issues/10349">issue 10349</a>)
 
     @section wsc_v2_21 v2.21
     - the \c headers option of the data provider declares which of its entries are sensitive (see
@@ -2422,6 +2426,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             with code @ref WebSocketUtil::WSCC_GoingAway and surfaces
             \c {reason: "idle-timeout"} on @ref EVENT_WS_CLOSED.  Use together with
             @ref async_heartbeat_ms to detect peers that silently stopped responding to PINGs.
+            Data that has arrived and was not read yet counts as well, so the connection stays open for as long as
+            its I/O thread does not answer; a dead one is closed when that thread has answered, normally within a tenth
+            of the timeout (at most 1 second) after it.
             Override via the \c "idle_timeout" option to the constructor.  Default: 0 (disabled).
 
             @since WebSocketClient 2.4.1
@@ -11860,9 +11867,11 @@ public class WebSocketClientHcioPollOp {
         }
 
         if (idle_timeout_ms > 0) {
-            int idle_delay_ms = idle_timeout_ms - (now - effective_recv_ms);
+            # the times are rounded down to milliseconds: the timer runs when the period has elapsed
+            int idle_delay_ms = idle_timeout_ms - (now - effective_recv_ms) + 1;
             if (idle_delay_ms < 1) {
-                idle_delay_ms = 1;
+                # the stream was asked for one more read (see handleHeartbeatTimer())
+                idle_delay_ms = max(1, min(idle_timeout_ms / 10, 1000));
             }
             if (!exists next_delay_ms || idle_delay_ms < next_delay_ms) {
                 next_delay_ms = idle_delay_ms;
@@ -11928,16 +11937,31 @@ public class WebSocketClientHcioPollOp {
         bool send_ping = False;
         bool close_idle = False;
 
+        int since_us;
+        int idle_us;
         {
             AutoLock al(heartbeat_mutex);
             if (generation != heartbeat_generation || closed || !started) {
                 return;
             }
             remove heartbeat_timer_id;
+            since_us = last_recv_activity_ms * 1000;
+            idle_us = idle_timeout_ms * 1000;
+        }
+        # data that the connection has not read yet is no idle time (qore#10349); the call can wake the connection, so
+        # it is made without the lock
+        bool idle = idle_us > 0 && stream.isIdle(since_us, idle_us);
+
+        {
+            AutoLock al(heartbeat_mutex);
+            # data received meanwhile has started a new timer
+            if (generation != heartbeat_generation || closed || !started) {
+                return;
+            }
 
             int now = clock_get_monotonic_us() / 1000;
             int recv_idle_ms = now - getEffectiveLastRecvActivityMsLocked();
-            if (idle_timeout_ms > 0 && recv_idle_ms >= idle_timeout_ms) {
+            if (idle) {
                 close_idle = True;
                 ++heartbeat_generation;
             } else if (heartbeat_ms > 0 && recv_idle_ms >= heartbeat_ms && !ws_close_sent

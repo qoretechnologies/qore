@@ -6,10 +6,11 @@
 # their names, so before that of the library modules that it uses): its destructor starts an HTTP/2 server with a
 # WebSocket handler with a heartbeat, connects a client, waits until the server's stream has started, and makes the
 # client send a frame whose notification the test hook holds until the cleanup's deadline has passed (no other thread
-# can read the frame before: the stream has no other frame, and its start, which reads a frame that arrived before it,
-# has ended); the server's stream then re-arms its heartbeat timer in work that the cleanup handed over, which is
-# refused after the deadline; and an operation that the cleanup cancels creates an HTTP/2 SSE stream in its
-# onComplete(), whose heartbeat timer is refused too; both are handled quietly (qore#7027); see servers-client.qr
+# can read the frame before: the stream has no other frame, and the threads of the server that started it, and that read
+# a frame that arrived before, are idle); the server's stream then re-arms its heartbeat timer in work that the cleanup
+# handed over, which is refused after the deadline; and an operation that the cleanup cancels creates an HTTP/2 SSE
+# stream in its onComplete(), whose heartbeat timer is refused too; both are handled quietly (qore#7027); see
+# servers-client.qr
 
 %modern
 
@@ -20,6 +21,7 @@
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires HttpServerAsyncIo
+%requires AsyncSocketIo
 %requires AcKeeper
 %requires ../../../TestCertificates.qm
 
@@ -147,6 +149,30 @@ class SseCreatingOperation inherits AbstractPollOperation<auto> {
     }
 }
 
+#! a controller that tells when no thread of its handler pool runs or has work
+class IdleController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    constructor(AsyncSocketIo::AsyncSocketIoController ctrl, LoggerInterface logger)
+            : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    #! returns True when the pool has no work, False if it had some for the whole timeout
+    bool waitIdle(timeout to) {
+        return !handler_pool.active.waitForZero(to);
+    }
+}
+
+class IdleServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new IdleController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    bool waitIdle(timeout to) {
+        return cast<IdleController>(asyncIo).waitIdle(to);
+    }
+}
+
 #! starts the servers and connects to them when the cleanup deletes it
 class Connector {
     destructor() {
@@ -156,7 +182,7 @@ class Connector {
         logger.addAppender(appender);
         EchoWsHandler ws_handler();
         ws_handler.setLogger(logger);
-        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        IdleServer server(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         server.setDefaultHandler("ws", ws_handler);
         int port = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -173,9 +199,9 @@ class Connector {
             "heartbeat": 1h,
         });
         ws.connect();
-        # the server's stream has started (it reads a frame that arrived before its start in its start, in the thread
-        # that starts it); from now on, its frames are read in its notifications
-        if (!ws_handler.waitStarted(20s)) {
+        # the server's stream has started, and no task that its start submitted to read a frame that arrived before is
+        # left: from now on, its frames are read in its notifications
+        if (!ws_handler.waitStarted(20s) || !server.waitIdle(20s)) {
             printf("the server's stream did not start\n");
         }
         # the frame is processed by the server when the cleanup releases its notification, after its deadline: the

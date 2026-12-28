@@ -19,6 +19,17 @@ makes a second release do nothing.
 - **Waiting.** A request without a place waits, and gets a free place in the order of arrival. It is not refused, and
   nothing is sent. The queue has no bound of its own: a request leaves it, with its body, when its stream ends, so it
   holds at most the open streams of the connection.
+- **WebSocket messages.** The messages of a WebSocket stream run on the handler pool, too
+  (`HttpAsyncSocketIoController::submitStreamMessages()`), one task at a time for each stream
+  (`WebSocketStreamProcessor::notifyIo()`). The task takes a place with `takeForMessages()`, also above the limit: a
+  message that waited for a place could hold up the close of its stream, and its stream already needed a place for its
+  request. A client can so have at most the limit plus one thread for each WebSocket that it had open when the limit was
+  reached. `releaseIntern()` hands a place to a request that waits only when no more than the limit are taken. There is
+  one exception: if only messages have places, one request starts in any case (`canStart()`), as WebSockets whose
+  clients always send would stop the requests of the connection otherwise. An extended CONNECT request does not: its
+  WebSocket could take one more place each time, and nothing would limit the threads. A message that waits for a thread
+  of the pool is no idle time (`hasUnreadFrames()` in `WebSocketStreamProcessor::handleHeartbeatTimer()`). The end of a
+  WebSocket (`connectionClosed()`) is not counted.
 - **One thread at a time.** A place that becomes free, a reset, a stop and a new persistent session can all come while
   a request is prepared for the wait (`HttpConnectionPlaces::setUp()`). The request is `busy` then: another thread only
   changes its state, and the thread that prepares it starts or ends it afterwards. Otherwise the handler could have

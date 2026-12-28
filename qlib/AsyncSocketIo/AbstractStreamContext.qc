@@ -422,6 +422,24 @@ public class AbstractStreamContext {
         return -1;
     }
 
+    #! Returns if the stream had no data to read for a time
+    /** A WebSocket stream over HTTP/2 or HTTP/3 also has data if it waits unread in the connection's socket, as the
+        connection's I/O thread is late.  If that thread must read again before the answer is known, the call wakes it
+        and returns @ref nothing; the caller asks again a little later.
+
+        @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()) from which the
+        caller knows of no data; data that the transport received later counts from its arrival
+        @param idle_us the idle time in microseconds, which has passed since \a since_us
+
+        @return @ref True if the stream was idle for that time, also if it has ended, and always on a transport that
+        does not know when its data arrives; @ref False if it was not; @ref nothing if this is not known yet
+
+        @since AsyncSocketIo 3.8
+    */
+    *bool isIdle(int since_us, int idle_us) {
+        return True;
+    }
+
     #! Returns the number of bytes of the stream's data that wait for the peer
     /** On HTTP/2, the data in the stream's send buffer, which waits there until the peer grants flow-control credit
         (@ref Qore::Socket::getHttp2StreamBufferedBytes() "Socket::getHttp2StreamBufferedBytes()"); on HTTP/3, the data

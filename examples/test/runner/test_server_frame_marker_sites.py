@@ -95,7 +95,7 @@ ALLOWED_REFERENCES = {
     ("qlib/HttpServer.qm", "ResponseAfterSendNotifier", "call", "closure", "ResponseAfterSendNotifier", "getCall"): 1,
     # a pass over the stream run synchronously as work of the module cleanup
     ("qlib/WebSocketHandler.qm", "WebSocketStreamProcessor", "processFrames", "reference", "WebSocketStreamProcessor",
-     "notifyIo"): 1,
+     "runFrameLoop"): 1,
     # the end of a connection, given only to getAsyncConnectionEnd() (private:internal), whose closure is kept by the
     # poll operation or the stream processor of the connection, or given to the submit callback of the context, and
     # run once when the connection ends; its marker passes only for the connection whose start the server granted with

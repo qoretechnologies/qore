@@ -5974,6 +5974,12 @@ void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size)
     }
 }
 
+int64_t QuicSession::getStreamWebSocketLastDataUs(int64_t stream_id) const {
+    std::lock_guard<std::mutex> lock(connect_data_mutex_);
+    auto it = connect_stream_frame_states_.find(stream_id);
+    return it == connect_stream_frame_states_.end() ? -1 : it->second->getLastDataUs();
+}
+
 void QuicSession::deregisterConnectStreamFrameState(int64_t stream_id) {
     // the stream credit that a frame state's hook grants when its stream ends wakes the I/O thread after the
     // session's locks are released (HttpStreamWakeDeferral)

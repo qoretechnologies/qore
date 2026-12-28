@@ -423,6 +423,33 @@ public class Http2StreamContext inherits AbstractStreamContext {
         }
     }
 
+    #! Returns if the stream had no data to read for a time; see @ref AbstractStreamContext::isIdle()
+    /** @param since_us a time of the monotonic clock in microseconds from which the caller knows of no data
+        @param idle_us the idle time in microseconds
+
+        @return @ref True if the stream was idle for that time or has ended, or if the handler closed the socket of its
+        request; @ref False if it was not; @ref nothing if this is not known yet
+
+        @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.8
+    */
+    *bool isIdle(int since_us, int idle_us) {
+        if (!uses_frame_state) {
+            # the time of the last data is not known
+            return True;
+        }
+        try {
+            return sock.isHttp2StreamIdle(stream_id, since_us, idle_us);
+        } catch (hash<ExceptionInfo> ex) {
+            # the handler closed the socket of its request: nothing more is known of the stream
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR" || ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
+            return True;
+        }
+    }
+
     #! Returns the number of bytes that wait in the stream's send buffer; 0 if the stream has ended
     /** @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
 

@@ -414,6 +414,27 @@ public class Http3ClientConnection inherits HttpClientConnection {
         return poll_op.getStreamLastDataUs(stream_id);
     }
 
+    #! Returns @ref True if a stream had no data to read for the idle period
+    /** @see HttpClientStreamHandle::isIdle()
+    */
+    bool isStreamIdle(int stream_id, int since_us, int idle_us) {
+        *bool rv = poll_op.isStreamIdle(stream_id, since_us, idle_us);
+        if (exists rv) {
+            return rv;
+        }
+        *AsyncSocketIoController ctl;
+        {
+            AutoLock al(lock);
+            ctl = controller_ref;
+        }
+        # without a controller, nothing reads the connection's data
+        if (!ctl) {
+            return True;
+        }
+        ctl.wakeSocket(sock: getSocketIntern());
+        return False;
+    }
+
     #! Releases the listener of a stream that the caller is done with, and the records that the session keeps for it
     /** Called by the stream handle when it is destroyed; see
         @ref Qore::Http3ClientPollOperationBase::releaseStream() "Http3ClientPollOperationBase::releaseStream()"
