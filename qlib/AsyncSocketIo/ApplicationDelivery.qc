@@ -455,9 +455,8 @@ class DeliveryPools {
     private:internal static endThreads(DeliveryPool pool, ThreadPool threads, Counter running) {
         on_exit running.dec();
         on_error {
-            # the next threads of the application are ended by another thread then
-            AutoLock al(m);
-            pool.ending = False;
+            # the next threads of the application are ended by another thread then; also if this thread was cancelled
+            DeliveryPools::change(pool, sub () { pool.ending = False; });
         }
         *ThreadPool current = threads;
         remove threads;
