@@ -16,6 +16,7 @@
 %requires A2aClient
 %requires A2aServerHandler
 %requires A2aClientDataProvider
+%requires ../../A2aStandInAgent.qm
 %exec-class A2aClientDataProviderTest
 
 class TestA2aServer inherits A2aServerHandler {
@@ -66,6 +67,7 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         addTestCase("list tasks test", \listTasksTest());
         addTestCase("push notification providers test", \pushNotificationProvidersTest());
         addTestCase("type verification test", \typeVerificationTest());
+        addTestCase("the data provider of a connection", \connectionTest());
 
         set_return_value(main());
     }
@@ -349,6 +351,32 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         fields = A2aTaskResultDataType.getFields();
         assertTrue(exists fields.id, "Task result should have id field");
         assertTrue(exists fields.status, "Task result should have status field");
+    }
+
+    #! Every action of the application starts at the data provider of a connection, which makes no request itself
+    connectionTest() {
+        foreach string version in ("0.3", "1.0") {
+            A2aStandInAgent agent(version);
+            on_exit agent.stop();
+            A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://" + agent.host});
+            assertTrue(conn.hasDataProvider());
+            AbstractDataProvider prov = conn.getDataProvider();
+            assertEq("A2aClientDataProvider", prov.className());
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("A2A");
+            assertEq(13, actions.size());
+            foreach hash<DataProviderActionInfo> action in (actions) {
+                AbstractDataProvider p = prov.getChildProviderPath(action.path);
+                assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : p.supportsRequest(),
+                    action.action);
+            }
+            assertEq((0, ()), (agent.getCardCount(), agent.takeCalls()), "no request for the data provider");
+
+            # the first request reads the version of the agent
+            hash<auto> task = prov.getChildProviderPath("/tasks/get").doRequest({"id": "t7"});
+            assertEq(version == "1.0" ? "GetTask" : "tasks/get", agent.takeCalls()[0].method, version);
+            assertEq(("t7", "completed"), (task.id, task.status.state), version);
+            assertEq(1, agent.getCardCount());
+        }
     }
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)

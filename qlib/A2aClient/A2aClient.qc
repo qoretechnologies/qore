@@ -649,6 +649,12 @@ public class A2aClient {
         #! Detected/configured A2A protocol version
         string protocol_version = A2aVersionV03;
 
+        #! True if the agent card must be read before the first call to get the protocol version
+        bool detect_version = False;
+
+        #! Held while the agent card is read for the protocol version
+        Mutex detect_lck();
+
         #! Extra headers for all requests (e.g., auth tokens)
         hash<auto> default_headers;
 
@@ -672,6 +678,9 @@ public class A2aClient {
               response for this time at most, and has no time limit once the server has answered; 0 means no limit
             - \c logger: a LoggerInterface object for logging
             - \c headers: extra default headers as a hash
+            - \c detect_version: if @ref True "True", the first call reads the agent card first, if it has not been
+              read, and uses the protocol version of the agent; if not (the default), calls use the protocol version
+              \c "0.3" until getAgentCard() or setProtocolVersion() is called (since A2aClient 1.9)
             - \c username and \c password: the login sent as HTTP basic authentication, unless the URL has a login or
               the headers have an \c Authorization field
             - \c proxy: the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections of the client
@@ -712,6 +721,7 @@ public class A2aClient {
         timeout = opts.timeout ?? DefaultTimeout;
         logger = opts.logger;
         default_headers = opts.headers ?? {};
+        detect_version = opts.detect_version ? True : False;
         http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
         if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
             default_headers."Authorization" = auth;
@@ -760,6 +770,7 @@ public class A2aClient {
     */
     setProtocolVersion(string version) {
         protocol_version = version;
+        detect_version = False;
     }
 
     #! Retrieves the agent card, trying v1.0 path first then falling back to v0.3
@@ -813,6 +824,7 @@ public class A2aClient {
             } else {
                 protocol_version = A2aVersionV03;
             }
+            detect_version = False;
 
             lck.lock();
             on_exit lck.unlock();
@@ -823,6 +835,21 @@ public class A2aClient {
                 rethrow;
             }
             throw "A2A-AGENT-CARD-ERROR", sprintf("Failed to get agent card: %s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Reads the agent card if the client must use the protocol version of the agent and does not know it yet
+    /** Concurrent first calls read the card once.  If the card cannot be read, the next call tries it again
+    */
+    private:internal detectProtocolVersion() {
+        if (!detect_version) {
+            return;
+        }
+        detect_lck.lock();
+        on_exit detect_lck.unlock();
+        # another thread can have read it while this one waited
+        if (detect_version) {
+            getAgentCard();
         }
     }
 
@@ -1141,6 +1168,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         # first: the destructor also runs if the rest fails, and must not close the original's connections
         shared_mgr = True;
         lck = new Mutex();
+        detect_lck = new Mutex();
         closing = new Counter();
         sse_cnt = new Counter();
     }
@@ -1227,6 +1255,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @throw A2A-HTTP-ERROR if the HTTP request fails
     */
     private hash<auto> doRpcCall(string method, *hash<auto> params) {
+        detectProtocolVersion();
+
         int id;
         {
             lck.lock();
@@ -1364,6 +1394,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @param on_event callback for each SSE event; receives (event_type, event_data)
     */
     private doRpcStream(string method, hash<auto> params, code<auto (string, hash<auto>)> on_event) {
+        detectProtocolVersion();
+
         int id;
         {
             lck.lock();

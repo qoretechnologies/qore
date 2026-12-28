@@ -1,0 +1,165 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file A2aStandInAgent.qm a stand-in for an A2A agent, which records its requests, for tests of clients
+
+/*  A2aStandInAgent.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires json
+%requires Mime
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+
+module A2aStandInAgent {
+    version = "1.0";
+    desc = "test module: a stand-in for an A2A agent";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! A stand-in for an A2A agent on a port of 127.0.0.1
+/** It answers as the A2A specification defines it for its protocol version, which can differ from the server module of
+    Qore, and records the calls and how often its agent card was read
+*/
+public class A2aStandInAgent inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! The address of the agent without the scheme
+        string host;
+    }
+
+    private {
+        HttpServer::HttpServer server;
+        Mutex lck();
+        #! \c "0.3" or \c "1.0"
+        string version;
+        #! The calls: the method, the parameters, and the version header
+        list<hash<auto>> calls = ();
+        #! How often the agent card was read
+        int cards = 0;
+        #! How many reads of the agent card are refused first
+        int refused;
+        #! The result of the next calls
+        *hash<auto> result;
+    }
+
+    #! Starts the agent
+    /** @param version the protocol version of the agent
+        @param refused how many reads of the agent card are refused first
+    */
+    constructor(string version, int refused = 0) {
+        self.version = version;
+        self.refused = refused;
+        server = new HttpServer::HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger::Logger("agent", Logger::LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("agent", self);
+        host = sprintf("127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    #! Stops the agent
+    stop() {
+        server.stop();
+    }
+
+    #! Sets the result of the next calls
+    setResult(hash<auto> result) {
+        lck.lock();
+        on_exit lck.unlock();
+        self.result = result;
+    }
+
+    #! Returns the calls so far and forgets them
+    list<hash<auto>> takeCalls() {
+        lck.lock();
+        on_exit lck.unlock();
+        list<hash<auto>> rv = calls;
+        calls = ();
+        return rv;
+    }
+
+    #! Returns how often the agent card was read
+    int getCardCount() {
+        lck.lock();
+        on_exit lck.unlock();
+        return cards;
+    }
+
+    #! Answers a request
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        lck.lock();
+        on_exit lck.unlock();
+        if (hdr.method == "GET") {
+            # an agent of either version has its card here; the server gives the path without the first "/"
+            if (hdr.path != ".well-known/agent-card.json") {
+                return makeResponse(404, "not here");
+            }
+            ++cards;
+            if (refused > 0) {
+                --refused;
+                return makeResponse(503, "later");
+            }
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json(getCard()));
+        }
+        hash<auto> request = parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
+        calls += {
+            "method": request.method,
+            "params": request.params,
+            "version": hdr."a2a-version",
+        };
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "jsonrpc": "2.0",
+            "id": request.id,
+            "result": result ?? getTask(request.method),
+        }));
+    }
+
+    #! Returns the agent card
+    private hash<auto> getCard() {
+        hash<auto> card = {
+            "name": "agent",
+            "description": "a stand-in",
+            "version": "1",
+            "capabilities": {"streaming": False},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (),
+        };
+        string url = "http://" + host;
+        return card + (version == "1.0"
+            ? {"supportedInterfaces": ({"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},)}
+            : {"url": url, "protocolVersion": "0.3.0", "preferredTransport": "JSONRPC"});
+    }
+
+    #! Returns a task as the answer to the given method: version 1.0 has it in \c "task" as the answer to a message
+    private hash<auto> getTask(string method) {
+        if (version == "1.0") {
+            hash<auto> task = {"id": "t7", "contextId": "c7", "status": {"state": "TASK_STATE_COMPLETED"}};
+            return method == "SendMessage" ? {"task": task} : task;
+        }
+        return {"kind": "task", "id": "t7", "contextId": "c7", "status": {"state": "completed"}};
+    }
+}

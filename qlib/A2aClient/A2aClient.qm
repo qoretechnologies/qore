@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.8";
+    version = "1.9";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,11 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_9 A2aClient v1.9
+    - connections return the A2A data provider, so that the actions of the A2A application can be used with them
+    - added the \c detect_version option: the first call reads the agent card and uses the protocol version of the
+      agent; clients of connections that have not read the card do so
 
     @subsection A2aClient_1_8 A2aClient v1.8
     - sandboxed code registers callbacks only with a client that its sandbox created

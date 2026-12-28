@@ -17,6 +17,7 @@
 %requires HttpClientIo
 %requires A2aClient
 %requires A2aServerHandler
+%requires ../../A2aStandInAgent.qm
 %requires ../../RefusedQuicPort.qm
 %exec-class A2aClientTest
 
@@ -189,6 +190,8 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("v1.0 protocol version detection test", \v10VersionDetectionTest());
         addTestCase("v1.0 explicit version test", \v10ExplicitVersionTest());
         addTestCase("v1.0 method name translation test", \v10MethodNameTest());
+        addTestCase("the version of the agent is read before the first call", \detectVersionTest());
+        addTestCase("the version is read once by concurrent calls", \detectVersionOnceTest());
 
         set_return_value(main());
     }
@@ -951,4 +954,103 @@ class A2aClientTest inherits QUnit::Test {
         client.close();
     }
 
+    #! With the option \c detect_version the first call reads the agent card and uses the version of the agent
+    detectVersionTest() {
+        hash<auto> msg = {"role": "user", "parts": ({"kind": "text", "text": "hi"},)};
+        foreach string version in ("0.3", "1.0") {
+            string method = version == "1.0" ? "SendMessage" : "message/send";
+            A2aStandInAgent agent(version);
+            on_exit agent.stop();
+            string url = "http://" + agent.host;
+
+            # without the option a client uses 0.3 until the card is read
+            {
+                A2aClient::A2aClient client(url);
+                on_exit client.close();
+                client.getTask("t7");
+                assertEq(0, agent.getCardCount(), version);
+                assertEq("tasks/get", agent.takeCalls()[0].method, version);
+            }
+
+            A2aClient::A2aClient client(url, {"detect_version": True});
+            on_exit client.close();
+            assertEq(0, agent.getCardCount(), version + ": no request before the first call");
+            client.sendMessage(msg);
+            client.sendMessage(msg);
+            assertEq(1, agent.getCardCount(), version + ": the card is read once");
+            assertEq(version, client.getProtocolVersion());
+            list<hash<auto>> calls = agent.takeCalls();
+            assertEq((method, method), (map $1.method, calls), version);
+            assertEq(version == "1.0" ? "1.0" : NOTHING, calls[0].version, version);
+
+            # a streaming call reads it, too; this agent does not answer with a stream
+            A2aClient::A2aClient streaming(url, {"detect_version": True});
+            on_exit streaming.close();
+            assertThrows("A2A-ERROR", \streaming.sendMessageStream(), (msg,
+                sub (string event_type, hash<auto> data) {}));
+            assertEq(2, agent.getCardCount(), version);
+            assertEq(version == "1.0" ? "SendStreamingMessage" : "message/stream", agent.takeCalls()[0].method,
+                version);
+
+            # nothing is read if the version or the card is there already
+            A2aClient::A2aClient known(url, {"detect_version": True});
+            on_exit known.close();
+            known.setProtocolVersion(version);
+            known.sendMessage(msg);
+            assertEq(2, agent.getCardCount(), version);
+            A2aClient::A2aClient read(url, {"detect_version": True});
+            on_exit read.close();
+            read.getAgentCard();
+            read.sendMessage(msg);
+            assertEq(3, agent.getCardCount(), version);
+        }
+
+        # a card that cannot be read is an error, and the next call reads it again
+        A2aStandInAgent agent("1.0", 1);
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+        on_exit client.close();
+        assertThrows("A2A-HTTP-ERROR", "503", \client.sendMessage(), msg);
+        assertEq((), agent.takeCalls(), "nothing is sent without the version");
+        client.sendMessage(msg);
+        assertEq("SendMessage", agent.takeCalls()[0].method);
+        assertEq(2, agent.getCardCount());
+    }
+
+    #! Concurrent first calls of a client read the agent card once; a copy of a client reads it itself
+    detectVersionOnceTest() {
+        A2aStandInAgent agent("1.0");
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+        on_exit client.close();
+        A2aClient::A2aClient other = client.copy();
+        on_exit other.close();
+
+        int n = 8;
+        Counter started(n);
+        Counter done(n);
+        Mutex m();
+        list<string> errors = ();
+        for (int i = 0; i < n; ++i) {
+            background sub () {
+                on_exit done.dec();
+                started.dec();
+                started.waitForZero();
+                try {
+                    client.getTask("t7");
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    errors += ex.err + ": " + ex.desc;
+                }
+            }();
+        }
+        done.waitForZero();
+        assertEq((), errors);
+        assertEq(1, agent.getCardCount());
+        list<hash<auto>> calls = agent.takeCalls();
+        assertEq((n, "GetTask"), (calls.size(), calls[0].method));
+        other.getTask("t7");
+        assertEq(2, agent.getCardCount(), "the copy");
+    }
 }
