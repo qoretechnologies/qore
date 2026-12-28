@@ -59,6 +59,8 @@ class RestServerExampleTest inherits QUnit::Test {
             "Connection": "close",
         }, True);
         return (h.status_code, h.body ? parse_json(h.body) : NOTHING);
+%else
+        return ();
 %endif
     }
 
