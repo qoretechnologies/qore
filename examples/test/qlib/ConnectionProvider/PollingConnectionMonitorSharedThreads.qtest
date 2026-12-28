@@ -8,6 +8,7 @@
 %requires QUnit
 %requires AsyncSocketIo
 %requires ConnectionProvider
+%requires Logger
 
 %exec-class PollingConnectionMonitorSharedThreadsTest
 
@@ -41,11 +42,14 @@ class ProbeOperation inherits Qore::AbstractPollOperation {
     public {
         Queue polls;
         Queue aborts;
+        #! called in each step
+        *code step;
     }
 
-    constructor(Queue polls, Queue aborts) {
+    constructor(Queue polls, Queue aborts, *code step) {
         self.polls = polls;
         self.aborts = aborts;
+        self.step = step;
     }
 
     string getGoal() {
@@ -62,6 +66,9 @@ class ProbeOperation inherits Qore::AbstractPollOperation {
 
     *hash<SocketPollInfo> continuePoll() {
         polls.push(True);
+        if (step) {
+            step();
+        }
     }
 
     abort() {
@@ -108,6 +115,140 @@ class GateMonitor inherits ConnectionProvider::PollingConnectionMonitor {
     }
 }
 
+#! A monitor that is destroyed when its ping has released the lock, before it handles that it was cancelled
+class DestroyedMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        #! destroys the monitor
+        *code destroy;
+    }
+
+    private {
+        Events ev;
+        #! how the first step of the ping ends, after the monitor was stopped: "step" or "step-error"
+        string place;
+    }
+
+    constructor(ProbeController ctl, Events ev, string place) : PollingConnectionMonitor(ctl) {
+        self.ev = ev;
+        self.place = place;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        Events e = ev;
+        string how = place;
+        info.scope.release();
+        return new ProbeOperation(e.polls, e.aborts, sub () {
+            e.entered.push(name);
+            e.gate.get();
+            if (how == "step-error") {
+                throw "STEP-ERROR", "the step failed";
+            }
+        });
+    }
+
+    #! Called by the ping without the lock held, before it aborts its operation
+    private flushDeferredLogs() {
+        *code d = remove destroy;
+        if (d) {
+            d();
+        } else {
+            PollingConnectionMonitor::flushDeferredLogs();
+        }
+    }
+}
+
+#! An operation that waits for data that never come
+class ReadOperation inherits ProbeOperation {
+    private {
+        Socket sock;
+    }
+
+    constructor(Queue polls, Queue aborts, Socket sock) : ProbeOperation(polls, aborts) {
+        self.sock = sock;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        polls.push(True);
+        return <SocketPollInfo>{
+            "events": SOCK_POLLIN,
+            "socket": sock,
+        };
+    }
+}
+
+#! A monitor whose pings wait for data that never come
+class IoMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    private {
+        Events ev;
+        Socket sock;
+    }
+
+    constructor(ProbeController ctl, Events ev, Socket sock) : PollingConnectionMonitor(ctl) {
+        self.ev = ev;
+        self.sock = sock;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        return new ReadOperation(ev.polls, ev.aborts, sock);
+    }
+}
+
+#! Records the messages of a logger
+class RecordingAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        Queue messages();
+    }
+
+    constructor() : LoggerAppenderWithLayout("recording", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages.push(params);
+        }
+    }
+}
+
+#! A monitor whose ping starts fail once they are let go
+class FailingMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        #! destroys the monitor, when the error of the ping has been queued for the log
+        *code destroy;
+    }
+
+    private {
+        Events ev;
+    }
+
+    constructor(ProbeController ctl, Events ev, LoggerInterface logger) : PollingConnectionMonitor(ctl, logger) {
+        self.ev = ev;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        Events e = ev;
+        info.scope.release();
+        e.entered.push(name);
+        e.gate.get();
+        throw "START-ERROR", "failed start of " + name;
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        ev.tasks.push(name);
+    }
+
+    private flushDeferredLogs() {
+        *code d = remove destroy;
+        if (d) {
+            d();
+        }
+        PollingConnectionMonitor::flushDeferredLogs();
+    }
+}
+
 class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
     public {
         #! the threads of each pool of the controller
@@ -132,6 +273,9 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
         addTestCase("a user thread waits for a ping that is running", \testUserThreadWaits());
         addTestCase("a ping stops its own monitor", \testOwnMonitor());
         addTestCase("a monitor started again pings once", \testRestart());
+        addTestCase("a ping whose monitor is destroyed before it aborts its operation", \testDestroyedBeforeAbort());
+        addTestCase("the messages of a destroyed monitor are not logged by another one", \testQueuedMessages());
+        addTestCase("all callback workers end monitors with a ping in its I/O", \testPingIo());
         set_return_value(main());
     }
 
@@ -139,7 +283,7 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
         return new HttpConnection(name, "test", "http://127.0.0.1:9/");
     }
 
-    private static endMonitor(string how, GateMonitor mon) {
+    private static endMonitor(string how, ConnectionProvider::PollingConnectionMonitor mon) {
         switch (how) {
             case "stop": mon.stop(); break;
             case "stopClear": mon.stopClear(); break;
@@ -188,8 +332,9 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
             Counter ready(Threads);
             Counter stopped(Threads);
             list<Events> events = map new Events(), xrange(Threads);
+            list<ProbeController> ctls = map new ProbeController(), xrange(Threads);
             foreach Events ev in (events) {
-                ProbeController ctl();
+                ProbeController ctl = ctls[$#];
                 GateMonitor mon(ctl, ev);
                 PollingConnectionMonitorSharedThreadsTest::onTask(sub () {
                     ready.dec();
@@ -208,6 +353,7 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
             passTaskPool();
             map assertEq((0, 0), ($1.tasks.size(), $1.entered.size()),
                 how + ": the task of the ping that was taken back does nothing"), events;
+            map assertEq(0, $1.errors.size(), how + ": no task ends with an error"), ctls;
         }
     }
 
@@ -230,6 +376,7 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
             passTaskPool();
             assertEq((0, 0), (ev.tasks.size(), ev.entered.size()),
                 how + ": the task of the ping that was taken back does nothing");
+            assertEq(0, ctl.errors.size(), how + ": no task ends with an error");
         }
     }
 
@@ -253,6 +400,7 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
             passTaskPool();
             assertEq((0, 0), (ev.tasks.size(), ev.entered.size()),
                 how + ": the task of the ping that was taken back does nothing");
+            assertEq(0, ctl.errors.size(), how + ": no task ends with an error");
         }
     }
 
@@ -310,6 +458,113 @@ class PollingConnectionMonitorSharedThreadsTest inherits QUnit::Test {
             assertEq(0, ended.size(), how + " waits");
             ev.gate.push(True);
             assertEq(1, ended.get(EventWait), how + " returned after the ping");
+        }
+    }
+
+    #! The ping of a destroyed monitor aborts its operation at each place where it finds that it was cancelled
+    testDestroyedBeforeAbort() {
+        foreach string place in ("step", "step-error") {
+            Queue ended();
+            Events ev();
+            ProbeController ctl();
+            DestroyedMonitor mon(ctl, ev, place);
+            on_exit ev.gate.push(True);
+            mon.add(PollingConnectionMonitorSharedThreadsTest::conn("destroyed"));
+            assertEq("destroyed", ev.entered.get(EventWait));
+            PollingConnectionMonitorSharedThreadsTest::onTask(sub () {
+                mon.stop();
+                ended.push(True);
+            });
+            assertTrue(ended.get(EventWait), place + ": the monitor is stopped");
+            Queue destroyed();
+            mon.destroy = sub () {
+                delete mon;
+                destroyed.push(True);
+            };
+            ev.gate.push(True);
+            assertTrue(destroyed.get(EventWait), place + ": the ping destroys the monitor");
+            assertTrue(ev.aborts.get(EventWait), place + ": the operation of the ping is aborted");
+            passTaskPool();
+            assertEq(0, ev.aborts.size(), place + ": it is aborted once");
+            assertEq(0, ctl.errors.size(), place + ": the task of the ping ends without an error");
+        }
+    }
+
+    testQueuedMessages() {
+        # the first round destroys its monitors with a message queued on every task thread, and the second one logs its
+        # own messages on the same threads
+        foreach string name in ("destroyed", "later") {
+            RecordingAppender appender();
+            Logger logger("test", LoggerLevel::getLevelAll());
+            logger.addAppender(appender);
+            Queue destroyed();
+            list<Events> events = map new Events(), xrange(Threads);
+            list<ProbeController> ctls = map new ProbeController(), xrange(Threads);
+            list<FailingMonitor> mons = map new FailingMonitor(ctls[$1], events[$1], logger), xrange(Threads);
+            map $1.add(PollingConnectionMonitorSharedThreadsTest::conn(name)), mons;
+            # all pings wait at the same time, so each one has a task thread of its own
+            map assertEq(name, $1.entered.get(EventWait)), events;
+            if (name == "destroyed") {
+                foreach FailingMonitor mon in (mons) {
+                    FailingMonitor m = mon;
+                    mon.destroy = sub () {
+                        delete m;
+                        destroyed.push(True);
+                    };
+                }
+            }
+            map $1.gate.push(True), events;
+            map assertEq(name, $1.tasks.get(EventWait)), events;
+            if (name == "destroyed") {
+                map assertTrue(destroyed.get(EventWait), "a ping destroyed its monitor"), xrange(Threads);
+            }
+            passTaskPool();
+            map assertEq(0, $1.errors.size(), name + ": no task ends with an error"), ctls;
+            list<string> messages = map appender.messages.get().toString(), xrange(appender.messages.size());
+            assertEq(name == "destroyed" ? 0 : Threads, (select messages, $1 =~ /failed start of/).size(),
+                name + ": the messages of the pings");
+            assertEq((), (select messages, name == "later" && $1 =~ /destroyed/),
+                name + ": no message of another monitor");
+            if (name == "later") {
+                map $1.stop(), mons;
+            }
+        }
+    }
+
+    testPingIo() {
+        Socket listener();
+        assertEq(0, listener.bind("127.0.0.1:0"));
+        assertEq(0, listener.listen());
+        string target = "127.0.0.1:" + listener.getSocketInfo().port;
+        hash<string, code> runs = {
+            "callback worker": \PollingConnectionMonitorSharedThreadsTest::onCallback(),
+            "task": \PollingConnectionMonitorSharedThreadsTest::onTask(),
+        };
+        foreach hash<auto> run in (runs.pairIterator()) {
+            foreach string how in (Ends) {
+                string label = sprintf("%s in a %s", how, run.key);
+                Queue ended();
+                Counter ready(Threads);
+                list<Events> events = map new Events(), xrange(Threads);
+                foreach Events ev in (events) {
+                    Socket sock();
+                    sock.connect(target);
+                    ProbeController ctl();
+                    IoMonitor mon(ctl, ev, sock);
+                    mon.add(PollingConnectionMonitorSharedThreadsTest::conn("io"));
+                    # the first step is that of the task, and the second one that of the controller
+                    assertTrue(ev.polls.get(EventWait) && ev.polls.get(EventWait), label + ": the ping is in its I/O");
+                    run.value(sub () {
+                        ready.dec();
+                        ready.waitForZero(EventWait);
+                        # every thread of the pool is taken now
+                        PollingConnectionMonitorSharedThreadsTest::endMonitor(how, mon);
+                        ended.push(True);
+                    });
+                }
+                map assertTrue(ended.get(EventWait), sprintf("%s %d returned", label, $1)), xrange(Threads);
+                map assertTrue($1.aborts.get(EventWait), label + ": the operation is aborted"), events;
+            }
         }
     }
 

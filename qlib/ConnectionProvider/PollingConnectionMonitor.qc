@@ -332,7 +332,8 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         variant with a timeout has not returned, start() throws an exception and add() and addOrUpdate() add
         connections without restarting monitoring; once every stop has returned, start() can start monitoring again
         (also while such a task is still running), and add() restarts it if \a autostart is set.  Destroying the
-        monitor calls stop(), which waits for such a task without a time limit.
+        monitor calls stop(), which waits for such a task without a time limit, but not on a callback worker or in a
+        task of the async I/O controller.
 
         @note When another stop is in progress, this method neither waits for it to return nor ends it: it waits for
         the ping tasks of the monitor and for the processing of the cancellation of the pings in their I/O that
@@ -353,7 +354,8 @@ if (!info.complete) {
     }
 
     #! Stops monitoring and clears all connections, waiting without a time limit for the monitor's ping tasks to end
-    /** As stop(), and removes every connection from the monitor.  Use stopClear(timeout) to bound the wait.
+    /** As stop(), and removes every connection from the monitor.  Use stopClear(timeout) to bound the wait.  As stop(),
+        it does not wait for running ping tasks on a callback worker or in a task of the async I/O controller.
     */
     stopClear() {
         stopIntern(True);
@@ -376,7 +378,8 @@ if (!info.complete) {
     /** @param clear if the connections are removed
         @param timeout_ms the longest time to wait; @ref nothing to wait without a time limit; 0 or less: no wait
 
-        @return the outcome of the stop; with no timeout, every task has ended
+        @return the outcome of the stop; with no timeout, every task has ended, unless the calling thread is one of the
+        async I/O controller that does not wait for them (see onSharedThread())
     */
     private:internal hash<PollingConnectionMonitorStopInfo> stopIntern(bool clear, *int timeout_ms) {
         # Pin @c m across this method: see @ref pcm_lock_pin
@@ -847,7 +850,7 @@ if (!info.complete) {
                 submitPing(conn_name, gen);
             } catch (hash<ExceptionInfo> ex) {
                 # the monitor was destroyed by a thread that does not wait for this task
-                if (ex.err != "OBJECT-ALREADY-DELETED" || !work.isClosed()) {
+                if (!PollingConnectionMonitor::endedWithMonitor(work, ex)) {
                     rethrow;
                 }
             }
@@ -891,6 +894,8 @@ if (!info.complete) {
     private submitPing(string name, int gen) {
         # Pin @c m across this method: see @ref pcm_lock_pin
         Mutex m_pin = m;
+        # held here, as the monitor can be destroyed by a thread that does not wait for this task (see stop())
+        Priv::PingWork work = ping_work;
         # Step 1: check eligibility and capture the connection reference under the lock,
         # then release the lock BEFORE calling startPollConnect().
         #
@@ -918,10 +923,10 @@ if (!info.complete) {
         date ping_start;
         # done with the cancellation of the thread deferred: a cancellation raised by the wait for m would end the task
         # of the timer before the ping starts, leaving the ID of the timer that fired set, and no ping would be
-        # scheduled again (qore#8892); a cancellation is raised by the first cancellation point of the ping instead, which is
-        # handled as below; a closure, as a reference to a method of a builtin class has no Program, and its deferral is
-        # refused for a sandboxed caller that may not control threads.  With an AutoLock, as a subclass can set a
-        # lock of its own class, whose lock() would be code that cannot be cancelled here
+        # scheduled again (qore#8892); a cancellation is raised by the first cancellation point of the ping instead,
+        # which is handled as below; a closure, as a reference to a method of a builtin class has no Program, and its
+        # deferral is refused for a sandboxed caller that may not control threads.  With an AutoLock, as a subclass can
+        # set a lock of its own class, whose lock() would be code that cannot be cancelled here
         bool current;
         defer_thread_cancel(sub () {
             AutoLock al(m_pin);
@@ -975,13 +980,19 @@ if (!info.complete) {
         # (qore#8892): the ping ends without a result and the next one is scheduled (registered before the handlers
         # that hold m, so it runs after them)
         on_error if (!settled) {
+            hash<ExceptionInfo> ping_ex = $1;
+            # aborted first, by a static method: a call of a method of the monitor is refused once it is destroyed
+            *hash<ExceptionInfo> abort_ex;
+            if (spop) {
+                defer_thread_cancel(sub () {
+                    abort_ex = PollingConnectionMonitor::abortOperation(spop);
+                });
+            }
             try {
-                defer_thread_cancel(\abandonPing(), name, cur_gen, spop, $1);
+                defer_thread_cancel(\abandonPing(), name, cur_gen, exists spop, abort_ex, ping_ex);
             } catch (hash<ExceptionInfo> ex) {
-                # the monitor was destroyed while the ping started, by a thread that does not wait for this task (see
-                # stop()): nothing else aborts the operation
-                if (spop) {
-                    PollingConnectionMonitor::abortOperation(spop);
+                if (!PollingConnectionMonitor::endedWithMonitor(work, ex)) {
+                    rethrow;
                 }
             }
         }
@@ -1005,7 +1016,8 @@ if (!info.complete) {
             # removed or replaced) has no I/O: its operation is aborted, and the task ends
             if (!startEnded(task_id, name, gen)) {
                 settled = True;
-                abortDroppedPing(name, spop);
+                *hash<ExceptionInfo> abort_ex = PollingConnectionMonitor::abortOperation(spop);
+                logDroppedPing(name, abort_ex);
                 return;
             }
             log(LoggerLevel::DEBUG, "%y: starting connect ping to %y; poll state: %y", name,
@@ -1053,7 +1065,8 @@ if (!info.complete) {
             # released (this handler is registered first, so it runs last)
             bool dropped = False;
             on_exit if (dropped) {
-                abortDroppedPing(name, spop);
+                *hash<ExceptionInfo> abort_ex = PollingConnectionMonitor::abortOperation(spop);
+                logDroppedPing(name, abort_ex);
             }
             on_exit flushDeferredLogs();
             m_pin.lock();
@@ -1085,7 +1098,8 @@ if (!info.complete) {
         # controller, is aborted after the lock is released (this handler is registered first, so it runs last)
         bool dropped = False;
         on_exit if (dropped) {
-            abortDroppedPing(name, spop);
+            *hash<ExceptionInfo> abort_ex = PollingConnectionMonitor::abortOperation(spop);
+            logDroppedPing(name, abort_ex);
         }
         on_exit flushDeferredLogs();
         m_pin.lock();
@@ -1136,14 +1150,13 @@ if (!info.complete) {
         # ping_active is already True (set before the first lock release).
         int submit_gen = cur_gen = cache{name}.ping_gen = nextGen();
         string conn_name = name;
-        Priv::PingWork work = ping_work;
         auto wrapped_spop = new DelegatingPollOperation(spop,
             sub (hash<SocketPollResultInfo> result) {
                 try {
                     handlePingResult(conn_name, submit_gen, result);
                 } catch (hash<ExceptionInfo> ex) {
                     # the result of a ping that the destruction of the monitor cancelled
-                    if (ex.err != "OBJECT-ALREADY-DELETED" || !work.isClosed()) {
+                    if (!PollingConnectionMonitor::endedWithMonitor(work, ex)) {
                         rethrow;
                     }
                 }
@@ -1211,7 +1224,7 @@ if (!info.complete) {
         # ping active and the connection without pings (qore#8892): the ping ends without a result and the next one
         # is scheduled (this handler runs after m has been released)
         on_error if (!settled) {
-            defer_thread_cancel(\abandonPing(), name, gen, NOTHING, $1);
+            defer_thread_cancel(\abandonPing(), name, gen, False, NOTHING, $1);
         }
         m_pin.lock();
         on_exit m_pin.unlock();
@@ -1296,14 +1309,16 @@ if (!info.complete) {
         thread that runs it (@ref Qore::cancel_thread() "cancel_thread()" or an interrupt of its program) at one of
         its cancellation points, would otherwise leave the ping active, and the monitor would never ping the
         connection again (qore#8892).  If the ping is still current, it ends without a result and the next ping is
-        scheduled; its operation, if it was not given to the async I/O controller, is aborted.
+        scheduled.
 
         @param name the connection name
         @param gen the generation under which the ping is current
-        @param spop the operation of the ping if it was not given to the controller
+        @param aborted if the ping had an operation that was not given to the controller, which the caller aborted
+        @param abort_ex the error of this abort, if any
         @param ex the exception that ended the ping
     */
-    private:internal abandonPing(string name, int gen, *AbstractPollOperation spop, hash<ExceptionInfo> ex) {
+    private:internal abandonPing(string name, int gen, bool aborted, *hash<ExceptionInfo> abort_ex,
+            hash<ExceptionInfo> ex) {
         {
             AutoLock al(m);
             if (cache{name} && cache{name}.ping_gen == gen) {
@@ -1316,24 +1331,38 @@ if (!info.complete) {
                 }
             }
         }
-        if (spop) {
-            abortDroppedPing(name, spop);
+        if (aborted) {
+            logDroppedPing(name, abort_ex);
         }
         # emitted here, as the handlers of the caller that flush its messages have run
         flushDeferredLogs();
     }
 
-    #! Aborts the operation of a ping that the monitor cancelled before giving it to the controller; called without the lock held
-    /** The operation was never given to the async I/O controller, so nothing else aborts it; an error of the abort
-        is logged.  It is aborted before anything is logged, as the monitor can be destroyed meanwhile
+    #! Logs that the operation of a ping was aborted, which was never given to the async I/O controller; called without the lock held
+    /** The caller aborts the operation first, with abortOperation(): nothing else aborts it, and a thread that does not
+        wait for the task can destroy the monitor at any time, after which every call of a method of the object is
+        refused.
+
+        @param name the connection name
+        @param ex the error of the abort, if any
     */
-    private:internal abortDroppedPing(string name, AbstractPollOperation spop) {
-        *hash<ExceptionInfo> ex = PollingConnectionMonitor::abortOperation(spop);
+    private:internal logDroppedPing(string name, *hash<ExceptionInfo> ex) {
         log(LoggerLevel::DEBUG, "%y: the ping was cancelled while it started; its operation was aborted", name);
         if (ex) {
             log(LoggerLevel::INFO, "%y: error aborting the operation of a cancelled ping: %s", name,
                 http_get_masked_exception_string(ex));
         }
+    }
+
+    #! Returns @ref True if the exception ended the work of a ping because its monitor was destroyed meanwhile
+    /** Messages that the ping queued with deferLog() and that were not logged are lost then: the async I/O controller
+        clears the thread data after each task and callback, so no other monitor logs them.
+
+        @param work the ping work of the monitor
+        @param ex the exception
+    */
+    private:internal static bool endedWithMonitor(Priv::PingWork work, hash<ExceptionInfo> ex) {
+        return ex.err == "OBJECT-ALREADY-DELETED" && work.isClosed();
     }
 
     #! Aborts an operation that was not given to the async I/O controller; returns the error of the abort, if any
