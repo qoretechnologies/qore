@@ -2311,6 +2311,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
                     return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
                 },
+                "stands_for_argument": True,
             },
             DP_EXPR_TEMPLATE: {
                 "exp": <DataProviderExpressionInfo>{
@@ -2327,6 +2328,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> template_context) {
                     return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], template_context);
                 },
+                "stands_for_argument": True,
             },
             DP_FUNC_INDEX: {
                 "exp": <DataProviderExpressionInfo>{
@@ -6882,6 +6884,11 @@ if (provider.supportsRequestObservation()) {
         another name has only the rules of that code.  A default value in the definition of an
         argument is for an argument that is left out: one that is written and has no value is missing.
 
+        The definitions of \c value and \c template stand for their argument under any name: in a condition, an
+        expression given as the argument is evaluated by this module without calling the registered code, unless that
+        has \c condition, and a list with elements or a hash that is not an expression is refused.  As an operand of
+        another operator, such as the list of \c in, any other argument is a value, which \c impl gives.
+
         In a condition, the code gets an option without a value, such as the separators of \c format_number or the last
         argument of \c starts-with, as @ref nothing "NOTHING", also if it is @ref null.  The code of the ternary
         operator gets its first argument as @ref True or @ref False, and @ref False if the condition is unknown; it
@@ -7092,20 +7099,28 @@ if (provider.supportsRequestObservation()) {
         *hash<auto> own = AbstractDataProvider::GenericExpressionImplementations{name}
             ?? AbstractDataProvider::GenericExpressionImplementations{alias}
             ?? extra_expression_implementations{name} ?? extra_expression_implementations{alias};
-        if (own) {
-            return dp_replace_implementation(own, custom, False);
-        }
-        own = AbstractDataProvider::GenericExpressionImplementations{custom."exp".name};
-        # an operator with a source can take its arguments in another order under another name
-        return own && !own.has_source && !custom.condition && !custom.hasKey("value_args")
-            && own."exp".args.size() == custom."exp".args.size()
-            ? dp_replace_implementation(own, custom, True)
+        *hash<auto> defined = AbstractDataProvider::GenericExpressionImplementations{custom."exp".name};
+        # under another name, only with as many arguments as the definition of this module has
+        bool same_args = own || defined."exp".args.size() == custom."exp".args.size();
+        hash<auto> impl = same_args && (own ?? defined).stands_for_argument
+            ? custom + {"stands_for_argument": True, "registered": True}
             : custom;
+        if (own) {
+            return dp_replace_implementation(own, impl, False);
+        }
+        # an operator with a source can take its arguments in another order under another name
+        return defined && !defined.has_source && !custom.condition && !custom.hasKey("value_args")
+            && same_args
+            ? dp_replace_implementation(defined, impl, True)
+            : impl;
     }
 
     #! Returns @ref True if the expression is a condition whose result can be unknown
     static bool isGenericCondition(hash<DataProviderExpression> exp) {
-        return exists AbstractDataProvider::getExpressionImplementation(exp).condition;
+        hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(exp);
+        # "value" and "template" stand for their argument: they are a condition only if that is an expression
+        return exists expinfo.condition
+            && (!expinfo.stands_for_argument || exp.args[0] instanceof hash<DataProviderExpression>);
     }
 
     #! Evaluates a condition on a record; the result is unknown where a missing value decides, as in SQL
@@ -7149,7 +7164,9 @@ if (provider.supportsRequestObservation()) {
         See registerExpressionImplementation() for the code of such an operator.
 
         @throw INVALID-OPERATION an operator is not known, or \a cond or a part of it is a hash that is not one of the
-        types above, such as a where hash, or a list with elements
+        types above, such as a where hash, or a list with elements; this applies to the argument of the operators
+        \c value and \c template too, also if an application has registered its own code for them, by these names or
+        with their definition under another name
 
         @note The result must be compared with @ref True or tested with \c exists before it is negated: @ref nothing is
         false for the operators of %Qore, so <tt>!evalGenericCondition(...)</tt> takes unknown for false.
@@ -7169,30 +7186,21 @@ if (provider.supportsRequestObservation()) {
         @return see evalGenericCondition()
     */
     static *bool evalConditionPart(hash<auto> rec, auto cond, *hash<auto> tc) {
-        if (cond.typeCode() == NT_HASH && !(cond instanceof hash<DataProviderExpression>)
-            && !(cond instanceof hash<DataProviderFieldReference>)
-            && !(cond instanceof hash<DataProviderTemplateReference>)) {
-            throw "INVALID-OPERATION", "a hash that is not an expression, a field reference or a template reference "
-                "cannot be evaluated as a condition; use AbstractDataProviderRecordIterator::matchGeneric() for a "
-                "where hash";
-        }
-        # a list that is written here would be true for every record, whatever its elements are; a field with a list as
-        # its value is a field reference and is not refused
-        if (cond.typeCode() == NT_LIST && cond) {
-            throw "INVALID-OPERATION", "a list cannot be evaluated as a condition; combine its elements with \"&&\" or "
-                "\"||\"";
-        }
+        dp_check_condition(cond);
         tc = dp_condition_context(tc);
         if (cond instanceof hash<DataProviderExpression>) {
             hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(cond);
+            # "value" and "template" stand for their argument: what is not a condition is refused in them as well, also
+            # before the code that an application has registered for them is called
+            if (expinfo.stands_for_argument) {
+                dp_check_condition(cond.args[0]);
+            }
             if (expinfo.condition) {
                 return expinfo.custom ? dp_cond_replaced(expinfo, rec, cond, tc) : expinfo.condition(rec, cond, tc);
             }
-            # a condition that is given as a value stays a condition; what is not one is refused there as well, unless
-            # the code that an application has registered for "value" takes it
-            if (cond.exp == DP_EXPR_VALUE && cond.args.size() == 1
-                && (cond.args[0] instanceof hash<DataProviderExpression>
-                    || !get_app_registry("dp-custom-expressions"){DP_EXPR_VALUE})) {
+            # a condition that is given as a value stays a condition; the registered code gets any other value
+            if (expinfo.stands_for_argument && cond.args.size() == 1
+                && (cond.args[0] instanceof hash<DataProviderExpression> || !expinfo.registered)) {
                 return AbstractDataProvider::evalConditionPart(rec, cond.args[0], tc);
             }
         }

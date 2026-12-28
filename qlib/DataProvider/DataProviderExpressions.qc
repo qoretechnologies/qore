@@ -885,6 +885,24 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     return unknown ? NOTHING : False;
 }
 
+#! Refuses a value that cannot be a condition: a hash of another type, or a list with elements
+/** A list that is written here would be true for every record, whatever its elements are; a field with a list as its
+    value is a field reference and is not refused
+*/
+sub dp_check_condition(auto cond) {
+    if (cond.typeCode() == NT_HASH && !(cond instanceof hash<DataProviderExpression>)
+        && !(cond instanceof hash<DataProviderFieldReference>)
+        && !(cond instanceof hash<DataProviderTemplateReference>)) {
+        throw "INVALID-OPERATION", "a hash that is not an expression, a field reference or a template reference "
+            "cannot be evaluated as a condition; use AbstractDataProviderRecordIterator::matchGeneric() for a "
+            "where hash";
+    }
+    if (cond.typeCode() == NT_LIST && cond) {
+        throw "INVALID-OPERATION", "a list cannot be evaluated as a condition; combine its elements with \"&&\" or "
+            "\"||\"";
+    }
+}
+
 #! How the arguments of a condition that an application replaces are checked for missing values
 /** \c "logic": the module's own code is always used; \c "range": the lower bound can decide; \c "text": the first two
     arguments must have a value; \c "list": an element of a list can be missing too; any other condition is a

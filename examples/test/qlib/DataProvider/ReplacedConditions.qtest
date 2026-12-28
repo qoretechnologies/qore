@@ -77,6 +77,7 @@ class ReplacedConditionsTest inherits QUnit::Test {
         addTestCase("operators that take no missing value", \strictOperators());
         addTestCase("XML operators that take no missing value", \strictXmlOperators());
         addTestCase("errors", \errorsOfResults());
+        addTestCase("lists in value and template", \listsInValues());
         set_return_value(main());
     }
 
@@ -824,6 +825,108 @@ class ReplacedConditionsTest inherits QUnit::Test {
         with(entries(), sub () {
             assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "requires 1 argument",
                 \AbstractDataProvider::evalGenericCondition(), ({}, ReplacedConditionsTest::op(DP_SEARCH_OP_NOT, ())));
+        });
+    }
+
+    #! What is not a condition is refused in "value" and "template" before the code of the application is called
+    listsInValues() {
+        # each entry returns its argument, as an application does that evaluates "value" with its own code
+        code make = hash<auto> sub (string label, string definition, bool condition) {
+            hash<auto> rv = {};
+            rv."exp" = AbstractDataProvider::GenericExpressionImplementations{definition}."exp";
+            rv.impl = auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                push calls, label;
+                return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc);
+            };
+            if (condition) {
+                rv.condition = *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    push calls, label;
+                    auto val = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc);
+                    return exists val && val !== NULL ? (val ? True : False) : NOTHING;
+                };
+            }
+            return rv;
+        };
+        hash<DataProviderExpression> eq = ReplacedConditionsTest::op(DP_SEARCH_OP_EQ,
+            (ReplacedConditionsTest::field("n"), 5));
+        hash<auto> rec = {"n": 5, "tags": (1, 2), "gone": NOTHING};
+        # the operator that is used, the name of its definition, if it is registered, and if it has a condition
+        foreach list<auto> row in ((
+            (DP_EXPR_VALUE, DP_EXPR_VALUE, False, False),
+            (DP_EXPR_TEMPLATE, DP_EXPR_TEMPLATE, False, False),
+            (DP_EXPR_VALUE, DP_EXPR_VALUE, True, False),
+            (DP_EXPR_TEMPLATE, DP_EXPR_TEMPLATE, True, False),
+            ("VALUE", DP_EXPR_VALUE, True, False),
+            ("TEMPLATE", DP_EXPR_TEMPLATE, True, False),
+            (DP_EXPR_VALUE, DP_EXPR_VALUE, True, True),
+            ("VALUE", DP_EXPR_VALUE, True, True),
+        )) {
+            string name = row[0];
+            string label = sprintf("%y", row);
+            softlist<string> called = row[2] ? name : ();
+            with(row[2] ? {(name): make(name, row[1], row[3])} : {}, sub () {
+                # refused alone and as an operand, and no registered code is called
+                foreach hash<auto> bad in ((
+                    {"arg": (1, 2), "text": "^a list cannot be evaluated"},
+                    {"arg": (eq,), "text": "^a list cannot be evaluated"},
+                    {"arg": {"n": 5}, "text": "^a hash that is not an expression"},
+                )) {
+                    hash<DataProviderExpression> exp = ReplacedConditionsTest::op(name, (bad.arg,));
+                    foreach hash<DataProviderExpression> cond in ((
+                        exp,
+                        ReplacedConditionsTest::op(DP_OP_AND, (eq, exp)),
+                        ReplacedConditionsTest::op(DP_OP_OR, (ReplacedConditionsTest::no(eq), exp)),
+                        ReplacedConditionsTest::no(exp),
+                        ReplacedConditionsTest::op(DP_EXPR_VALUE, (exp,)),
+                    )) {
+                        # an outer registered "value" with its own condition gets the inner expression
+                        if (row[3] && name == DP_EXPR_VALUE && cond.args[0] === exp && cond.exp == DP_EXPR_VALUE) {
+                            continue;
+                        }
+                        calls = ();
+                        assertThrows("INVALID-OPERATION", bad.text, \AbstractDataProvider::evalGenericCondition(),
+                            (rec, cond), sprintf("%s: %y", label, cond));
+                        assertEq((), calls, sprintf("%s: %y: calls", label, cond));
+                    }
+                }
+                # any other argument gets to the registered code
+                foreach list<auto> good in ((
+                    (True, "T"),
+                    (False, "F"),
+                    ((), "F"),
+                    (NOTHING, "U"),
+                    (ReplacedConditionsTest::field("tags"), "T"),
+                    (ReplacedConditionsTest::field("n"), "T"),
+                    (ReplacedConditionsTest::field("gone"), "U"),
+                )) {
+                    check(good[1], rec, ReplacedConditionsTest::op(name, (good[0],)), called,
+                        sprintf("%s: %y", label, good[0]));
+                }
+                # as an operand of a comparison it is a value, so a list in it is not refused
+                foreach list<auto> operand in (((5, "T"), (7, "F"), (NOTHING, "U"))) {
+                    check(operand[1], {"n": operand[0]}, ReplacedConditionsTest::op(DP_SEARCH_OP_IN,
+                        (ReplacedConditionsTest::field("n"), ReplacedConditionsTest::op(name, ((5, 6),)))), called,
+                        sprintf("%s: %y in a list", label, operand[0]));
+                }
+                # a condition in it stays one
+                if (!row[3]) {
+                    check("T", rec, ReplacedConditionsTest::op(name, (eq,)), NOTHING, label + ": condition");
+                    check("U", {}, ReplacedConditionsTest::no(ReplacedConditionsTest::op(name, (eq,))), NOTHING,
+                        label + ": condition without a value");
+                }
+                # outside a condition, the value of the expression is the list
+                if (row[2]) {
+                    assertEq((1, 2), AbstractDataProvider::evalGenericExpression(rec,
+                        ReplacedConditionsTest::op(name, ((1, 2),))), label + ": evaluated for the value");
+                }
+            });
+        }
+        # an operator with the definition of "value" but two arguments is not "value": its code gets the list
+        hash<auto> two = make("test-two", DP_EXPR_VALUE, False);
+        hash<DataProviderExpressionInfo> info = two."exp";
+        push info.args, info.args[0];
+        with({"test-two": {"exp": info, "impl": two.impl}}, sub () {
+            check("T", rec, ReplacedConditionsTest::op("test-two", ((1, 2), 1)), "test-two", "two arguments");
         });
     }
 }
