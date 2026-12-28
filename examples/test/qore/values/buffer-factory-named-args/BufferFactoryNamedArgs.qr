@@ -1,0 +1,71 @@
+%modern
+
+hashdecl HD {
+    int a = 1;
+}
+
+hashdecl BufHD {
+    buffer<int64> b = buffer<int64>::filled(value: 7, size: 3);
+}
+
+class BufHolder {
+    public {
+        buffer<int64> inst_b = buffer<int64>::filled(value: 7, size: 3);
+        static buffer<int64> static_b = buffer<int64>::filled(value: 9, size: 2);
+    }
+}
+
+our buffer<int64> global_b = buffer<int64>::filled(value: 5, size: 4);
+
+string sub check_parse_err(string code) {
+    try {
+        Program p(PO_MODERN);
+        p.parse(code, "neg");
+        return "NO-ERROR";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# 1. buffer<T>::filled / sized with named args (reversed, forward, mixed, nullable, string)
+printf("filled_rev=%y\n", buffer<int64>::filled(value: 7, size: 3).toList());
+printf("filled_fwd=%y\n", buffer<int64>::filled(size: 3, value: 7).toList());
+printf("filled_mix=%y\n", buffer<int64>::filled(3, value: 7).toList());
+printf("sized_named=%y\n", buffer<int64>::sized(size: 3).toList());
+printf("filled_str=%y\n", buffer<string>::filled(value: "hi", size: 2).toList());
+printf("filled_null=%y\n", buffer<*int64>::filled(value: NOTHING, size: 3).toList());
+
+# 2. Left-to-right source evaluation order with reversed named args
+list<string> order = ();
+code<int()> get_size = int sub () { order += "size"; return 3; };
+code<int()> get_val = int sub () { order += "value"; return 7; };
+buffer<int64> eval_b = buffer<int64>::filled(value: get_val(), size: get_size());
+printf("eval_val=%y order=%y\n", eval_b.toList(), order);
+
+# 3. Inside try/catch (invoke IR path)
+try {
+    buffer<int64> inv_b = buffer<int64>::filled(value: 11, size: 2);
+    printf("invoke_filled=%y\n", inv_b.toList());
+} catch (hash<ExceptionInfo> ex) {
+    printf("invoke_err=%s\n", ex.err);
+}
+
+# 4. Member defaults, static member defaults, hashdecl defaults, and global initializers
+BufHolder bh();
+hash<BufHD> bhd();
+printf("inst_default=%y\n", bh.inst_b.toList());
+printf("static_default=%y\n", BufHolder::static_b.toList());
+printf("hashdecl_default=%y\n", bhd.b.toList());
+printf("global_init=%y\n", global_b.toList());
+
+# 5. Sweep: unsupported named args rejected with PARSE-TYPE-ERROR
+printf("neg_new_hash=%s\n", check_parse_err("sub t() { auto x = new hash<string, int>(foo: {\"a\": 1}); }"));
+printf("neg_new_hd=%s\n", check_parse_err("hashdecl H { int a = 1; } sub t() { auto x = new hash<H>(foo: {\"a\": 1}); }"));
+printf("neg_new_list=%s\n", check_parse_err("sub t() { auto x = new list<int>(foo: 1); }"));
+printf("neg_new_buf=%s\n", check_parse_err("sub t() { auto x = new buffer<int64>(foo: (1, 2)); }"));
+printf("neg_vrn_hash=%s\n", check_parse_err("sub t() { hash<string, int> h(foo: {\"a\": 1}); }"));
+printf("neg_vrn_hd=%s\n", check_parse_err("hashdecl H { int a = 1; } sub t() { hash<H> h(foo: {\"a\": 1}); }"));
+printf("neg_vrn_list=%s\n", check_parse_err("sub t() { list<int> l(foo: 1); }"));
+printf("neg_vrn_buf=%s\n", check_parse_err("sub t() { buffer<int64> b(foo: (1, 2)); }"));
+printf("neg_filled_unknown=%s\n", check_parse_err("sub t() { auto x = buffer<int64>::filled(bogus: 1, size: 2); }"));
+printf("neg_sized_unknown=%s\n", check_parse_err("sub t() { auto x = buffer<int64>::sized(bogus: 2); }"));

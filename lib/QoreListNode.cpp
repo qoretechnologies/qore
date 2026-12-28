@@ -328,6 +328,13 @@ int qore_list_private::parseInitListInitialization(const QoreProgramLocation* lo
         return -1;
     }
 
+    if (args->hasNamedArgs()) {
+        parseException(*loc, "PARSE-TYPE-ERROR", "named arguments are not supported for typed list initialization");
+        args->deref();
+        err = -1;
+        return -1;
+    }
+
     // initialize argument(s)
     new_args = args;
     if (parse_init_value(new_args, parse_context) && !err) {
