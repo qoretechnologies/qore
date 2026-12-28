@@ -159,7 +159,7 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "body": make_json(Label),
             };
         }
-        if (hdr.path == "orders?importBatch=batch1") {
+        if (hdr.path == "orders?importBatch=batch1&page=1&pageSize=500") {
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
@@ -2272,7 +2272,7 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         string resource_url = url + "/orders?importBatch=batch1";
         watch.receive({"resource_url": resource_url, "resource_type": "ITEM_ORDER_NOTIFY"});
 
-        assertEq(("orders?importBatch=batch1",), (map $1.path, handler.requests));
+        assertEq(("orders?importBatch=batch1&page=1&pageSize=500",), (map $1.path, handler.requests));
         assertEq(1, observer.events.size());
         assertEq("item-order-notify", observer.events[0].event_id);
         hash<auto> data = observer.events[0].data;

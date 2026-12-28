@@ -33,6 +33,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         int store = 0;
         #! True if the number of the store is in the order or shipment itself
         bool top_level;
+        #! if set, the answer for each page: a list of records, or a hash that replaces the answer, or a status
+        *code answer;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -52,6 +54,12 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         if (hdr.path =~ /unknown/) {
             return makeReply({"orders": (), "shipments": (), "total": 0, "page": 1, "pages": 0});
         }
+        if (answer) {
+            auto rv = answer(hdr.path);
+            return rv.typeCode() == NT_INT
+                ? <HttpResponseInfo>{"code": rv, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"}
+                : makeReply(rv.list ?? rv);
+        }
         hash<auto> more = !store ? {} : top_level ? {"storeId": store} : {"advancedOptions": {"storeId": store}};
         return hdr.path =~ /shipments/
             ? makeReply({"shipments": ({"shipmentId": 9, "trackingNumber": "T-9"} + more,), "total": 1, "page": 1,
@@ -59,7 +67,7 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             : makeReply({"orders": ({"orderId": 7, "orderNumber": "N-7"} + more,), "total": 1, "page": 1, "pages": 1});
     }
 
-    private hash<HttpResponseInfo> makeReply(hash<auto> body) {
+    private hash<HttpResponseInfo> makeReply(auto body) {
         return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(body)};
     }
 }
@@ -80,10 +88,20 @@ class WebhookHandler inherits AbstractHttpRequestHandler {
 class EventCounter inherits DataProvider::Observer {
     public {
         list<hash<auto>> events = ();
+        #! the ID of the order or shipment whose event raises an exception
+        *int refused;
+        #! called with the next event
+        *code action;
     }
 
     update(string id, hash<auto> data_) {
         events += data_;
+        if (*code c = remove action) {
+            c();
+        }
+        if (refused && (data_.orderId === refused || data_.shipmentId === refused)) {
+            throw "TEST-ERROR", "this event is not processed";
+        }
     }
 }
 
@@ -127,6 +145,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         DelayedObservable provider;
         EventCounter observer;
         MemoryAppender log;
+        Logger logger;
         string type;
         string resource;
     }
@@ -147,6 +166,12 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             addTestCase(key + ": redirects", \redirectTest(), (key,));
             addTestCase(key + ": the events of one store", \storeTest(), (key,));
             addTestCase(key + ": deliveries without an event", \noEventTest(), (key,));
+            addTestCase(key + ": one event for each record", \recordsTest(), (key,));
+            addTestCase(key + ": pages that cannot be read", \pageErrorTest(), (key,));
+            addTestCase(key + ": the limit of the pages", \pageLimitTest(), (key,));
+            addTestCase(key + ": an event that is not processed", \observerErrorTest(), (key,));
+            addTestCase(key + ": a thread that is cancelled", \cancelTest(), (key,));
+            addTestCase(key + ": a trigger that is stopped", \stopTest(), (key,));
         }
         set_return_value(main());
     }
@@ -172,7 +197,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             "url": url,
         }), store ? {"store_id": store} : NOTHING);
         log = new MemoryAppender();
-        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger = new Logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
         cast<AbstractDataProvider>(provider).setLogger(logger);
         observer = new EventCounter();
@@ -181,6 +206,42 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         api.read = other.read = ();
         api.store = 0;
         remove api.location;
+        remove api.answer;
+    }
+
+    #! The query of a request for a page
+    private string page(int number, string separator = "&") {
+        return sprintf("%spage=%d&pageSize=500", separator, number);
+    }
+
+    #! Returns the number of the page that a request asks for
+    private int getPage(string path) {
+        return (path =~ x/[?&]page=([0-9]+)&pageSize=500$/)[0].toInt();
+    }
+
+    #! Returns the answer with the given records of a list with pages
+    private hash<auto> getAnswer(list<auto> ids, int page, int pages, int total) {
+        string key = resource == "orders" ? "orderId" : "shipmentId";
+        return {
+            resource: (map $1.typeCode() == NT_HASH ? $1 : {key: $1}, ids),
+            "total": total,
+            "page": page,
+            "pages": pages,
+        };
+    }
+
+    #! Returns the IDs in the events
+    private list<auto> getIds() {
+        string key = resource == "orders" ? "orderId" : "shipmentId";
+        return map $1{key}, observer.events;
+    }
+
+    #! Returns the lines that a delivery writes to the log, without those of the debug level
+    private string deliverForText(string query) {
+        logger.setLevel(LoggerLevel::getLevelInfo());
+        on_exit logger.setLevel(LoggerLevel::getLevelDebug());
+        deliver("https://ssapi.shipstation.com/" + resource + query);
+        return log.text;
     }
 
     private deliver(auto resource_url) {
@@ -202,7 +263,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         deliver(url + "/" + resource);
         assertEq(4, observer.events.size(), log.text);
         # the request goes to the server of the connection, whatever server the delivery names
-        assertEq((resource + query, resource + query, resource + query, resource), api.read);
+        string first = resource + query + page(1);
+        assertEq((first, first, first, resource + page(1, "?")), api.read);
         assertTrue(api.login);
         hash<auto> event = observer.events[0];
         assertEq(type, event.resource_type);
@@ -357,7 +419,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
 
         # ShipStation does not know the batch
         deliver("https://ssapi.shipstation.com/" + resource + "?importBatch=unknown");
-        assertEq((resource + "?importBatch=unknown",), api.read);
+        assertEq((resource + "?importBatch=unknown" + page(1),), api.read);
         assertRegex("ShipStation has no " + resource, log.text);
 
         # another type of event, and values that are no type
@@ -384,5 +446,212 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             {"Content-Type": MimeTypeJson});
         assertEq(1, observer.events.size(), log.text);
         assertEq(type, observer.events[0].resource_type);
+    }
+    #! Each order or shipment of a delivery has an event, in the order of the list, on every page
+    recordsTest(string type) {
+        startTrigger(type, 12);
+        on_exit provider.stopEvents();
+
+        string key = resource == "orders" ? "orderId" : "shipmentId";
+        hash<string, list<auto>> pages = {
+            "1": (1, 2, {key: 3, "storeId": 99}),
+            "2": ({key: 4, "advancedOptions": {"storeId": 12}}, 0, 5),
+            "3": (6,),
+        };
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            hash<auto> rv = getAnswer(pages{string(page)}, page, 3, 7);
+            # what is no hash is no order
+            if (page == 2) {
+                list<auto> records();
+                records += rv{resource};
+                records[1] = "note-4711";
+                rv{resource} = records;
+            }
+            return rv;
+        };
+        # a page and a size in the delivery are not used, however they are written
+        deliver("https://ssapi.shipstation.com/" + resource
+            + "?importBatch=1a&page=3&PageSize=1&p%61ge=2&storeID=12&page");
+        string query = resource + "?importBatch=1a&storeID=12";
+        assertEq((map query + page($1), (1, 2, 3)), api.read);
+        assertEq((1, 2, 4, 5, 6), getIds(), log.text);
+        foreach hash<auto> event in (observer.events) {
+            assertEq(type, event.resource_type);
+        }
+        assertRegex("dropping 1 of the 7 " + resource, log.text);
+        assertRegex("page 2 of the " + resource + " of a delivery has an entry of type", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+
+        # ShipStation's documentation has an example with two orders and no page
+        api.answer = hash<auto> sub (string path) { return getAnswer((1, 2), 1, 0, 2); };
+        startCount();
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq((1, 2), getIds());
+        assertEq(1, api.read.size());
+        assertEq(-1, log.text.find("gave only"), log.text);
+    }
+
+    private startCount() {
+        observer.events = ();
+        api.read = ();
+        log.text = "";
+    }
+
+    pageErrorTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        # the second page is an error, another page, a redirect, or no object
+        list<auto> second = (500, 401, getAnswer((1, 2), 1, 3, 5), NOTHING, {"list": ("note-4711",)},
+            {"note": "4711"}, {resource: "note-4711", "total": 5}, {"total": 5});
+        foreach auto value in (second) {
+            startCount();
+            api.answer = auto sub (string path) {
+                int page = getPage(path);
+                if (page == 1 && !exists value) {
+                    api.location = other_url + "/" + resource;
+                }
+                return page == 1 ? getAnswer((1, 2), 1, 3, 5) : value;
+            };
+            # the query of the delivery is in no line above the level of the client's requests
+            string text = deliverForText("?importBatch=note-4711");
+            assertEq((1, 2), getIds(), text);
+            assertEq(2, api.read.size());
+            assertRegex("error fetching page 2 of the " + resource + (value.typeCode() == NT_INT
+                ? " of a delivery: [A-Z-]+ \\(HTTP status " + value + "\\);"
+                : value.list ? ".*not a JSON object"
+                : exists value && !value.page ? ".*has no list of " + resource : ""), text);
+            assertEq(-1, text.find("4711"), text);
+        }
+        assertEq((), other.read);
+
+        startCount();
+        deliver("https://ssapi.shipstation.com/" + resource + "?importBatch=%ff");
+        assertEq((), api.read, "an address that cannot be decoded is dropped");
+        assertRegex("dropping a delivery", log.text);
+
+        # less than ShipStation says
+        foreach bool has_total in ((True, False)) {
+            startCount();
+            api.answer = auto sub (string path) {
+                int page = getPage(path);
+                hash<auto> rv = getAnswer(page == 1 ? (1, 2) : (), page, 3, 5);
+                if (page == 2 && !has_total) {
+                    remove rv.total;
+                }
+                return rv;
+            };
+            deliver("https://ssapi.shipstation.com/" + resource);
+            assertEq((1, 2), getIds(), log.text);
+            assertEq(2, api.read.size());
+            assertRegex("gave only 2 of the 5 " + resource, log.text);
+        }
+        startCount();
+        api.answer = hash<auto> sub (string path) { return getAnswer((), 1, 3, 5); };
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertRegex("gave only 0 of the 5 " + resource, log.text);
+        assertEq(-1, log.text.find("ShipStation has no"), log.text);
+
+        # without the number of pages, the first page that is not full is the last one; an answer without the number of
+        # the page can be the same one each time
+        startCount();
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            return {resource: getAnswer(page == 1 ? range(1, 501) : (500, 501), page, 1, 1){resource}};
+        };
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(range(1, 502), getIds());
+        assertEq(2, api.read.size());
+    }
+
+    pageLimitTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        int pages = 41;
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            return getAnswer((page,), page, pages, pages);
+        };
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(range(1, 41), getIds());
+        assertEq(40, api.read.size());
+        assertRegex("more than 40 pages of " + resource, log.text);
+
+        # as many as the limit
+        startCount();
+        pages = 40;
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(range(1, 41), getIds());
+        assertEq(-1, log.text.find("more than 40 pages"), log.text);
+    }
+
+    #! The other events are raised, and the caller gets the error
+    observerErrorTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            return getAnswer((page * 10, page * 10 + 1), page, 2, 4);
+        };
+        observer.refused = 11;
+        assertThrows("OBSERVER-NOTIFICATION-ERROR", "1 of the 4 " + resource + ".*this event is not processed",
+            webhook.config.callback, ({"resource_url": "https://ssapi.shipstation.com/" + resource},));
+        assertEq((10, 11, 20, 21), getIds());
+    }
+
+    #! The caller gets the cancellation, so that ShipStation is not told that the delivery was processed
+    cancelTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        Queue tids();
+        Queue results();
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            if (page == 2) {
+                cancel_thread(tids.get(), "test");
+            }
+            return getAnswer((page,), page, 3, 3);
+        };
+        code callback = webhook.config.callback;
+        background sub () {
+            tids.push(gettid());
+            try {
+                callback({"resource_url": "https://ssapi.shipstation.com/" + resource});
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                results.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", results.get());
+        assertTrue(getIds().size() < 3);
+    }
+
+    stopTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            return getAnswer((page * 10, page * 10 + 1), page, 3, 6);
+        };
+        observer.action = sub () { provider.stopEvents(); };
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq((10,), getIds());
+        assertEq(1, api.read.size());
+        assertRegex("the trigger was stopped .*the last 1 of page 1", log.text);
+
+        # a trigger that is stopped with the last order or shipment of a page reads no other page
+        startTrigger(type);
+        api.answer = hash<auto> sub (string path) { return getAnswer((getPage(path),), getPage(path), 3, 3); };
+        observer.action = sub () { provider.stopEvents(); };
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq((1,), getIds());
+        assertEq(1, api.read.size());
+        assertRegex("the trigger was stopped", log.text);
     }
 }
