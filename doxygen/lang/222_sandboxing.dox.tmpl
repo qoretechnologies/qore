@@ -6228,8 +6228,6 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     - if a sandbox's limit is exceeded in a trusted build (see
       @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") or in code that a
       module's \c init closure calls
-    - in the destructor of an object whose deletion was postponed, as it is part of a long chain of objects, if a
-      sandbox's limit was exceeded
     .
     Give sandboxed code that takes locks a limit well below those of the sandboxes that it is called from.
 
@@ -6241,12 +6239,16 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     @note The stack size limit is only enforced where %Qore checks the stack of its threads, as it does for the
     \c STACK-LIMIT-EXCEEDED exception of all code.
 
-    @note The slice of the stack that the destructor of an object released at the thread's stack limit can use (see
-    @ref destructors_at_stack_limit) never extends a sandbox's limit: in a call into a sandbox with a stack size limit, a
-    destructor written in %Qore that cannot start within the limit does not run, also that of an object of trusted
-    code that the sandboxed code releases.  The destructors of builtin classes, such as
-    @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see @ref destructors_at_stack_limit for the
-    one case in which they do not).
+    @note The destructor of an object that is released where the limit is exceeded can use 32 KB beyond it (see
+    @ref destructors_at_stack_limit), so that it can release a lock that the object holds, for example.  This applies to
+    the objects of the sandboxed code and to those of trusted code that it releases.  It is given to one destructor of a
+    thread at a time, with all that it calls: destructors that run in it share it, so that they end at the same depth
+    however they call each other.  In a handler that has the 20 KB above, it is counted from their end.  It is never
+    beyond the limit of another call into a sandbox that the thread is in, also one of the code that started the thread,
+    and all other limits of the sandbox hold in it.  There is none where such a
+    handler has none, and none when a destructor that uses it already calls into a sandbox again.  The destructors of
+    builtin classes, such as @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see
+    @ref destructors_at_stack_limit for the one case in which they do not).
 
     @subsection sandbox_limit_caps Limits of Sandboxes That Sandboxed Code Creates
 
