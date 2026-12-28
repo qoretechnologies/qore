@@ -18593,6 +18593,11 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
         return false;
     }
 
+    // the hashdecls with their parents, which can be in a dependency or in another binary of the batch
+    if (!initializeLoadedHashDecls(error)) {
+        return false;
+    }
+
     // the declarations would keep a type that accepts no value
     if (type_stack_refusals != qore_get_type_stack_refusals()) {
         error = "there is not enough stack left in this thread for the types of the code";
@@ -18617,6 +18622,19 @@ bool QoreAOTBinaryDeserializer::resolveLoadedFunctionSignatures(std::string& err
                 path += "::";
             }
             error = "the signature of function '" + path + i.first->getName() + "()' cannot be resolved";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool QoreAOTBinaryDeserializer::initializeLoadedHashDecls(std::string& error) {
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
+    std::vector<TypedHashDecl*> hashdecls;
+    hashdecls.swap(loaded_hashdecls);
+    for (TypedHashDecl* hd : hashdecls) {
+        if (typed_hash_decl_private::get(*hd)->parseInit()) {
+            error = "hashdecl '" + std::string(hd->getName()) + "' cannot be initialized";
             return false;
         }
     }
@@ -20980,6 +20998,10 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
         }
 
         pending_hashdecl_members.push_back({hd, std::move(members)});
+        loaded_hashdecls.push_back(hd);
+#ifdef DEBUG
+        hdp->setAOTLoadInit();
+#endif
 
         // Store for parent resolution pass
         hashdecl_list.push_back({hd, parent_path ? parent_path : ""});

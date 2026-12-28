@@ -1573,6 +1573,17 @@ protected:
     bool reexport = false;
 
     bool parse_init_done = false;
+#ifdef DEBUG
+    //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)
+    bool aot_load_init = false;
+
+public:
+    DLLLOCAL void setAOTLoadInit() {
+        aot_load_init = true;
+    }
+
+protected:
+#endif
 
     DLLLOCAL void assignModule() {
         const char* mod_name = get_module_context_name();

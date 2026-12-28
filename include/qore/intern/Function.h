@@ -453,10 +453,11 @@ struct QoreNamedArgBinding {
     bool runtime_names = false;
 };
 
-//! marks the resolution of the signatures of an AOT binary by its loader in the current thread
-/** The Programs that import a module share the variants of its functions and methods, so the loader resolves their
-    signatures (QoreFunction::resolveLoadedSignatures(), QoreFunction::resolvePendingSignatures()) while it loads the
-    module; a debug build asserts that no other code resolves one
+//! marks the resolution of the signatures and hashdecls of an AOT binary by its loader in the current thread
+/** The Programs that import a module share the variants of its functions and methods and its hashdecls, so the loader
+    resolves their signatures (QoreFunction::resolveLoadedSignatures(), QoreFunction::resolvePendingSignatures()) and
+    initializes the hashdecls (typed_hash_decl_private::parseInit()) while it loads the module; a debug build asserts
+    that no other code does
 */
 class QoreAOTLoadSignatureResolveHelper {
 public:

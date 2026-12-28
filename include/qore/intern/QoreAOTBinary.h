@@ -4828,6 +4828,8 @@ private:
     //! the plain functions created by deserializeFunctions() with their namespaces, whose signatures
     //! resolveLoadedFunctionSignatures() resolves
     std::vector<std::pair<QoreFunction*, qore_ns_private*>> loaded_functions;
+    //! the hashdecls created by the binary, which initializeLoadedHashDecls() initializes
+    std::vector<TypedHashDecl*> loaded_hashdecls;
 
     //! Legacy owned copies used only for deterministic borrowed-blob A/B tests.
     //! The pointed-to vector buffers remain stable when the outer vector grows.
@@ -4899,6 +4901,8 @@ private:
     bool resolveFunctionCallDefaults(std::string& error);
     //! resolves the signatures of the plain functions of the binary (see QoreFunction::resolveLoadedSignatures())
     bool resolveLoadedFunctionSignatures(std::string& error);
+    //! initializes the hashdecls of the binary as the parse of their source does (typed_hash_decl_private::parseInit())
+    bool initializeLoadedHashDecls(std::string& error);
     bool deserializeHashDecls(std::string& error);
     bool deserializeEnums(std::string& error);
     //! Registers a deserialized enum's members in its member-access namespace, creating the namespace if the
