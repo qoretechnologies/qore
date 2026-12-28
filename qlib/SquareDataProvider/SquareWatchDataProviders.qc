@@ -242,6 +242,15 @@ public class SquareNewAppointmentDataProvider inherits SquareWatchDataProviderBa
             "supports_observable": True,
             "constructor_options": WatchConstructorOptions,
         };
+
+        #! How far ahead of now an appointment can start to be found
+        const MaxLeadTime = 366D;
+
+        #! The time between the first and the last start of one request
+        /** This is what the API uses if a request has no end; it does not document if it accepts more.  These are 31
+            days in hours, because a day can have 25 hours.
+        */
+        const RequestRange = 744h;
     }
 
     #! Creates the object with a REST client
@@ -254,14 +263,21 @@ public class SquareNewAppointmentDataProvider inherits SquareWatchDataProviderBa
     #! Returns the provider description
     *string getDesc() { return "Watch for new appointments (bookings) in Square"; }
 
-    #! Fetches new bookings since the given date
+    #! Fetches the bookings that start at or after the given date
+    /** The API selects bookings by their start and not by their creation, and it does not document their order.  A new
+        booking can start at any later time, so all of them are read; the base class finds the new ones.
+    */
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = formatDateTimeSquare(since);
-        hash<auto> params = {
-            "start_at_min": since_str,
-            "limit": DefaultPageSize,
-        };
-        return fetchAllPages("bookings", "bookings", params, 1000);
+        list<hash<auto>> rv = ();
+        date end = now_us() + MaxLeadTime;
+        for (date start = since; start < end; start += RequestRange) {
+            rv += fetchAllPages("bookings", "bookings", {
+                "start_at_min": formatDateTimeSquare(start),
+                "start_at_max": formatDateTimeSquare(start + RequestRange),
+                "limit": DefaultPageSize,
+            });
+        }
+        return rv;
     }
 
     #! Returns the event name

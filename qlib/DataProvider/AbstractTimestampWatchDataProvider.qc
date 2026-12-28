@@ -82,6 +82,11 @@ public enum WatchUndatedRecords : string {
     - the IDs are stored once after each look that changed them, not after each record. If the host ends in
       the middle of a look, the records without a date that this look has reported are reported again.
 
+    @par Feeds that list more records than the provider reports
+    If the service cannot select the records that an event is about, the list has other changed records, too. A
+    provider that leaves them out calls @ref setScanDate() with the newest date of all records in the list. Then the
+    next look starts there; otherwise the list would get longer with every change until a record is reported.
+
     @par Durability
     The checkpoint format is
     @code{.py}
@@ -90,12 +95,13 @@ public enum WatchUndatedRecords : string {
     "last_check": <the timestamp of the newest record delivered>,
     "last_ids": (<the IDs delivered at that timestamp>,),
     "undated_ids": (<the known IDs of the records without a date>,),
-    "scan_date": <the start of the last look that reported all new records>,
+    "scan_date": <the date from which the next look asks for records, if it is not last_check>,
     "forgotten_id": <the highest forgotten ID, if the IDs ascend>,
 }
     @endcode
-    The last three are there only if @ref getUndatedRecords() returns another value than @ref WUR_IGNORE. If
-    \c undated_ids is missing, the next look is a first look: it learns the IDs.
+    \c undated_ids and \c forgotten_id are there only if @ref getUndatedRecords() returns another value than
+    @ref WUR_IGNORE; if \c undated_ids is missing then, the next look is a first look: it learns the IDs.
+    \c scan_date is there only for such a provider and for one that calls @ref setScanDate().
 
     Without @ref AbstractWatchDataProviderBase::setCheckpointPersistence() "checkpoint persistence"
     the cursor lives only in memory, and a restart resumes from the provider's start date, or from
@@ -124,6 +130,13 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             @since DataProvider 3.62
         */
         const UndatedOverlap = 2D;
+
+        #! How far a look goes back behind the date that was set with @ref setScanDate()
+        /** A record can change while the pages of the list are read, and the clocks can differ
+
+            @since DataProvider 3.62
+        */
+        const ScanOverlap = 5m;
     }
 
     private {
@@ -155,8 +168,11 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         #! True if it was logged that a forgotten record can be reported again
         bool forgotten_logged = False;
 
-        #! the start of the last look that reported all new records
+        #! the date from which the next look asks for records, if it is not the position of the feed
         *date scan_date;
+
+        #! the date that was set with @ref setScanDate() in the current look
+        *date look_scan_date;
 
         #! the time when the current look started
         date look_start;
@@ -225,15 +241,16 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
     }
 
     #! Returns the date from which the next look asks for records
-    /** This is @ref getLastCheck(), unless @ref getUndatedRecords() returns @ref WUR_CHANGED_LIST: then the first look
-        asks for all records, because an old one can come into the list later, and the others go back by
-        @ref UndatedOverlap
+    /** This is @ref getLastCheck(), or a later date that was set with @ref setScanDate().
+
+        If @ref getUndatedRecords() returns @ref WUR_CHANGED_LIST, the first look asks for all records, because an old
+        one can come into the list later, and the others go back by @ref UndatedOverlap.
 
         @since DataProvider 3.62
     */
     date getScanDate() {
         if (getUndatedRecords() != WUR_CHANGED_LIST) {
-            return last_check;
+            return scan_date && scan_date > last_check ? scan_date : last_check;
         }
         if (!exists undated_ids) {
             return 1970-01-01Z;
@@ -257,12 +274,20 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         reported = !info.failed && !info.deferred && !isStopping();
     }
 
-    #! Remembers the IDs of the records without a date after a look that listed all records
+    #! Remembers after a look that listed all records from where the next look has to ask
     /** @param reported @ref True if all new records were reported
     */
     private:internal endWatchLook(bool reported) {
         string undated = getUndatedRecords();
         if (undated == WUR_IGNORE) {
+            if (reported && look_scan_date) {
+                # a record that changed after the start of the look can be on a page that was read before
+                date next = (look_scan_date < look_start ? look_scan_date : look_start) - ScanOverlap;
+                if (next > getScanDate()) {
+                    scan_date = next;
+                    persistCheckpoint(makeCheckpoint(last_check, last_ids));
+                }
+            }
             return;
         }
         if (!exists undated_ids) {
@@ -328,12 +353,12 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         };
         if (exists undated_ids) {
             rv.undated_ids = keys undated_ids ?? ();
-            if (scan_date) {
-                rv.scan_date = scan_date;
-            }
             if (exists forgotten_id) {
                 rv.forgotten_id = forgotten_id;
             }
+        }
+        if (scan_date) {
+            rv.scan_date = scan_date;
         }
         return rv;
     }
@@ -369,9 +394,9 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         hash<string, bool> restored = AbstractTimestampWatchDataProvider::getCheckpointIds(checkpoint.last_ids);
         if (exists checkpoint.undated_ids) {
             undated_ids = AbstractTimestampWatchDataProvider::getCheckpointIds(checkpoint.undated_ids);
-            scan_date = checkpoint.scan_date;
             forgotten_id = checkpoint.forgotten_id;
         }
+        scan_date = checkpoint.scan_date;
         last_check = checkpoint.last_check;
         last_ids = restored;
     }
@@ -404,6 +429,7 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         string undated = getUndatedRecords();
         look_start = now_us();
         look_ids = {};
+        remove look_scan_date;
         int left_out = 0;
         # the date of each listed record: a record can be on two pages, if the list changes while they are read
         hash<string, date> listed = {};
@@ -539,6 +565,18 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
                 return parsed.absolute() ? parsed : NOTHING;
             }
         }
+    }
+
+    #! Sets the date from which the next look has to ask for records
+    /** To be called in @ref fetchRecords() by a provider that leaves out records of the list, after the complete list
+        was read. The date is used if all records of the look are reported.
+
+        @param newest the newest date of all records in the list, by which the service selects them
+
+        @since DataProvider 3.62
+    */
+    private setScanDate(date newest) {
+        look_scan_date = newest;
     }
 
     #! Logs an error in the feed that no exception was raised for
