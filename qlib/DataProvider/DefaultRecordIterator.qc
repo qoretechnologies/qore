@@ -58,6 +58,9 @@ public class DefaultRecordIterator<RecT> [legacy_raw] inherits AbstractDataProvi
         # list would throw
         *hash<auto!> search_options = search_options0;
         self.i = i;
+        if (where_cond && !(where_cond instanceof hash<DataProviderExpression>)) {
+            AbstractDataProviderRecordIterator::checkGenericWhere(where_cond, record_type);
+        }
         self.where_cond = where_cond instanceof hash<DataProviderExpression>
             ? AbstractDataProvider::prepareExpression(cast<hash<DataProviderExpression>>(where_cond))
             : where_cond;
@@ -131,7 +134,9 @@ public class DefaultRecordIterator<RecT> [legacy_raw] inherits AbstractDataProvi
             return False;
         }
         while (i.next()) {
-            if (!where_cond || (where_cond && matchGeneric(i.getValue(), where_cond, template_context))) {
+            if (!where_cond || (where_cond instanceof hash<DataProviderExpression>
+                    ? matchGeneric(i.getValue(), cast<hash<DataProviderExpression>>(where_cond), template_context)
+                    : matchGeneric(i.getValue(), where_cond, template_context, record_type))) {
                 # the limit is tested before the offset, so that a limit already reached stops the walk
                 # rather than skipping records to an offset that can produce nothing
                 if (atLimit()) {

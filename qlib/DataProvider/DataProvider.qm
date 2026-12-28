@@ -2550,6 +2550,16 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_68 DataProvider v3.68
+    - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
+      search-expression providers, on @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator", and on
+      providers that call @ref DataProvider::AbstractDataProviderRecordIterator::checkGenericWhere()
+      "checkGenericWhere()" before mutating): a known operator hash without an \c "arg" key (except for a field whose
+      own type has an \c "op" member), an unknown operator (including inside \c "not"; behaviour change: for providers
+      without search expressions, a hash value with \c "op" and \c "arg" where \c "op" is not a known operator now
+      raises \c WHERE-ERROR instead of matching as plain hash data), a \c "not" operator whose argument is not another
+      operator (including a template reference), and an empty \c "regex" pattern in update and delete conditions (both
+      hash and expression forms, even when the provider describes no record type; searches remain unchanged)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>)
     - @ref DataProvider::DataProviderActionCatalog::createEventProvider()
       "DataProviderActionCatalog::createEventProvider()" converts the values that are set on an event action to the types
       that the event declares for its options, and

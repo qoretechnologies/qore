@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.46
+%requires(reexport) DataProvider >= 3.68
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.21";
+    version = "2.22";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,11 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_22 DbDataProvider v2.22
+    - malformed condition operators are refused with \c WHERE-ERROR in searches, updates and deletes, also in the
+      subqueries of \c SqlUtil conditions (see @ref dataprovider_v3_68 "DataProvider 3.68";
+      <a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>)
 
     @subsection dbdataprovider_v2_21 DbDataProvider v2.21
     - table and view searches now accept generic DPQL functions that the database does not implement when

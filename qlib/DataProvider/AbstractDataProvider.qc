@@ -3496,6 +3496,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @throw INVALID-OPERATION the data provider does not support reading
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, or an invalid
+        \c "not" argument
     */
     AbstractDataProviderRecordIterator searchRecords(*hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
@@ -3550,6 +3552,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
@@ -3577,6 +3581,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3609,13 +3615,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
         that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
         values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
-        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
-        operators for patterns and of those that look for elements in a list field are not checked.  An empty
-        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
-        comes from outside before an update or delete.
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way, and an empty
+        \c "regex" pattern is refused in update and delete conditions (both hash conditions and expressions, including
+        inside \c "not", \c "and" and \c "or").  The arguments of other pattern operators and of those that look for
+        elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
@@ -3641,6 +3649,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3668,6 +3678,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3696,6 +3708,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3735,13 +3749,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
         that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
         values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
-        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
-        operators for patterns and of those that look for elements in a list field are not checked.  An empty
-        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
-        comes from outside before an update or delete.
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way, and an empty
+        \c "regex" pattern is refused in update and delete conditions (both hash conditions and expressions, including
+        inside \c "not", \c "and" and \c "or").  The arguments of other pattern operators and of those that look for
+        elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3771,6 +3787,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3798,6 +3816,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3826,6 +3846,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3864,13 +3886,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
         that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
         values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
-        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
-        operators for patterns and of those that look for elements in a list field are not checked.  An empty
-        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
-        comes from outside before an update or delete.
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way, and an empty
+        \c "regex" pattern is refused in update and delete conditions (both hash conditions and expressions, including
+        inside \c "not", \c "and" and \c "or").  The arguments of other pattern operators and of those that look for
+        elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -6918,6 +6942,68 @@ if (provider.supportsRequestObservation()) {
         return value.typeCode() == NT_HASH && value.op.typeCode() == NT_STRING && value.hasKey("arg");
     }
 
+    #! Returns @ref True if @a op is a known search operator name or alias
+    /** Checks generic operators (@ref DefaultGenericSearchOpMap), aliases (@ref OperatorAliasMap), and optional
+        provider-specific @a expressions (including aliases mapped through @ref OperatorAliasMap).
+    */
+    static bool isKnownOperator(string op, *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        if (AbstractDataProvider::isEncodingInvalid(op)) {
+            return False;
+        }
+        if (DefaultGenericSearchOpMap{op} ?? DefaultGenericSearchOpMap{OperatorAliasMap{op}}) {
+            return True;
+        }
+        if (expressions) {
+            if (expressions{op}) {
+                return True;
+            }
+            *string mapped = OperatorAliasMap{op};
+            if (mapped && expressions{mapped}) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Validates an operator hash in a where condition; refuses known operators without "arg" and unknown operators
+    static private checkOperatorHashValue(string field_name, auto value,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions, bool require_operator = False,
+            bool field_has_op = False) {
+        if (value.typeCode() != NT_HASH || value instanceof hash<DataProviderExpression>
+                || value instanceof hash<DataProviderFieldReference>
+                || value instanceof hash<DataProviderTemplateReference>) {
+            return;
+        }
+        if (!value.hasKey("op") || value.op.typeCode() != NT_STRING) {
+            return;
+        }
+        bool known = AbstractDataProvider::isKnownOperator(value.op, expressions);
+        if (!value.hasKey("arg")) {
+            if (field_has_op && !require_operator) {
+                return;
+            }
+            if (known || require_operator) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field_name, value.op);
+            }
+            return;
+        }
+        if (!known) {
+            if (require_operator) {
+                # Do not echo the unknown operator name: user-supplied condition values must not appear in error
+                # messages (checked by ConditionRows.qm checkMarker())
+                throw "WHERE-ERROR", sprintf("field %y: unknown operator", field_name);
+            }
+            return;
+        }
+        if (AbstractDataProvider::getOperatorName(value.op) == DP_SEARCH_OP_NOT) {
+            if (value.arg.typeCode() != NT_HASH || !value.arg.hasKey("op") || value.arg.op.typeCode() != NT_STRING) {
+                throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; got "
+                    "type %y", field_name, value.op, value.arg.type());
+            }
+            AbstractDataProvider::checkOperatorHashValue(field_name, value.arg, expressions, True);
+        }
+    }
+
     #! Returns the expression for an operator hash applied to a field in a where hash
     /** The number of arguments that the operator takes after the field is the \c op_args key of the operator hash,
         when it has one, as a @ref DataProvider::SearchOperatorInfo "SearchOperatorInfo" hash does: with more than one,
@@ -6969,6 +7055,18 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderExpressionInfo> expinfo, string key, auto value) {
         # remove any unique suffix from key to get field name
         key =~ s/:.*//g;
+        bool field_has_op = False;
+        if (value.typeCode() == NT_HASH && !(value instanceof hash<DataProviderExpression>)
+                && !(value instanceof hash<DataProviderFieldReference>)
+                && !(value instanceof hash<DataProviderTemplateReference>)
+                && value.hasKey("op") && !value.hasKey("arg") && info.has_record) {
+            *hash<string, AbstractDataField> rec = getRecordTypeImpl();
+            *AbstractDataField f = rec{key};
+            if (f && f.getType().getFields(){"op"}) {
+                field_has_op = True;
+            }
+        }
+        AbstractDataProvider::checkOperatorHashValue(key, value, info.expressions, False, field_has_op);
         hash<DataProviderExpression> rv;
         if (AbstractDataProvider::isOperatorHash(value)) {
             rv = getOperatorExpressionIntern(role, info, key, value);
@@ -9148,13 +9246,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
     */
     private checkMutationExpression(hash<DataProviderExpression> exp, *hash<auto> search_options) {
-        # a provider without a record type does not have to describe one
-        if (!getInfo().has_record) {
-            return;
-        }
-        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
-            AbstractDataProvider::checkMutationExpressionValues(rec, exp);
-        }
+        # check empty regex patterns even when the provider describes no record type (qore#10161)
+        *hash<string, AbstractDataField> rec = getInfo().has_record ? getRecordTypeImpl(search_options) : NOTHING;
+        AbstractDataProvider::checkMutationExpressionValues(rec ?? {}, exp);
     }
 
     #! Checks the comparisons in an expression and in its arguments
@@ -9188,6 +9282,15 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
         if (check_exp) {
             check_exp(exp);
+        }
+        if ((exp.exp == DP_SEARCH_OP_REGEX || exp.exp == DP_OP_REGEX_MATCH || exp.exp == DP_OP_REGEX_NMATCH)
+                && args.size() >= 2) {
+            auto pat = args[1];
+            if (pat.typeCode() == NT_STRING && !pat.val()) {
+                string fname = args[0] instanceof hash<DataProviderFieldReference> ? args[0].field : "<expression>";
+                throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern that is not empty", fname,
+                    exp.exp);
+            }
         }
         if (!args || !AbstractDataProvider::isComparisonOperator(exp.exp)) {
             return;
@@ -9308,27 +9411,25 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
-        # a provider may not describe its records
-        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
-            AbstractDataProvider::checkMutationConditionIntern(rec, where_cond);
-        }
+        # Read the record type unconditionally (even if has_record is False, a provider may describe its fields),
+        # and still run operator and empty-regex checks when no record type is described (qore#10161)
+        *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
+        AbstractDataProvider::checkMutationConditionIntern(rec ?? {}, where_cond);
     }
 
     #! Checks a hash condition or a hash condition in an operator
     private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
             *AbstractDataField field = rec{i.key};
-            if (!field) {
+            if (!field && rec) {
                 # a key can be the path of a nested field, with a unique prefix or suffix (ex: "1:a", "a.b:1")
                 string path = i.key;
                 path =~ s/^[0-9]+://;
                 path =~ s/:.*//;
                 field = AbstractDataProvider::findConditionField(rec, {"field": path});
             }
-            if (field) {
-                AbstractDataProvider::checkMutationConditionValue(i.key, field,
-                    AbstractDataProvider::getConditionArg(i.value));
-            }
+            AbstractDataProvider::checkMutationConditionValue(i.key, field,
+                AbstractDataProvider::getConditionArg(i.value));
             # the arguments of an operator can be conditions or expressions with fields of their own
             AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
         }
@@ -9378,11 +9479,38 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         like a list.  Other operators, such as those for patterns and those that compare columns, and other hash values
         are not checked
     */
-    static checkMutationConditionValue(string field_name, AbstractDataField field, auto value) {
+    static checkMutationConditionValue(string field_name, *AbstractDataField field, auto value) {
         if (value.typeCode() == NT_HASH) {
             # a typed hash without the member cannot be read with the "." operator
-            if (!value.hasKey("op") || !AbstractDataProvider::isOperatorHash(value)) {
+            if (!value.hasKey("op") || value.op.typeCode() != NT_STRING) {
                 return;
+            }
+            if (!value.hasKey("arg")) {
+                if (AbstractDataProvider::isKnownOperator(value.op)
+                        && !(field && field.getType().getFields(){"op"})) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field_name, value.op);
+                }
+                return;
+            }
+            string canon_op = AbstractDataProvider::getOperatorName(value.op);
+            if (canon_op == DP_SEARCH_OP_REGEX || canon_op == DP_OP_REGEX_MATCH || canon_op == DP_OP_REGEX_NMATCH) {
+                auto pat = value.arg.typeCode() == NT_LIST ? value.arg[0] : value.arg;
+                if (pat.typeCode() == NT_STRING && !pat.val()) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern that is not empty",
+                        field_name, value.op);
+                }
+                return;
+            }
+            if (canon_op == DP_SEARCH_OP_NOT) {
+                if (value.arg.typeCode() != NT_HASH || !value.arg.hasKey("op")
+                        || value.arg.op.typeCode() != NT_STRING
+                        || AbstractDataProviderRecordIterator::isTemplateReferenceValue(value.arg)) {
+                    throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; "
+                        "got type %y", field_name, value.op, value.arg.type());
+                }
+                if (!value.arg.hasKey("arg")) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field_name, value.arg.op);
+                }
             }
             # an operator whose argument is an operator is applied to the result of that one, which is given the field
             # (see getOperatorExpressionIntern())
@@ -9391,6 +9519,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 AbstractDataProvider::checkMutationConditionValue(field_name, field,
                     AbstractDataProvider::getConditionArg(value.arg));
             }
+            return;
+        }
+        if (!field) {
             return;
         }
         AbstractDataProviderType type = field.getType();
