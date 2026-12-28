@@ -259,13 +259,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             and one that does not exist any more, is a failure until it is removed from this list
         */
         const OpenTriggerOptions = {
-            "ServerSentEvents": {
-                "msg-received": (
-                    "connect_timeout", "data", "headers", "http_version", "last_event_id", "logger",
-                    "max_redirects", "password", "proxy", "reconnect", "method", "body", "asyncapi",
-                    "asyncapi_channel", "timeout", "token", "token_type", "url", "username", "sseclient"
-                ),
-            },
             # nothing registers a webhook for these triggers yet, so they get no events
             "Tableau": {
                 "datasource-created": ("poll_interval",),
