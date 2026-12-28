@@ -147,6 +147,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("local server tests", \localServerTests());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
+        addTestCase("the events of the triggers", \eventTests());
 
         # Integration tests (require MAILGUN_API_KEY environment variable or -k option)
         addTestCase("integration tests", \integrationTests());
@@ -750,6 +751,136 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             assertEq("REST-RESPONSE-ERROR", ex.err);
             assertEq(404, ex.arg.status_code);
             assertEq("Mailing list not found", ex.arg.body.message);
+        }
+    }
+
+    private {
+        #! The webhooks of the triggers, as an application registers them
+        static list<hash<auto>> webhooks = ();
+
+        #! True if the stand-in for the webhook support is registered, which can be done only once
+        static bool webhooks_registered = False;
+    }
+
+    #! Registers a stand-in for the webhook support of an application
+    private registerWebhooks() {
+        if (webhooks_registered) {
+            return;
+        }
+        if (DataProviderWebhook::hasWebhookSupport()) {
+            testSkip("the webhook API is already registered");
+        }
+        DataProviderWebhook::registerWebhookApis(
+            hash<auto> sub (hash<auto> config) {
+                webhooks += config;
+                return {
+                    "url": sprintf("https://hooks.example.invalid/%d", webhooks.size()),
+                    "ctx": webhooks.size(),
+                };
+            },
+            sub (hash<auto> info) {}
+        );
+        webhooks_registered = True;
+    }
+
+    #! Returns an event as Mailgun sends it: the time and a token are signed with the webhook signing key
+    private static hash<auto> signEvent(hash<auto> event, string key) {
+        return {
+            "signature": {
+                "timestamp": "1529006854",
+                "token": "event-token",
+                "signature": hmac("sha256", "1529006854event-token", key).toHex(),
+            },
+            "event-data": event,
+        };
+    }
+
+    #! Returns the actions for the triggers
+    private list<hash<DataProviderActionInfo>> getTriggers() {
+        list<hash<DataProviderActionInfo>> rv = map $1,
+            DataProviderActionCatalog::getActions(MailgunDataProvider::AppName), $1.action_code == DPAT_EVENT;
+        assertEq(7, rv.size());
+        return rv;
+    }
+
+    #! Returns one event of the service for each trigger; those for delivery failures do not have the webhook's name
+    private hash<string, hash<auto>> getEvents() {
+        hash<string, hash<auto>> rv = map {
+            $1.action_val: {"event": $1.action_val, "id": $1.action_val, "recipient": "a@example.com"},
+        }, getTriggers();
+        rv.permanent_fail += {"event": "failed", "severity": "permanent", "reason": "bounce"};
+        rv.temporary_fail += {"event": "failed", "severity": "temporary", "reason": "generic"};
+        return rv;
+    }
+
+    #! Starts the server of the tests with the triggers
+    private HttpServer startEventServer(FakeMailgunHandler handler, reference<int> port) {
+        HttpServer rv(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        port = rv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        rv.setHandler("mailgun", "", NOTHING, handler);
+        rv.setDefaultHandler("mailgun", handler);
+        return rv;
+    }
+
+    #! Starts a trigger as an application does it: the values of the form are the context of the thread
+    private static AbstractDataProvider startTrigger(AbstractDataProvider provider, string path, Observer observer) {
+        webhooks = ();
+        DataProviderDataContextHelper dch({"api_domain": "mg.example.com"});
+        AbstractDataProvider rv = provider.getChildProviderPath(path);
+        rv.registerObserver(observer);
+        cast<DelayedObservable>(rv).observersReady();
+        return rv;
+    }
+
+    #! Each trigger reports its events, and no others
+    eventTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+        }));
+
+        hash<string, hash<auto>> events = getEvents();
+        foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+            handler.requests = ();
+            TestObserver observer();
+            AbstractDataProvider source = startTrigger(provider, action.path, observer);
+            assertEq(1, webhooks.size(), action.action);
+            assertEq(1, handler.requests.size(), action.action);
+            assertEq(("POST", "v3/domains/mg.example.com/webhooks"),
+                (handler.requests[0].method, handler.requests[0].path), action.action);
+            assertTrue(split("&", handler.requests[0].body).contains("id=" + action.action_val), action.action);
+
+            # the service sends each webhook only its events; all are sent here
+            foreach hash<auto> event in (events.iterator()) {
+                call_function(webhooks[0].callback, signEvent(event, "test-api-key"));
+            }
+            assertEq((action.action_val,), (map $1.event_id, observer.events), action.action);
+            hash<auto> data = observer.events[0].data;
+            assertEq(events{action.action_val}.id, data.id, action.action);
+            assertEq(action.action_val, data.event, action.action);
+            assertEq(events{action.action_val}.severity, data.severity, action.action);
+
+            cast<DelayedObservable>(source).stopEvents();
+            assertEq("DELETE", handler.requests.last().method, action.action);
+        }
+
+        # an event for a delivery failure without a severity is of the type of the webhook
+        foreach string name in ("permanent_fail", "temporary_fail", "clicked") {
+            TestObserver observer();
+            AbstractDataProvider source = startTrigger(provider, "/events/" + name, observer);
+            call_function(webhooks[0].callback, signEvent({"event": "failed", "id": "1"}, "test-api-key"));
+            call_function(webhooks[0].callback, signEvent({"event": "failed", "id": "2", "severity": "new"},
+                "test-api-key"));
+            assertEq(name == "clicked" ? () : ("1",), (map $1.data.id, observer.events), name);
+            cast<DelayedObservable>(source).stopEvents();
         }
     }
 

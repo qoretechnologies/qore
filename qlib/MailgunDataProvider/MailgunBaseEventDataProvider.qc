@@ -42,6 +42,15 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
                 "ref_data": "domains",
             },
         };
+
+        #! The name of the event that Mailgun sends for all delivery failures
+        const FailedEvent = "failed";
+
+        #! The severity of a delivery failure in the events of each event type for failures
+        const FailureSeverities = {
+            EVENT_PERMANENT_FAIL: "permanent",
+            EVENT_TEMPORARY_FAIL: "temporary",
+        };
     }
 
     private {
@@ -197,10 +206,9 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         hash<auto> event_data = payload."event-data" ?? payload;
 
         # Filter by event type if needed
-        string received_type = event_data.event ?? "";
-        if (received_type && received_type != event_type) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
-                received_type, event_type);
+        if (!isExpectedEvent(event_data)) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y with severity %y (expecting %s)",
+                event_data.event, event_data.severity, event_type);
             return;
         }
 
@@ -220,6 +228,23 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         transformed += getEventSpecificFields(event_data);
 
         notifyObservers(event_type, transformed);
+    }
+
+    #! Returns True if the event is of the type that this provider handles
+    /** Mailgun names the webhooks for delivery failures \c permanent_fail and \c temporary_fail, but the events that it
+        sends to them \c failed, with a \c severity.  An event without a name is expected
+
+        @param event_data the data of the event
+
+        @return True if the event is of the type that this provider handles
+    */
+    private bool isExpectedEvent(hash<auto> event_data) {
+        string event_type = getEventType();
+        if (!event_data.event || event_data.event == event_type) {
+            return True;
+        }
+        *string severity = FailureSeverities{event_type};
+        return severity && event_data.event == FailedEvent && (event_data.severity ?? severity) == severity;
     }
 
     #! Verifies the Mailgun webhook signature
