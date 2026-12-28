@@ -520,6 +520,18 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         # the option of a service does not take a template reference, also in a search
         checkRefused("TYPE-VALUE-ERROR.*status", RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, status,
             RestSchemaRecordWriteConditionTest::ref("state")), "a filter of the service");
+        # a list as a condition: refused as one that is written there, before a record is read
+        foreach string op in (DP_OP_AND, "AND") {
+            hash<DataProviderExpression> list_cond = RestSchemaRecordWriteConditionTest::exp(op,
+                RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count, 5),
+                RestSchemaRecordWriteConditionTest::ref("numbers"));
+            checkRefused("INVALID-OPERATION: a list cannot be evaluated as a condition", list_cond, "a list in " + op);
+            checkRefused("INVALID-OPERATION: a list cannot be evaluated as a condition",
+                RestSchemaRecordWriteConditionTest::exp(DP_OP_OR, False, list_cond), "a list in or and " + op);
+            checkRefused("WHERE-ERROR.*template reference.*no value", RestSchemaRecordWriteConditionTest::exp(op,
+                RestSchemaRecordWriteConditionTest::exp(DP_SEARCH_OP_EQ, count, 5),
+                RestSchemaRecordWriteConditionTest::ref("missing")), "no value in " + op);
+        }
         # a word with a meaning of its own
         foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE) {
             checkRefused("WHERE-ERROR.*meaning of its own", RestSchemaRecordWriteConditionTest::exp(op, status,

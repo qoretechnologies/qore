@@ -872,14 +872,23 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
         Each record found is compared once more with the whole predicate; see @ref restschemarecordfilter_write
 
-        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table; or it is an
-        identity, and a search option was given that cannot be compared with the record
+        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table, or it has
+        a logical operator without operands at any depth; or it is an identity, and a search option was given that
+        cannot be compared with the record
         @throw REST-SCHEMA-RECORD-ERROR the service answered the read of the record with something else than this record
+        @throw INVALID-OPERATION a list is written as a condition; see @ref restschemarecordfilter_lists
         @throw WHERE-ERROR the predicate cannot be evaluated for an update or a delete
         @throw MAX-RECORDS-EXCEEDED more records match than \c max_records allows
     */
     private list<hash<auto>> getTargetIds(*hash<auto> where_cond, *hash<auto> search_options, string what) {
-        if (!where_cond) {
+        *hash<DataProviderExpression> exp;
+        if (where_cond) {
+            exp = where_cond instanceof hash<DataProviderExpression>
+                ? cast<hash<DataProviderExpression>>(where_cond)
+                : RestSchemaRecordFilter::getHashExpression(where_cond);
+        }
+        # a logical operator without operands is empty too: an "and" without them is true for every record
+        if (!exp || RestSchemaRecordWriteCondition::hasEmptyOperator(exp)) {
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("a %s on table %y needs search criteria; without them "
                 "it would apply to every record in the table", what, table.name);
         }
@@ -893,9 +902,6 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 ? ()
                 : (id,);
         }
-        hash<DataProviderExpression> exp = where_cond instanceof hash<DataProviderExpression>
-            ? cast<hash<DataProviderExpression>>(where_cond)
-            : RestSchemaRecordFilter::getHashExpression(where_cond);
         RestSchemaRecordWriteCondition cond(filter.getConjuncts(exp), table, getRecordTypeImpl(search_options),
             search_options.template_context);
         list<hash<auto>> rv = ();

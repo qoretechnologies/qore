@@ -97,11 +97,15 @@ class RestSchemaRecordWriteCondition {
         map rules{RestSchemaRecordFilter::ruleKey($1.field, $1.operator)} = $1, table.filters, $1.exact;
         foreach auto arg in (conjuncts) {
             if (!(arg instanceof hash<DataProviderExpression>)) {
-                push conditions, getNode(arg, record_type);
+                auto value = RestSchemaRecordWriteCondition::resolveValue(arg, template_context);
+                RestSchemaRecordWriteCondition::checkLists(value);
+                push conditions, getNode(value, record_type);
                 continue;
             }
             hash<DataProviderExpression> exp = RestSchemaRecordWriteCondition::turn(
                 RestSchemaRecordWriteCondition::resolve(cast<hash<DataProviderExpression>>(arg), template_context));
+            # once more, as the value of a template reference can be a list
+            RestSchemaRecordWriteCondition::checkLists(exp);
             RestSchemaRecordWriteCondition::checkWords(exp, table);
             if (RestSchemaRecordWriteCondition::isValueComparison(exp)
                 && exp.args[0] instanceof hash<DataProviderFieldReference>) {
@@ -109,6 +113,47 @@ class RestSchemaRecordWriteCondition {
             }
             push conditions, getNode(exp, record_type);
         }
+    }
+
+    # raises INVALID-OPERATION if a list is written as a condition: as an operand of a logical operator, by any of its
+    # names and at any depth, or as the whole condition
+    #
+    # @param arg a part of the condition
+    # @param condition if this part is itself a condition, and not an operand of a comparison or of a function
+    static checkLists(auto arg, bool condition = True) {
+        if (arg.typeCode() == NT_LIST) {
+            if (condition) {
+                throw "INVALID-OPERATION", "a list cannot be evaluated as a condition; combine its elements with "
+                    "\"&&\" or \"||\"";
+            }
+            foreach auto elem in (arg) {
+                RestSchemaRecordWriteCondition::checkLists(elem, False);
+            }
+            return;
+        }
+        if (!(arg instanceof hash<DataProviderExpression>)) {
+            return;
+        }
+        string op = OperatorAliasMap{arg.exp} ?? arg.exp;
+        # a condition that is given as a value stays a condition
+        bool conditions = Logical{op} || (condition && op == DP_EXPR_VALUE);
+        foreach auto elem in (arg.args) {
+            RestSchemaRecordWriteCondition::checkLists(elem, conditions);
+        }
+    }
+
+    # returns True if a logical operator, by any of its names and at any depth, has no operands
+    static bool hasEmptyOperator(auto arg) {
+        bool exp = arg instanceof hash<DataProviderExpression>;
+        if (exp && !arg.args && Logical{OperatorAliasMap{arg.exp} ?? arg.exp}) {
+            return True;
+        }
+        foreach auto elem in (exp ? arg.args : (arg.typeCode() == NT_LIST ? arg : NOTHING)) {
+            if (RestSchemaRecordWriteCondition::hasEmptyOperator(elem)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     # returns True if the record fits the condition
