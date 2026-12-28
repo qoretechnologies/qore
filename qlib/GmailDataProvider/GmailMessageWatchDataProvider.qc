@@ -234,7 +234,7 @@ public class GmailMessageEventDataType inherits HashDataType {
                 "display_name": "Client send date",
                 "short_desc": "The date the client sets in the email that should indicate when the email was sent",
                 "desc": "The date the client sets in the email that should indicate when the email was sent",
-                "type": AbstractDataProviderTypeMap."date",
+                "type": AbstractDataProviderTypeMap."*date",
             },
             "Delivered-To": {
                 "display_name": "Delivered to",

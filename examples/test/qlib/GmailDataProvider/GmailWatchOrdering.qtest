@@ -49,6 +49,12 @@ class MockGmailRestClient inherits GoogleRestClient::GoogleRestClientIo {
         #! message ID -> depth of the multipart parts around the text of the message
         hash<string, int> part_depths = {};
 
+        #! message ID -> payload members that replace those of the message
+        hash<auto> payloads = {};
+
+        #! attachment ID -> base64url data
+        hash<string, string> attachment_data = {};
+
         #! request paths seen, by method
         list<string> gets = ();
         list<string> dels = ();
@@ -119,12 +125,18 @@ class MockGmailRestClient inherits GoogleRestClient::GoogleRestClientIo {
         if (!id.val()) {
             throw "MOCK-ERROR", sprintf("unexpected GET %y", path);
         }
+        if (*string aid = (path =~ x/attachments\/(.+)$/)[0]) {
+            return makeResponse({"size": 2, "data": attachment_data{aid}});
+        }
         if (fail_get{id}) {
             throw "MOCK-GET-ERROR", sprintf("retrieval of message %y failed", id);
         }
         hash<auto> msg = makeMessage(id);
         if (*int depth = part_depths{id}) {
             msg.payload.parts = (makePart(depth),);
+        }
+        if (payloads{id}) {
+            msg.payload += payloads{id};
         }
         return makeResponse(msg);
     }
@@ -203,6 +215,7 @@ class TestGmailWatch inherits GmailMessageWatchDataProvider {
 
     int getPollEpoch() { return poll_epoch; }
     list<string> getLastMessageIds() { return keys last_msg; }
+    hash<auto> getMessage(string id) { return addAttachments(getFullMessage(id)); }
     hash<WatchCycleInfo> runCycle() { return runWatchCycle(fetchWatchItems()); }
     bool usesOrdering() { return usesOrderingPass(); }
 }
@@ -227,6 +240,9 @@ public class GmailWatchOrderingTest inherits QUnit::Test {
         addTestCase("stream identity covers only the scan-defining options", \streamIdentityTest());
         addTestCase("messages the cursor covers are not retrieved again", \coveredMessageRetrievalTest());
         addTestCase("parts nested to any depth are delivered", \nestedPartsTest());
+        addTestCase("the usual structures of emails are delivered", \messageStructureTest());
+        addTestCase("attachments in nested parts are retrieved", \nestedAttachmentTest());
+        addTestCase("a message that is refused is reported and holds only later ones", \refusedMessageTest());
 
         set_return_value(main());
     }
@@ -288,6 +304,127 @@ public class GmailWatchOrderingTest inherits QUnit::Test {
             assertEq("hi", part.body."data", sprintf("depth %d: text", depth));
         }
         assertEq(0, watch.runCycle().dispatched, "the cursor moved past the messages");
+    }
+
+    #! Returns a part as Gmail returns it
+    private static hash<auto> part(string type, *hash<auto> more) {
+        return {
+            "mimeType": type,
+            "filename": "",
+            "headers": ({"name": "Content-Type", "value": type},),
+            "body": {"size": 0},
+        } + more;
+    }
+
+    #! Returns an attachment part as Gmail returns it
+    private static hash<auto> attachment(string id, string name) {
+        return part("text/plain", {
+            "filename": name,
+            "headers": (
+                {"name": "Content-Type", "value": "text/plain"},
+                {"name": "Content-Disposition", "value": sprintf("attachment; filename=\"%s\"", name)},
+            ),
+            "body": {"size": 2, "attachmentId": id},
+        });
+    }
+
+    #! Each message must be delivered: one that is refused stops the watch
+    messageStructureTest() {
+        list<hash<auto>> text = (
+            part("text/plain", {"body": {"size": 2, "data": "aGk"}}),
+            part("text/html", {"body": {"size": 2, "data": "aGk"}}),
+        );
+        hash<auto> alternative = part("multipart/alternative", {"parts": text});
+        hash<auto> related = part("multipart/related", {"parts": (alternative, part("image/png"))});
+        list<hash<auto>> no_date = ({"name": "Subject", "value": "no date"},);
+        hash<string, hash<auto>> cases = {
+            "text and HTML": {"parts": text},
+            "text, HTML and an attachment": {"parts": (alternative, attachment("a1", "a.txt"))},
+            "text, HTML, an inline image and an attachment": {"parts": (related, attachment("a1", "a.txt"))},
+            "a forwarded message": {
+                "parts": (text[0], part("message/rfc822", {
+                    "parts": (part("multipart/mixed", {"parts": (alternative, attachment("a1", "a.txt"))}),),
+                })),
+            },
+            "a part with an empty header list": {"parts": (text[0] + {"headers": ()},)},
+            "a part without headers": {"parts": (text[0] - "headers",)},
+            "an empty part list": {"parts": ()},
+            "no Date header": {"headers": no_date},
+            "a Date header that is not a date": {
+                "headers": no_date + ({"name": "Date", "value": "yesterday"},),
+            },
+            "no headers": {"headers": ()},
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            MockGmailRestClient rest = getRest();
+            rest.setMailbox(({"id": "m1", "internal_date": BaseMs},));
+            rest.payloads.m1 = i.value;
+            TestGmailWatch watch(rest, {"q": "in:inbox"});
+            RecordingObserver obs();
+            watch.registerObserver(obs);
+            try {
+                watch.runCycle();
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s: %s: %s", i.key, ex.err, ex.desc));
+                continue;
+            }
+            assertEq(("m1",), obs.getIds(), i.key);
+        }
+    }
+
+    #! An attachment is found in every multipart part, but not in an attached message, which is one itself
+    nestedAttachmentTest() {
+        MockGmailRestClient rest = getRest();
+        rest.setMailbox(({"id": "m1", "internal_date": BaseMs},));
+        rest.attachment_data = {"a1": "aGk", "a2": "aG8", "a3": "eA"};
+        rest.payloads.m1 = {
+            "parts": (
+                part("multipart/mixed", {
+                    "parts": (part("text/plain"), attachment("a1", "nested.txt")),
+                }),
+                attachment("a2", "direct.txt"),
+                part("message/rfc822", {"parts": (attachment("a3", "forwarded.txt"),)}),
+            ),
+        };
+        hash<auto> msg = new TestGmailWatch(rest, {"q": "in:inbox"}).getMessage("m1");
+        assertEq(("nested.txt", "direct.txt"), (map $1.filename, msg.attachments));
+        assertEq(("hi", "ho"), (map $1.body, msg.attachments));
+    }
+
+    #! A message that the event type refuses is reported to the blocked-item handler, which can raise an alert
+    refusedMessageTest() {
+        MockGmailRestClient rest = getRest();
+        rest.setMailbox((
+            {"id": "m3", "internal_date": BaseMs + 30000},
+            {"id": "m2", "internal_date": BaseMs + 20000},
+            {"id": "m1", "internal_date": BaseMs + 10000},
+        ));
+        # not what Gmail documents
+        rest.payloads.m2 = {"body": "invalid"};
+        TestGmailWatch watch(rest, {"q": "in:inbox"});
+        RecordingObserver obs();
+        watch.registerObserver(obs);
+        list<hash<WatchItemBlockedInfo>> reports = ();
+        watch.setWatchItemBlockedHandler(sub (hash<WatchItemBlockedInfo> info) {
+            push reports, info;
+        }, 2);
+
+        hash<WatchCycleInfo> info = watch.runCycle();
+        assertEq((1, 1), (info.dispatched, info.failed));
+        assertEq(("m1",), obs.getIds(), "the message before the refused one is delivered");
+        assertEq((BaseMs + 10000) / 1000, watch.getPollEpoch(), "the cursor does not pass the refused message");
+        assertEq(0, reports.size());
+
+        watch.runCycle();
+        assertEq(1, reports.size(), "the refused message is reported");
+        assertEq("m2", reports[0].id);
+        assertEq("TYPE-VALUE-ERROR", reports[0].ex.err);
+        assertEq(("m1",), obs.getIds(), "nothing is delivered twice or skipped");
+
+        remove rest.payloads.m2;
+        assertEq(2, watch.runCycle().dispatched);
+        assertEq(("m1", "m2", "m3"), obs.getIds());
+        assertTrue(reports[1].cleared);
     }
 
     #! Messages sharing one second must all be delivered and all be remembered at the cursor
