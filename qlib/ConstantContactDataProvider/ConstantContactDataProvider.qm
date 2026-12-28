@@ -202,9 +202,9 @@ module ConstantContactDataProvider {
             "display_name": "Update a contact",
             "short_desc": "Update an existing contact",
             "desc": "Update an existing contact in Constant Contact.\n\n"
-                "**Important**: This uses PUT semantics (full replace). Any fields not included "
-                "in the request will be cleared to their default values. Include all fields you "
-                "want to preserve",
+                "Fields that are left out keep their values, and a field that is filled in as empty is emptied. "
+                "The contact is read first and then sent back with the changes, so a change that is made to it "
+                "between the two requests can be lost",
             "action_code": DPAT_API,
             "options": {
                 "contact_id": <ActionOptionInfo>{
@@ -247,7 +247,7 @@ module ConstantContactDataProvider {
                     "display_name": "Update source",
                     "short_desc": "Source of the contact update",
                     "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The source of the contact update",
+                    "desc": "The source of the contact update; `Account` if it is left out",
                     "allowed_values": (
                         <AllowedValueInfo>{
                             "value": "Account",
@@ -277,13 +277,13 @@ module ConstantContactDataProvider {
                     "display_name": "Birthday month",
                     "short_desc": "Birthday month (1-12)",
                     "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "The birthday month of the contact (`1`-`12`)",
+                    "desc": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
                 },
                 "birthday_day": <ActionOptionInfo>{
                     "display_name": "Birthday day",
                     "short_desc": "Birthday day (1-31)",
                     "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "The birthday day of the contact (`1`-`31`)",
+                    "desc": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
                 },
                 "anniversary": <ActionOptionInfo>{
                     "display_name": "Anniversary",
@@ -1580,6 +1580,9 @@ module ConstantContactDataProvider {
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
       records have been collected, handle \c limit == 0 without extra requests, and guard against pagination cycles
       (<a href="https://github.com/qoretechnologies/qore/issues/10029">issue 10029</a>)
+    - the action "Update a contact" keeps the values of the fields that are left out; before, the service emptied the
+      name, the job title, the company, the birthday and the anniversary if they were left out. The update source is
+      optional: \c Account is sent if it is left out
 
     @subsection constantcontactdataproviderv1_3 ConstantContactDataProvider v1.3
     - the \c setLogger() method of the data providers calls

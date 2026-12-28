@@ -840,8 +840,8 @@
           "message": "Aggiorna un contatto esistente"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\n**Important**: This uses PUT semantics (full replace). Any fields not included in the request will be cleared to their default values. Include all fields you want to preserve",
-          "message": "Aggiorna un contatto esistente in Constant Contact.\n\n**Importante**: questa operazione utilizza la semantica PUT (sostituzione completa). I campi non inclusi nella richiesta verranno reimpostati sui rispettivi valori predefiniti. Includi tutti i campi che desideri preservare"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Aggiorna un contatto esistente in Constant Contact.\n\nI campi omessi mantengono i loro valori e un campo compilato come vuoto viene svuotato. Il contatto viene prima letto e poi rinviato con le modifiche, quindi una modifica effettuata tra le due richieste può andare persa"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1024,8 +1024,8 @@
           "message": "Origine dell'aggiornamento del contatto"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.desc": {
-          "source": "The source of the contact update",
-          "message": "L'origine dell'aggiornamento del contatto"
+          "source": "The source of the contact update; `Account` if it is left out",
+          "message": "L'origine dell'aggiornamento del contatto; `Account` se viene omessa"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.allowed-value.c3RyaW5nOkFjY291bnQ.display_name": {
           "source": "Account",
@@ -1076,8 +1076,8 @@
           "message": "Mese di compleanno (1-12)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.desc": {
-          "source": "The birthday month of the contact (`1`-`12`)",
-          "message": "Il mese di compleanno del contatto (`1`-`12`)"
+          "source": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
+          "message": "Il mese di compleanno del contatto (`1`-`12`); `0` svuota il compleanno"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
           "source": "Birthday day",
@@ -1088,8 +1088,8 @@
           "message": "Giorno di compleanno (1-31)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.desc": {
-          "source": "The birthday day of the contact (`1`-`31`)",
-          "message": "Il giorno di compleanno del contatto (`1`-`31`)"
+          "source": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
+          "message": "Il giorno di compleanno del contatto (`1`-`31`); `0` svuota il compleanno"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YW5uaXZlcnNhcnk.display_name": {
           "source": "Anniversary",
