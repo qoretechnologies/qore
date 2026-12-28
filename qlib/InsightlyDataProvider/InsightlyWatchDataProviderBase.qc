@@ -62,6 +62,22 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
         return WSO_UNKNOWN;
     }
 
+    #! Returns the record field holding the record's position in the feed
+    private string getTimestampField() {
+        return "DATE_CREATED_UTC";
+    }
+
+    #! Returns the record's position in the feed
+    /** Insightly returns the date in UTC without a time zone (<tt>2026-04-01 10:30:00</tt>)
+    */
+    *date getWatchRecordTimestamp(hash<auto> record) {
+        auto val = record{getTimestampField()};
+        if (val.typeCode() == NT_STRING && val =~ /:[0-9.]+$/ && val !~ /[+-][0-9]{2}:[0-9]{2}$/) {
+            record{getTimestampField()} = val + "Z";
+        }
+        return AbstractTimestampWatchDataProvider::getWatchRecordTimestamp(record);
+    }
+
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
         log(LoggerLevel::ERROR, "Error polling %s: %s", getEventName(), log_get_masked_exception_summary(ex));

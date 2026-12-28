@@ -285,8 +285,14 @@ public class KeapWatchOrdersDataProvider inherits KeapWatchDataProviderBase {
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("orders", "orders", params, 1000);
+        return fetchAllPages("orders", "orders", params);
     }
+
+    #! An order without a creation date is reported by its ID
+    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
+
+    #! Keap numbers its records; its documentation does not say that the numbers ascend
+    private bool hasAscendingIds() { return True; }
 
     #! Returns the event name
     private string getEventName() { return EVENT_ORDER_ADDED; }
@@ -336,8 +342,14 @@ public class KeapWatchTasksDataProvider inherits KeapWatchDataProviderBase {
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("tasks", "tasks", params, 1000);
+        return fetchAllPages("tasks", "tasks", params);
     }
+
+    #! A task without a creation date is reported by its ID
+    private string getUndatedRecords() { return WUR_CHANGED_LIST; }
+
+    #! Keap numbers its records; its documentation does not say that the numbers ascend
+    private bool hasAscendingIds() { return True; }
 
     #! Returns the event name
     private string getEventName() { return EVENT_TASK_CREATED; }

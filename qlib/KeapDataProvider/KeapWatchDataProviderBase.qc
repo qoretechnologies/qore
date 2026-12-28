@@ -89,7 +89,8 @@ public class KeapWatchDataProviderBase inherits KeapDataProviderBase,
 
     #! Returns the timestamp from a record for deduplication
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.date_created ?? record.created_at ?? record.last_updated;
+        # orders and tasks have "creation_date"
+        *string ts = record.date_created ?? record.creation_date ?? record.created_at ?? record.last_updated;
         if (ts) {
             return date(ts);
         }

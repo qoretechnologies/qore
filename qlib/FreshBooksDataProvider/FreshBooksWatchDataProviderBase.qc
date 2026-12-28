@@ -83,8 +83,39 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
 
     #! Fetches every record changed at or after the given timestamp
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> response = doGet(getResourcePath(), getQueryParams());
-        return response{getResourceKey()} ?? ();
+        hash<auto> params = getQueryParams();
+        list<hash<auto>> rv = ();
+        int page = 1;
+        hash<string, bool> seen_pages = {};
+        while (True) {
+            AbstractDataProvider::checkPaginationProgress(\seen_pages, string(page), page);
+            params.page = page;
+            hash<auto> response = doGet(getResourcePath(), params);
+            if (response{getResourceKey()}) {
+                rv += response{getResourceKey()};
+            }
+            if (page >= (response.pages ?? 1)) {
+                break;
+            }
+            ++page;
+        }
+        return rv;
+    }
+
+    #! A record without a <tt>created_at</tt> date is reported by its ID
+    /** The dates that the other records have in its place (<tt>date</tt>, <tt>create_date</tt>) are days that the user
+        enters
+    */
+    private string getUndatedRecords() {
+        return WUR_CHANGED_LIST;
+    }
+
+    #! FreshBooks numbers its records
+    /** Its documentation does not say that the numbers ascend; so nothing depends on it up to
+        @ref AbstractTimestampWatchDataProvider::MaxUndatedIds "MaxUndatedIds" records
+    */
+    private bool hasAscendingIds() {
+        return True;
     }
 
     #! Returns the record's identity using the provider's own accessor
@@ -108,11 +139,8 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     private hash<auto> getQueryParams() {
         hash<auto> params;
         params."per_page" = DefaultPageSize;
-        params."page" = 1;
-        # Add date filter if we have a last check time
-        if (last_check) {
-            params."search[date_from]" = format_date("YYYY-MM-DD", last_check);
-        }
+        # by the day of the last change; the date of a payment or an expense can be long before it was entered
+        params."search[updated_min]" = format_date("YYYY-MM-DD", getScanDate());
         return params;
     }
 

@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -111,6 +112,37 @@ class FakeKeapHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Keeps the records that a watch provider reports
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push records, data_;
+    }
+}
+
+#! Watches new orders one look at a time
+class LookKeapWatchOrdersDataProvider inherits KeapDataProvider::KeapWatchOrdersDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchOrdersDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches new tasks one look at a time
+class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchTasksDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
 public class KeapDataProviderTest inherits QUnit::Test {
     private {
         #! Keap REST client for integration tests
@@ -150,6 +182,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("watch order and task tests", \watchOrderTaskTests());
 
         # Integration tests (require Keap credentials)
         addTestCase("integration tests", \integrationTests());
@@ -586,5 +619,81 @@ public class KeapDataProviderTest inherits QUnit::Test {
         AbstractDataProvider products_dp = provider.getChildProvider("products");
         AbstractDataProviderRecordIterator prod_iter = products_dp.searchRecords(NOTHING, {"limit": 5});
         assertEq(True, True, "products list succeeded");
+    }
+
+    #! New orders and tasks are found by their creation date, or by their ID if they have none
+    watchOrderTaskTests() {
+        RestActionServer server();
+        KeapRestClient::KeapRestClientIo rest({"url": server.url, "token": "test-token"});
+        date start = 2026-04-01T10:00:00Z;
+        foreach string key in (("orders", "tasks")) {
+            # the path of the request depends on the client
+            string request = "GET /" + key;
+            code create = object sub () {
+                hash<auto> opts = {"start_date": start};
+                return key == "orders"
+                    ? new LookKeapWatchOrdersDataProvider(rest, opts)
+                    : new LookKeapWatchTasksDataProvider(rest, opts);
+            };
+            list<hash<auto>> saved = ();
+            code saver = sub (hash<auto> checkpoint) {
+                push saved, checkpoint;
+            };
+            code answer = sub (list<auto> records) {
+                server.handler.setAnswer(request, {key: records, "count": records.size()});
+            };
+
+            # with a date
+            answer((
+                {"id": 1, "creation_date": "2026-04-01T09:00:00.000Z"},
+                {"id": 2, "creation_date": "2026-04-01T10:30:00.000Z"},
+            ));
+            object watch = create();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            watch.look();
+            assertEq((2,), (map $1.id, obs.records), key + " since the start date");
+            object restarted = create();
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved.last(), saver);
+            restarted.look();
+            assertEq(1, obs.records.size(), "nothing is reported again after a restart");
+
+            # without a date
+            answer(({"id": 1}, {"id": 2}));
+            watch = create();
+            WatchObserver obs2();
+            watch.registerObserver(obs2);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq((), obs2.records);
+            answer(({"id": 1}, {"id": 2}, {"id": 3}));
+            watch.look();
+            watch.look();
+            assertEq((3,), (map $1.id, obs2.records));
+
+            # more than 1,000 records: none is left out, so none looks new later
+            list<auto> many = ();
+            foreach int id in (xrange(1, 101)) {
+                push many, {"id": id};
+            }
+            server.handler.setAnswer(request, {key: many, "count": 1100});
+            foreach int page in (xrange(1, 11)) {
+                list<auto> next = map $1 + {"id": $1.id + page * 100}, many;
+                server.handler.setAnswer(sprintf("%s?offset=%d", request, page * 100), {key: next, "count": 1100});
+            }
+            watch = create();
+            watch.registerObserver(obs2);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            server.handler.takeRequests();
+            watch.look();
+            assertEq(11, server.handler.takeRequests().size());
+            assertEq(1100, saved.last().undated_ids.size());
+            server.handler.setAnswer(request + "?offset=1000", {key: ({"id": 1101},), "count": 1001});
+            watch.look();
+            assertEq((3, 1101), (map $1.id, obs2.records));
+        }
     }
 }

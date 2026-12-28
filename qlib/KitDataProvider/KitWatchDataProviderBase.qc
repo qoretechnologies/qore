@@ -110,6 +110,19 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
         return "created_at";
     }
 
+    #! Fetches all subscribers with the given status that changed since the given date, the last change last
+    /** @param status the status of the subscribers
+        @param since the date; Kit documents the parameter by the day
+    */
+    private list<hash<auto>> fetchChangedSubscribers(string status, date since) {
+        return fetchAllPages("subscribers", "subscribers", {
+            "updated_after": since.format("YYYY-MM-DD"),
+            "status": status,
+            "sort_field": "updated_at",
+            "sort_order": "asc",
+        });
+    }
+
     #! Fetches records since the given date
     abstract private list<hash<auto>> fetchRecords(date since);
 

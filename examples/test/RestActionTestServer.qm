@@ -63,7 +63,7 @@ public hashdecl ReceivedRequest {
 #! Records each request and answers it with JSON text prepared by the test
 public class RestActionHandler inherits AbstractHttpRequestHandler {
     private {
-        #! "METHOD path" -> the answer
+        #! "METHOD path" or "METHOD path?argument=value" -> the answer
         hash<string, hash<HttpResponseInfo>> answers;
 
         #! the requests in their order
@@ -71,6 +71,11 @@ public class RestActionHandler inherits AbstractHttpRequestHandler {
     }
 
     #! Sets the answer to a request; a request without one is answered with 404
+    /** @param request the method and the path, optionally with one argument of the query, such as
+        \c "GET /v1/items?page=2", which goes before the answer for the path alone
+        @param body the body of the answer
+        @param code the status code of the answer
+    */
     synchronized setAnswer(string request, auto body, int code = 200) {
         answers{request} = <HttpResponseInfo>{
             "code": code,
@@ -107,6 +112,12 @@ public class RestActionHandler inherits AbstractHttpRequestHandler {
 
     private synchronized hash<HttpResponseInfo> record(hash<ReceivedRequest> req) {
         push requests, req;
+        foreach hash<auto> arg in (req.query.pairIterator()) {
+            *hash<HttpResponseInfo> answer = answers{sprintf("%s %s?%s=%s", req.method, req.path, arg.key, arg.value)};
+            if (answer) {
+                return answer;
+            }
+        }
         return answers{req.method + " " + req.path} ?? <HttpResponseInfo>{
             "code": 404,
             "hdr": {"Content-Type": MimeTypeJson},
