@@ -167,6 +167,15 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 "result": {"activity_id": "y8", "state": "initialized"},
             },
             {
+                # the API has no field for one segment, only a list
+                "app": "ConstantContact", "action": "export-contacts",
+                "options": {"segment_id": 42},
+                "answers": {"v3/activities/contact_exports": {"activity_id": "y9", "state": "initialized"}},
+                "method": "POST", "path": "v3/activities/contact_exports",
+                "body": {"segment_ids": (42,)},
+                "result": {"activity_id": "y9", "state": "initialized"},
+            },
+            {
                 "app": "Lemlist", "action": "create-lead",
                 "options": {"campaignId": "c7", "email": "ada@example.com", "firstName": "Ada"},
                 "answers": {"api/campaigns/c7/leads/ada@example.com": {"_id": "e7", "email": "ada@example.com"}},
