@@ -106,7 +106,7 @@ public namespace CsvUtil {
         |\c "*number"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function
         |\c "string"|(the default) the value remains a string; no transformation is done on the input data
         |\c "*string"|the value will be converted to @ref nothing if empty, otherwise, it remains a string
-        |\c "date"|an empty value is \c 1970-01-01Z; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
+        |\c "date"|an empty value raises \c FIELD-VALUE-ERROR; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
         |\c "*date"|the value will be converted to @ref nothing if empty, otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
 
         @subsection abstractcsviterator_option_field_hash Option Field Hash
@@ -832,8 +832,8 @@ while (i.next()) {
             }
 
             # an empty value, and the fields after the last value of a line with fewer values than the fields, have
-            # no value; a numeric field that is not optional needs one (qore#7935)
-            if (val.empty() && (type == "int" || type == "float" || type == "number")) {
+            # no value; a numeric or date field that is not optional needs one (qore#7935, qore#10410)
+            if (val.empty() && (type == "int" || type == "float" || type == "number" || type == "date")) {
                 throw "FIELD-VALUE-ERROR", sprintf("no %s value", type);
             }
 
@@ -903,20 +903,16 @@ while (i.next()) {
                     break;
                 }
                 case "date": {
-                    if (val.empty())
-                        rv = 1970-01-01Z;
-                    else {
-                        TimeZone tz;
-                        if (fh.timezone)
-                            tz = fh.timezone;
-                        else if (timezone)
-                            tz = timezone;
-                        *string fmt = fh.format ?? date_format;
-                        if (fmt)
-                            rv = tz ? tz.date(val, fmt) : date(val, fmt);
-                        else
-                            rv = tz ? tz.date(val) : date(val);
-                    }
+                    TimeZone tz;
+                    if (fh.timezone)
+                        tz = fh.timezone;
+                    else if (timezone)
+                        tz = timezone;
+                    *string fmt = fh.format ?? date_format;
+                    if (fmt)
+                        rv = tz ? tz.date(val, fmt) : date(val, fmt);
+                    else
+                        rv = tz ? tz.date(val) : date(val);
                     break;
                 }
                 case "bool": {
@@ -940,9 +936,6 @@ while (i.next()) {
         */
         private auto handleMask(hash<auto> fh, string type, *string val) {
             if (type == "date") {
-                if (val.empty()) {
-                    return 1970-01-01Z;
-                }
                 *TimeZone tz = fh.timezone ?? timezone;
                 *date rv = tz
                     ? ValueMask::parseDate(val, fh.mask, tz, fh.mask_kind)
