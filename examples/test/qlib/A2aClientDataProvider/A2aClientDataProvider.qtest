@@ -46,6 +46,17 @@ class TestA2aServer inherits A2aServerHandler {
     }
 }
 
+#! Counts the events that it gets
+class TriggerEvents inherits Observer {
+    public {
+        hash<string, int> events = {};
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events{event_id} = (events{event_id} ?? 0) + 1;
+    }
+}
+
 class A2aClientDataProviderTest inherits QUnit::Test {
     private {
         Logger logger;
@@ -64,6 +75,7 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         addTestCase("task get test", \taskGetTest());
         addTestCase("task cancel test", \taskCancelTest());
         addTestCase("event provider test", \eventProviderTest());
+        addTestCase("a trigger says that it cannot receive events", \taskTriggersTest());
         addTestCase("list tasks test", \listTasksTest());
         addTestCase("push notification providers test", \pushNotificationProvidersTest());
         addTestCase("type verification test", \typeVerificationTest());
@@ -238,6 +250,37 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         assertTrue(exists event_types{EVENT_A2A_TASK_STATUS_UPDATE}, "Should have task status update event type");
 
         client.close();
+    }
+
+    #! A trigger cannot receive events and says so; code can still use the event provider with its own client
+    taskTriggersTest() {
+        A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://127.0.0.1:1"});
+        foreach string name in ("task-status-update", "task-artifact-update", "task-message-update") {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("A2A", name);
+            assertEq(DPAT_EVENT, action.action_code);
+            AbstractDataProvider trigger = conn.getDataProvider().getChildProviderPath(action.path);
+            assertTrue(trigger.getInfo().supports_observable, name);
+            assertTrue(exists trigger.getEventTypes(){action.action_val}, name);
+            TriggerEvents events();
+            trigger.registerObserver(events);
+            assertThrows("A2A-TRIGGER-ERROR", "cannot receive events yet",
+                \cast<DelayedObservable>(trigger).observersReady(), (), name);
+            assertEq({}, events.events, name);
+            # a trigger that was not started can be stopped
+            cast<DelayedObservable>(trigger).stopEvents();
+        }
+
+        A2aClient::A2aClient client(base_url);
+        on_exit client.close();
+        AbstractDataProvider provider = new A2aClientDataProvider::A2aClientDataProvider(client)
+            .getChildProviderEx("events");
+        TriggerEvents events();
+        provider.registerObserver(events);
+        cast<DelayedObservable>(provider).observersReady();
+        assertEq({EVENT_A2A_CONNECTED: 1}, events.events);
+        cast<A2aEventDataProvider>(provider).emitTaskStatusUpdate("t7", {"state": "completed"});
+        assertEq({EVENT_A2A_CONNECTED: 1, EVENT_A2A_TASK_STATUS_UPDATE: 1}, events.events);
+        cast<DelayedObservable>(provider).stopEvents();
     }
 
     listTasksTest() {

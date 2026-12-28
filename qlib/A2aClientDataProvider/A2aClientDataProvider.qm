@@ -67,6 +67,7 @@ module A2aClientDataProvider {
       - @ref A2aClientDataProvider::A2aTaskCancelDataProvider "A2aTaskCancelDataProvider"
     - Event provider:
       - @ref A2aClientDataProvider::A2aEventDataProvider "A2aEventDataProvider"
+      - @ref A2aClientDataProvider::A2aTaskTriggerDataProvider "A2aTaskTriggerDataProvider"
     - Data types:
       - @ref A2aClientDataProvider::A2aMessageSendRequestDataType "A2aMessageSendRequestDataType"
       - @ref A2aClientDataProvider::A2aTaskGetRequestDataType "A2aTaskGetRequestDataType"
@@ -80,6 +81,8 @@ module A2aClientDataProvider {
     - the action "Send message" sends the context ID in the message, where the protocol has it
     - the answer of "Send message" can be a message, too: the output has the \c kind of the answer
     - the example of the message parts has \c kind, as in the protocol; \c type is accepted, too
+    - the triggers for events of tasks raise \c A2A-TRIGGER-ERROR when they are started, as they cannot receive events
+      yet; the data provider \c events is not changed: it gives the events of the streaming calls of its client
 
     @subsection a2aclientdataprovider_v1_3 A2aClientDataProvider v1.3
     - the event provider of sandboxed code registers its callbacks only with a client that its sandbox created; the
@@ -308,7 +311,7 @@ namespace Priv {
         # Event-driven actions
         push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
-            "path": "/events",
+            "path": "/task-triggers",
             "action": "task-status-update",
             "display_name": "Task status update",
             "short_desc": "An A2A task status has changed",
@@ -320,7 +323,7 @@ namespace Priv {
 
         push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
-            "path": "/events",
+            "path": "/task-triggers",
             "action": "task-artifact-update",
             "display_name": "Task artifact update",
             "short_desc": "An A2A task artifact has been updated",
@@ -332,7 +335,7 @@ namespace Priv {
 
         push action_batch, <DataProviderActionInfo>{
             "app": A2aClientDataProvider::AppName,
-            "path": "/events",
+            "path": "/task-triggers",
             "action": "task-message-update",
             "display_name": "Task message update",
             "short_desc": "An A2A task has a new message",

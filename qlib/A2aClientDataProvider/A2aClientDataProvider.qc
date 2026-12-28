@@ -56,6 +56,7 @@ public class A2aClientDataProvider inherits A2aClientDataProviderBase {
             "tasks": Class::forName("A2aClientDataProvider::A2aTasksDataProvider"),
             "push-notifications": Class::forName("A2aClientDataProvider::A2aPushNotificationsDataProvider"),
             "events": Class::forName("A2aClientDataProvider::A2aEventDataProvider"),
+            "task-triggers": Class::forName("A2aClientDataProvider::A2aTaskTriggerDataProvider"),
         };
     }
 
