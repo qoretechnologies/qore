@@ -735,6 +735,18 @@ DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char
 DLLLOCAL bool qore_module_programs_closed_current();
 //! Records a module-entry refusal on the current thread and raises PROGRAM-ERROR on \a xsink if non-null (qore#8252)
 DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
+//! Raises the PROGRAM-ERROR that refuses code whose Program is being deleted or has been deleted
+/** For the Program of a module, in a thread that the module cleanup has closed the Programs of the modules to, this is
+    the refusal of qore_raise_module_programs_closed_current(), as for an entry into the Program before it is deleted;
+    the Program of a module is told by its ID, which the code keeps when the Program has released it.  The deletion of
+    any other Program is an error of the caller also then.
+
+    @param id the ID of the Program, or 0 if it is not known
+    @param xsink for the exception, which is always raised
+
+    The caller must not hold any Program's plock
+*/
+DLLLOCAL void qore_raise_program_deleted(qore_program_id_t id, ExceptionSink* xsink);
 //! Returns the description of the module-programs-closed PROGRAM-ERROR (qore#8252)
 DLLLOCAL const char* qore_module_programs_closed_desc();
 

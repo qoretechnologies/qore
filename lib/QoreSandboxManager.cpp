@@ -5136,6 +5136,21 @@ bool qore_program_has_module_lifetime(const QoreProgram* pgm) {
             std::memory_order_acquire);
 }
 
+bool qore_program_id_has_module_lifetime(qore_program_id_t id) {
+    if (!id) {
+        return false;
+    }
+    ModuleProgramPins& pins = module_program_pins();
+    std::lock_guard<std::mutex> l(pins.m);
+    // the Programs stay allocated while they are listed, also once they have been deleted
+    for (const QoreProgram* pgm : pins.pgms) {
+        if (pgm->getProgramId() == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void qore_get_module_lifetime_programs(std::vector<QoreProgram*>& pgms) {
     ModuleProgramPins& pins = module_program_pins();
     std::lock_guard<std::mutex> l(pins.m);

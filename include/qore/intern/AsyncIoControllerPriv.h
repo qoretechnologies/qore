@@ -4178,7 +4178,9 @@ public:
     //! Debug-only: the held test-hook work that the drain of the module cleanup releases (QDMCDP_* flags, qore#7027)
     /** QDMCDP_BEFORE_CANCEL_ROUND: the step results held by dbg_async_io_hold_step_results(), before the drain's cancel
         round; QDMCDP_WAIT_AFTER_CANCEL: the same, when the drain waits after a cancel round; QDMCDP_AFTER_TIMER_SCAN:
-        the timer callbacks held by dbg_async_io_hold_timer_callbacks(), after the round's scan of the timers
+        the timer callbacks held by dbg_async_io_hold_timer_callbacks(), after the round's scan of the timers;
+        QDMCDP_MODULE_CLASS_RELEASE: the same, when the Program of a module that is deleted is about to release its
+        classes; QDMCDP_USER_MODULES_DELETED: the same, after the user modules have been deleted
     */
     DLLLOCAL static void dbgModuleCleanupDrainReleases(int flags);
 
