@@ -8769,6 +8769,8 @@ size_t AsyncIoControllerPriv::cancelModuleCleanupUncounted(bool deadline, std::v
             // a thread that does not read commands: its operations are taken here
             std::vector<std::string> keys;
             for (auto& [key, pinfo] : tp->cache) {
+                // the cleanup wait in which any prior wake was made ends here (qore#10187)
+                pinfo.module_cleanup_woken = false;
                 if (async_io_module_cleanup_cancel_match(pinfo.sandbox_ctx, deadline)) {
                     keys.push_back(key);
                 }
@@ -9416,34 +9418,44 @@ void AsyncIoControllerPriv::wakeSocketAfterClose(const std::string& sock_hash, A
     // Only the threads that can run operations of the socket are woken (all of
     // them without the socket); no I/O thread may retain a waiter on the
     // removed descriptor.
-    AutoLocker al(m);
-    if (shutting_down) {
-        return; // teardown already completes all outstanding operations
+    const bool cleanup_wake = commandModuleCleanupDelegation();
+    IoThreadContext* self_tp = nullptr;
+    {
+        AutoLocker al(m);
+        if (shutting_down) {
+            return; // teardown already completes all outstanding operations
+        }
+        int tid = q_gettid();
+        for (size_t i = 0; i < io_threads.size(); ++i) {
+            auto& tp = io_threads[i];
+            if (sock && std::find(targets.begin(), targets.end(), static_cast<int>(i)) == targets.end()) {
+                continue;
+            }
+            if (!tp->running.load(std::memory_order_acquire)) {
+                continue;
+            }
+            // Match the actual thread, since another controller can have the same
+            // thread index. Only the owning thread may change this set directly.
+            if (tp->tid == tid) {
+                tp->wake_socket_hashes.insert(sock_hash);
+                self_tp = tp.get();
+                continue;
+            }
+            Command cmd;
+            cmd.cmd = IoCommand::WakeSocket;
+            cmd.sock_hash = sock_hash;
+            cmd.module_cleanup_delegate = cleanup_wake;
+            tp->cmdq.push(std::move(cmd));
+            ++submit_seq;
+            ++tp->submit_seq;
+            // notify() is nonblocking. Keep the context alive under m until it
+            // returns, including when another thread stops/resizes the controller.
+            tp->notifier->notify();
+        }
     }
-    int tid = q_gettid();
-    for (size_t i = 0; i < io_threads.size(); ++i) {
-        auto& tp = io_threads[i];
-        if (sock && std::find(targets.begin(), targets.end(), static_cast<int>(i)) == targets.end()) {
-            continue;
-        }
-        if (!tp->running.load(std::memory_order_acquire)) {
-            continue;
-        }
-        // Match the actual thread, since another controller can have the same
-        // thread index. Only the owning thread may change this set directly.
-        if (tp->tid == tid) {
-            tp->wake_socket_hashes.insert(sock_hash);
-            continue;
-        }
-        Command cmd;
-        cmd.cmd = IoCommand::WakeSocket;
-        cmd.sock_hash = sock_hash;
-        tp->cmdq.push(std::move(cmd));
-        ++submit_seq;
-        ++tp->submit_seq;
-        // notify() is nonblocking. Keep the context alive under m until it
-        // returns, including when another thread stops/resizes the controller.
-        tp->notifier->notify();
+    // Note the wake outside lock m: self_tp is owned by the calling I/O thread
+    if (self_tp && cleanup_wake) {
+        noteModuleCleanupWake(*self_tp, sock_hash);
     }
 }
 
@@ -11734,6 +11746,10 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // an abort() dispatched to a worker is dispatched below, with the delivery of the result,
                     // which must follow it (see AbortThenDeliverTask)
                     bool async_abort = false;
+                    // Promote an operation woken during module cleanup only now that it has actually completed,
+                    // so long-lived operations woken to send data are not counted as cleanup work (qore#10187)
+                    applyModuleCleanupWokenCompletion(pinfo);
+
                     // the abort(), the completion and the result of the operation are raised for its submitter, as its
                     // steps are (qore#7286)
                     const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
@@ -13611,6 +13627,12 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     // of the module cleanup that it does not count (cancelModuleCleanupUncounted(), qore#7027)
                     std::vector<std::string> keys;
                     for (auto& [key, pinfo] : t.cache) {
+                        if (!cmd.pgm) {
+                            // the cleanup wait in which any prior wake was made ends with this round-trip:
+                            // operations still running after this point must not be promoted into later modules'
+                            // teardown (qore#10187)
+                            pinfo.module_cleanup_woken = false;
+                        }
                         if (cmd.pgm ? (pinfo.spop_obj && pinfo.spop_obj->getProgram() == cmd.pgm)
                                 : async_io_module_cleanup_cancel_match(pinfo.sandbox_ctx,
                                     cmd.module_cleanup_deadline)) {
@@ -13743,6 +13765,9 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                 case IoCommand::WakeSocket: {
                     // I/O thread only — no lock needed
                     t.wake_socket_hashes.insert(cmd.sock_hash);
+                    if (cmd.module_cleanup_delegate) {
+                        noteModuleCleanupWake(t, cmd.sock_hash);
+                    }
                     break;
                 }
 
@@ -14145,6 +14170,10 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             // it is processed in place below, without registrations (see retireOp())
                             unregisterOp(t, pinfo.op_id, xsink);
 
+                            // Promote an operation woken during module cleanup only now that it has actually
+                            // completed (qore#10187)
+                            applyModuleCleanupWokenCompletion(pinfo);
+
                             // the completion and the result of the operation are raised for its submitter (qore#7286)
                             const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
                             QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
@@ -14400,6 +14429,44 @@ void AsyncIoControllerPriv::applyModuleCleanupCancel(PollInfo& pinfo) {
             QoreSandboxContext::ModuleCleanupWork::Canceled);
     } catch (std::bad_alloc&) {
         log(QORE_LOG_LEVEL_ERROR, "out of memory creating the module cleanup context of a canceled %s operation",
+            pinfo.spop_obj ? pinfo.spop_obj->getClassName() : "poll");
+    }
+}
+
+void AsyncIoControllerPriv::noteModuleCleanupWake(IoThreadContext& t, const std::string& sock_hash) {
+    if (qore_module_cleanup_deadline_passed()) {
+        return;
+    }
+    auto sit = t.sock_hash_to_ops.find(sock_hash);
+    if (sit != t.sock_hash_to_ops.end()) {
+        for (uint64_t op_id : sit->second) {
+            if (OpCache::node_t* node = t.cache.findId(op_id)) {
+                node->second.module_cleanup_woken = true;
+            }
+        }
+        return;
+    }
+    // Fallback when sock_hash_to_ops has no entry yet: an operation newly admitted to t.cache (queued in
+    // new_entry_ids) has not registered a wait fd in sock_hash_to_ops yet, or a multi-step operation's
+    // poll_info was cleared while a continuePoll() step is in flight.
+    for (auto& kv : t.cache) {
+        if (kv.second.cached_sock_hash == sock_hash
+                || (kv.second.sock && getSocketHash(kv.second.sock) == sock_hash)) {
+            kv.second.module_cleanup_woken = true;
+        }
+    }
+}
+
+void AsyncIoControllerPriv::applyModuleCleanupWokenCompletion(PollInfo& pinfo) {
+    if (!pinfo.module_cleanup_woken || async_io_module_cleanup_delegate(pinfo.sandbox_ctx)
+            || qore_module_cleanup_deadline_passed()) {
+        return;
+    }
+    try {
+        pinfo.sandbox_ctx = std::make_shared<const QoreSandboxContext>(pinfo.sandbox_ctx.get(),
+            QoreSandboxContext::ModuleCleanupWork::Submitted);
+    } catch (std::bad_alloc&) {
+        log(QORE_LOG_LEVEL_ERROR, "out of memory creating the module cleanup context of a woken %s operation",
             pinfo.spop_obj ? pinfo.spop_obj->getClassName() : "poll");
     }
 }

@@ -2451,6 +2451,14 @@ private:
         //! completion when this is still false at teardown so a waiting
         //! Queue::get() can never block forever on a lost completion.
         bool completion_delivered;
+        //! True if module cleanup woke this operation's socket before the cleanup deadline (qore#10187)
+        /** Holds until the end of the cleanup wait (cancelModuleCleanupUncounted()) in which the wake was
+            made, and is kept uncounted while the operation continues polling so a long-lived connection woken
+            to send data is not waited for by an earlier module's cleanup drain.  Promoted to
+            QoreSandboxContext::ModuleCleanupWork::Submitted only when the operation actually completes before
+            that wait ends.
+        */
+        bool module_cleanup_woken = false;
 #ifdef DEBUG
         //! Debug-only: true if the operation is counted for its socket's debug hook (dbgNoteControllerOp())
         bool dbg_counted = false;
@@ -4243,6 +4251,25 @@ private:
         (pending_aborts); keeps the context if the copy cannot be allocated
     */
     DLLLOCAL void applyModuleCleanupCancel(PollInfo& pinfo);
+
+    //! Notes that module cleanup woke \a sock_hash before the cleanup deadline (qore#10187)
+    /** Only marks matching operations with PollInfo::module_cleanup_woken without promoting their sandbox context
+        yet, so a long-lived operation woken to send data is not counted as work of the waking module's cleanup drain.
+        When a marked operation actually completes, applyModuleCleanupWokenCompletion() promotes it before its
+        completion callback is queued.
+    */
+    DLLLOCAL void noteModuleCleanupWake(IoThreadContext& t, const std::string& sock_hash);
+
+    //! Promotes a module-cleanup-woken operation to ModuleCleanupWork::Submitted when it completes (qore#10187)
+    /** Called on the I/O thread outside lock \a m right before queuing the completion callback or releasing the
+        operation's references, preserving its sandbox and restrictions while allowing its onComplete() and release
+        to enter module Programs closed by cleanup.  Does nothing once the cleanup deadline has passed (an operation
+        woken in time that completes after the deadline is refused, and a stop waiting for it ends by its own time
+        limit, as before).  C++ poll operations (such as Http3ServerPollOperation) run continuePoll() on the I/O
+        thread without entering a Qore Program; Qore-implemented poll operations that must stop during cleanup are
+        canceled via applyModuleCleanupCancel().
+    */
+    DLLLOCAL void applyModuleCleanupWokenCompletion(PollInfo& pinfo);
 
     //! Cancels the operation of \a key that the I/O thread has just admitted, if work that the module cleanup handed
     //! over submitted it (\a handed_over), the cleanup has not canceled it and the cleanup has reached its deadline
