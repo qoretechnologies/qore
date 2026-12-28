@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 2.3
 
-%requires DataStreamUtil >= 1.11
+%requires DataStreamUtil >= 1.13
 %requires RestHandler
 %requires HttpServerUtil
 %requires yaml
@@ -35,7 +35,7 @@
 %modern
 
 module DataStreamRequestHandler {
-    version = "1.6";
+    version = "1.7";
     desc = "user module implementing server support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -163,8 +163,12 @@ private nothing recvDataImpl(auto data) {
 
     @section datastreamrequesthandlerrelnotes Release Notes
 
+    @subsection datastreamrequesthandler_v1_7 DataStreamRequestHandler v1.7
+    - In Connect mode a success status of a handler is sent as 200.
+    - Connect request errors use HTTP 200 and an error end record. To return one from a handler, supply a
+      status of 300 or higher and a body with a nonempty string \c err and a string \c desc.
+
     @subsection datastreamrequesthandler_v1_6 DataStreamRequestHandler v1.6
-    - To refuse a Connect request with an error end record, return a non-200 status and a body with strings \c err and \c desc.
     - interactive Connect streams now emit an error \c EndStreamResponse frame when receiving a client message fails
       (preserving the first error if sending also fails after rollback), and non-streaming Connect responses from
       @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getResponseHeaderMessage()
@@ -508,13 +512,26 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     */
     hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessage() {
         hash<HttpServer::HttpHandlerResponseInfo> h = AbstractRestStreamRequestHandler::getResponseHeaderMessage();
-        if (connect_mode && exists h.body && h.body.typeCode() != NT_BINARY) {
-            if (h.code != 200) {
+        if (!connect_mode) {
+            return h;
+        }
+        if (h.code >= 200 && h.code < 300) {
+            h.code = 200;
+            # Without a body, sendImpl() supplies the stream, including its end record even for zero messages.
+            if (!exists h.body && !h.hdr{DataStreamResponseType}) {
+                if (!h.hdr) {
+                    h.hdr = {};
+                }
+                connect_set_chunked_headers(\h.hdr, cx.encoding);
+            }
+        }
+        if (exists h.body && h.body.typeCode() != NT_BINARY) {
+            if (h.code >= 300) {
                 if (!h.hdr) {
                     h.hdr = {};
                 }
                 remove h.hdr."content-type";
-                if (h.body.typeCode() == NT_HASH && h.body.err.typeCode() == NT_STRING
+                if (h.body.typeCode() == NT_HASH && h.body.err.typeCode() == NT_STRING && h.body.err.val()
                         && h.body.desc.typeCode() == NT_STRING) {
                     # Only an argument explicitly returned in the response is public.
                     hash<auto> info = h.body{"err", "desc", "arg"};

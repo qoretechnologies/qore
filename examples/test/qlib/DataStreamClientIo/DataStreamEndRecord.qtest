@@ -131,8 +131,15 @@ class SingleBodyWriteHandler inherits DataStreamRequestHandler::AbstractDataStre
         if (err_resp) {
             return err_resp;
         }
+        if (own == "created") {
+            return {"code": 201, "body": {"count": received.size()}};
+        }
+        if (own == "no-content") {
+            return {"code": 204};
+        }
         if (own) {
             auto body = own == "typed" ? {"status": "error", "err": "OWN-ERROR", "desc": "own text", "rows": 3}
+                : own == "empty" ? {"err": "", "desc": "own text"}
                 : own == "hash" ? {"status": "error", "rows": 3}
                 : own == "binary" ? binary("raw") : "not accepted";
             return {"code": 500, "body": body};
@@ -276,7 +283,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     constructor() : Test("DataStreamEndRecordTest", "1.0", \ARGV) {
-        addTestCase("custom refusal from the request handler", \ownErrorTest());
+        addTestCase("custom responses from the request handler", \ownErrorTest());
         addTestCase("missing Connect end record rejected in both clients", \missingEndRecordTest());
         addTestCase("the handler keeps the exception argument private", \privateArgumentTest());
         addTestCase("a remote argument is reported before the exception", \remoteArgumentTest());
@@ -449,6 +456,10 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq({"id": 3}, ex.arg);
             assertEq((ex.arg,), seen);
         }
+        detail = binary(make_yaml({"err": "", "desc": "own text"}));
+        record = binary(make_json({"error": {"code": "internal", "message": "refused"},
+            "metadata": {"qore-error-bin": (detail.toBase64(),)}}));
+        assertEq("internal: refused", connect_get_end_error(record, True));
     }
 
     ownErrorTest() {
@@ -472,7 +483,22 @@ l50Xb2GWQesIt9k5jF5IOw==
             hash<auto> opts = {"url": "https://127.0.0.1:" + port, "http_version": ver,
                 "protocol": "connect", "ssl_verify_mode": SSL_VERIFY_NONE};
             foreach bool async_client in (False, True) {
-                foreach string kind in ("typed", "hash", "text") {
+                foreach string success in ("created", "no-content") {
+                    string label = sprintf("HTTP %s, async %y, %s", ver, async_client, success);
+                    object client = async_client ? new DataStreamClientIo(opts)
+                        : new DataStreamClient(opts + {"ssl_verify_cert": False}, True);
+                    int n = 0;
+                    hash<auto> rv = client.sendDataStream(auto sub () {
+                        return n++ ? NOTHING : {"id": 1};
+                    }, "POST", "/write?own=" + success, Guard);
+                    assertEq(200, rv.status_code, label);
+                    if (success == "created") {
+                        assertEq({"count": 1}, rv.body, label);
+                    } else {
+                        assertFalse(rv.body.val(), label);
+                    }
+                }
+                foreach string kind in ("typed", "hash", "text", "empty") {
                     string label = sprintf("HTTP %s, async %y, %s", ver, async_client, kind);
                     object client = async_client ? new DataStreamClientIo(opts)
                         : new DataStreamClient(opts + {"ssl_verify_cert": False}, True);
@@ -494,6 +520,8 @@ l50Xb2GWQesIt9k5jF5IOw==
                         assertEq(500, caught.arg.status_code, label);
                         if (kind == "hash") {
                             assertEq({"status": "error", "rows": 3}, parse_yaml(caught.arg.body), label);
+                        } else if (kind == "empty") {
+                            assertEq({"err": "", "desc": "own text"}, parse_yaml(caught.arg.body), label);
                         } else {
                             assertEq("not accepted", caught.arg.body, label);
                         }

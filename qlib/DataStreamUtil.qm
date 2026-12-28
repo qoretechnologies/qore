@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.12";
+    version = "1.13";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1741,9 +1741,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
     #! Returns the error in the end-of-stream record of a Connect stream, or @ref nothing if it has none
     /** @param record the data of the record: a JSON object, or nothing at all
-        @param include_status preserve the synchronous client's status argument for a handler refusal
         @param raise_remote raise a DataStream server exception carried in the response's binary metadata
         @param note_error optional callback for the remote exception argument before raising it
+        @param include_status preserve the synchronous client's status argument for a handler refusal
 
         @return the code and the message of the error; \c "unknown" is given for a missing code.  A record that cannot be
         read can have an error, so it gives one as well, which starts with @ref ConnectEndRecordError
@@ -1773,7 +1773,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 string yaml = parse_base64_string_to_string(detail[0], "utf-8");
                 remote = parse_yaml(yaml, yaml_peer_parse_options(yaml.size()));
             }
-            if (!remote || remote.err.typeCode() != NT_STRING || remote.desc.typeCode() != NT_STRING
+            if (!remote || remote.err.typeCode() != NT_STRING || !remote.err.val()
+                    || remote.desc.typeCode() != NT_STRING
                     || remote.err == "THREAD-CANCELLED" || remote.err == "PROGRAM-INTERRUPTED") {
                 string code = obj.error.code ?* "unknown";
                 return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;

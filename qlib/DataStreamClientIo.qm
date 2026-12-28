@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.12
+%requires DataStreamUtil >= 1.13
 %requires HttpUtil
 %requires RestClientIo >= 1.29
 %requires HttpClientIo >= 1.22
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.19";
+    version = "1.20";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -160,6 +160,9 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_20 DataStreamClientIo v1.20
+    - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.
 
     @subsection datastreamclientiov1_19 DataStreamClientIo v1.19
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent

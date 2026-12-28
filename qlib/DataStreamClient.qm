@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires(reexport) DataStreamUtil >= 1.12
+%requires(reexport) DataStreamUtil >= 1.13
 %requires RestClient >= 2.44
 %requires yaml
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.20";
+    version = "1.22";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -204,6 +204,9 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_22 DataStreamClient v1.22
+    - Connect streams require HTTP 200. The client reports errors from refusal bodies and DataStream error end records.
 
     @subsection datastreamclient_v1_20 DataStreamClient v1.20
     - a streamed request replaces default headers regardless of letter case, including on a protocol retry
