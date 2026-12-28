@@ -351,10 +351,10 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         hash<string, int> ring_pos;
 
         #! Per-field exact sums of the finite values of the ring buffer
-        hash<string, AnalyticsExactSum> ring_sums;
+        transient hash<string, AnalyticsExactSum> ring_sums;
 
         #! Per-field numbers of the values of the ring buffer that are not finite: keys \c pinf, \c ninf and \c nan
-        hash<string, hash<string, int>> ring_special;
+        transient hash<string, hash<string, int>> ring_special;
 
         #! Whether the ring buffers keep the exact sums of their windows: usesWindowSums(), read at the first value
         *bool ring_sums_used;
@@ -601,9 +601,21 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
 
     #! Returns the statistics of the ring buffer of a field
     /** The same statistics as getListWindowStats() of the values of the ring buffer, at a cost that does not depend
-        on the window size
+        on the window size after the first read following deserialization
     */
     private hash<AnalyticsWindowStats> getRingStats(string field) {
+        if (!exists ring_sums_used) {
+            ring_sums_used = usesWindowSums();
+        }
+        if (ring_sums_used && !ring_sums{field}) {
+            ring_sums{field} = new AnalyticsExactSum();
+            ring_special{field} = {"pinf": 0, "ninf": 0, "nan": 0};
+            # The private accumulator and special counts are derived from the serialized ring.
+            # Rebuild them once before reading the first statistics after deserialization.
+            foreach float v in (ring_vals{field}) {
+                AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field}, v, 1);
+            }
+        }
         int n = ring_vals{field}.lsize();
         if (!n) {
             return <AnalyticsWindowStats>{};
@@ -626,13 +638,6 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         (usesWindowSums())
     */
     private addRingValue(string field, float value) {
-        if (!exists ring_sums_used) {
-            ring_sums_used = usesWindowSums();
-        }
-        if (ring_sums_used && !ring_sums{field}) {
-            ring_sums{field} = new AnalyticsExactSum();
-            ring_special{field} = {"pinf": 0, "ninf": 0, "nan": 0};
-        }
         int n = ring_vals{field}.lsize();
         if (n < window_size) {
             push ring_vals{field}, value;

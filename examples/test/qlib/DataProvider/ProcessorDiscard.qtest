@@ -52,6 +52,12 @@ public class ProcessorDiscardTest inherits QUnit::Test {
                     (cls, opts{name} ?? {"fields": "x", "window_size": 5}));
             }
         }
+        foreach string name in (("QoreMovingAverageProcessor", "QoreRateOfChangeProcessor")) {
+            foreach string boundary in (("data", "flush", "discard")) {
+                addTestCase(name + " round trip after " + boundary, \roundTrip(),
+                    (Class::forName("DataProvider::" + name), boundary));
+            }
+        }
         set_return_value(main());
     }
 
@@ -79,5 +85,24 @@ public class ProcessorDiscardTest inherits QUnit::Test {
             reused.discardPending();
             assertEq(runRows(clean, 4), runRows(reused, 4), sprintf("prior flush: %y", prior));
         }
+    }
+
+    roundTrip(Class cls, string boundary) {
+        hash<auto> opts = {"fields": "x,y", "window_size": 5};
+        AbstractDataProcessor clean = cls.newObject(opts);
+        AbstractDataProcessor reused = cls.newObject(opts);
+        foreach AbstractDataProcessor proc in ((clean, reused)) {
+            # Wrap the ring and retain a small contribution between two large values.
+            foreach float x in ((2.0, 3.0, 1.0, 1.0e20, 7.0, -1.0e20, 4.0)) {
+                proc.submitAndCollect({"x": x, "y": 2.0 * x});
+            }
+            if (boundary == "flush") {
+                proc.flushAndCollect();
+            } else if (boundary == "discard") {
+                proc.discardPending();
+            }
+        }
+        reused = Serializable::deserialize(Serializable::serialize(reused));
+        assertEq(runRows(clean, 8), runRows(reused, 8));
     }
 }
