@@ -77,7 +77,7 @@ public class ZohoInventoryUpdateItemDataProvider inherits ZohoInventoryDataProvi
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryItemUpdateDataType();
+        return new ZohoInventoryUpdateItemRequestDataType();
     }
 
     #! Returns the response type
@@ -88,12 +88,8 @@ public class ZohoInventoryUpdateItemDataProvider inherits ZohoInventoryDataProvi
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.item_id ?? request_options.item_id ?? item_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "item_id is required for update operation";
-        }
-        hash<auto> body = req - "item_id";
-        hash<auto> response = doPut(sprintf("/items/%s", id), body, org_id);
+        string id = getPathId("item_id", (remove req.item_id) ?? request_options.item_id ?? item_id, "update");
+        hash<auto> response = doPut("/items/" + id, req, org_id);
         return response.item;
     }
 

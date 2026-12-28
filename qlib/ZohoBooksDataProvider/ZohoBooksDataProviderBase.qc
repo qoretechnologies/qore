@@ -46,6 +46,20 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
             },
         };
 
+        #! The organization in the forms of the actions that create or update a record
+        /** @since ZohoBooksDataProvider 1.6
+        */
+        const OrganizationOption = <ActionOptionInfo>{
+            "display_name": "Organization",
+            "short_desc": "Zoho Books organization",
+            "type": AbstractDataProviderTypeMap."string",
+            "required": True,
+            "preselected": True,
+            "ref_data": "organizations",
+            "has_dependents": True,
+            "on_change": ("refetch",),
+        };
+
         #! Base constructor options for Zoho Books data providers
         const BaseConstructorOptions = {
             "zohobooksrestclient": <DataProviderOptionInfo>{
@@ -191,6 +205,33 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
+    #! Returns the options of the form of an action that creates or updates a record
+    /** The form has the fields of the type of the request, so the request takes each option of the form
+
+        @param fields the definitions of the fields of the request without the organization
+
+        @return the organization and an option for each field; a date and an ID are texts in the form
+
+        @since ZohoBooksDataProvider 1.6
+    */
+    static hash<string, hash<ActionOptionInfo>> getActionOptions(hash<auto> fields) {
+        hash<string, hash<ActionOptionInfo>> rv = {"organization_id": OrganizationOption};
+        foreach hash<auto> i in (DataProviderActionCatalog::getActionOptionFromFields(fields).pairIterator()) {
+            hash<ActionOptionInfo> option = i.value;
+            if (option.required) {
+                option.preselected = True;
+            }
+            if (option.desc == option.short_desc) {
+                remove option.desc;
+            }
+            if (option.type instanceof QoreStringDataTypeBase || option.type.getBaseTypeCode() == NT_STRING) {
+                option.type = AbstractDataProviderTypeMap{option.type.isOrNothingType() ? "*string" : "string"};
+            }
+            rv{i.key} = option;
+        }
+        return rv;
+    }
+
     #! Removes the organization_id from a request hash and returns it
     /** Used by the providers that take organization_id from the action options; the organization ID must be
         passed to the request method (ex: @ref doGet()) so that it is used for the current request only; the shared
@@ -224,8 +265,7 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
             rv = trim(rest.getOrganizationId() ?? "");
         }
         if (!hasIdText(rv)) {
-            throw "ZOHOBOOKS-ERROR", "organization_id is required: neither the request nor the connection names an "
-                "organization";
+            throw "ZOHOBOOKS-ERROR", "organization_id is required: choose an organization";
         }
         return rv;
     }

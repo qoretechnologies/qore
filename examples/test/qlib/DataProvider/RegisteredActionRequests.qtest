@@ -1,0 +1,374 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RegisteredActionRequests.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires ../../TlsClientOptionsFixture.qm
+%requires QUnit
+%requires Util
+%requires Mime
+%requires FsUtil
+%requires json
+%requires DataProvider
+%requires ConnectionProvider
+%requires HttpServerUtil
+
+%exec-class RegisteredActionRequestsTest
+
+#! A local stand-in for the services that records the requests and gives the answers of the case
+class ServiceHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received, without those that only sign in or read the description of the server
+        list<hash<auto>> requests = ();
+
+        #! the answers of the case: the end of the address, or the method of a JSON-RPC request -> the answer
+        hash<auto> answers = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        # the address as it was sent; the server decodes the one in the headers
+        string path = regex_subst(cx.raw_path, "^/", "");
+        (string address, *string query) = path.split("?");
+        auto data_received = body;
+        if (body) {
+            string text = body.toString();
+            try {
+                data_received = parse_json(text);
+            } catch (hash<ExceptionInfo> ex) {
+                data_received = text;
+            }
+        }
+        *string rpc = data_received.typeCode() == NT_HASH ? data_received.method : NOTHING;
+        if (address =~ /^token\/?$/) {
+            return answer({"access_token": "invented-token", "expires_in": 3600, "token_type": "Bearer"});
+        }
+        # the description of the service
+        if (hdr.method == "GET" && address =~ /^\.well-known\/|^fhir\/metadata$/) {
+            return answers{address} ? answer(answers{address}) : <HttpResponseInfo>{"code": 404};
+        }
+        if (rpc =~ /^(initialize|notifications\/initialized|server\/discover)$/) {
+            return answers{rpc} ? answer(rpcAnswer(data_received.id, answers{rpc})) : <HttpResponseInfo>{"code": 202};
+        }
+        requests += {
+            "method": hdr.method,
+            "path": address,
+            "query": query,
+            "authorization": hdr.authorization,
+            "body": data_received,
+        };
+        if (rpc) {
+            return answer(rpcAnswer(data_received.id, answers{rpc} ?? {}));
+        }
+        return answer(answers{address} ?? {"done": True});
+    }
+
+    private static hash<auto> rpcAnswer(auto id, auto result) {
+        return {"jsonrpc": "2.0", "id": id, "result": result};
+    }
+
+    private static hash<HttpResponseInfo> answer(auto data_sent) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(data_sent),
+        };
+    }
+}
+
+/** Sends the requests of registered actions as an application does: the connection is made from the type that the
+    application is registered with, the data provider comes from the connection and the path of the action, and the
+    request has the options of the form.  The service is a local server with HTTPS.
+*/
+public class RegisteredActionRequestsTest inherits QUnit::Test {
+    public {
+        #! The modules of applications that are not named after them
+        const ModuleMap = {
+            "A2A": "A2aClientDataProvider",
+            "FHIR": "FhirRestDataProvider",
+            "MCP": "McpClientDataProvider",
+            "VertexAI": "VertexAiDataProvider",
+        };
+
+        #! The connections: application -> scheme (default: the one that the application is registered with), path, opts
+        const Connections = {
+            "ConstantContact": {
+                "path": "/v3",
+                "opts": {"oauth2_client_id": "app7", "oauth2_client_secret": "invented", "token": "invented"},
+            },
+            # users run these servers themselves: the type for HTTPS is another one of the same connection
+            "ElasticSearch": {"scheme": "esrests", "opts": {"username": "ada", "password": "invented"}},
+            "FHIR": {"scheme": "fhirs", "path": "/fhir", "opts": {}},
+            "Lemlist": {"path": "/api", "opts": {"apikey": "invented"}},
+            # the location of the key file is added in createConnection()
+            "VertexAI": {"opts": {"gcp_project_id": "p7", "gcp_region": "europe-west3"}},
+        };
+
+        #! The capability statement of the FHIR server
+        const FhirCapabilities = {
+            "resourceType": "CapabilityStatement",
+            "fhirVersion": "4.0.1",
+            "rest": ({"mode": "server", "resource": ({"type": "Patient"},)},),
+        };
+
+        #! The cases: application, action, options of the form, the answers, and the request that the service gets
+        /** The element \c result is what the action returns; without it, the result is not compared
+        */
+        const Cases = (
+            {
+                "app": "ConstantContact", "action": "import-contacts",
+                "options": {
+                    "import_data": ({"email": "ada@example.com", "first_name": "Ada"},),
+                    "list_ids": ("l7",),
+                },
+                "answers": {
+                    "v3/activities/contacts_json_import": {"activity_id": "y7", "state": "initialized"},
+                },
+                "method": "POST", "path": "v3/activities/contacts_json_import",
+                "body": {
+                    "import_data": ({"email": "ada@example.com", "first_name": "Ada"},),
+                    "list_ids": ("l7",),
+                },
+                "result": {"activity_id": "y7", "state": "initialized"},
+            },
+            {
+                "app": "ConstantContact", "action": "export-contacts",
+                "options": {"list_ids": ("l7",), "fields": ("email_address", "first_name")},
+                "answers": {"v3/activities/contact_exports": {"activity_id": "y8", "state": "initialized"}},
+                "method": "POST", "path": "v3/activities/contact_exports",
+                "body": {"list_ids": ("l7",), "fields": ("email_address", "first_name")},
+                "result": {"activity_id": "y8", "state": "initialized"},
+            },
+            {
+                # the API has no field for one segment, only a list
+                "app": "ConstantContact", "action": "export-contacts",
+                "options": {"segment_id": 42},
+                "answers": {"v3/activities/contact_exports": {"activity_id": "y9", "state": "initialized"}},
+                "method": "POST", "path": "v3/activities/contact_exports",
+                "body": {"segment_ids": (42,)},
+                "result": {"activity_id": "y9", "state": "initialized"},
+            },
+            {
+                "app": "Lemlist", "action": "create-lead",
+                "options": {"campaignId": "c7", "email": "ada@example.com", "firstName": "Ada"},
+                "answers": {"api/campaigns/c7/leads/ada@example.com": {"_id": "e7", "email": "ada@example.com"}},
+                "method": "POST", "path": "api/campaigns/c7/leads/ada@example.com",
+                "authorization": "Basic OmludmVudGVk",
+                "body": {"firstName": "Ada"},
+            },
+            {
+                "app": "FHIR", "action": "read-resource",
+                "options": {"resource_type": "Patient", "id": "p7"},
+                "answers": {
+                    "fhir/metadata": FhirCapabilities,
+                    "fhir/Patient/p7": {"resourceType": "Patient", "id": "p7"},
+                },
+                "method": "GET", "path": "fhir/Patient/p7",
+                "result": {"resourceType": "Patient", "id": "p7"},
+            },
+            {
+                "app": "FHIR", "action": "create-resource",
+                "options": {
+                    "resource_type": "Patient",
+                    "resource": {"resourceType": "Patient", "name": ({"family": "Lovelace"},)},
+                },
+                "answers": {
+                    "fhir/metadata": FhirCapabilities,
+                    "fhir/Patient": {"resourceType": "Patient", "id": "p8"},
+                },
+                "method": "POST", "path": "fhir/Patient",
+                "body": {"resourceType": "Patient", "name": ({"family": "Lovelace"},)},
+            },
+            {
+                "app": "VertexAI", "action": "generate-content",
+                "options": {
+                    "model": "gemini-2.5-flash",
+                    "contents": ({"role": "user", "parts": ({"text": "Hello"},)},),
+                },
+                "answers": {
+                    "v1/projects/p7/locations/europe-west3/publishers/google/models/gemini-2.5-flash:generateContent":
+                        {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
+                },
+                "method": "POST",
+                "path": "v1/projects/p7/locations/europe-west3/publishers/google/models/"
+                    "gemini-2.5-flash:generateContent",
+                "authorization": "Bearer invented-token",
+                "body": {"contents": ({"role": "user", "parts": ({"text": "Hello"},)},)},
+                "result": {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
+            },
+            {
+                "app": "VertexAI", "action": "generate-content", "name": "the text of the key",
+                "key_text": True,
+                "options": {
+                    "model": "gemini-2.5-flash",
+                    "contents": ({"role": "user", "parts": ({"text": "Hello"},)},),
+                },
+                "answers": {
+                    "v1/projects/p7/locations/europe-west3/publishers/google/models/gemini-2.5-flash:generateContent":
+                        {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
+                },
+                "method": "POST",
+                "path": "v1/projects/p7/locations/europe-west3/publishers/google/models/"
+                    "gemini-2.5-flash:generateContent",
+                "authorization": "Bearer invented-token",
+                "body": {"contents": ({"role": "user", "parts": ({"text": "Hello"},)},)},
+                "result": {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
+            },
+            {
+                "app": "ElasticSearch", "action": "create-document",
+                "options": {"index": "books", "title": "Notes"},
+                "answers": {
+                    "books/_doc": {
+                        "_index": "books", "_id": "d7", "_version": 1, "result": "created",
+                        "_shards": {"total": 2, "successful": 1, "failed": 0}, "_seq_no": 0, "_primary_term": 1,
+                    },
+                },
+                "method": "POST", "path": "books/_doc",
+                "authorization": "Basic YWRhOmludmVudGVk",
+                "body": {"title": "Notes"},
+            },
+            {
+                "app": "ElasticSearch", "action": "search-index",
+                "options": {"index": "books", "query": {"match": {"title": "notes"}}},
+                "answers": {
+                    "books/_search": {
+                        "took": 3, "timed_out": False,
+                        "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+                        "hits": {
+                            "total": {"value": 1, "relation": "eq"}, "max_score": 0.5,
+                            "hits": ({"_index": "books", "_id": "d7", "_score": 0.5, "_source": {"title": "Notes"}},),
+                        },
+                    },
+                },
+                "method": "POST", "path": "books/_search",
+                "body": {"query": {"match": {"title": "notes"}}},
+            },
+        );
+    }
+
+    private {
+        ServiceHandler handler();
+        *TlsClientOptionsServer server;
+
+        #! the directory with the invented key file for the applications of Google
+        TmpDir tmp();
+        string key_file;
+    }
+
+    constructor() : QUnit::Test("RegisteredActionRequests", "1.0", \ARGV) {
+        foreach hash<auto> c in (Cases) {
+            addTestCase(sprintf("%s: %s%s", c.app, c.action, c.name ? ", " + c.name : ""), \requestTest(), (c,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            server = new TlsClientOptionsServer(handler);
+            key_file = tmp.path + "/key.json";
+            File f();
+            f.open2(key_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(make_json({"type": "service_account", "client_email": "ada@example.invalid",
+                "private_key": server.pki.rsa_key, "token_uri": server.url + "/token"}));
+            f.close();
+        }
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Creates the connection of an application to the local server
+    /** @param app the name of the application
+        @param key_text @ref True for the text of the key file instead of its location
+    */
+    private AbstractConnection createConnection(string app, *bool key_text) {
+        hash<auto> con = Connections{app};
+        string scheme = con.scheme ?? DataProviderActionCatalog::getAppEx(app).scheme;
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+        return info.cls.newObject({
+            "name": "test",
+            "desc": "test",
+            "url": regex_subst(server.url, "^https", scheme) + (con.path ?? ""),
+            "opts": con.opts + {"ssl_ca_file": server.pki.ca_file}
+                + (key_text ? {"gcp_sa_json": ReadOnlyFile::readTextFile(key_file)}
+                    : info.options.gcp_sa_json_path ? {"gcp_sa_json_path": key_file} : NOTHING),
+        });
+    }
+
+    private requestTest(hash<auto> c) {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+        load_module(ModuleMap{c.app} ?? c.app + "DataProvider");
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(c.app, c.action);
+        # the form has every option; it is made from the request type if it depends on the values
+        if (!action.data_dependent_options) {
+            assertEq((), keys (c.options - keys action.options), "options that the form does not have");
+        }
+
+        AbstractConnection conn = createConnection(c.app, c.key_text);
+        assertTrue(conn.hasDataProvider(), "the connection has a data provider");
+        handler.requests = ();
+        handler.answers = c.answers ?? {};
+        AbstractDataProvider prov = conn.getDataProvider(action.subtype).getChildProviderPath(action.path);
+        auto result = run(prov, action, c.options);
+
+        assertEq(1, handler.requests.size(), "one request");
+        hash<auto> request = handler.requests[0];
+        assertEq(c.method, request.method, "method");
+        assertEq(c.path, request.path, "address");
+        if (c.hasKey("query")) {
+            assertEq(c.query, request.query, "query");
+        }
+        if (c.hasKey("authorization")) {
+            assertEq(c.authorization, request.authorization, "sign-in");
+        }
+        assertEq(c.body, request.body, "body");
+        if (c.hasKey("result")) {
+            assertEq(c.result, result, "result");
+        }
+    }
+
+    #! Runs the action with the options as an application does
+    private static auto run(AbstractDataProvider prov, hash<DataProviderActionInfo> action, *hash<auto> options) {
+        switch (action.action_code) {
+            case DPAT_API:
+                return prov.doRequest(options);
+            case DPAT_FIND_SINGLE:
+                return prov.searchSingleRecordWithOptions(options);
+            case DPAT_FIND: {
+                *list<auto> rv = map $1, prov.searchRecordsWithOptions(options);
+                return rv ?? ();
+            }
+        }
+        throw "TEST-ERROR", sprintf("%s/%s: an action with code %d", action.app, action.action, action.action_code);
+    }
+}

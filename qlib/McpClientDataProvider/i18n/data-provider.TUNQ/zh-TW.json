@@ -27,6 +27,30 @@
           "source": "Execute an MCP tool with the provided arguments and return the result",
           "message": "使用提供的引數執行 MCP 工具並傳回結果"
         },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.display_name": {
+          "source": "Tool name",
+          "message": "工具名稱"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.short_desc": {
+          "source": "Name of the tool to call",
+          "message": "要呼叫的工具名稱"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.desc": {
+          "source": "The name of the MCP tool to execute",
+          "message": "要執行的 MCP 工具名稱"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "引數"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.short_desc": {
+          "source": "Tool arguments",
+          "message": "工具引數"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the tool (structure depends on the tool's `inputSchema`)",
+          "message": "要傳遞給工具的引數（結構取決於工具的 `inputSchema`）"
+        },
         "app.TUNQ.action.bGlzdC10b29scw.display_name": {
           "source": "List tools",
           "message": "列出工具"
@@ -50,6 +74,18 @@
         "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.desc": {
           "source": "Read content from an MCP resource by URI",
           "message": "透過 URI 讀取 MCP 資源的內容"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.display_name": {
+          "source": "URI",
+          "message": "URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.short_desc": {
+          "source": "Resource URI",
+          "message": "資源 URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.desc": {
+          "source": "The URI of the resource to read",
+          "message": "要讀取的資源 URI"
         },
         "app.TUNQ.action.bGlzdC1yZXNvdXJjZXM.display_name": {
           "source": "List resources",
@@ -75,6 +111,30 @@
           "source": "Get a prompt template from the MCP server with arguments",
           "message": "帶有引數從 MCP 伺服器取得提示詞範本"
         },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.display_name": {
+          "source": "Prompt name",
+          "message": "提示詞名稱"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.short_desc": {
+          "source": "Name of the prompt",
+          "message": "提示詞的名稱"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.desc": {
+          "source": "The name of the prompt to retrieve",
+          "message": "要取得的提示詞名稱"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "引數"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.short_desc": {
+          "source": "Prompt arguments",
+          "message": "提示詞引數"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the prompt template",
+          "message": "要傳遞給提示詞範本的引數"
+        },
         "app.TUNQ.action.bGlzdC1wcm9tcHRz.display_name": {
           "source": "List prompts",
           "message": "列出提示詞"
@@ -99,6 +159,78 @@
           "source": "Get autocompletion suggestions for prompts or resources",
           "message": "取得提示詞或資源的自動補全建議"
         },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.display_name": {
+          "source": "Reference type",
+          "message": "參考類型"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.short_desc": {
+          "source": "Type of completion reference",
+          "message": "補全參考的類型"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.desc": {
+          "source": "The type of completion reference: `ref/prompt` or `ref/resource`",
+          "message": "補全參考的類型：`ref/prompt` 或 `ref/resource`"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.display_name": {
+          "source": "Prompt",
+          "message": "提示詞"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.short_desc": {
+          "source": "Prompt reference",
+          "message": "提示詞參考"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.desc": {
+          "source": "Use a prompt name as the reference",
+          "message": "使用提示詞名稱作為參考"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.display_name": {
+          "source": "Resource",
+          "message": "資源"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.short_desc": {
+          "source": "Resource reference",
+          "message": "資源參考"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.desc": {
+          "source": "Use a resource URI as the reference",
+          "message": "使用資源 URI 作為參考"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.display_name": {
+          "source": "Reference name",
+          "message": "參考名稱"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.short_desc": {
+          "source": "Name or URI of the reference",
+          "message": "參考的名稱或 URI"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.desc": {
+          "source": "The name (for prompts) or URI (for resources) to complete",
+          "message": "要補全的名稱（提示詞）或 URI（資源）"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.display_name": {
+          "source": "Argument name",
+          "message": "引數名稱"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.short_desc": {
+          "source": "Argument to complete",
+          "message": "要補全的引數"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.desc": {
+          "source": "The name of the argument to get completions for",
+          "message": "要取得補全建議的引數名稱"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.display_name": {
+          "source": "Argument value",
+          "message": "引數值"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.short_desc": {
+          "source": "Partial value",
+          "message": "部分值"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.desc": {
+          "source": "The partial value to complete",
+          "message": "要補全的部分值"
+        },
         "app.TUNQ.action.cGluZw.display_name": {
           "source": "Ping server",
           "message": "Ping 伺服器"
@@ -108,8 +240,8 @@
           "message": "檢查伺服器連線狀態"
         },
         "app.TUNQ.action.cGluZw.desc": {
-          "source": "Ping the MCP server to verify connectivity",
-          "message": "Ping MCP 伺服器以驗證連線狀態"
+          "source": "Ping the MCP server to verify connectivity.\n\nThis works only with servers that use a protocol version before `2026-07-28`; newer versions have no ping",
+          "message": "Ping MCP 伺服器以驗證連線狀態。\n\n這僅適用於使用 `2026-07-28` 之前通訊協定版本的伺服器；較新的版本沒有 ping"
         }
       }
     }

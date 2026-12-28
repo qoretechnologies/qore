@@ -57,7 +57,7 @@ public class ZohoInventoryCreateInvoiceDataProvider inherits ZohoInventoryDataPr
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryInvoiceCreateDataType();
+        return new ZohoInventoryCreateInvoiceRequestDataType();
     }
 
     #! Returns the response type
@@ -67,9 +67,14 @@ public class ZohoInventoryCreateInvoiceDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        hash<auto> response = doPost("/invoices", req, org_id);
-        return response.invoice;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        # the argument switches the automatic numbering of the API off, so that it takes the number that is given
+        string path = "/invoices";
+        if (req.invoice_number.val()) {
+            path += "?ignore_auto_number_generation=true";
+        }
+        hash<auto> response = doPost(path, req, org_id);
+        return getAnsweredRecord(response, "invoice");
     }
 
     #! Returns static provider info

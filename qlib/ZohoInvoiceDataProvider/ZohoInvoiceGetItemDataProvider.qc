@@ -97,11 +97,8 @@ public class ZohoInvoiceGetItemDataProvider inherits ZohoInvoiceDataProviderBase
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.item_id ?? request_options.item_id ?? item_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "item_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("item_id", req.item_id ?? request_options.item_id ?? item_id, "get");
         hash<auto> response = doGet(sprintf("/items/%s", id), NOTHING, org_id);
         return response.item;
     }

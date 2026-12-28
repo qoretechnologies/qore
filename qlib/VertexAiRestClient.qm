@@ -31,7 +31,7 @@
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientIo >= 1.30
-%requires GcpAuth >= 1.3
+%requires GcpAuth >= 1.5
 %requires GeminiBodyShape >= 1.5
 %requires QoreLlmTypes >= 1.5
 %requires QoreRagTypes
@@ -39,7 +39,7 @@
 %requires json
 
 module VertexAiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -109,8 +109,9 @@ POST https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/
     - \c gcp_project_id (required): GCP project ID
     - \c gcp_region (optional): a region, the \c us or \c eu multi-region, or
       \c global; default \c "us-central1"
+    - \c gcp_sa_json (optional): the text of a service account's JSON key file; \c gcp_sa_json_path is then ignored
     - \c gcp_sa_json_path (optional): service-account JSON key file path; when
-      omitted, ADC resolution runs
+      both are omitted, ADC resolution runs
     - \c gcp_scopes (optional): OAuth2 scopes (default
       \c "https://www.googleapis.com/auth/cloud-platform")
     - \c gcp_quota_project_id (optional): billing/quota project sent as the
@@ -120,7 +121,8 @@ POST https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/
       serves; it must be the connection's \c gcp_region
     - \c gcp_model_locations (optional): a hash of model name to the location its requests must be processed in; a
       request for a listed model is refused unless that location is the connection's \c gcp_region, so a model is
-      never processed outside the location configured for it
+      never processed outside the location configured for it; the location is not checked for a request of the data
+      provider with an address of the caller's own
 
     @par LlmBackendConfig options
 
@@ -130,6 +132,7 @@ POST https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/
       (e.g. \c "gemini-2.0-flash", \c "gemini-2.5-pro")
     - \c provider_options.gcp_project_id (required)
     - \c provider_options.gcp_region (optional): default \c "us-central1"
+    - \c provider_options.gcp_sa_json (optional): the text of the key file; \c gcp_sa_json_path is then ignored
     - \c provider_options.gcp_sa_json_path (optional)
     - \c provider_options.gcp_scopes (optional)
     - \c provider_options.gcp_quota_project_id (optional): billing/quota project
@@ -213,6 +216,14 @@ provider.deleteCachedContent(cache.name);
 
     @section vertexairestclientrelnotes Release Notes
 
+    @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
+    - a \c vertex-ai connection uses HTTPS
+    - a \c vertex-ai connection returns the data provider for Vertex AI with the project, the region, the model
+      locations, the quota project, and the credential location of the connection, unless it has an API description
+    - the location of the key file (\c gcp_sa_json_path) of a \c vertex-ai connection is not shown
+    - a \c vertex-ai connection, \c VertexAiLlmProvider, and \c VertexAiEmbedder take the text of the key file with the
+      new option \c gcp_sa_json
+
     @subsection vertexairestclient_v1_4 VertexAiRestClient v1.4
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()", and
       its method \c createRestClient() is private, as in its base class
@@ -246,6 +257,35 @@ public const DefaultRegion = "us-central1";
 
 #! Default OAuth2 scope for Vertex AI calls
 public const DefaultScopes = ("https://www.googleapis.com/auth/cloud-platform",);
+
+#! Returns the key of a service account that the options of a Vertex AI connection or provider have
+/** @param opts the connection or provider options
+
+    @return the value of \c gcp_sa_json, or @ref nothing if it is not set or empty
+
+    @throw VERTEX-AI-CONFIG-ERROR \c gcp_sa_json is not the JSON key of a service account; the error does not include
+    any part of the value
+
+    @since VertexAiRestClient 1.5
+*/
+public *string sub getServiceAccountKey(*hash<auto> opts) {
+    if (!opts.gcp_sa_json.val()) {
+        return;
+    }
+    if (opts.gcp_sa_json.typeCode() != NT_STRING) {
+        throw "VERTEX-AI-CONFIG-ERROR", "gcp_sa_json must be the text of a service account's JSON key file";
+    }
+    try {
+        GcpAuth::checkServiceAccountKey(opts.gcp_sa_json);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "GCP-AUTH-ERROR") {
+            rethrow;
+        }
+        throw "VERTEX-AI-CONFIG-ERROR", sprintf("gcp_sa_json must be the text of a service account's JSON key file: %s",
+            ex.desc);
+    }
+    return opts.gcp_sa_json;
+}
 
 #! Validates the location options of a Vertex AI connection or provider
 /** @param opts the connection or provider options
@@ -386,6 +426,22 @@ public hash<auto> sub vertexAuthHeaders(string token, *string quota_project_id) 
     return hdr;
 }
 
+#! Checks the address that requests with an access token go to
+/** @param url the address of the client that makes the requests
+
+    @throw VERTEX-AI-CONFIG-ERROR the address has another protocol than HTTPS and is not one of this computer; the
+    error does not include the address
+
+    @since VertexAiRestClient 1.5
+*/
+public sub checkTokenUrl(string url) {
+    hash<UrlInfo> info = parse_url(url);
+    if (info.protocol != "https" && info.host !~ /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/) {
+        throw "VERTEX-AI-CONFIG-ERROR", "requests to Vertex AI use HTTPS: the address of the connection must start "
+            "with \"vertex-ai://\" or \"https://\"";
+    }
+}
+
 #! Vertex AI REST connection (registered under the \c "vertex-ai" scheme)
 public class VertexAiRestConnection inherits RestClient::RestConnection {
     public {
@@ -399,12 +455,16 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                 "service-account JSON key file.",
             "cls": Class::forName("VertexAiRestConnection"),
             "schemes": {"vertex-ai": True},
+            "base_scheme_map": {
+                "https": "vertex-ai",
+            },
             "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "gcp_project_id": <ConnectionOptionInfo>{
                     "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Vertex AI workload",
                     "type": "string",
                     "desc": "GCP project ID (required)",
+                    "preselected": True,
                 },
                 "chat-model": <ConnectionOptionInfo>{
                     "display_name": "Chat model",
@@ -425,6 +485,19 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "multi-region (us or eu), or global location",
                     "default_value": DefaultRegion,
                 },
+                "gcp_sa_json": <ConnectionOptionInfo>{
+                    "display_name": "Service-account key",
+                    "short_desc": "The text of the service account's JSON key file",
+                    "type": "string",
+                    "desc": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud "
+                        "creates for the service account, pasted here.\n\n**A connection needs one of these to sign "
+                        "in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on "
+                        "the server; it is ignored if this option is set\n- a login of the server itself "
+                        "(Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, "
+                        "read only the key's location: a connection for them needs `gcp_sa_json_path`",
+                    "sensitive": True,
+                    "preselected": True,
+                },
                 "gcp_sa_json_path": <ConnectionOptionInfo>{
                     "display_name": "Service-account JSON location",
                     "short_desc": "Location of a service-account JSON key file",
@@ -433,9 +506,12 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "JWT-bearer auth; processed with "
                         "`FileLocationHandler::getTextFileFromLocation()`, so it may "
                         "be a bare path or any registered scheme (ex: "
-                        "`file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); when "
-                        "omitted, Application Default Credentials are used",
+                        "`file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if "
+                        "`gcp_sa_json` is set. Without both, the server needs a login of its own "
+                        "(Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI "
+                        "routes, read the key only from this location",
                     "freeform": True,
+                    "sensitive": True,
                 },
                 "gcp_quota_project_id": <ConnectionOptionInfo>{
                     "display_name": "GCP quota project ID",
@@ -463,7 +539,9 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "desc": "Model names mapped to the Vertex AI location their requests must be processed in, "
                         "for data residency.\n\nA request for a listed model is refused unless its location is "
                         "the connection's `gcp_region`, so a model is never processed outside the location "
-                        "configured for it; use one connection per location.\n\nExample value: "
+                        "configured for it; use one connection per location.\n\nThis is not checked for **Make an API "
+                        "call**, where you give the address yourself: the location in that address applies.\n\nExample "
+                        "value: "
                         "`{\"gemini-2.5-pro\": \"europe-west4\"}`",
                 },
             },
@@ -476,14 +554,45 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                 VertexAiRestClient::ensureVertexUrl(url, options),
                 attributes, options) {
         VertexAiRestClient::checkLocationOptions(options, options.gcp_region ?? DefaultRegion);
+        VertexAiRestClient::getServiceAccountKey(options);
     }
 
     constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
         VertexAiRestClient::checkLocationOptions(config.opts, config.opts.gcp_region ?? DefaultRegion);
+        VertexAiRestClient::getServiceAccountKey(config.opts);
     }
 
     string getType() {
         return "vertex-ai";
+    }
+
+    #! returns a data provider object for this connection
+    /** @param constructor_options any additional constructor options for the data provider
+
+        @return a \c VertexAiDataProvider object with the project, the region, the model locations, the quota project,
+        and the credentials of this connection; without the \c gcp_project_id option, its requests to Vertex AI are
+        refused with \c VERTEX-AI-CONFIG-ERROR; a connection with an API description (options \c swagger,
+        \c openapi3, or \c validator) returns the data provider for this description instead
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
+            # the data provider for the API description of the connection
+            return RestConnection::getDataProvider(constructor_options);
+        }
+        # for restricted code that was lent the connection: its creator's file path options, and no data provider
+        # options that name files (qore#7327)
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
+        # to avoid circular dependencies, this object loads the VertexAiDataProvider module and creates the data
+        # provider object dynamically
+        load_module("VertexAiDataProvider");
+        hash<auto> opts = src.getConnectionOptions(){"gcp_project_id", "gcp_region", "gcp_model_locations",
+            "gcp_quota_project_id", "gcp_sa_json", "gcp_sa_json_path"};
+        if (opts.gcp_sa_json.val() || opts.gcp_sa_json_path.val()) {
+            # the credentials of the connection, also if the caller gives the other option
+            constructor_options -= ("gcp_sa_json", "gcp_sa_json_path");
+        }
+        return create_object("VertexAiDataProvider::VertexAiDataProvider", (constructor_options ?? {}) + opts
+            + {"restclient": getAsync()});
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
@@ -530,6 +639,9 @@ bool sub isVertexTransport(object provider) {
 #! The credential of a Vertex AI object, as the code that creates the object chose it
 final class VertexCredential {
     private:internal {
+        #! The key of a service account, if any
+        *string key;
+
         #! The explicit credential location, if any
         *string location;
 
@@ -543,10 +655,11 @@ final class VertexCredential {
         bool metadata = False;
     }
 
-    constructor(*string location, list<string> scopes) {
+    constructor(*string key, *string location, list<string> scopes) {
+        self.key = key;
         self.location = location;
         self.scopes = scopes;
-        if (!location.val() && mayChooseEnvironment()) {
+        if (!key.val() && !location.val() && mayChooseEnvironment()) {
             default_location = GcpAuth::resolveCredentialLocation();
             metadata = !GcpAuth::adcDisabled();
         }
@@ -567,7 +680,9 @@ final class VertexCredential {
     hash<HttpClientIo::OwnedValueInfo> getToken(bool lent, *hash<auto> trust) {
         hash<GcpAuth::GcpAccessTokenInfo> info;
         *string path = location.val() || !lent ? location : default_location;
-        if (!lent || path.val()) {
+        if (key.val()) {
+            info = GcpAuth::getAccessTokenInfoFromServiceAccountKey(key, scopes, NOTHING, trust);
+        } else if (!lent || path.val()) {
             info = GcpAuth::getAccessTokenInfo(path, scopes, NOTHING, trust);
         } else {
             if (!metadata) {
@@ -633,7 +748,7 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         foreach auto s in (raw_scopes) {
             push scopes, s;
         }
-        credential = new VertexCredential(sa_json_path, scopes);
+        credential = new VertexCredential(getServiceAccountKey(config.provider_options), sa_json_path, scopes);
     }
 
     string getMode() {
@@ -979,6 +1094,7 @@ public class VertexAiLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvid
       (e.g. \c "text-embedding-005", \c "textembedding-gecko@003")
     - \c options.gcp_project_id (required)
     - \c options.gcp_region (optional): default \c "us-central1"
+    - \c options.gcp_sa_json (optional): the text of the key file; \c gcp_sa_json_path is then ignored
     - \c options.gcp_sa_json_path (optional)
     - \c options.gcp_scopes (optional)
 */
@@ -1026,7 +1142,7 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
         foreach auto s in (raw_scopes) {
             push scopes, s;
         }
-        credential = new VertexCredential(sa_json_path, scopes);
+        credential = new VertexCredential(getServiceAccountKey(config.options), sa_json_path, scopes);
         if (exists config.options.dimension) {
             cached_dimension = config.options.dimension;
         }

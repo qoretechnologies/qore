@@ -121,6 +121,15 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
         return fhir;
     }
 
+    #! Returns the REST client for the generic API call of the data provider
+    /** The client has the name \c fhir here, so that it is not found by its member name
+
+        @return the FHIR REST client used for API calls
+    */
+    private *object getRestClientForGenericCallImpl() {
+        return fhir;
+    }
+
     #! Returns the FHIR REST client from direct options
     /** @param options constructor options
 

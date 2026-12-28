@@ -104,6 +104,7 @@ public class GcpAuthTest inherits QUnit::Test {
     constructor() : Test("GcpAuth Test", "1.0") {
         addTestCase("service-account JWT-bearer round-trip",
             \saJwtBearerTest());
+        addTestCase("the text of a service account's key", \serviceAccountKeyTest());
         addTestCase("service-account token cache hits",
             \saCacheTest());
         addTestCase("metadata-server token retrieval",
@@ -590,6 +591,41 @@ public class GcpAuthTest inherits QUnit::Test {
             assertFalse(get_exception_string(ex) =~ /test-refresh-token/);
             assertFalse(get_exception_string(ex) =~ /test-client-secret/);
         }
+    }
+
+    private serviceAccountKeyTest() {
+        string key = ReadOnlyFile::readTextFile(sa_path);
+        hash<auto> key_info = parse_json(key);
+        GcpAuth::clearTokenCache();
+        int calls = token_handler.call_count;
+        hash<GcpAuth::GcpAccessTokenInfo> info = GcpAuth::getAccessTokenInfoFromServiceAccountKey(key,
+            ("cloud-platform",));
+        assertEq("fake-access-token", info.access_token);
+        assertGt(now_us(), info.expires_at);
+        assertEq("urn:ietf:params:oauth:grant-type:jwt-bearer", token_handler.last_grant_type);
+        assertEq(calls + 1, token_handler.call_count);
+        # the text and the file are the same credential
+        assertEq("fake-access-token", GcpAuth::getAccessToken(sa_path, ("cloud-platform",)));
+        assertEq(calls + 1, token_handler.call_count);
+        GcpAuth::getAccessTokenInfoFromServiceAccountKey(key, ("cloud-platform",), {"force_refresh": True});
+        assertEq(calls + 2, token_handler.call_count);
+
+        # another text makes no request and is not shown
+        foreach string text in (key[0..200], "[]", "", make_json(key_info + {"type": "authorized_user"}),
+                make_json(key_info - "private_key"), make_json(key_info + {"client_email": ()}),
+                "{\"private_key\":\"fixture-secret\", BROKEN") {
+            foreach code check in (sub () { GcpAuth::checkServiceAccountKey(text); },
+                    sub () { GcpAuth::getAccessTokenInfoFromServiceAccountKey(text, ("cloud-platform",)); }) {
+                try {
+                    check();
+                    fail("another text was accepted");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("GCP-AUTH-ERROR", ex.err);
+                    assertFalse(ex.desc =~ /fixture-secret|gserviceaccount/, "a part of the text is shown");
+                }
+            }
+        }
+        assertEq(calls + 2, token_handler.call_count);
     }
 
     private invalidCredentialsTest() {

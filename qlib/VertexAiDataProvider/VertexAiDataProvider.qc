@@ -63,10 +63,27 @@ public class VertexAiDataProvider inherits VertexAiDataProviderCommon {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
-            return;
+            # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
+            load_module("RestClientDataProvider");
+            return getSignedProvider(create_object("RestClientDataProvider::RestClientDataProvider", rest)
+                .getChildProvider(name));
         }
         # forward state via a fresh constructor call
-        return cls.newObject(rest, project_id, region, sa_json_path, scopes);
+        return cls.newObject(rest, project_id, region, sa_json_path, scopes, sa_json, model_locations,
+            quota_project_id);
+    }
+
+    #! Returns the data provider for the action "Make an API call", whose requests need the access token, too
+    private *AbstractDataProvider buildGenericApiCallChild() {
+        return getSignedProvider(VertexAiDataProviderCommon::buildGenericApiCallChild());
+    }
+
+    #! Returns a data provider that makes the requests of the given one with the access token
+    private *AbstractDataProvider getSignedProvider(*AbstractDataProvider provider) {
+        return provider
+            ? new VertexAiGeneralRequestDataProvider(provider, rest, project_id, region, sa_json_path, scopes, sa_json,
+                model_locations, quota_project_id)
+            : NOTHING;
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

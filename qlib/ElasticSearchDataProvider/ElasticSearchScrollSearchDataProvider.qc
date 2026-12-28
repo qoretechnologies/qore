@@ -90,8 +90,8 @@ public class ElasticSearchScrollSearchDataProvider inherits ElasticSearchDataPro
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        # Handle clear scroll request
-        if (req.clear && req.scroll_id) {
+        # Handle clear scroll request; the type of the field gives a text
+        if (req.clear == "true" && req.scroll_id) {
             return clearScroll(req.scroll_id);
         }
 

@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateInvoiceDataProvider inherits ZohoInvoiceDataProvid
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateInvoiceRequestDataType();
+        return new ZohoInvoiceUpdateInvoiceRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,16 @@ public class ZohoInvoiceUpdateInvoiceDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.invoice_id ?? invoice_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "invoice_id is required for update operation";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id",
+            (remove req.invoice_id) ?? request_options.invoice_id ?? invoice_id,
+            "update");
+        # the API takes a number that it did not make itself only with this argument
+        string path = "/invoices/" + id;
+        if (req.invoice_number.val()) {
+            path += "?ignore_auto_number_generation=true";
         }
-        hash<auto> response = doPut(sprintf("/invoices/%s", id), req);
+        hash<auto> response = doPut(path, req, org_id);
         return response.invoice;
     }
 

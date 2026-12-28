@@ -602,6 +602,11 @@ public class A2aClient {
         #! Default agent card path
         const AgentCardPath = "/.well-known/agent-card.json";
 
+        #! HTTP status codes that say that a server has nothing at an address
+        /** 501 is the answer of a \c %HttpServer without a handler for the address
+        */
+        const NoCardStatus = (404, 405, 501);
+
         #! JSON-RPC version
         const JsonRpcVersion = "2.0";
     }
@@ -649,6 +654,12 @@ public class A2aClient {
         #! Detected/configured A2A protocol version
         string protocol_version = A2aVersionV03;
 
+        #! True if the agent card must be read before the first call to get the protocol version
+        bool detect_version = False;
+
+        #! Held while the agent card is read for the protocol version
+        Mutex detect_lck();
+
         #! Extra headers for all requests (e.g., auth tokens)
         hash<auto> default_headers;
 
@@ -672,6 +683,12 @@ public class A2aClient {
               response for this time at most, and has no time limit once the server has answered; 0 means no limit
             - \c logger: a LoggerInterface object for logging
             - \c headers: extra default headers as a hash
+            - \c detect_version: if @ref True "True", the first call reads the agent card first, if it has not been
+              read, and uses the protocol version that the card has for the address of the client, or \c "0.3" for an
+              agent that has no card at the addresses of the protocol, and for one whose card is not for this address;
+              if the agent answers with an error, or with something else than a card, the call uses \c "0.3", its error
+              names this answer, too, and the next call reads the card again; if not (the default), calls use the
+              protocol version \c "0.3" until getAgentCard() or setProtocolVersion() is called (since A2aClient 1.9)
             - \c username and \c password: the login sent as HTTP basic authentication, unless the URL has a login or
               the headers have an \c Authorization field
             - \c proxy: the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections of the client
@@ -712,6 +729,7 @@ public class A2aClient {
         timeout = opts.timeout ?? DefaultTimeout;
         logger = opts.logger;
         default_headers = opts.headers ?? {};
+        detect_version = opts.detect_version ? True : False;
         http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
         if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
             default_headers."Authorization" = auth;
@@ -760,23 +778,40 @@ public class A2aClient {
     */
     setProtocolVersion(string version) {
         protocol_version = version;
+        detect_version = False;
     }
 
     #! Retrieves the agent card, trying v1.0 path first then falling back to v0.3
     /** Auto-detects protocol version from the agent card format.
-        If the card has \c supportedInterfaces, protocol version is set to \c "1.0".
+        If the card has \c supportedInterfaces, protocol version is set to the one of the interface with the address of
+        the client, or to \c "1.0" if there is none.
 
         @return the agent card information (always in v0.3 internal format)
 
-        @throw A2A-HTTP-ERROR if the HTTP request fails
-        @throw A2A-AGENT-CARD-ERROR if the response cannot be parsed
+        @throw A2A-HTTP-ERROR the agent answers with an HTTP status other than 2xx; the argument has \c status_code
+        with that status, and \c no_card with @ref True if the agent has no card: both addresses of the card, the one
+        of version 1.0 and the one of 0.3, were answered with 404, 405, or 501
+        @throw A2A-AGENT-CARD-ERROR if the request fails without an answer or the response cannot be parsed; the
+        argument has \c status_code with the HTTP status of the response, if there is one
     */
     hash<auto> getAgentCard() {
+        return readAgentCard(A2aVersionV10);
+    }
+
+    #! Reads the agent card and sets the protocol version
+    /** @param other_version the protocol version if the card has interfaces, but none with the address of the client
+
+        See @ref getAgentCard() for the return value and the exceptions
+    */
+    private:internal hash<auto> readAgentCard(string other_version) {
+        # the status of the response with the card
+        *int status;
         try {
             # Try v1.0 path first
             string card_path = AgentCardPathV10;
             *string response_body;
             bool got_card = False;
+            *int v10_status;
 
             hash<auto> req_headers = {
                 "Accept": MimeTypeJson,
@@ -784,7 +819,9 @@ public class A2aClient {
 
             try {
                 hash<auto> resp = mgr.request(url, "GET", card_path, req_headers);
+                v10_status = resp.status_code;
                 if (resp.status_code >= 200 && resp.status_code < 300) {
+                    status = resp.status_code;
                     response_body = resp.body;
                     got_card = True;
                 }
@@ -797,9 +834,12 @@ public class A2aClient {
                 card_path = AgentCardPath;
                 hash<auto> resp = mgr.request(url, "GET", card_path, req_headers);
                 if (resp.status_code < 200 || resp.status_code >= 300) {
-                    throw "A2A-HTTP-ERROR", sprintf("Failed to get agent card: HTTP %d",
-                        resp.status_code);
+                    throw "A2A-HTTP-ERROR", sprintf("Failed to get agent card: HTTP %d", resp.status_code), {
+                        "status_code": resp.status_code,
+                        "no_card": inlist(v10_status, NoCardStatus) && inlist(resp.status_code, NoCardStatus),
+                    };
                 }
+                status = resp.status_code;
                 response_body = resp.body;
             }
 
@@ -807,12 +847,13 @@ public class A2aClient {
 
             # Auto-detect protocol version from card structure
             if (card.supportedInterfaces) {
-                protocol_version = A2aVersionV10;
+                protocol_version = getInterfaceVersion(card.supportedInterfaces) ?? other_version;
                 # Translate v1.0 card to v0.3 internal format
                 card = a2aTranslateAgentCardToV03(card);
             } else {
                 protocol_version = A2aVersionV03;
             }
+            detect_version = False;
 
             lck.lock();
             on_exit lck.unlock();
@@ -822,7 +863,118 @@ public class A2aClient {
             if (ex.err == "A2A-HTTP-ERROR") {
                 rethrow;
             }
-            throw "A2A-AGENT-CARD-ERROR", sprintf("Failed to get agent card: %s: %s", ex.err, ex.desc);
+            throw "A2A-AGENT-CARD-ERROR", sprintf("Failed to get agent card: %s: %s", ex.err, ex.desc),
+                (status ? {"status_code": status} : NOTHING);
+        }
+    }
+
+    #! Returns the protocol version of the interface with the address of the client, if the agent card has one
+    /** Each interface of a card has an address and a version of its own.  A server can have more than one name, so that
+        an interface with the same path is enough, but one on the same server comes first.  A card is read from the root
+        of the server: it belongs to a client that has this address, whatever the addresses of its interfaces are
+
+        @param interfaces the interfaces in the card, the preferred one first
+
+        @return the version, or @ref nothing if the card has no interface for the client
+    */
+    private:internal *string getInterfaceVersion(softlist<auto> interfaces) {
+        *hash<string, string> own = getEndpoint(url);
+        *string version;
+        int best = 0;
+        foreach auto i in (interfaces) {
+            # the client uses JSON-RPC
+            if (i.typeCode() != NT_HASH || (exists i.protocolBinding && i.protocolBinding != "JSONRPC")) {
+                continue;
+            }
+            *hash<string, string> endpoint = getEndpoint(i.url);
+            if (!own || !endpoint) {
+                continue;
+            }
+            int match = endpoint.path == own.path
+                ? (endpoint.server == own.server ? 3 : 2)
+                : (own.path == "" ? 1 : 0);
+            if (match > best) {
+                best = match;
+                version = i.protocolVersion.toString() =~ /^0(\.|$)/ ? A2aVersionV03 : A2aVersionV10;
+            }
+        }
+        return version;
+    }
+
+    #! Returns the server and the path of an address to compare them, or @ref nothing if it is no address
+    private:internal static *hash<string, string> getEndpoint(auto address) {
+        if (address.typeCode() != NT_STRING) {
+            return;
+        }
+        try {
+            hash<UrlInfo> info = parse_url(address);
+            if (!info.host.val()) {
+                return;
+            }
+            string path = info.path ?? "";
+            path =~ s/\/+$//;
+            return {
+                "server": sprintf("%s:%d", info.host.lwr(), info.port ?? (info.protocol == "http" ? 80 : 443)),
+                "path": path,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PARSE-URL-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Reads the agent card if the client must use the protocol version of the agent and does not know it yet
+    /** Concurrent first calls read the card once.  An agent can be used without a card: if it has none at the addresses
+        of the protocol, its calls use version 0.3, and the card is not asked for again.  After any other answer without
+        a card, such as a refused login, the call uses version 0.3, too, and the next call asks for the card again.  An
+        error without an answer is raised
+
+        @return the reason why the version of the agent is not known, if this is to be told if the call fails
+    */
+    private:internal *string detectProtocolVersion() {
+        if (!detect_version) {
+            return;
+        }
+        detect_lck.lock();
+        on_exit detect_lck.unlock();
+        # another thread can have read it while this one waited
+        if (!detect_version) {
+            return;
+        }
+        try {
+            readAgentCard(A2aVersionV03);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!ex.arg.status_code) {
+                rethrow;
+            }
+            if (!ex.arg.no_card) {
+                logDebug("the agent card cannot be read; using version %y", protocol_version);
+                return ex.desc;
+            }
+            logDebug("the agent has no card at the addresses of the protocol; using version %y", protocol_version);
+            detect_version = False;
+        }
+    }
+
+    #! Makes a call with the protocol version of the agent
+    /** @param call makes the call
+
+        @return the return value of the call
+    */
+    private:internal auto callWithVersion(code<auto ()> call) {
+        *string reason = detectProtocolVersion();
+        if (!reason) {
+            return call();
+        }
+        try {
+            return call();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err !~ /^A2A-/) {
+                rethrow;
+            }
+            rethrow ex.err, sprintf("%s (version %s of the protocol was used, as the agent card could not be read: %s)",
+                ex.desc, protocol_version, reason), ex.arg;
         }
     }
 
@@ -836,10 +988,13 @@ public class A2aClient {
     }
 
     #! Sends a message to the agent
-    /** @param msg the message to send, must include \c role and \c parts
-        @param config optional configuration including \c contextId, \c metadata, etc.
+    /** @param msg the message to send, must include \c role and \c parts; each part gives its type as \c kind, as in
+        the protocol, or as \c type
+        @param config optional configuration including \c contextId, \c metadata, etc.; the context ID is sent in the
+        message, where the protocol has it
 
-        @return the task resulting from the message
+        @return the answer of the agent: the task resulting from the message with \c kind \c "task", or a message with
+        \c kind \c "message" from an agent that answers without a task
 
         @throw A2A-ERROR if the JSON-RPC call fails
     */
@@ -854,7 +1009,9 @@ public class A2aClient {
         if (config) {
             params += config;
         }
-        return doRpcCall("message/send", params);
+        hash<auto> rv = doRpcCall("message/send", params);
+        # protocol version 1.0 has no "kind", and some agents leave it out
+        return !rv || rv.kind ? rv : rv + {"kind": rv.status ? "task" : "message"};
     }
 
     #! Sends a message with SSE streaming for real-time updates
@@ -948,52 +1105,72 @@ public class A2aClient {
     /** @param task_id the task ID
         @param config the push notification configuration
 
-        @return the result of the operation
+        @return the result of the operation with the task ID as \c id and the ID of the configuration as
+        \c pushNotificationConfigId, if the agent gives one
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> setPushNotificationConfig(string task_id, hash<auto> config) {
-        return doRpcCall("tasks/pushNotificationConfig/set", {
+        # the protocol has the task ID as "taskId" here, unlike in the other calls; the agents of the A2aServerHandler
+        # module read "id"
+        return getPushNotificationResult(task_id, doRpcCall("tasks/pushNotificationConfig/set", {
+            "taskId": task_id,
             "id": task_id,
             "pushNotificationConfig": config,
-        });
+        }));
     }
 
     #! Gets push notification configuration for a task
     /** @param task_id the task ID
 
-        @return the push notification configuration
+        @return the push notification configuration as \c pushNotificationConfig with the task ID as \c id and the ID
+        of the configuration as \c pushNotificationConfigId, if the agent gives one
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> getPushNotificationConfig(string task_id) {
-        return doRpcCall("tasks/pushNotificationConfig/get", {"id": task_id});
+        return getPushNotificationResult(task_id,
+            doRpcCall("tasks/pushNotificationConfig/get", {"id": task_id}));
     }
 
     #! Lists push notification configurations for a task
     /** @param task_id the task ID
 
-        @return list of push notification configurations
+        @return a hash with the task ID as \c id and the list of push notification configurations as
+        \c pushNotificationConfigs
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> listPushNotificationConfigs(string task_id) {
-        return doRpcCall("tasks/pushNotificationConfig/list", {"id": task_id});
+        return getPushNotificationResult(task_id,
+            doRpcCall("tasks/pushNotificationConfig/list", {"id": task_id}));
     }
 
     #! Deletes push notification configuration for a task
     /** @param task_id the task ID
         @param push_id the push notification config ID to delete
 
-        @return the result of the operation
+        @return the result of the operation with the task ID as \c id
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> deletePushNotificationConfig(string task_id, string push_id) {
-        return doRpcCall("tasks/pushNotificationConfig/delete", {
+        return getPushNotificationResult(task_id, doRpcCall("tasks/pushNotificationConfig/delete", {
             "id": task_id,
             "pushNotificationConfigId": push_id,
-        });
+        }));
+    }
+
+    #! Returns the result of a call for push notification configurations with the same keys for every agent
+    /** An agent answers as the protocol says, ex: with \c taskId and \c null for a deleted configuration, or as the
+        agents of the A2aServerHandler module do, with \c id and \c pushNotificationConfigId
+    */
+    private:internal static hash<auto> getPushNotificationResult(string task_id, hash<auto> result) {
+        hash<auto> rv = {"id": task_id} + result;
+        if (!rv.pushNotificationConfigId && rv.pushNotificationConfig.id) {
+            rv.pushNotificationConfigId = rv.pushNotificationConfig.id;
+        }
+        return rv;
     }
 
     #! Sets a callback fired for each event received on a streaming call
@@ -1141,6 +1318,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         # first: the destructor also runs if the rest fails, and must not close the original's connections
         shared_mgr = True;
         lck = new Mutex();
+        detect_lck = new Mutex();
         closing = new Counter();
         sse_cnt = new Counter();
     }
@@ -1227,6 +1405,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @throw A2A-HTTP-ERROR if the HTTP request fails
     */
     private hash<auto> doRpcCall(string method, *hash<auto> params) {
+        return callWithVersion(auto sub () { return doRpcCallIntern(method, params); });
+    }
+
+    #! Performs a JSON-RPC call with the protocol version of the client; see @ref doRpcCall()
+    private:internal hash<auto> doRpcCallIntern(string method, *hash<auto> params) {
         int id;
         {
             lck.lock();
@@ -1244,6 +1427,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             if (method == "message/send" && params) {
                 params = a2aTranslateSendMessageParamsToV10(params);
             }
+        } else if (method == "message/send" && params) {
+            params = a2aCompleteSendMessageParamsV03(params);
         }
 
         hash<auto> request = {
@@ -1278,15 +1463,24 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
 
             checkRpcError(result);
 
+            # the protocol has a list as the result of this call only: the configurations, each with its task
+            if (method == "tasks/pushNotificationConfig/list" && result.result.typeCode() == NT_LIST) {
+                list<auto> configs = result.result;
+                return {"pushNotificationConfigs": (map $1.pushNotificationConfig ?? $1, configs)};
+            }
+
             hash<auto> rv = result.result ?? {};
 
             # Translate v1.0 response back to v0.3 internal format
             if (protocol_version == A2aVersionV10 && rv) {
-                # v1.0 SendMessageResponse can be either Task or Message (oneof)
-                # Task has "status" field; Message has "message" wrapper or "role" field
+                # v1.0 SendMessageResponse can be either Task or Message (oneof), each in a wrapper: "task" or "message"
+                # some agents answer without the wrapper: Task has "status" field; Message has "role" field
                 if (rv.status) {
                     # Task response — translate states/roles/parts
                     rv = a2aTranslateTaskToV03(rv);
+                } else if (rv.task) {
+                    # Task response wrapped: {"task": {...}} — unwrap and translate
+                    rv = a2aTranslateTaskToV03(rv.task);
                 } else if (rv.message) {
                     # Message response wrapped: {"message": {...}} — unwrap and translate
                     rv = a2aTranslateMessageToV03(rv.message);
@@ -1364,6 +1558,12 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @param on_event callback for each SSE event; receives (event_type, event_data)
     */
     private doRpcStream(string method, hash<auto> params, code<auto (string, hash<auto>)> on_event) {
+        callWithVersion(auto sub () { doRpcStreamIntern(method, params, on_event); });
+    }
+
+    #! Performs a streaming call with the protocol version of the client; see @ref doRpcStream()
+    private:internal doRpcStreamIntern(string method, hash<auto> params,
+            code<auto (string, hash<auto>)> on_event) {
         int id;
         {
             lck.lock();
@@ -1380,6 +1580,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             if (method == "message/stream" && params) {
                 params = a2aTranslateSendMessageParamsToV10(params);
             }
+        } else if (method == "message/stream" && params) {
+            params = a2aCompleteSendMessageParamsV03(params);
         }
 
         hash<auto> request = {

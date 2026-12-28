@@ -125,7 +125,7 @@ public class LemlistDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Makes a GET request to the Lemlist API
-    /** @param path the API path (version=v2 is added automatically by the REST client)
+    /** @param path the API path (the REST client adds version=v2 if the request needs it)
         @param params optional query parameters
         @return the response body
 

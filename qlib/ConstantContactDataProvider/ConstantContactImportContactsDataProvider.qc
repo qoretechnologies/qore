@@ -37,10 +37,11 @@ public class ConstantContactImportContactsRequestDataType inherits HashDataType 
                 "required": True,
             },
             "list_ids": {
-                "type": AutoListOrNothingType,
+                "type": AutoListType,
                 "display_name": "List IDs",
                 "short_desc": "List IDs to add imported contacts to",
                 "desc": "A list of contact list IDs to add the imported contacts to",
+                "required": True,
             },
         };
     }

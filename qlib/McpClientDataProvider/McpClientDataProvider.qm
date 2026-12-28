@@ -36,7 +36,7 @@
 module McpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for MCP servers";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -113,6 +113,11 @@ module McpClientDataProvider {
     @endcode
 
     @section mcpclientdataprovider_relnotes Release Notes
+
+    @subsection mcpclientdataprovider_v1_3 McpClientDataProvider v1.3
+    - the actions "Call tool", "Read resource", "Get prompt", and "Get completion" declare the fields of their forms;
+      before, an application knew these fields only from the data provider of a connection
+    - the description of the action "Ping server" says which protocol versions have a ping
 
     @subsection mcpclientdataprovider_v1_2 McpClientDataProvider v1.2
     - the event provider of sandboxed code registers its callbacks only with a client that its sandbox created; the
@@ -199,6 +204,16 @@ namespace Priv {
             "short_desc": "Execute an MCP tool",
             "desc": "Execute an MCP tool with the provided arguments and return the result",
             "action_code": DPAT_API,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                McpToolCallRequestDataType::Fields{"name",}, {
+                    "preselected": True,
+                    "required": True,
+                },
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                McpToolCallRequestDataType::Fields - "name", {
+                    "preselected": True,
+                },
+            ),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -222,6 +237,10 @@ namespace Priv {
             "desc": "Read content from an MCP resource by URI",
             "action_code": DPAT_API,
             "mutates_state": False,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(McpResourceReadRequestDataType::Fields, {
+                "preselected": True,
+                "required": True,
+            }),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -244,6 +263,16 @@ namespace Priv {
             "desc": "Get a prompt template from the MCP server with arguments",
             "action_code": DPAT_API,
             "mutates_state": False,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                McpPromptGetRequestDataType::Fields{"name",}, {
+                    "preselected": True,
+                    "required": True,
+                },
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                McpPromptGetRequestDataType::Fields - "name", {
+                    "preselected": True,
+                },
+            ),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -266,6 +295,10 @@ namespace Priv {
             "desc": "Get autocompletion suggestions for prompts or resources",
             "action_code": DPAT_API,
             "mutates_state": False,
+            "options": DataProviderActionCatalog::getActionOptionFromFields(McpCompletionRequestDataType::Fields, {
+                "preselected": True,
+                "required": True,
+            }),
         };
 
         push actions, <DataProviderActionInfo>{
@@ -274,7 +307,8 @@ namespace Priv {
             "action": "ping",
             "display_name": "Ping server",
             "short_desc": "Check server connectivity",
-            "desc": "Ping the MCP server to verify connectivity",
+            "desc": "Ping the MCP server to verify connectivity.\n\nThis works only with servers that use a protocol "
+                "version before `2026-07-28`; newer versions have no ping",
             "action_code": DPAT_API,
             "mutates_state": False,
         };

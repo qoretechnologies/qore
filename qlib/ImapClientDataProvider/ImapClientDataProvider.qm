@@ -38,7 +38,7 @@
 module ImapClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for IMAP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -278,6 +278,10 @@ module ImapClientDataProvider {
     The name of the IMAP data provider factory is <b><tt>imap</tt></b>.
 
     @section imapclientdataprovider_relnotes ImapClientDataProvider Release Notes
+
+    @subsection imapclientdataprovider_v1_7 ImapClientDataProvider 1.7
+    - the triggers for new messages and attachments use the options of their forms, ex: \c mailbox, \c criteria,
+      and \c attachment_glob; they watched all messages of the default mailbox
 
     @subsection imapclientdataprovider_v1_6 ImapClientDataProvider 1.6
     - sandboxed code that a data provider was lent to changes the public members of the provider only with data and not

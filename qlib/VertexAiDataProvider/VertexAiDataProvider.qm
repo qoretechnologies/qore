@@ -26,15 +26,15 @@
 %modern
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) VertexAiRestClient >= 1.1
-%requires(reexport) GcpAuth
+%requires(reexport) VertexAiRestClient >= 1.5
+%requires(reexport) GcpAuth >= 1.5
 %requires(reexport) GeminiBodyShape
 %requires RestClientIo
 
 module VertexAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Google Vertex AI — "
         "Gemini :generateContent + Gecko :predict embeddings via regional "
         "endpoints with Application Default Credentials / service-account "
@@ -173,6 +173,18 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section vertexaidataproviderrelnotes Release Notes
+
+    @subsection vertexaidataprovider_v1_2 VertexAiDataProvider v1.2
+    - the actions of the application can be used with \c vertex-ai connections
+    - the new option \c gcp_sa_json takes the text of a service account's key file
+    - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
+    - requests with an address of the caller's own (the action "Make an API call" and the generic paths) are sent with
+      the access token and the quota project of the connection, unless they have an \c Authorization header, or the
+      connection signs in by itself: with a token, a user name, OAuth2, Kerberos, or an \c Authorization header, or with
+      other headers and without the key of a service account; they are sent as they are if neither the connection nor
+      the server has a login
+    - the new options \c gcp_model_locations and \c gcp_quota_project_id work as those of a \c vertex-ai connection
+    - the option \c gcp_project_id is not required with a \c restclient; requests to Vertex AI are refused without it
 
     @subsection vertexaidataprovider_v1_1 VertexAiDataProvider v1.1
     - the region of a connection builds its API URL with VertexAiRestClient::vertexApiUrl(), which checks that
