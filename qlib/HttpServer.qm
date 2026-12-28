@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.34";
+    version = "1.35";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -207,6 +207,43 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     The \c Content-Type of the response, also of the response to a \c HEAD request, gives the type of the body that is
     sent.  A streamed error body (a \c chunked_body or a \c send_callback) is not negotiated: it is sent as it is, so
     a handler that streams text with request data must give its \c Content-Type and escape the text for it.
+
+    @section httpserver_error_fields Header Fields of the Server's Own Error Responses
+
+    A handler's @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest() "preprocessRequest()" or its
+    authenticator can set header fields (for example CORS fields) in the \c "error-response-headers" key of the request
+    context, a hash.  @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "getErrorResponseContextHeaders()"
+    returns them for an error response that the server builds itself; a subclass of the server can override it to give
+    other fields, or none.  They replace fields of the response with the same name, except for \c Date and for those of
+    the message framing, of the connection and of the body, which are ignored: \c Connection, \c Content-Encoding,
+    \c Content-Length, \c Content-Type, \c Keep-Alive, \c Proxy-Connection, \c TE, \c Trailer, \c Transfer-Encoding
+    and \c Upgrade.  If the method raises an exception or gives a field that is not valid (for example a control
+    character in a value), the response is sent without these fields, and the error is logged.
+
+    These fields are added over every HTTP version to:
+    - the responses of @ref HttpServer::HttpServer::sendHttpError() "sendHttpError()"
+    - the error responses to a request that the server refuses before a handler is called: for a request target, a
+      method, an \c Expect field or a body that it does not accept, or if there is no handler for the request (also
+      \c 404 and \c 503 of a listener with handlers of its own)
+    - the \c 406 response to a request that does not accept the event stream of its handler
+    - the error responses for an exception of a handler, and for a handler that sends no response or returns an
+      unknown status code
+
+    They are not added to:
+    - the response that a handler or an authenticator returns, also with an error status
+    - a response that the server sends in the place of a handler's own, as if the handler had returned it: for example
+      if the server is stopping and the request is for a long-lived connection, if the handler's preprocessing or
+      authentication raises an exception, for a status code that cannot be the final response to the request (1xx), or
+      for a handler that needs the socket of its HTTP/1.x request and sends no response through it
+    - the error responses of a handler that answers its requests inline (see
+      @ref HttpServer::AbstractHttpRequestHandler::handleInlineRequest() "handleInlineRequest()")
+    - the error response to a request for another handler on the connection of a persistent session, if that request
+      cannot be run
+    - an error response that the server's response filter gets (see
+      @ref HttpServer::HttpServer::setResponseFilter() "setResponseFilter()"): the filter decides its fields
+    - a response that the server's I/O sends itself: for example to a request whose header cannot be parsed or is over
+      a limit, to an HTTP/1.x request whose body the I/O reads and that does not arrive in time, or if the request
+      cannot be prepared or no thread can serve it
 
     @section httpserver_body_read_memory A Request Body Whose Memory Cannot Be Allocated
 
@@ -543,6 +580,11 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_35 HttpServer 1.35
+    - @ref HttpServer::HttpServer::getErrorResponseContextHeaders() "HttpServer::getErrorResponseContextHeaders()": a
+      server class can decide the header fields that the server's own error responses take from the request context;
+      these fields can no longer replace the framing or the type of the response (see @ref httpserver_error_fields)
 
     @section http1_34 HttpServer 1.34
     - a stop of the host's server that sandboxed code asks for is completed if that code is interrupted meanwhile: with
@@ -1967,6 +2009,23 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
         #! map of HTTP result codes and text messages
         const HttpCodes = HttpServer::HttpCodes;
+
+        #! the fields of the framing, the connection and the body, which the server sets itself in its error responses
+        /** @since HttpServer 1.35
+        */
+        const ErrorResponseManagedFields = {
+            "connection": True,
+            "content-length": True,
+            "content-encoding": True,
+            "content-type": True,
+            "date": True,
+            "keep-alive": True,
+            "proxy-connection": True,
+            "te": True,
+            "trailer": True,
+            "transfer-encoding": True,
+            "upgrade": True,
+        };
 
         #! content-encodings supported; this is a hash to simulate a set with O(ln(n)) access times
         const hash<string, string> ContentEncodings = {
@@ -6132,9 +6191,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         # Merge any response headers stashed by a handler's preprocessRequest() —
         # e.g. CORS headers — so that framework-level errors still return headers
         # the browser needs to read the body
-        if (cx."error-response-headers".typeCode() == NT_HASH) {
-            hdr = mergeResponseHeaders(hdr, cx."error-response-headers");
-        }
+        hdr = mergeResponseHeaders(hdr, getErrorContextFields(cx));
         hdr = http_canonicalize_reply_header_names(hdr);
 
         hdr.Date = getDateHeader();
@@ -9076,6 +9133,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!handler) {
             cx.handler_name = "error";
             rv = noHandlerError(cx, hdr, NOTHING);
+            # as for the other error responses of the server: a response filter decides the fields itself
+            if (!response_filter) {
+                rv.hdr = getErrorContextFields(cx);
+            }
             if (requestBodyUnread(s, cx, hdr)) {
                 cx.close = True;
             }
@@ -10045,6 +10106,72 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
     #! @endcond
 
+    #! Returns the header fields that an error response of the server takes from the request context
+    /** Called for the error responses that the server builds itself; the fields replace those of the response with the
+        same name, except for the fields of the message framing, of the connection and of the body, which are ignored
+        (see @ref httpserver_error_fields).  A subclass can override this method to give fields of its own choice; the
+        response is sent without these fields if it raises an exception or gives a field that is not valid.
+
+        @param cx the request context
+
+        @return the \c "error-response-headers" key of the request context, if it is a hash
+
+        @since HttpServer 1.35
+    */
+    *hash<auto> getErrorResponseContextHeaders(hash<auto> cx) {
+        return cx."error-response-headers".typeCode() == NT_HASH ? cx."error-response-headers" : NOTHING;
+    }
+
+    #! Returns the fields of getErrorResponseContextHeaders() that an error response takes
+    /** The fields that the server sets itself are left out (see ErrorResponseManagedFields).  An exception of an
+        override, or a field that cannot be sent, must not cost the client its response: it is logged, and there are no
+        fields
+    */
+    private:internal *hash<auto> getErrorContextFields(hash<auto> cx) {
+        try {
+            *hash<auto> fields = getErrorResponseContextHeaders(cx);
+            hash<auto> rv = map {$1.key: $1.value}, fields.pairIterator(),
+                !ErrorResponseManagedFields{$1.key.lwr()};
+            # the send of the response would refuse such a field, and there would be no response
+            # (a cancellation of the thread must not take the fields from the response)
+            defer_thread_cancel(sub () {
+                foreach hash<auto> i in (rv.pairIterator()) {
+                    checkErrorContextField(i.key, i.value);
+                }
+            });
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorIntern("cid %d: an error response is sent without the header fields of the request context: %s: %s",
+                cx.id, get_ex_pos(ex), log_get_masked_exception_summary(ex));
+        }
+    }
+
+    #! Raises an exception if the header field cannot be sent; the exception gives neither the name nor the value
+    /** The rules are those of the socket: a name is a token (RFC 9110 section 5.1), and a string value has no control
+        character but the horizontal tab and no NEL character, in its bytes and in UTF-8 (the bytes are sent over
+        HTTP/1.x only, but the rule does not depend on the HTTP version)
+    */
+    private:internal static checkErrorContextField(string name, auto value) {
+        if (name !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+            throw "HTTP-HEADER-ERROR", sprintf("a name of a header field with %d characters is not valid",
+                name.length());
+        }
+        # the socket sends the elements of a list, but does not iterate an object
+        list<auto> values = value.typeCode() == NT_LIST ? value : (value,);
+        foreach auto v in (values) {
+            if (v.typeCode() != NT_STRING) {
+                continue;
+            }
+            # the bytes are compared, as the text does not have to be valid in its encoding
+            string text = v.encoding() == "UTF-8" ? v : convert_encoding(v, "UTF-8");
+            if (force_encoding(v, "ISO-8859-1") =~ /[\x00-\x08\x0a-\x1f\x7f]/
+                || force_encoding(text, "ISO-8859-1") =~ /[\x00-\x08\x0a-\x1f\x7f]|\xc2\x85/) {
+                throw "HTTP-HEADER-ERROR", sprintf("the value of the header field %y has a character that is not "
+                    "valid", name);
+            }
+        }
+    }
+
     # Builds an async error response for the controller to send
     # Builds an async error response to avoid synchronous sends that race with the I/O controller
     hash<HttpAsyncResponseInfo> buildAsyncErrorResponse(int status_code, string msg,
@@ -10065,9 +10192,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # Merge any response headers stashed by a handler's preprocessRequest() —
         # e.g. CORS headers — so that framework-level exceptions during response
         # serialization still return headers the browser needs to read the body
-        if (cx."error-response-headers".typeCode() == NT_HASH) {
-            err_hdr = http_canonicalize_reply_header_names(mergeResponseHeaders(err_hdr,
-                cx."error-response-headers"));
+        if (*hash<auto> cx_hdr = getErrorContextFields(cx)) {
+            err_hdr = http_canonicalize_reply_header_names(mergeResponseHeaders(err_hdr, cx_hdr));
         }
         # an HTTP/1.x connection closed after the response is announced in it (RFC 9112 section 9.6)
         if (close) {
