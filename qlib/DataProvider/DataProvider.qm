@@ -2469,6 +2469,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
     - a change of the options of a shared type that is refused also restores which values the type takes
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
+      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
+      order and each group is upserted with only its own fields (columnar blocks stay as given; see
+      @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"
@@ -2481,14 +2489,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10228">issue 10228</a>)
 
     @section dataprovider_v3_64 DataProvider v3.64
-    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
-      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
-      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
-      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
-      order and each group is upserted with only its own fields (columnar blocks stay as given; see
-      @ref dataprovider_bulk_empty_records)
-      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
     - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
       expressions \c encrypt and \c decrypt use: with an authenticated cipher such as \c "aes256", the value ends with a
       16-byte tag that is checked when it is decrypted, and starts with a random nonce if no initialization vector is

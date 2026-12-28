@@ -262,11 +262,11 @@ module ElasticSearchDataProvider {
       neither of them raises \c ELASTICSEARCH-BULK-ERROR
     - the action \c scroll-search continues with the next page if \c clear is \c false
     - documents can be created and updated with values of all types, ex: numbers, lists, and objects
-
-    @subsection elasticsearchdataprovider_v1_7 ElasticSearchDataProvider v1.7
     - @ref ElasticSearchDataProvider::ElasticSearchBulkOperation "ElasticSearchBulkOperation" now flushes its buffer
       when the field set changes on \c index and \c update operations instead of padding omitted fields with \c null
       (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
+
+    @subsection elasticsearchdataprovider_v1_7 ElasticSearchDataProvider v1.7
     - names of indexes and pipelines, IDs of documents and the values of query arguments are encoded in the URI, so that
       each stays one value; commas and \c "*" in names of indexes are kept; values must be given without URI encoding,
       and a name or ID that is empty, \c "." or \c ".." raises \c PATH-ERROR
