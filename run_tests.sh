@@ -39,7 +39,10 @@ print_usage () {
   echo "                           started that were adopted: with its mark on Linux, in its process group"
   echo "                           elsewhere) are printed, each with its process ID and command line (gdb or"
   echo "                           eu-stack on Linux, sample or lldb on macOS; see QORE_TEST_STACK_TOOLS).  Where"
-  echo "                           perl or setsid is available, the test runs in a process group of its own, and"
+  echo "                           /proc is available, the state of each child thread is printed before capture."
+  echo "                           On Linux with Python 3 this includes up to 4096 bytes from the end of a"
+  echo "                           private ExecModeHarness stderr file. Where perl or setsid is available,"
+  echo "                           the test runs in a process group of its own, and"
   echo "                           the processes left in it are killed once the test"
   echo "                           has ended, as they are when a signal ends the run; otherwise the test is"
   echo "                           signalled alone.  In a run from a terminal, the test is then a background"
@@ -3550,7 +3553,7 @@ runs_stack_tool() {
     case "$1" in
         gdb)
             DEBUGINFOD_URLS= $TIMEOUT_CMD -s KILL $3 gdb -nx -batch -iex "set debuginfod enabled off" -p $2 \
-                -ex "thread apply all bt"
+                -ex "thread 1" -ex "bt" -ex "thread apply all bt"
             ;;
         eu-stack) DEBUGINFOD_URLS= $TIMEOUT_CMD -s KILL $3 eu-stack -p $2 ;;
         lldb) $TIMEOUT_CMD -s KILL $3 lldb --no-lldbinit --batch -p $2 -o "thread backtrace all" -o detach ;;
@@ -3616,6 +3619,37 @@ capture_descendant_stacks() {
     if [ -z "$stack_pids" ]; then
         rm -f "$stack_out"
         return 0
+    fi
+    # Record every child before any attach can stop it or use up the capture budget.
+    for pid in $stack_pids; do
+        print_test_threads "before stack capture" "$pid"
+    done
+    # ExecModeHarness reads its temporary stderr file only after the child returns. Never drain
+    # a pipe or follow a pathname supplied by the child. Pin fd 2 before checking its type and name.
+    if [ -d /proc/self/fd ] && command -v python3 >/dev/null 2>&1; then
+        $TIMEOUT_CMD -s KILL 3 python3 -I -S -c '
+import os, stat, sys
+for pid in sys.argv[1:]:
+    try:
+        fd = os.open("/proc/" + pid + "/fd/2", os.O_PATH)
+        try:
+            path = "/proc/self/fd/" + str(fd)
+            info = os.fstat(fd)
+            name = os.path.basename(os.readlink(path))
+            if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                    and info.st_mode & 0o077 == 0 and info.st_size
+                    and name.startswith("qore-exec-mode-") and name.endswith(".err")):
+                continue
+            with open(path, "rb") as stream:
+                stream.seek(max(0, info.st_size - 4096))
+                data = stream.read(4096)
+            print("*** end of stderr of process %s (ExecModeHarness) ***" % pid)
+            print(data.decode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+' $stack_pids </dev/null 2>/dev/null 4>&-
     fi
     stack_tools=""
     for tool in $TEST_STACK_TOOLS; do
@@ -3927,13 +3961,14 @@ event $1
         # a background compile thread that got no CPU for 445 s, at a user-mode address in LLVM).  It cannot fail the
         # watchdog: a file that ends or goes away while it is read is skipped.
         print_test_threads() {
+            thread_pid=${2:-$test_pid}
             proc=${QORE_TEST_PROC:-/proc}
-            if [ ! -d "$proc/$test_pid/task" ]; then
+            if [ ! -d "$proc/$thread_pid/task" ]; then
                 return 0
             fi
             ticks=`getconf CLK_TCK 2>/dev/null`
-            echo "*** threads of process $test_pid $1 (state, CPU time in 1/${ticks:-100} s, kernel wait channel) ***"
-            for task in "$proc/$test_pid"/task/*; do
+            echo "*** threads of process $thread_pid $1 (state, CPU time in 1/${ticks:-100} s, kernel wait channel) ***"
+            for task in "$proc/$thread_pid"/task/*; do
                 stat=`cat "$task/stat" 2>/dev/null` || continue
                 wchan=`cat "$task/wchan" 2>/dev/null`
                 # the command name is between the first "(" and the last ")", and may contain either
@@ -3955,6 +3990,10 @@ event $1
                         substr(s, first + 1, last - first - 1), f[1], f[12], f[13], wchan
                 }' 2>/dev/null
             done
+            # Machine pressure and cgroup counters belong to the test snapshot only.
+            if [ -n "$2" ]; then
+                return 0
+            fi
             for resource in cpu memory io; do
                 if [ -r "$proc/pressure/$resource" ]; then
                     echo "    pressure $resource: `tr '\n' ' ' < "$proc/pressure/$resource" 2>/dev/null`"
