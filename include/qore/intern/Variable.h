@@ -1709,6 +1709,8 @@ private:
         //! value that the write stores holds no list or hash that a weak reference designates, and the lists and hashes
         //! that weak references in it designate are marked (qore#9701); no work of the destructor
         ColdLentPath = 4096,
+        //! the new container has several alternatives, to be resolved by the next step or store
+        ColdUnionChoice = 8192,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakWriteLocked,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
@@ -1753,7 +1755,9 @@ private:
     const AbstractQoreNode* removal_container = nullptr;
 
     //! Creates a list for an indexed write, preserving a union slot for rollback (qore#9993)
-    DLLLOCAL QoreListNode* vivifyList();
+    DLLLOCAL QoreListNode* vivifyList(size_t index);
+    DLLLOCAL void trackUnionContainer(const QoreUnionTypeInfo* alternatives);
+    DLLLOCAL int selectUnionContainer(const QoreValue* value, qore_type_t next);
 
     //! an entry created while navigating to the lvalue target
     /** a container entry (a hash key or list elements) or a container created for an lvalue slot that had no
@@ -1774,7 +1778,11 @@ private:
         QoreLValueGeneric* slot_val = nullptr;
         //! the value slot that received a new container, if any
         QoreValue* slot_qv = nullptr;
-        //! the alternative replaced by a list in a union slot (qore#9993)
+        //! restore a newly created union member if its operation fails (even after selection)
+        bool rollback_on_error = false;
+        //! the choices for the first store into this container, consumed before descending
+        const QoreUnionTypeInfo* alternatives = nullptr;
+        //! the alternative replaced by a container in a union slot (qore#9993)
         std::unique_ptr<ValueHolder> previous;
     };
     typedef std::vector<VivifiedEntry> vivvec_t;
@@ -2889,9 +2897,8 @@ public:
     //! records the declared type of a reference that was resolved on the path and names the current value (qore#6435)
     DLLLOCAL void noteReferenceType(const QoreTypeInfo* ti);
 
-    //! returns true if a slot that navigation added to a list whose element type does not take NOTHING still holds
-    //! NOTHING: such a list cannot hold NOTHING (qore#6435); defined inline in Variable.cpp, so only usable there
-    DLLLOCAL inline bool vivifiedTypedListHole() const;
+    //! A list hole, unresolved union or failed creation must not outlive the operation.
+    DLLLOCAL inline bool incompleteVivification() const;
 
     //! Enters the Program of a reference that the lvalue is reached through until the lvalue has been used
     /** The Program's teardown waits until the helper is destroyed, so that it cannot release the variable while the
@@ -4242,9 +4249,6 @@ DLLLOCAL bool qore_weak_value_may_wrap(qore_type_t value_type);
     (qore#7589)
 */
 DLLLOCAL bool qore_lvalue_vivifies_untyped_list(const QoreTypeInfo* ti);
-
-//! Returns the sole list alternative of a union, or nullptr if absent or ambiguous (qore#9993)
-DLLLOCAL const QoreTypeInfo* qore_union_list_member(const QoreTypeInfo* ti);
 
 //! Assigns a value through the reference that an element of a container holds, as the AST interpreter assigns an
 //! element that holds a reference (LValueHelper::doLValue() follows it; qore#6661)
