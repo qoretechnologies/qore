@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.12";
+    version = "1.13";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -155,7 +155,7 @@ list: (2 elements)
       - \c "index": gives current index/count of the row. The initial int value is the start offset. So value 0 means that mapped values will be: 0, 1, ..., N; 1 means: 1, 2, ..., N; etc.
       - \c "date_format": gives the format for converting an input string to a date; see @ref date_formatting for the format of this string; note that this also implies \c "type" = \c "date"
       - \c "default": gives a default value for the field in case no input or translated value is provided
-      - \c "mand": assign to boolean @ref True "True" if the field is mandatory and an exception should be thrown if no input data is supplied
+      - \c "mand": assign to boolean @ref True "True" if the field is mandatory; if there is no value for the field, a \c TYPE-VALUE-ERROR exception is thrown, as the type of a mandatory field does not accept @ref nothing
       - \c "maxlen": an integer giving the maximum output string field length in bytes
       - \c "name": the value of this key gives the name of the input field; only use this if the input record name is different than the output field name; note that if this value contains <tt>&quot;.&quot;</tt> characters and the \a allow_dot option is not set (see @ref mapperoptions), then the value will be treated like \c "struct" (the \c "struct" key value will be created automatically); cannot be used with the \c "constant" or \c "index" keys
       - \c "number_format": gives the format for converting an input string to a number; see @ref Qore::parse_number() for the format of this string; note that this also implies \c "type" = \c "number"
@@ -212,8 +212,8 @@ list: (2 elements)
       notation indicates a multi-level hash) and each value is an optional hash describing the output field taking a
       subset of @ref mapperkeys "mapper field hash keys" as follows:
       - \c "desc": a description of the output field
-      - \c "mand": @ref True "True" if the field is mandatory and an exception should be thrown if no input data
-        is supplied
+      - \c "mand": @ref True "True" if the field is mandatory; if there is no value for the field, a
+        \c TYPE-VALUE-ERROR exception is thrown
       - \c "maxlen": an integer giving the maximum length of a string field in bytes
       - \c "type": this gives the output field type, can be:
         - \c "date": date/time field
@@ -350,6 +350,25 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     runtime options duplicate existing functionality and are confusing and error-prone to use.
 */
 /** @page mapperrelnotes Release Notes
+
+    @section mapperv1_13 Mapper v1.13
+    - a mapping that gives the input field with the name of the output field in the \c "name" key, or as a string, is
+      processed like any other mapping: the type, \c "maxlen", \c "mand", \c "default", \c "type_options" and the
+      runtime keys of the field, its type in the output definition or of the output data provider, and the
+      \c "empty_strings_to_nothing" option were ignored, and the input value was copied; only a field that has nothing
+      to check or convert is copied now
+      (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
+    - a default value in @ref Mapper::Mapper::mapBulk() "Mapper::mapBulk()" for a field without a type is used if it has
+      another type than the values of the input, or if there is no value at all; \c RUNTIME-TYPE-ERROR was raised
+      (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
+    - @ref Mapper::Mapper::mapBulk() "Mapper::mapBulk()" gives the output fields in the order of the mapping or of the
+      output description, as @ref Mapper::Mapper::mapData() "Mapper::mapData()" does, whatever the mapping of each field
+      and the values are; copied fields came first and constant values last
+      (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
+    - many records in one call with a different number of values in a field that takes the input field with its own name
+      raise \c MAPPER-FIELD-LIST-ERROR, as for every other field, and so does the \c "ignore_missing_input" option for
+      such a field; the values were copied, so the result had fields with different numbers of values
+      (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
 
     @section mapperv1_12 Mapper v1.12
     - fixed @ref Mapper::Mapper "Mapper" with \c output_provider_bulk losing the last block of records in a
@@ -723,6 +742,36 @@ public class Mapper inherits DataProvider::AbstractDataProcessor {
             "empty_strings_to_nothing": True, # should be set as a transformation option
         };
 
+        #! the keys of a mapping that allow the value of the input field with the same name to be copied as it is
+        /** @since %Mapper 1.13
+        */
+        const hash<string, bool> PlainCopyKeys = {
+            "name": True,
+        };
+
+        #! the keys of a mapping whose only checks are those of the type and the length of the value
+        /** @since %Mapper 1.13
+        */
+        const hash<string, bool> DirectCheckKeys = PlainCopyKeys + {
+            "type": True,
+            "mand": True,
+            "maxlen": True,
+            "trunc": True,
+        };
+
+        #! the Qore types whose values are taken as they are by a field with such a type, by type code
+        /** @since %Mapper 1.13
+        */
+        const hash<string, string> DirectTypeNames = {
+            NT_STRING: "string",
+            NT_INT: "int",
+            NT_BOOLEAN: "bool",
+            NT_DATE: "date",
+            NT_BINARY: "binary",
+            NT_FLOAT: "float",
+            NT_NUMBER: "number",
+        };
+
         #! output option keys
         const hash<string, bool> OutputKeys = {
             "desc": True,
@@ -733,6 +782,19 @@ public class Mapper inherits DataProvider::AbstractDataProcessor {
 
         #! the input and output record type
         static Type recordType("hash<string, AbstractDataField>");
+
+        #! the list and hash types that check many values in one call, by type code
+        /** They convert a value as the type itself does: @ref null to no value if there can be none, and other numbers
+            for \c float and \c number
+
+            @since %Mapper 1.13
+        */
+        static hash<string, hash<string, Type>> DirectTypes = map {$1: {
+            "list": new Type("list<" + DirectTypeNames{$1} + ">"),
+            "optional_list": new Type("list<*" + DirectTypeNames{$1} + ">"),
+            "hash": new Type("hash<string, " + DirectTypeNames{$1} + ">"),
+            "optional_hash": new Type("hash<string, *" + DirectTypeNames{$1} + ">"),
+        }}, keys DirectTypeNames;
     }
 
     private {
@@ -860,6 +922,23 @@ public class Mapper inherits DataProvider::AbstractDataProcessor {
 
         #! map of fields to be mapped 1:1 input -> output
         hash<auto> identh;
+
+        #! the checks of fields that take the value of the input field with the same name, by field name
+        /** @see setDirectCheck()
+        */
+        hash<auto> directh;
+
+        #! the fields in @ref directh by the type of their values
+        /** Each value is a hash with the keys \c "keys" (the field names), \c "code", \c "optional" and
+            \c "hash_type" (the type that checks all fields in one call)
+        */
+        hash<auto> direct_groups;
+
+        #! the maximum lengths of the values of the fields in @ref directh that have one
+        hash<string, int> direct_maxlen;
+
+        #! the fields that are processed one by one: the keys of @ref mapd without those of @ref directh
+        list<string> singlel();
 
         #! list of fields to be mapped 1:1 input -> output
         *list<auto> identl;
@@ -1566,6 +1645,7 @@ Mapper mapv(DataMap);
         if (rconsth) {
             mapd -= keys rconsth;
         }
+        singlel = keys (mapd - keys directh);
     }
 
     #! convert a field definition to a hash if possible
@@ -1771,11 +1851,6 @@ Mapper mapv(DataMap);
                 fh.struct = splitDottedFields(remove fh.name);
             } else if (structured_input) {
                 processStructuredInputField(k, fh.name, \fh.struct);
-            } else {
-                # add to ident list if the input and output fields are identical
-                if (fh.name == k && !fh.date_format && !fh.number_format && !fh.trunc && !trunc_all && !fh.subclass
-                    && !fh.code)
-                    identh{k} = True;
             }
         } else if (fh.runtime) {
             # a UTF-16 key that is not valid in its encoding cannot be registered, and raised
@@ -2067,7 +2142,210 @@ Mapper mapv(DataMap);
             mapo{k} = NOTHING;
         }
 
+        # the values of such a field are copied for all fields at once, without a call for each field
+        if (isPlainCopy(k, fh, field)) {
+            identh{k} = True;
+        } else {
+            setDirectCheck(k, fh, field);
+        }
+
         fh.field = field;
+    }
+
+    #! Returns @ref True if the value of an output field is the value of the input field with the same name as it is
+    /** Such a field has no check, conversion or default value.
+
+        @param k the name of the output field
+        @param fh the processed mapping of the field
+        @param field the description of the output field
+
+        @return @ref True if the value of the field can be copied
+
+        @since %Mapper 1.13
+    */
+    private:internal bool isPlainCopy(string k, hash<auto> fh, AbstractDataField field) {
+        # the keys that allow the copy are listed, so a key that is not known here is processed
+        if (fh.name != k || structured_input || (fh - keys PlainCopyKeys)) {
+            return False;
+        }
+        # the conversions and checks that mapFieldIntern() makes
+        return !field.hasType() && !exists field.getDefaultValue()
+            && !(field.getOptionValue("string.max_size_chars") > 0)
+            && !(field.getOptionValue("string.empty_to_nothing") ?? global_transform_opts."string.empty_to_nothing");
+    }
+
+    #! Stores the checks of an output field that takes the value of the input field with the same name
+    /** Values that pass these checks are taken as they are; every other value is processed by @ref mapFieldIntern(),
+        which would return the same value for those that pass.
+
+        @param k the name of the output field
+        @param fh the processed mapping of the field
+        @param field the description of the output field
+
+        @since %Mapper 1.13
+    */
+    private:internal setDirectCheck(string k, hash<auto> fh, AbstractDataField field) {
+        if (fh.name != k || structured_input || (fh - keys DirectCheckKeys) || !field.hasType()
+            || exists field.getDefaultValue()
+            || (field.getOptionValue("string.empty_to_nothing") ?? global_transform_opts."string.empty_to_nothing")) {
+            return;
+        }
+        *hash<string, bool> direct_types = field.getType().getDirectTypeHash();
+        # no value can be missing input
+        bool optional = direct_types{NT_NOTHING}.val() && !ignore_missing_input;
+        *list<int> codes = map $1.toInt(), keys direct_types, $1.toInt() != NT_NOTHING;
+        # a hash can have an XML CDATA value; most types take the values of one type as they are
+        if (codes.size() != 1 || !DirectTypeNames{codes[0]}) {
+            return;
+        }
+        string type_name = DirectTypeNames{codes[0]};
+        directh{k} = {
+            "code": codes[0],
+            "lists": {"list<" + type_name + ">": True} + (optional ? {"list<*" + type_name + ">": True} : NOTHING),
+            "list_type": DirectTypes{codes[0]}{optional ? "optional_list" : "list"},
+        };
+        string group = type_name + (optional ? "-optional" : "");
+        if (!direct_groups{group}) {
+            direct_groups{group} = {
+                "keys": (),
+                "code": codes[0],
+                "optional": optional,
+                "hash_type": DirectTypes{codes[0]}{optional ? "optional_hash" : "hash"},
+            };
+        }
+        direct_groups{group}.keys += k;
+        if ((*int maxlen = field.getOptionValue("string.max_size_chars")) > 0) {
+            direct_maxlen{k} = maxlen;
+        }
+    }
+
+    #! Returns the values of a field of many records if they all pass the checks of the field
+    /** @param v the values
+        @param check the checks of the field; see setDirectCheck()
+        @param maxlen the maximum length of a value, if any
+
+        @return the values, or @ref nothing if a value needs the processing of the field
+
+        @since %Mapper 1.13
+    */
+    private:internal static *list<auto> getDirectList(list<auto> v, hash<auto> check, *int maxlen) {
+        if (!check.lists{v.fullType()}) {
+            try {
+                # checks all values in one call and converts them as the processing of the field does
+                v = check.list_type.acceptsValue(v);
+            } catch (hash<ExceptionInfo> ex) {
+                # the processing of the field raises the error of a value that is refused
+                return;
+            }
+        }
+        if (maxlen) {
+            # only strings have a maximum length; the size of a value whose type is known is found faster
+            int max = maxlen;
+            foreach *string e in (v) {
+                if (e.size() > max) {
+                    return;
+                }
+            }
+        }
+        return v;
+    }
+
+    #! Checks that a list of values of an output field can be used for a batch of records
+    /** @param key the name of the output field
+        @param v the values
+        @param list_size the number of records in the batch
+
+        @throw MAPPER-FIELD-LIST-ERROR the number of values is not the number of records, or the
+        \c "ignore_missing_input" option is set
+
+        @since %Mapper 1.13
+    */
+    private checkFieldList(string key, list<auto> v, int list_size) {
+        if (list_size != v.size()) {
+            error2("MAPPER-FIELD-LIST-ERROR", "field %s value passed is the list %s with length %d - the "
+                "input batch length expected is %d", DataProvider::AbstractDataProvider::getErrorName(key),
+                DataProvider::AbstractDataProvider::getErrorValue(v), v.size(), list_size);
+        }
+        if (ignore_missing_input) {
+            error2("MAPPER-FIELD-LIST-ERROR", "cannot use the \"ignore_missing_input\" option with bulk input");
+        }
+    }
+
+    #! Returns the fields of a batch of records that are copied as they are
+    /** @param rec the input records
+        @param list_size the number of records in \a rec
+
+        @return the values of the fields that are copied
+
+        @throw MAPPER-FIELD-LIST-ERROR see @ref checkFieldList()
+
+        @since %Mapper 1.13
+    */
+    private *hash<auto> getPlainFields(hash<auto> rec, int list_size) {
+        foreach string k in (identl) {
+            if (rec{k}.typeCode() == NT_LIST) {
+                checkFieldList(k, rec{k}, list_size);
+            }
+        }
+        return rec{identl};
+    }
+
+    #! Returns the output of a batch of records with its fields in the order of the output of one record
+    /** The fields are processed in groups, so they are not made in this order.
+
+        @param h the output records
+
+        @return the output records with the fields in the order of the output description or of the mapping
+
+        @since %Mapper 1.13
+    */
+    private hash<auto> orderFields(hash<auto> h) {
+        return h{keys mapo} + h;
+    }
+
+    #! Maps all fields that are not copied or constant
+    /** @param h the output record or records
+        @param rec the input record or records
+        @param do_list @ref True if \a rec has lists of values
+        @param list_size the number of records in \a rec if \a do_list is @ref True
+
+        @since %Mapper 1.13
+    */
+    private mapFields(reference<hash<auto>> h, hash<auto> rec, bool do_list, int list_size) {
+        *hash<string, bool> single;
+        if (do_list) {
+            foreach hash<auto> i in (directh.pairIterator()) {
+                auto v = rec{i.key};
+                # a list that is refused for its size or the options is processed below, which raises the error
+                if (v.typeCode() == NT_LIST && v.size() == list_size && !ignore_missing_input
+                    && (v = Mapper::getDirectList(v, i.value, direct_maxlen{i.key}))) {
+                    h{i.key} = v;
+                } else {
+                    single{i.key} = True;
+                }
+            }
+        } else {
+            foreach hash<auto> group in (direct_groups.iterator()) {
+                *hash<auto> v = rec{group.keys};
+                # a mandatory field without a value is not in the slice
+                if (group.optional || v.size() == group.keys.size()) {
+                    try {
+                        # checks all fields in one call and converts them as the processing of the field does
+                        h += group.hash_type.acceptsValue(v);
+                        continue;
+                    } catch (hash<ExceptionInfo> ex) {
+                        # at least one of the fields needs its processing below, which raises the error of a value that
+                        # is refused
+                    }
+                }
+                h += v;
+                single += map {$1: True}, group.keys, rec{$1}.typeCode() != group.code
+                    && (exists rec{$1} || !group.optional);
+            }
+            single += map {$1.key: True}, direct_maxlen.pairIterator(), rec{$1.key}.size() > $1.value;
+        }
+        map mapFieldIntern(\h, $1, rec, do_list, list_size), singlel;
+        map mapFieldIntern(\h, $1, rec, do_list, list_size), keys single;
     }
 
     #! verifies a timezone constructor option
@@ -2586,7 +2864,7 @@ Mapper mapv(DataMap);
 
         @return the mapped data as a list of output records
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
     */
@@ -2600,7 +2878,7 @@ Mapper mapv(DataMap);
 
         @return the mapped data as a list of output records
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
     */
@@ -2614,7 +2892,7 @@ Mapper mapv(DataMap);
 
         @return the mapped data as a list of output records
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
     */
@@ -2628,7 +2906,7 @@ Mapper mapv(DataMap);
 
         @return the mapped data as a list of output records
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
     */
@@ -2641,7 +2919,7 @@ Mapper mapv(DataMap);
 
         @return a hash of field values in the target format based on the input data and processed according to the logic in the map hash
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
 
@@ -2667,7 +2945,7 @@ Mapper mapv(DataMap);
 
         @return the mapped data as of output records (type depends on the given records' type)
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
         @throw MAPPER-INPUT-TYPE-ERROR records input type is not acceptable
@@ -2736,7 +3014,9 @@ Mapper mapv(DataMap);
         - flushOutput()
         - discardOutput()
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw MAPPER-FIELD-LIST-ERROR a field has another number of values than the batch has records, or the
+        \c "ignore_missing_input" or \c "submapper" option is used with a list of values
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
     */
@@ -2789,16 +3069,18 @@ Mapper mapv(DataMap);
             # mapBulk() (unlike consth).
 
             # first copy all 1:1 mappings to the output hash
-            if (identl)
-                dh += rec{identl};
+            if (identl) {
+                dh += getPlainFields(rec, rec_list_size);
+            }
 
             # copy all runtime mappings to the output hash
             map dh{$1.key} = m_runtime{$1.value}, rconsth.pairIterator();
 
-            map mapFieldIntern(\dh, $1, rec, True, rec_list_size), keys mapd;
+            mapFields(\dh, rec, True, rec_list_size);
 
             # add constant values to hash
             dh += consth;
+            dh = orderFields(dh);
 
             # write to output provider, if any
             if (!output_suppress_data_provider) {
@@ -2843,7 +3125,7 @@ Mapper mapv(DataMap);
         @return a hash of field values in the target format based on the input data and processed according to the
         logic in the map hash
 
-        @throw MISSING-INPUT a field marked mandatory is missing
+        @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
 
@@ -2872,7 +3154,7 @@ Mapper mapv(DataMap);
             + map {$1.key: m_runtime{$1.value}}, rconsth.pairIterator();
 
         # iterate through dynamic target fields
-        map mapFieldIntern(\h, $1, rec, False, 0), keys mapd;
+        mapFields(\h, rec, False, 0);
 
         # log output before any output provider
         if (do_log_output) {
@@ -3049,15 +3331,7 @@ Mapper mapv(DataMap);
         bool v_is_list = v.typeCode() == NT_LIST;
         if (v_is_list) {
             if (do_list) {
-                if (list_size != v.size()) {
-                    error2("MAPPER-FIELD-LIST-ERROR", "field %s value passed is the list %s with length %d - the "
-                        "input batch length expected is %d", DataProvider::AbstractDataProvider::getErrorName(key),
-                        DataProvider::AbstractDataProvider::getErrorValue(v), v.size(), list_size);
-                }
-                if (ignore_missing_input) {
-                    error2("MAPPER-FIELD-LIST-ERROR", "cannot use the \"ignore_missing_input\" option with bulk "
-                        "input");
-                }
+                checkFieldList(key, v, list_size);
             } else {
                 v_is_list = False;
             }
@@ -3212,7 +3486,8 @@ Mapper mapv(DataMap);
         } else if (exists default_value) {
             # apply default value if it hasn't already been applied
             if (v_is_list) {
-                map v[$#] = default_value, v, !exists $1 || $1 === NULL;
+                # a new list, as the type of the input's list may not allow the default value
+                v = map (!exists $1 || $1 === NULL) ? default_value : $1, v;
             } else if (!exists v) {
                 v = default_value;
             }
