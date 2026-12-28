@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.29";
+    version = "1.30";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,11 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_30 Version 1.30
+    - fixed the renewal of a token with the \c custom_token_* options, which was never requested after a 401 response
+      if the \c oauth2_grant_type option was not set
+      (<a href="https://github.com/qoretechnologies/qore/issues/10151">issue 10151</a>)
 
     @subsection restclientio_v1_29 Version 1.29
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
@@ -8796,7 +8801,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         private hash<auto> getNewTokenIntern() {
             bool has_refresh;
-            string grant_type;
+            *string grant_type;
             bool has_custom_token;
             {
                 AutoReadLock al(config_lock);
@@ -8810,6 +8815,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (has_custom_token) {
                 return customGetTokenIntern();
+            }
+            if (!grant_type.val() || grant_type == "none") {
+                throw "OAUTH2-ERROR", "OAuth2 is not configured; cannot acquire a new token";
             }
             if (grant_type == "authorization_code" || grant_type == "implicit") {
                 throw "OAUTH2-ERROR", sprintf("The current token is invalid; no refresh token is in "
