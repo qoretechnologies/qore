@@ -13,6 +13,7 @@
 %requires Logger
 %requires Mime
 %requires yaml
+%requires json
 %requires DataStreamUtil
 %requires DataStreamClientIo
 %requires DataStreamClient
@@ -268,6 +269,8 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     constructor() : Test("DataStreamEndRecordTest", "1.0", \ARGV) {
         addTestCase("missing Connect end record rejected in both clients", \missingEndRecordTest());
+        addTestCase("the handler keeps the exception argument private", \privateArgumentTest());
+        addTestCase("a remote argument is reported before the exception", \remoteArgumentTest());
         addTestCase("Connect errors from the request handler", \handlerErrorTest());
         addTestCase("Connect requires HTTP 200 in both clients", \httpStatusTest());
         addTestCase("HTTP error status without end record gives the error of the response in both clients",
@@ -407,6 +410,37 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
     }
 
+    privateArgumentTest() {
+        SingleBodyWriteHandler handler({"socketobject": new Socket(),
+            "hdr": {"content-type": ConnectStreamMimeTypeYaml, ConnectProtocolVersionHdr: ConnectProtocolVersionVal}});
+        handler.recv({"data": connect_frame_message(binary(make_yaml({"refuse": True})))});
+        handler.recv({"hdr": NOTHING});
+        hash<auto> response = handler.getResponseHeaderMessage();
+        assertEq(200, response.code);
+        binary body = response.body;
+        assertEq(CONNECT_FLAG_END_STREAM, body[0]);
+        assertEq(body.size(), connect_next_frame_size(body));
+        hash<auto> end = parse_json(body.substr(5).toString("utf-8"));
+        assertEq({"code": "internal", "message": "ORDER-ERROR: order 17 is refused"}, end.error);
+        assertEq({"err": "ORDER-ERROR", "desc": "order 17 is refused"},
+            parse_yaml(parse_base64_string_to_string(end.metadata."qore-error-bin"[0], "utf-8")));
+    }
+
+    remoteArgumentTest() {
+        binary detail = binary(make_yaml({"err": "REMOTE-ERROR", "desc": "refused", "arg": {"id": 3}}));
+        binary record = binary(make_json({"error": {"code": "internal", "message": "refused"},
+            "metadata": {"qore-error-bin": (detail.toBase64(),)}}));
+        list<auto> seen();
+        try {
+            connect_get_end_error(record, True, sub (auto arg) { push seen, arg; });
+            fail("expected a remote error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REMOTE-ERROR", ex.err);
+            assertEq({"id": 3}, ex.arg);
+            assertEq((ex.arg,), seen);
+        }
+    }
+
     handlerErrorTest() {
         Logger logger("ds-single-body-test", LoggerLevel::getLevelError());
         HttpServer::HttpServer server(<HttpServerOptionInfo>{
@@ -432,7 +466,8 @@ l50Xb2GWQesIt9k5jF5IOw==
                         ({"data": strmul("x", 600)}, "/write", "DATASTREAM-RECORD-SIZE-ERROR"),
                         ({"id": 1}, "/write?bad=1", "YAML-PARSER-ERROR")) {
                     string label = sprintf("HTTP %s, async %y, %s", ver, async_client, row[2]);
-                    object client = async_client ? new DataStreamClientIo(opts) : new DataStreamClient(opts + {"ssl_verify_cert": False}, True);
+                    object client = async_client ? new DataStreamClientIo(opts)
+                        : new DataStreamClient(opts + {"ssl_verify_cert": False}, True);
                     int n = 0;
                     *hash<ExceptionInfo> caught;
                     try {
@@ -445,7 +480,7 @@ l50Xb2GWQesIt9k5jF5IOw==
                     assertEq(row[2], caught.err, label);
                     if (row[2] == "ORDER-ERROR") {
                         assertEq("order 17 is refused", caught.desc, label);
-                        assertEq({"order": 17}, caught.arg, label);
+                        assertNothing(caught.arg, label);
                     }
                 }
             }

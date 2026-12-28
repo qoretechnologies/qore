@@ -1737,13 +1737,14 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     #! Returns the error in the end-of-stream record of a Connect stream, or @ref nothing if it has none
     /** @param record the data of the record: a JSON object, or nothing at all
         @param raise_remote raise a DataStream server exception carried in the response's binary metadata
+        @param note_error optional callback for the remote exception argument before raising it
 
         @return the code and the message of the error; \c "unknown" is given for a missing code.  A record that cannot be
         read can have an error, so it gives one as well, which starts with @ref ConnectEndRecordError
 
         @since DataStreamUtil 1.6
     */
-    public *string sub connect_get_end_error(binary record, bool raise_remote = False) {
+    public *string sub connect_get_end_error(binary record, bool raise_remote = False, *code note_error) {
         *hash<auto> remote;
         try {
             string json_str = record.toString("utf-8");
@@ -1774,6 +1775,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 rethrow;
             }
             return sprintf("%s: %s: %s", ConnectEndRecordError, ex.err, ex.desc);
+        }
+        if (note_error) {
+            note_error(remote.arg);
         }
         throw remote.err, remote.desc, remote.arg;
     }
@@ -1835,6 +1839,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; 0 or a
         negative value means no such limit
 
+        @param require_end_record require a final record and raise DataStream exceptions encoded in it
+        @param note_error optional callback for a remote exception argument
+
         The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
         error that it gives, or, without such a record, at the end of the body, with the error
         @ref ConnectTruncatedError if the body ends within a message; after an exception, the error also says if data
@@ -1856,7 +1863,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
             int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0,
-            bool require_end_record = False) {
+            bool require_end_record = False, *code note_error) {
         # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
         int pos = 0;
@@ -1956,7 +1963,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
                     # Check for EndStreamResponse
                     if (flags & CONNECT_FLAG_END_STREAM) {
-                        eod_cb(connect_get_end_error(payload, require_end_record));
+                        eod_cb(connect_get_end_error(payload, require_end_record, note_error));
                         # not after an exception: the end of the body then lets the callback finalize its work
                         done = True;
                         return;

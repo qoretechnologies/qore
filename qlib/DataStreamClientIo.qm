@@ -1950,7 +1950,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 # Check for EndStreamResponse
                 if (flags & CONNECT_FLAG_END_STREAM) {
                     end_record_received = True;
-                    *string err_msg = connect_get_end_error(payload, True);
+                    *string err_msg = connect_get_end_error(payload, True, \RestDiagnostics::noteRemoteError());
                     if (incomplete && !err_msg.val()) {
                         return False;
                     }

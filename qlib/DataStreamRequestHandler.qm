@@ -152,8 +152,8 @@ private nothing recvDataImpl(auto data) {
     with \c DATASTREAM-RECORD-SIZE-ERROR (HTTP 413 for DataStream v1). A Connect message also cannot exceed
     @ref DataStreamUtil::CONNECT_DEFAULT_MAX_MESSAGE_SIZE "CONNECT_DEFAULT_MAX_MESSAGE_SIZE" as it is transferred
     (\c CONNECT-MESSAGE-SIZE-ERROR). A Connect error is sent with HTTP 200 in the end-of-stream record.
-    Its \c qore-error-bin metadata holds a base64-encoded YAML document with the exception's \c err, \c desc
-    and optional \c arg. Both DataStream clients raise that exception.
+    Its \c qore-error-bin metadata holds a base64-encoded YAML document with the exception's \c err and \c desc.
+    The argument of the exception is not sent. Both DataStream clients raise the exception.
 
     A body that the REST handler has deserialized itself (for example JSON or YAML without a DataStream content type) is
     one message with the same limit.
@@ -575,17 +575,10 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             bool sender_failed = send_error.val() && !large;
             string code = large ? "resource_exhausted"
                 : (data_error || sender_failed ? "invalid_argument" : "internal");
-            hash<auto> info = !sender_failed ? ex{"err", "desc", "arg"}
+            # Keep the same public fields as before. The exception argument is private to the server.
+            hash<auto> info = !sender_failed ? ex{"err", "desc"}
                 : {"err": "DATASTREAM-ERROR", "desc": "sender reported an error"};
-            binary detail;
-            try {
-                detail = binary(make_yaml(info));
-            } catch (hash<ExceptionInfo> failure) {
-                if (failure.err == "THREAD-CANCELLED" || failure.err == "PROGRAM-INTERRUPTED") {
-                    rethrow;
-                }
-                detail = binary(make_yaml(info - "arg"));
-            }
+            binary detail = binary(make_yaml(info));
             string json = make_json({
                 "error": {"code": code, "message": sprintf("%s: %s", info.err, info.desc)},
                 "metadata": {"qore-error-bin": (detail.toBase64(),)},

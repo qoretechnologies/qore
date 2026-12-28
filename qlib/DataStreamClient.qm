@@ -616,7 +616,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 answer.given = True;
                 eod_callback(err);
             }, NOTHING, NOTHING,
-                m_max_message_size, getMaxDecodedSize(), 0, True)
+                m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError())
             : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
@@ -817,7 +817,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         # get receive callback with appropriate framing
         code dsrecv_callback = use_connect
             ? connect_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
-                m_max_message_size, getMaxDecodedSize(), 0, True)
+                m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError())
             : ds_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
         # save response header
@@ -1110,7 +1110,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 answer.given = True;
                 eod_callback(err);
             }, NOTHING, NOTHING,
-                m_max_message_size, getMaxDecodedSize(), 0, True)
+                m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError())
             : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
@@ -1625,7 +1625,7 @@ rest.setContentEncoding("gzip");
         code ds_callback = ds_get_recv(recv_data_callback, eod_callback, body_callback, True,
             \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
         code connect_callback = connect_get_recv(recv_data_callback, eod_callback, body_callback,
-            True, m_max_message_size, getMaxDecodedSize(), 0, True);
+            True, m_max_message_size, getMaxDecodedSize(), 0, True, \RestDiagnostics::noteRemoteError());
         # flag to track whether protocol has been selected from response headers
         bool protocol_selected = False;
         # flag to track whether to use Connect for response parsing
