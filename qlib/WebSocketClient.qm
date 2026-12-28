@@ -303,7 +303,7 @@ ws.send("Hello from HTTP/3!");
     - a thread of the client that has not started its work ends without doing it; one that has started keeps the client
       alive until it ends when only the last reference is released; after an explicit \c delete it makes no new
       connection and ends, without an error report, at its next use of the client, while an exception of a callback
-      that it runs is still logged
+      that it runs is still logged, if the client had a logger; without one, it is lost
 
     On any other thread, no callback of the client is running once the destructor has returned.
 
@@ -1324,9 +1324,11 @@ public class WscLibraryThreads {
         }
     }
 
-    #! Takes back the starts whose thread did not run yet, and stops waiting for the others: the client is destroyed
-    #! on a thread that must not wait (see WebSocketClient::onSharedThread())
-    /** Contains no loop, as it can run in cleanup on a cancelled thread */
+    #! Records that nobody waits for the threads anymore: the client is destroyed on a thread that must not wait
+    #! (see WebSocketClient::onSharedThread())
+    /** The starts stay counted.  A thread that has not run its code yet does nothing when it does (see isAbandoned()).
+        Contains no loop, as it can run in cleanup on a cancelled thread
+    */
     synchronized abandonAll() {
         abandoned = True;
     }
