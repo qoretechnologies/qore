@@ -15,7 +15,8 @@
 %requires RestHandler
 %requires reflection
 
-# library code of this test
+# a module of this test; it is not in the process-wide module path, so it is not library code: see
+# RestHandlerAddClassLibrary.qtest for that
 %append-module-path "${SCRIPT_DIR}/add-class-caller"
 %requires AddClassLibrary
 
@@ -57,6 +58,9 @@ class HostTree inherits HostClass {
     }
 }
 
+/*  Each case declares its sandboxed Programs before the objects that hold objects of their classes: the variables are
+    released in the reverse order, so that such an object is released before the Program of its class.
+*/
 public class RestHandlerAddClassCallerTest inherits QUnit::Test {
     private {
         const SandboxCode = "
@@ -134,7 +138,7 @@ auto sub names(object o) { return o.registeredClassNames(); }
         addTestCase("the host's code and a sandbox with restrictions", \restrictedOptionTest());
         addTestCase("a class of the sandbox in a Program of the host", \importedClassTest());
         addTestCase("a module that the sandbox loads by its path", \pathModuleTest());
-        addTestCase("a handler that library code creates", \libraryHandlerTest());
+        addTestCase("a handler that a module creates", \libraryHandlerTest());
         addTestCase("a copy", \copyTest());
         addTestCase("isolation domains", \domainTest());
         addTestCase("a sandbox that trusts its code", \trustedTest());
@@ -338,7 +342,7 @@ object sub make(string n) { return new TenantClass(n); }
         assertEq(("path",), tree.registeredClassNames(), "a constructor of the module");
     }
 
-    #! an object that library code creates for the sandbox is the sandbox's
+    #! an object that a module's code creates for the sandbox is the sandbox's
     libraryHandlerTest() {
         Program p = sandbox();
         object rest = p.callFunction("library_handler");
@@ -427,6 +431,14 @@ object sub make(string n) { return new TenantClass(n); }
         rest.class_hash.free = cls;
         assertNothing(rest.subClass("free", {}), "stored directly by the host");
         assertEq(("direct",), rest.registeredClassNames(), "stored directly by the host: the names");
+
+        # the root: nothing without any class, as before, and an empty list after the last one was removed
+        RestHandler empty();
+        assertNothing(empty.get({}).body, "the root of a handler that never had a class");
+        empty.addClass(new HostClass("only"));
+        assertEq(("only",), empty.get({}).body, "the root");
+        remove empty.class_hash.only;
+        assertEq((), empty.get({}).body, "the root after the last class was removed");
 
         # code of another class reads the hash
         assertEq(("sub",), cls.readList());

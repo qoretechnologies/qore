@@ -1330,6 +1330,15 @@ public namespace RestHandler {
 
             #! True for a copy that restricted code made of an object that is not its own
             *bool copy_of_other;
+
+            #! held while addClass() tests both lists of the object and stores a class in them; see getAddClassLock()
+            /** The destructor of an object that other code stores in @ref class_hash meanwhile can run while it is held:
+                this can stop calls of addClass() for this object, but not for others
+            */
+            *Mutex add_class_lock;
+
+            #! held only while add_class_lock of an object is set, as it is shared by all objects
+            static Mutex add_class_lock_lock();
         }
 
         constructor() {
@@ -1342,6 +1351,8 @@ public namespace RestHandler {
 
         #! A copy that restricted code makes of an object of other code stays an object of that code for addClass()
         copy(AbstractRestClass old) {
+            # the copy gets a lock of its own
+            remove add_class_lock;
             if (!SandboxManager::isRestricted()) {
                 creator_program_id = SandboxManager::getCallerProgramId();
                 remove creator_sandboxed;
@@ -1388,11 +1399,38 @@ public namespace RestHandler {
                 checkAddClassCaller(cls);
             }
             string name = cls.name();
-            if (rest_classes{name} && getServedClass(name)) {
-                throw "RESTHANDLER-ERROR", sprintf("class %y has already been registered with this handler", name);
+            Mutex lck = getAddClassLock();
+            # objects that are out of service are released after the lock, as their destructors are code of others
+            *AbstractRestClass old_added = NOTHING;
+            *AbstractRestClass old_public = NOTHING;
+            {
+                AutoLock al(lck);
+                old_added = rest_classes{name};
+                old_public = class_hash{name};
+                if (old_added && old_added === old_public) {
+                    throw "RESTHANDLER-ERROR", sprintf("class %y has already been registered with this handler",
+                        name);
+                }
+                rest_classes{name} = cls;
+                class_hash{name} = cls;
             }
-            rest_classes{name} = cls;
-            class_hash{name} = cls;
+        }
+
+        #! Returns the lock of the object for addClass()
+        /** It is made when the first class is added, as many REST classes are created for a single request and most of
+            them have no class added
+        */
+        private:internal Mutex getAddClassLock() {
+            if (*Mutex lck = add_class_lock) {
+                return lck;
+            }
+            Mutex made();
+            AutoLock al(add_class_lock_lock);
+            # another thread can have been first
+            if (!add_class_lock) {
+                add_class_lock = made;
+            }
+            return add_class_lock;
         }
 
         #! Returns the names of the classes added with @ref addClass() that are in service, in their order
@@ -1411,13 +1449,14 @@ public namespace RestHandler {
             @since RestHandler 1.19
         */
         private final *AbstractRestClass getServedClass(string name) {
-            # NOTE: subClass() has the same comparison: a change here must be made there too
+            # NOTE: subClass() and addClass() have the same comparison: a change here must be made there too
             *AbstractRestClass cls = rest_classes{name};
             return cls && class_hash{name} === cls ? cls : NOTHING;
         }
 
         #! Returns the classes that were added with @ref addClass() and are in service
-        /** Private, as the objects belong to the code that added them: code of a sandboxed %Program cannot call it
+        /** Private, as the objects belong to the code that added them; a class that inherits this one can call it, also
+            one of a sandboxed %Program, and gets no more than @ref class_hash has
 
             @since RestHandler 1.19
         */
@@ -1440,7 +1479,11 @@ public namespace RestHandler {
         #! Records more about the code that creates the object, if a sandbox restricts it
         private:internal recordRestrictedCreator() {
             creator_sandboxed = SandboxManager::isCallingCodeSandboxed();
-            creator_domain = AbstractRestClass::getCallerDomain();
+            # only the domain of the Program that created the object counts: without a Program, the domain can be that
+            # of the code that entered a trusted build in which code of another sandbox created the object
+            if (exists creator_program_id) {
+                creator_domain = AbstractRestClass::getCallerDomain();
+            }
         }
 
         #! Returns the isolation domain of the %Program of the calling code, if it has exactly one
@@ -1472,7 +1515,7 @@ public namespace RestHandler {
                     || (creator_sandboxed && caller === creator_program_id))) {
                     return;
                 }
-                if (exists creator_domain && creator_domain === AbstractRestClass::getCallerDomain()) {
+                if (exists caller && exists creator_domain && creator_domain === AbstractRestClass::getCallerDomain()) {
                     return;
                 }
             } else {
@@ -2986,7 +3029,8 @@ public namespace RestHandler {
 
         #! default get handler for the base handler class
         hash<auto> get(hash<auto> cx, *hash<auto> ah) {
-            return RestHandler::makeResponse(200, keys getServedClasses());
+            # an empty list if the last class was taken out of service, and nothing if there never was one
+            return RestHandler::makeResponse(200, (keys getServedClasses()) ?? (exists class_hash ? () : NOTHING));
         }
 
         #! default implementation is empty

@@ -1,0 +1,51 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file AddClassInit.qm library code that creates a handler in its initialization (RestHandlerAddClassLibrary.qtest)
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Only sandboxed code loads it first.
+*/
+
+%modern
+%requires RestHandler
+%requires AddClassTrusted
+
+module AddClassInit {
+    version = "1.0";
+    desc = "test module: a handler that a module creates in its initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        AddClassInit::Kept::init();
+    };
+}
+
+public namespace AddClassInit {
+#! What the initialization created
+public class Kept {
+    public {
+        #! what AddClassTrusted::describe() gave in the initialization
+        static string state = "";
+        static *RestHandler::RestHandler handler;
+    }
+
+    static nothing init() {
+        Kept::state = AddClassTrusted::describe();
+        Kept::handler = new RestHandler::RestHandler();
+    }
+}
+
+#! Calls the code, which can ask who called it
+public auto sub call(code c) {
+    return c();
+}
+
+public string sub get_state() {
+    return Kept::state;
+}
+
+public *RestHandler::RestHandler sub get_handler() {
+    return Kept::handler;
+}
+}
