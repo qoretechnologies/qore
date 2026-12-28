@@ -9568,7 +9568,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return handler.getSessionCodeKey(cx);
         } catch (hash<ExceptionInfo> ex) {
             logIntern("cid %d: cannot decide whose code of handler %y serves the request; it is not in a persistent "
-                "session: %s: %s", cx.id, get_class_name(handler), ex.err, log_get_masked_exception_desc(ex));
+                "session: %s", cx.id, get_class_name(handler), log_get_masked_exception_summary(ex));
         }
     }
 
@@ -16087,7 +16087,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 && phi.owner.getSessionCodeKey(cx + {"root_path": route.root_path}) == phi.code_key;
         } catch (hash<ExceptionInfo> ex) {
             logIntern("cid %d: cannot decide whose code of the persistent session's handler serves the request; it is "
-                "run on a thread of its own: %s: %s", cx.id, ex.err, log_get_masked_exception_desc(ex));
+                "run on a thread of its own: %s", cx.id, log_get_masked_exception_summary(ex));
             return False;
         }
     }
