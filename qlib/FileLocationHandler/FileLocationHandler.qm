@@ -728,6 +728,8 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
       (@ref FileLocationHandler::FileHandlerOptionInfo::sensitive "sensitive" and
       @ref FileLocationHandler::FileHandlerOptionInfo::sensitive_entries_rule "sensitive_entries_rule"), as the
       \c proxy, \c headers and \c conn_rtopts options do
+    - a location with options can end with a line feed; before, the options were used, but the location kept their
+      opening brace
 
     @section filelocationhandler_v3_22 FileLocationHandler v3.22
     - an input stream or a stream reader of an \c ftp(s) or \c sftp location that is dropped before its end ends the

@@ -222,6 +222,19 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
             assertEq("x", FileLocationHandler::getTextFileFromLocation(location), i.key);
             assertEq(i.value, OptionsProbeHandler::last, i.key + ": the options that the handler gets");
         }
+        # a line feed can follow the options: neither it nor any part of the options is left in the location
+        OptionsProbeHandler::last = NOTHING;
+        assertEq({"a": 1}, get_location_options("xoptions://x{a=1}\n"));
+        assertEq("x", FileLocationHandler::getTextFileFromLocation("xoptions://x{a=1}\n"));
+        assertEq({"a": 1}, OptionsProbeHandler::last);
+        assertThrows("PARSE-ERROR", "file location \"xoptions://x\" cannot be parsed",
+            \FileLocationHandler::getTextFileFromLocation(), "xoptions://x{a=\"xyz}\n");
+        # a line feed without options stays, and a second one makes the braces a part of the location
+        assertEq("x\n", FileLocationHandler::getTextFileFromLocation("xoptions://x\n"));
+        foreach string location in ("x{a=1}\n\n", "x{a=1}\r\n", "x{a=1} ") {
+            assertNothing(get_location_options("xoptions://" + location), location);
+            assertEq(location, FileLocationHandler::getTextFileFromLocation("xoptions://" + location), location);
+        }
     }
 
     refusedTest() {

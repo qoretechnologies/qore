@@ -72,6 +72,123 @@ class MaskDiagnosticUrlTest inherits QUnit::Test {
         assertEq("https://<masked>@h.example/", mask_diagnostic_url("https://SEKRIT>x@h.example/"));
         assertEq("<masked>@h.example", mask_diagnostic_url(" SEKRIT@h.example"));
 
+        # a user name with an encoded ":" can hold a password and is not given
+        foreach string sep in ("%3A", "%3a", "%253A", "%25253a") {
+            foreach string start in ("http://", "//", "") {
+                string url = start + "u" + sep + "SECRET:x@h.example:80/p?k=SECRET";
+                assertEq(start + "<masked>@h.example:80/p?k=<masked>", mask_diagnostic_url(url), url);
+                assertEq(start + "<masked>@h.example:80/p?k=<masked>", mask_diagnostic_url(url, True), url);
+            }
+        }
+        assertEq("http://<masked>@h.example/", mask_diagnostic_url("http://%3ASECRET:x@h.example/"));
+        # other encoded characters in a user name, an encoded ":" in the password, and one after the login
+        assertEq("http://u%40d:<masked>@h.example/", mask_diagnostic_url("http://u%40d:SECRET@h.example/"));
+        assertEq("http://u%3:<masked>@h.example/", mask_diagnostic_url("http://u%3:SECRET@h.example/"));
+        assertEq("http://u:<masked>@h.example/", mask_diagnostic_url("http://u:a%3ASECRET@h.example/"));
+        assertEq("http://u:<masked>@h.example/a%3Ab", mask_diagnostic_url("http://u:SECRET@h.example/a%3Ab"));
+
+        # options in braces at the end of a file location
+        foreach hash<auto> i in ({
+            "https://h/x{headers=SECRET}": "https://h/x{headers=<masked>}",
+            "file:///no/x.wsdl{password=SECRET}": "file:///no/x.wsdl{password=<masked>}",
+            "/no/x.wsdl{encoding=UTF-8,password=SECRET, timeout=5s}":
+                "/no/x.wsdl{encoding=UTF-8,password=<masked>, timeout=5s}",
+            "https://h/x{ssl_key_password = \"a,b=\\\"SECRET}\", method=GET}":
+                "https://h/x{ssl_key_password = <masked>, method=GET}",
+            "https://h/x{timeout=\"SECRET\"}": "https://h/x{timeout=<masked>}",
+            "https://h/x{timeout=5,headers={\"k\"=\"SECRET\"},method=GET}": "https://h/x{timeout=5,headers=<masked>}",
+            "https://h/x{timeout={SECRET=1}}": "https://h/x{timeout=<masked>}",
+            "https://h/x{timeout_x=SECRET}": "https://h/x{timeout_x=<masked>}",
+            "https://h/x{proxy='a,b=SECRET',method=GET}": "https://h/x{proxy=<masked>}",
+            "https://h/x{password=a,SECRET}": "https://h/x{password=<masked>,<masked>}",
+            "https://h/x{password=SECRET==}": "https://h/x{password=<masked>}",
+            "https://h/x{password=a?b#c;SECRET=1/&d}": "https://h/x{password=<masked>}",
+            "https://h/x{password=a\nSECRET}": "https://h/x{password=<masked>}",
+            "https://h/x{\"password\"=SECRET}": "https://h/x{<masked>}",
+            "https://h/x{password=}": "https://h/x{password=<masked>}",
+            "https://h/x{headers={a=SECRET}": "https://h/x{headers=<masked>}",
+            "https://u:SECRET@h/x{timeout=5}": "https://u:<masked>@h/x{timeout=5}",
+            # the brace can be a part of a password
+            "http://u:12{SECRET=1@h/x}": "<masked>",
+            "http://u:12{SECRET=1@h/x": "<masked>",
+            "http://u:a/b{SECRET=1@h/x": "<masked>",
+            "http://u:a@b{k=SECRET@h/x}": "<masked>",
+            "https://h/x{proxy=\"http://u:SECRET@h\"}": "<masked>",
+            # after a query, a fragment, or a path parameter
+            "https://h/x?k={a=SECRET}": "https://h/x?k={<masked>}",
+            "https://h/x?a=1{password=ab;SECRET,timeout=5}": "https://h/x?a=<masked>{<masked>}",
+            "https://h/x?a=1{password=ab&SECRET,timeout=5}": "https://h/x?a=<masked>{<masked>}",
+            "https://h/x?a=1{timeout=5,headers={\"Cookie\"=\"a=1; SECRET\"},method=GET}":
+                "https://h/x?a=<masked>{<masked>}",
+            "https://h/x#f{password=a#SECRET}": "https://h/x#<masked>{<masked>}",
+            "https://h/x;v=1{password=a;SECRET}": "https://h/x;v=<masked>{<masked>}",
+            # the brace can be a part of the value before it: no name after it is given
+            "https://h/x?token=ab{SECRET=1": "https://h/x?token=<masked>{<masked>}",
+            "https://h/x?token=ab{SECRET=": "https://h/x?token=<masked>{<masked>}",
+            "https://h/x?token=ab{SECRET=1}": "https://h/x?token=<masked>{<masked>}",
+            "https://h/x?token=ab{SECRET=1&b=2": "https://h/x?token=<masked>{<masked>}",
+            "https://h/x?token=ab{timeout=5}": "https://h/x?token=<masked>{<masked>}",
+            "https://h/x#access_token=ab{SECRET=1": "https://h/x#access_token=<masked>{<masked>}",
+            "https://h/x;sid=ab{SECRET=1": "https://h/x;sid=<masked>{<masked>}",
+            "/no/x?token=ab{SECRET=1": "/no/x?token=<masked>{<masked>}",
+            "http://u:ab{SECRET=1%40h/x": "<masked>",
+            "http://u:ab{SECRET=1%252540h/x}": "<masked>",
+            "https://h/x{k=1%4SECRET}": "https://h/x{k=<masked>}",
+            "http://u:ab{SECRET=1": "<masked>",
+            "http://u:12{SECRET=1": "<masked>",
+            "http://u:ab/{SECRET=1": "<masked>",
+            "http://u%3Aab{SECRET=1}\n": "<masked>",
+            "u:12{SECRET=1}": "<masked>",
+            # masked as a whole without the rule for options
+            "SECRET{url=http://h:80}": "<masked>",
+            "SECRET {timeout=[k=": "<masked>",
+            "https://h/x{url=http://h:80}": "https://h/x{url=<masked>}",
+            "SECRET@{timeout=5s}": "<masked>",
+            # a "@" in the options of a text that is not masked as a whole without the rule
+            "https://h/SECRET{timeout=5s,url=/@b}": "<masked>",
+            "x.wsdl{timeout=5s,SECRET=/%40b}": "<masked>",
+            "x.wsdl{timeout=5s,SECRET=/%2540b}": "<masked>",
+            # an encoded ":" and a "&" or ";" in the user name
+            "%3A&password=u:p&@password=SECRET": "<masked>",
+            "http://a%253Ab;c:p@ timeout=SECRET": "<masked>",
+            "http://user:ab:80{SECRET=1}": "<masked>",
+            # white space or other text at the end, and no closing brace
+            "https://h/x{password=SECRET}\n": "https://h/x{password=<masked>}",
+            "https://h/x{timeout=5,password=SECRET} ": "https://h/x{timeout=5,password=<masked>}",
+            "https://h/x{password=SECRET}\r\n": "https://h/x{password=<masked>}",
+            "https://h/x{password=SECRET} x": "https://h/x{password=<masked>}",
+            "https://h/x{password=SECRET": "https://h/x{password=<masked>}",
+            "https://h/x{timeout=5, password=SECRET": "https://h/x{timeout=5, password=<masked>}",
+            "https://h/x{ \"password\" = SECRET": "https://h/x{<masked>}",
+            "https://h/{a}/b{password=SECRET": "https://h/{<masked>}",
+            "https://h/{a}/b{password=SECRET}": "https://h/{<masked>}",
+            "https://h/{a}/b=c{password=SECRET": "https://h/{<masked>}",
+            "https://h/{a}/b=c{password=SECRET}": "https://h/{<masked>}",
+            # a login in a form that is no list of options, before a second brace
+            "https://h/x{\"password\":\"SECRET\",\"h\":{a=1}}": "https://h/x{<masked>}",
+            "https://h/x{a:b,password:SECRET{a=[,timeout=5}": "https://h/x{<masked>}",
+            "https://h/x{a:b,password:SECRET{a=[,timeout=5": "https://h/x{<masked>}",
+            "https://h/x{a.b=SECRET": "https://h/x{<masked>}",
+            "https://h/x{é=SECRET": "https://h/x{<masked>}",
+            "https://h/x{,password=SECRET": "https://h/x{<masked>}",
+            "https://h/x{a.b=SECRET,c={d=1}}": "https://h/x{<masked>}",
+            # no options
+            "/users/{id}": "/users/{id}",
+            "/users/{id}\n": "/users/{id}\n",
+            "https://h/{a}/b=c": "https://h/{a}/b=c",
+        }.pairIterator()) {
+            assertEq(i.value, mask_diagnostic_url(i.key), i.key);
+            assertEq(i.value, mask_diagnostic_url(i.value), i.key + ": masked twice");
+        }
+        # multibyte characters before and in the options, and another encoding
+        assertEq("/né/ž{encoding=UTF-8,password=<masked>,k=<masked>}",
+            mask_diagnostic_url("/né/ž{encoding=UTF-8,password=žSECRET,k=é}"));
+        foreach string enc in ("ISO-8859-1", "UTF-16", "UTF-16LE") {
+            string masked = mask_diagnostic_url(convert_encoding("/né/x{timeout=5,password=SECRET}", enc));
+            assertEq(-1, convert_encoding(masked, "UTF-8").find("SECRET"), enc);
+        }
+        assertEq("https://<masked>@h/x{timeout=5}", mask_diagnostic_url("https://u:SECRET@h/x{timeout=5}", True));
+
         # Percent-encoded separators in path segments stay path text; nested encoded URL userinfo is masked
         assertEq("https://example.com/p%3Ft=V", mask_diagnostic_url("https://example.com/p%3Ft=V"));
         assertEq("https://example.com/p%3Bs=V", mask_diagnostic_url("https://example.com/p%3Bs=V"));

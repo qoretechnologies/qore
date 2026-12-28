@@ -2625,13 +2625,15 @@ hash<FileResourceResult> res = op.getOutput();
         @note any other error keeps its code, and its description gives no part of the options
     */
     private static *hash<auto> getOptions(reference<string> location) {
-        *string opt_str = (location =~ x/((?:{).*(?:}))$/)[0];
-        if (!opt_str) {
+        # a line feed can follow the options, as in a location that was read from a file
+        *list<*string> match = (location =~ x/((?:{).*(?:}))(\n?)\z/);
+        if (!match) {
             return;
         }
-        # remove option string from location string on exit
+        string opt_str = match[0];
+        # remove the options and any line feed after them from the location on exit
         on_exit {
-            splice location, -opt_str.length();
+            splice location, -(opt_str.length() + match[1].length());
         }
         # the option string is given in no error, as it can hold credentials; the location is given without it
         # (qore#8827)
@@ -2643,7 +2645,8 @@ hash<FileResourceResult> res = op.getOutput();
                 rethrow;
             }
             throw ex.err, sprintf("the option string of file location %y cannot be parsed%s",
-                mask_diagnostic_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
+                mask_diagnostic_url(location.substr(0, location.length() - opt_str.length() - match[1].length())),
+                ex.desc);
         }
         # a single word is taken as the name of a flag, which is named in no error (qore#8827)
         return exists v.word ? {v.word: <FileLocationWordOption>{}} : v.opts;
