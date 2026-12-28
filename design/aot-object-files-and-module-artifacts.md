@@ -1334,7 +1334,7 @@ the implicit arguments of its own call, qore#8613; v57, the AOT6
 batch, had the opcodes of a loop's implicit-argument context, qore#7917; v56, the
 AOT5 batch, had the civil fields of ambient date literals, qore#8045, and the exit
 releases of foldr's reverse iterator, qore#8076), is the minimum, so artifacts from
-v59 and earlier require recompilation; a qcc executable checks the version of the
+v60 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
 
