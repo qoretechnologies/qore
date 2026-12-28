@@ -79,7 +79,8 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "short_desc": "The location each listed model must be processed in",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Model names mapped to the Vertex AI location their requests must be processed in; a request "
-                    "for a listed model is refused unless its location is `gcp_region`",
+                    "for a listed model is refused unless its location is `gcp_region`. This is not checked for "
+                    "requests with an address of your own",
             },
             "gcp_quota_project_id": <DataProviderOptionInfo>{
                 "display_name": "GCP quota project ID",

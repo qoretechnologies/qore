@@ -33,6 +33,8 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
         *hash<auto> last_body;
         #! The path, headers, and body of each request
         list<string> requests = ();
+        #! The target of the redirect
+        *string redirect_url;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
         if (TestConnectionCount::foreignTcpRequest(cx)) {
@@ -44,6 +46,14 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
             ? body.toString("UTF-8") : body) : "";
         requests += sprintf("%s %y %s", last_path, hdr, body_str);
         try { last_body = parse_json(body_str); } catch () {}
+        # the token endpoint of a connection with OAuth2 of its own
+        if (last_path =~ /\/own-token$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "access_token": "own-oauth2-token",
+                "expires_in": 3600,
+                "token_type": "Bearer",
+            }));
+        }
         # GCP token endpoint (used by GcpAuth) — accept with/without trailing /
         if (last_path =~ /\/token\/?$/) {
             return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
@@ -73,6 +83,13 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
                     {"embeddings": {"values": (0.1, 0.2, 0.3)}},
                 ),
             }));
+        }
+        # an address of the caller's own
+        if (last_path =~ /\/locations(\?.*)?$/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({"method": hdr.method}));
+        }
+        if (last_path == "/moved" && redirect_url) {
+            return makeResponse(302, "", {"Location": redirect_url});
         }
         return makeResponse(404, "unknown vertex path: " + last_path);
     }
@@ -116,6 +133,11 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         addTestCase("the locations and the quota project of a connection", \connectionLocationsTest());
         addTestCase("the address of a request with a token", \tokenAddressTest());
         addTestCase("a connection with an API description", \connectionSchemaTest());
+        addTestCase("requests with an address of one's own", \generalRequestTest());
+        addTestCase("a general request of a connection that signs in by itself", \generalRequestOwnLoginTest());
+        addTestCase("a general request of a connection without a login", \generalRequestNoLoginTest());
+        addTestCase("where the token of a general request goes", \generalRequestTargetTest());
+        addTestCase("the form of a general request", \generalRequestFormTest());
 
         try { setupServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -414,6 +436,10 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         DataProvider::AbstractDataProvider prov = conn.getDataProvider();
         # the other requests of the client
         assertEq("get", prov.getChildProviderEx("get").getName());
+        foreach hash<auto> i in (getGeneralRequests().pairIterator()) {
+            prov.getChildProviderEx(i.key).doRequest(i.value);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+        }
         foreach hash<auto> i in (getVertexRequests().pairIterator()) {
             GcpAuth::clearTokenCache();
             handler.requests = ();
@@ -488,7 +514,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         VertexAiDataProvider::VertexAiDataProvider prov({
             "restclient": rest, "gcp_project_id": "p", "gcp_sa_json_path": sa_path,
         });
-        foreach hash<auto> i in (getVertexRequests().pairIterator()) {
+        foreach hash<auto> i in ((getVertexRequests() + getGeneralRequests()).pairIterator()) {
             assertThrows("VERTEX-AI-CONFIG-ERROR", "use HTTPS", \prov.getChildProviderEx(i.key).doRequest(),
                 (i.value,), i.key);
         }
@@ -503,6 +529,339 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
                 "contents": ({"role": "user", "parts": ({"text": "ping"},)},),
             },
         };
+    }
+
+    #! The requests of the general data providers
+    private hash<string, hash<auto>> getGeneralRequests() {
+        hash<auto> req = {"path": "/v1/projects/connection-project/locations"};
+        return {"__call__": req + {"method": "GET"}, "call": req + {"method": "GET"}}
+            + map {$1: req}, ("delete", "get", "patch", "post", "put");
+    }
+
+    #! Returns a connection with a quota project
+    private VertexAiRestClient::VertexAiRestConnection getQuotaConnection() {
+        return new VertexAiRestClient::VertexAiRestConnection({
+            "name": "vertex-test", "desc": "test", "url": "http://localhost:" + port,
+            "opts": {
+                "gcp_project_id": "connection-project",
+                "gcp_region": "europe-west4",
+                "gcp_sa_json_path": sa_path,
+                "gcp_quota_project_id": "quota-project",
+            },
+        });
+    }
+
+    #! A request with an address of one's own has the token and the quota project, too
+    private generalRequestTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        DataProvider::AbstractDataProvider prov = getQuotaConnection().getDataProvider();
+        foreach hash<auto> i in (getGeneralRequests().pairIterator()) {
+            GcpAuth::clearTokenCache();
+            handler.requests = ();
+            DataProvider::AbstractDataProvider child = prov.getChildProviderEx(i.key);
+            auto resp = child.doRequest(i.value);
+            # the token request, and the request
+            assertEq(2, handler.requests.size(), i.key);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+            assertRegex("^/v1/projects/connection-project/locations .*x-goog-user-project: \"quota-project\"",
+                handler.requests.last(), i.key);
+            assertEq(200, resp.status ?? resp."status-code", i.key);
+            # the token is not in the answer
+            assertFalse(sprintf("%y", resp).find("fake-vertex-token") >= 0, i.key);
+
+            # the token is requested once
+            handler.requests = ();
+            child.doRequest(i.value);
+            assertEq(1, handler.requests.size(), i.key);
+
+            # headers of the request are kept, in any case
+            child.doRequest(i.value + {"hdr": {"X-Goog-User-Project": "other-project", "X-Test": "a"}});
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+            assertRegex("other-project", handler.requests.last(), i.key);
+            assertRegex("x-test: \"a\"", handler.requests.last(), i.key);
+            assertFalse(handler.requests.last().find("quota-project") >= 0, i.key);
+
+            # also those of a caller who signs in: neither the token nor the quota project is added
+            GcpAuth::clearTokenCache();
+            foreach string name in ("Authorization", "authorization") {
+                handler.requests = ();
+                child.doRequest(i.value + {"hdr": {name: "Bearer own"}});
+                assertEq(1, handler.requests.size(), i.key);
+                assertEq("Bearer own", handler.last_authorization, i.key);
+                assertFalse(handler.requests.last().find("quota-project") >= 0, i.key);
+            }
+        }
+
+        # the information for a step's log does not have the token, either
+        hash<auto> resp = prov.getChildProviderEx("__call__").doRequest(getGeneralRequests()."__call__" + {
+            "include_debug": True,
+        });
+        assertEq("***", resp.debug.request.headers.Authorization);
+
+        # also for a client given by the caller
+        VertexAiDataProvider::VertexAiDataProvider root(buildOptions());
+        foreach hash<auto> i in (getGeneralRequests().pairIterator()) {
+            handler.last_authorization = "";
+            root.getChildProviderEx(i.key).doRequest(i.value);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+        }
+    }
+
+    #! A connection with a login of its own keeps it for a general request, with or without a key of a service account
+    private generalRequestOwnLoginTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        string basic = "Basic " + make_base64_string("user:pass");
+        hash<string, hash<auto>> logins = {
+            "token": {"opts": {"token": "own"}, "sent": "Bearer own"},
+            "token with a type": {"opts": {"token": "own", "token_type": "Own"}, "sent": "Own own"},
+            "token in a header": {"opts": {"token": "own", "token_api_key_header": "X-Api-Key"}, "sent": "",
+                "header": "x-api-key: \"own\""},
+            "user name": {"opts": {"username": "user", "password": "pass"}, "sent": basic},
+            "user name in the address": {"user": "user:pass@", "sent": basic},
+            "Authorization": {"opts": {"headers": {"Authorization": "Bearer own"}}, "sent": "Bearer own"},
+            "authorization": {"opts": {"headers": {"authorization": "Bearer own"}}, "sent": "Bearer own"},
+            "OAuth2": {"opts": {"oauth2_grant_type": "client_credentials", "oauth2_client_id": "id",
+                "oauth2_client_secret": "secret", "oauth2_token_url": sprintf("http://localhost:%d/own-token", port)},
+                "sent": "Bearer own-oauth2-token"},
+        };
+        hash<string, hash<auto>> keys_of_accounts = {"without a key": {}, "with a key": {"gcp_sa_json_path": sa_path}};
+        foreach hash<auto> login in (logins.pairIterator()) {
+            foreach hash<auto> key in (keys_of_accounts.pairIterator()) {
+                string label = login.key + ", " + key.key;
+                DataProvider::AbstractDataProvider prov = getOwnLoginConnection((login.value.opts ?? {}) + key.value,
+                    login.value.user).getDataProvider();
+                foreach hash<auto> i in (getGeneralRequests().pairIterator()) {
+                    GcpAuth::clearTokenCache();
+                    handler.requests = ();
+                    prov.getChildProviderEx(i.key).doRequest(i.value);
+                    checkOwnLogin(login.value, label + ", " + i.key);
+                }
+            }
+        }
+
+        # other headers of the connection, ex: for a gateway, are enough if no key is given
+        hash<auto> gateway = {"headers": {"X-Gateway-Key": "own"}};
+        hash<auto> expected = {"sent": "", "header": "x-gateway-key: \"own\""};
+        foreach hash<auto> i in (getGeneralRequests().pairIterator()) {
+            GcpAuth::clearTokenCache();
+            handler.requests = ();
+            getOwnLoginConnection(gateway).getDataProvider().getChildProviderEx(i.key).doRequest(i.value);
+            checkOwnLogin(expected, i.key);
+            # the access token is used with a key
+            getOwnLoginConnection(gateway + {"gcp_sa_json_path": sa_path}).getDataProvider().getChildProviderEx(i.key)
+                .doRequest(i.value);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+            assertRegex(expected.header, handler.requests.last(), i.key);
+            assertRegex("x-goog-user-project: \"quota-project\"", handler.requests.last(), i.key);
+        }
+
+        # the actions for models always have the access token
+        getOwnLoginConnection({"token": "own", "gcp_sa_json_path": sa_path}).getDataProvider()
+            .getChildProviderEx("embed").doRequest({
+                "model": "text-embedding-005",
+                "instances": ({"content": "embed me"},),
+            });
+        assertEq("Bearer fake-vertex-token", handler.last_authorization);
+    }
+
+    #! Returns a connection with the given options
+    private VertexAiRestClient::VertexAiRestConnection getOwnLoginConnection(hash<auto> opts, *string user) {
+        return new VertexAiRestClient::VertexAiRestConnection({
+            "name": "vertex-test", "desc": "test", "url": sprintf("http://%slocalhost:%d", user ?? "", port),
+            "opts": {
+                "gcp_project_id": "connection-project",
+                "gcp_region": "europe-west4",
+                "gcp_quota_project_id": "quota-project",
+            } + opts,
+        });
+    }
+
+    #! Checks that the last request has only the login of the connection, and that no access token was requested
+    private checkOwnLogin(hash<auto> login, string label) {
+        assertEq((), (select handler.requests, $1 =~ /^\/token/), label);
+        assertRegex("^/v1/projects/connection-project/locations ", handler.requests.last(), label);
+        assertEq(login.sent, handler.last_authorization, label);
+        assertFalse(handler.requests.last().find("quota-project") >= 0, label);
+        if (login.header) {
+            assertRegex(login.header, handler.requests.last(), label);
+        }
+    }
+
+    #! Without a login in the connection, the login of the server is used; if it has none, the request is sent as it is
+    private generalRequestNoLoginTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        # live-provider-optin: saves the variables, which the test sets to its own files, to restore them
+        hash<string, *string> saved = map {$1: getenv($1)}, ("CLOUDSDK_CONFIG", "GOOGLE_APPLICATION_CREDENTIALS",
+            "QORE_GCP_ADC_DISABLED");
+        on_exit {
+            map exists $1.value ? setenv($1.key, $1.value) : unsetenv($1.key), saved.pairIterator();
+        }
+        unsetenv("CLOUDSDK_CONFIG");
+        unsetenv("GOOGLE_APPLICATION_CREDENTIALS");
+        setenv("QORE_GCP_ADC_DISABLED", "1");
+
+        hash<string, hash<auto>> requests = getGeneralRequests();
+        string no_file = sa_path + "-missing";
+        foreach hash<auto> i in (requests.pairIterator()) {
+            # no login: for a gateway that signs in by itself
+            GcpAuth::clearTokenCache();
+            handler.requests = ();
+            DataProvider::AbstractDataProvider prov = getOwnLoginConnection({}).getDataProvider()
+                .getChildProviderEx(i.key);
+            prov.doRequest(i.value);
+            assertEq(1, handler.requests.size(), i.key);
+            checkOwnLogin({"sent": ""}, i.key);
+            # the login of the request
+            prov.doRequest(i.value + {"hdr": {"Authorization": "Bearer request"}});
+            checkOwnLogin({"sent": "Bearer request"}, i.key);
+
+            # the key of the connection
+            getOwnLoginConnection({"gcp_sa_json_path": sa_path}).getDataProvider().getChildProviderEx(i.key)
+                .doRequest(i.value);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+            # a key of the connection that cannot be used is an error
+            handler.requests = ();
+            DataProvider::AbstractDataProvider bad = getOwnLoginConnection({"gcp_sa_json_path": no_file})
+                .getDataProvider().getChildProviderEx(i.key);
+            assertThrows("GCP-AUTH-ERROR", \bad.doRequest(), (i.value,), i.key);
+
+            # the login of the server
+            GcpAuth::clearTokenCache();
+            setenv("GOOGLE_APPLICATION_CREDENTIALS", sa_path);
+            prov.doRequest(i.value);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization, i.key);
+            assertRegex("x-goog-user-project: \"quota-project\"", handler.requests.last(), i.key);
+            # a login of the server that cannot be used is an error, too
+            handler.requests = ();
+            setenv("GOOGLE_APPLICATION_CREDENTIALS", no_file);
+            assertThrows("GCP-AUTH-ERROR", \prov.doRequest(), (i.value,), i.key);
+            unsetenv("GOOGLE_APPLICATION_CREDENTIALS");
+            assertEq((), handler.requests, i.key);
+        }
+
+        # HTTPS is required only for a request with an access token
+        VertexAiRestClient::VertexAiRestConnection conn({
+            "name": "vertex-test", "desc": "test", "url": "http://gateway.example.invalid:1",
+            "opts": {
+                "gcp_project_id": "connection-project",
+                "gcp_region": "europe-west4",
+            },
+        });
+        DataProvider::AbstractDataProvider gateway = conn.getDataProvider().getChildProviderEx("get");
+        string err = "";
+        try {
+            gateway.doRequest(requests.get);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertNeq("", err);
+        assertNeq("VERTEX-AI-CONFIG-ERROR", err);
+        setenv("GOOGLE_APPLICATION_CREDENTIALS", sa_path);
+        assertThrows("VERTEX-AI-CONFIG-ERROR", \gateway.doRequest(), (requests.get,));
+    }
+
+    #! The token of a general request goes only to the server of the connection
+    private generalRequestTargetTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        # another origin
+        int other = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        string url = "http://localhost:" + other + "/v1/other/locations";
+        DataProvider::AbstractDataProvider prov = getQuotaConnection().getDataProvider();
+        hash<string, hash<auto>> requests = getGeneralRequests();
+        foreach hash<auto> i in (requests.pairIterator()) {
+            DataProvider::AbstractDataProvider child = prov.getChildProviderEx(i.key);
+            handler.requests = ();
+            # an address of another server is refused
+            foreach string path in (url, "https://aiplatform.example.invalid/v1/x/locations") {
+                assertThrows("REST-REQUEST-TARGET-ERROR", \child.doRequest(), (i.value + {"path": path},), i.key);
+            }
+            # an address without a protocol is a path of the server
+            child.doRequest(i.value + {"path": "//example.invalid/locations"});
+            assertRegex("^/+example.invalid/locations ", handler.requests.last(), i.key);
+            assertEq((), (select handler.requests, $1 =~ /^\/v1\//), i.key);
+        }
+
+        # a redirect to another server is followed without the token
+        handler.redirect_url = url;
+        on_exit handler.redirect_url = NOTHING;
+        foreach string name in ("__call__", "get") {
+            handler.requests = ();
+            prov.getChildProviderEx(name).doRequest(requests{name} + {"path": "/moved"});
+            assertRegex("^/v1/other/locations ", handler.requests.last(), name);
+            assertEq("", handler.last_authorization, name);
+        }
+    }
+
+    #! The general data providers have the same description and types as those of another REST connection
+    private generalRequestFormTest() {
+        load_module("RestClientDataProvider");
+        RestClientIo::RestClientIo rest({"url": "https://localhost:1"});
+        DataProvider::AbstractDataProvider generic = cast<DataProvider::AbstractDataProvider>(
+            create_object("RestClientDataProvider::RestClientDataProvider", rest));
+        DataProvider::AbstractDataProvider call = cast<DataProvider::AbstractDataProvider>(
+            create_object("RestClientDataProvider::GenericApiCallProvider", rest));
+        VertexAiDataProvider::VertexAiDataProvider prov({"restclient": rest, "gcp_project_id": "p"});
+        foreach string name in ("__call__", "call", "delete", "get", "head", "options", "patch", "post", "put") {
+            DataProvider::AbstractDataProvider expected = name == "__call__" ? call : generic.getChildProviderEx(name);
+            DataProvider::AbstractDataProvider child = prov.getChildProviderEx(name);
+            assertEq(name, child.getName());
+            assertEq(expected.getInfo(), child.getInfo(), name);
+            assertEq(expected.getChildProviderNames(), child.getChildProviderNames(), name);
+            assertTrue(child.supportsRequest(), name);
+            # the fields of "Make an API call" depend on the type of the body
+            hash<auto> req = {"path": "/"} + (name =~ /call/ ? {"method": "GET"} : NOTHING);
+            foreach *hash<auto> opts in (name == "__call__"
+                ? (NOTHING, {"body_type": "json"}, {"body_type": "multipart"})
+                : (NOTHING,)) {
+                assertEq(getFieldTypes(expected.getRequestTypeWithOptions(opts)),
+                    getFieldTypes(child.getRequestTypeWithOptions(opts)), name);
+                assertEq(getFieldTypes(expected.getRequestTypeWithData(req + opts)),
+                    getFieldTypes(child.getRequestTypeWithData(req + opts)), name);
+            }
+            assertEq(getFieldTypes(expected.getResponseType()), getFieldTypes(child.getResponseType()), name);
+        }
+        # a request that is not valid is refused with the same error, and the error does not have the token
+        if (http) {
+            prov = cast<VertexAiDataProvider::VertexAiDataProvider>(getQuotaConnection().getDataProvider());
+            foreach auto req in (("text", {"path": "/", "hdr": "text"}, {"path": 1}, {"path": "/", "other": 1},
+                {"path": "/", "hdr": {"X-Test": {"a": 1}}}, {"path": "/", "body": 1, "hdr": {"X-Test": new Mutex()}})) {
+                foreach string name in ("__call__", "get") {
+                    DataProvider::AbstractDataProvider expected = name == "__call__"
+                        ? call
+                        : generic.getChildProviderEx(name);
+                    string err = getError(expected, req);
+                    string actual = getError(prov.getChildProviderEx(name), req);
+                    assertNeq("", err, name);
+                    assertEq(err, actual, name);
+                    assertFalse(actual.find("fake-vertex-token") >= 0, name);
+                }
+            }
+        }
+
+        # the form says that the model's location is not checked for them
+        hash<auto> options = ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").options;
+        assertRegex("(?s)not checked.*Make an API call", options.gcp_model_locations.desc);
+    }
+
+    private static string getError(DataProvider::AbstractDataProvider prov, auto req) {
+        try {
+            prov.doRequest(req);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "";
+    }
+
+    private static *hash<auto> getFieldTypes(*DataProvider::AbstractDataProviderType type) {
+        return type ? (map {$1.key: $1.value.getTypeName()}, type.getFields().pairIterator()) : NOTHING;
     }
 
     #! A connection with an API description returns the data provider for this description

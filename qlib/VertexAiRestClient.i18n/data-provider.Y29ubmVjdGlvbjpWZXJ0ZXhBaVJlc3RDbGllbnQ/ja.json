@@ -48,8 +48,8 @@
           "message": "記載された各モデルを処理する必要があるロケーション"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
-          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
-          "message": "データ所在地のために、モデル名とそのリクエストを処理する必要がある Vertex AI のロケーションを対応付けます。\n\n記載されたモデルへのリクエストは、そのロケーションが接続の `gcp_region` でない場合は拒否されるため、モデルが設定されたロケーション以外で処理されることはありません。ロケーションごとに接続を使用してください。\n\n値の例: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
+          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nThis is not checked for **Make an API call**, where you give the address yourself: the location in that address applies.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
+          "message": "データ所在地のために、モデル名とそのリクエストを処理する必要がある Vertex AI のロケーションを対応付けます。\n\n記載されたモデルへのリクエストは、そのロケーションが接続の `gcp_region` でない場合は拒否されるため、モデルが設定されたロケーション以外で処理されることはありません。ロケーションごとに接続を使用してください。\n\nアドレスを自分で指定する **API コールを実行** では、これは確認されません。そのアドレスに含まれるロケーションが適用されます。\n\n値の例: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
           "source": "GCP project ID",

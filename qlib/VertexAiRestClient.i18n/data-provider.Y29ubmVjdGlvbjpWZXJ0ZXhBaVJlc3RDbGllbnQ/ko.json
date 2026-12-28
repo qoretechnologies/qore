@@ -48,8 +48,8 @@
           "message": "나열된 각 모델이 처리되어야 하는 위치"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
-          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
-          "message": "데이터 레지던시를 위해 모델 이름을 해당 요청이 처리되어야 하는 Vertex AI 위치에 매핑합니다.\n\n나열된 모델에 대한 요청은 그 위치가 연결의 `gcp_region`이 아니면 거부되므로, 모델이 설정된 위치 밖에서 처리되는 일은 없습니다. 위치마다 연결을 하나씩 사용하세요.\n\n예시 값: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
+          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nThis is not checked for **Make an API call**, where you give the address yourself: the location in that address applies.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
+          "message": "데이터 레지던시를 위해 모델 이름을 해당 요청이 처리되어야 하는 Vertex AI 위치에 매핑합니다.\n\n나열된 모델에 대한 요청은 그 위치가 연결의 `gcp_region`이 아니면 거부되므로, 모델이 설정된 위치 밖에서 처리되는 일은 없습니다. 위치마다 연결을 하나씩 사용하세요.\n\n주소를 직접 입력하는 **API 호출 실행**에서는 이를 확인하지 않습니다. 해당 주소에 있는 위치가 적용됩니다.\n\n예시 값: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
           "source": "GCP project ID",

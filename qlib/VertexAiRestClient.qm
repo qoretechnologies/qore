@@ -121,7 +121,8 @@ POST https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/
       serves; it must be the connection's \c gcp_region
     - \c gcp_model_locations (optional): a hash of model name to the location its requests must be processed in; a
       request for a listed model is refused unless that location is the connection's \c gcp_region, so a model is
-      never processed outside the location configured for it
+      never processed outside the location configured for it; the location is not checked for a request of the data
+      provider with an address of the caller's own
 
     @par LlmBackendConfig options
 
@@ -538,7 +539,9 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "desc": "Model names mapped to the Vertex AI location their requests must be processed in, "
                         "for data residency.\n\nA request for a listed model is refused unless its location is "
                         "the connection's `gcp_region`, so a model is never processed outside the location "
-                        "configured for it; use one connection per location.\n\nExample value: "
+                        "configured for it; use one connection per location.\n\nThis is not checked for **Make an API "
+                        "call**, where you give the address yourself: the location in that address applies.\n\nExample "
+                        "value: "
                         "`{\"gemini-2.5-pro\": \"europe-west4\"}`",
                 },
             },
