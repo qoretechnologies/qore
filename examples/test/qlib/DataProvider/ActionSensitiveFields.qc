@@ -15,6 +15,8 @@ hashdecl ActionFieldInfo {
     string name;
     #! its declaration
     hash<auto> info;
+    #! the names of the fields from the option to this one; @ref True for an element of a list
+    list<auto> path;
 }
 
 #! Every option of an action that can hold a credential says so, also the fields in the values of the options
@@ -223,6 +225,15 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
         #! the declarations found with a mark: "app/action: path" -> declaration
         hash<string, string> declared = {};
 
+        #! the number of values judged
+        int judged = 0;
+
+        #! the declarations found that did not make a value sensitive
+        list<string> missed = ();
+
+        #! the paths of the declarations found in the options of an action
+        hash<string, list<auto>> paths = {};
+
         #! the number of options and fields looked at
         int count = 0;
     }
@@ -292,8 +303,10 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
                         "app": app.name,
                         "name": i.key,
                         "info": i.value,
+                        "path": cast<list<auto!>>((i.key,)),
                     }, {}, \findings);
                 }
+                checkValues(app.name + "/" + action.action, action.options);
             }
         }
         assertGt(5, apps.size());
@@ -301,6 +314,10 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
         assertEq((), sort(findings), "an option of an action or a field in its value that can hold a credential is "
             "declared \"sensitive\", or with \"sensitive_entries\" if it is a hash of headers; if the name is "
             "misleading, add it to \"Allowed\" with the reason");
+
+        # every declaration that was found makes the value of its field sensitive
+        assertEq((), missed);
+        assertGe(4 * declared.size(), judged);
 
         # the declarations that must be there: this also shows that the levels below the options are looked at
         hash<string, string> expected = map {$1.key: $1.value}, Declared.pairIterator(),
@@ -314,10 +331,12 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
         hash<auto> info = field.info;
         if (info.sensitive) {
             declared{field.label} = "sensitive";
+            paths{field.label} = field.path;
             return;
         }
         if (info.sensitive_entries) {
             declared{field.label} = info.sensitive_entries.rule;
+            paths{field.label} = field.path;
             return;
         }
         int marks = declared.size();
@@ -332,6 +351,54 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
                 || isProxyOption(field.name, info))) {
             findings += field.label;
         }
+    }
+
+    #! Values with a credential in each of the declared fields of an action are judged as a program does it
+    /** As the options of the action, and as those of a data provider with the same types
+    */
+    private checkValues(string action, *hash<string, hash<ActionOptionInfo>> options) {
+        hash<string, hash<DataProviderOptionInfo>> provider_options = map {
+            $1.key: <DataProviderOptionInfo>{"type": $1.value.type, "desc": $1.value.desc ?? $1.key}
+                + $1.value{"sensitive", "sensitive_entries"},
+        }, options.pairIterator();
+        foreach hash<auto> i in (paths.pairIterator()) {
+            string option = i.value[0];
+            # deeper values are sensitive as a whole
+            if (i.value.size() > MaximumLevels) {
+                continue;
+            }
+            hash<auto> secret = {option: makeValue(i.value, 1, declared{i.key})};
+            foreach bool display in ((True, False)) {
+                foreach hash<auto> declarations in ((options, provider_options)) {
+                    *hash<string, hash<SensitiveValueInfo>> found = AbstractDataProvider::getSensitiveEntries(
+                        declarations, secret, display);
+                    ++judged;
+                    if (!found{option}) {
+                        push missed, i.key;
+                    } else if (sprintf("%y", SensitiveOptionEntries::maskValue(secret{option}, found{option}))
+                        =~ /some-secret/) {
+                        push missed, i.key + ": the masked value";
+                    }
+                }
+            }
+        }
+        remove paths;
+        paths = {};
+    }
+
+    #! Returns a value with a credential in the field with the given path
+    private static auto makeValue(list<auto> path, int i, string declaration) {
+        if (i == path.size()) {
+            switch (declaration) {
+                case SensitiveOptionEntries::RuleHttpHeaders:
+                    return {"Authorization": "some-secret"};
+                case SensitiveOptionEntries::RuleClientOptions:
+                    return {"password": "some-secret"};
+            }
+            return "some-secret";
+        }
+        auto value = ActionSensitiveFieldsBase::makeValue(path, i + 1, declaration);
+        return path[i] === True ? (value,) : {path[i]: value};
     }
 
     #! Returns @ref True for the URL of a proxy server, which can have a password
@@ -360,10 +427,12 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
                 "app": field.app,
                 "name": i.key,
                 "info": {"type": i.value.getType()} + attr{"sensitive", "sensitive_entries", "allowed_values"},
+                "path": field.path + i.key,
             }, parents, \findings);
         }
         if (*AbstractDataProviderType element = type.getElementType()) {
             field.label += "[]";
+            push field.path, True;
             checkType(field, element, parents, \findings);
         }
     }
