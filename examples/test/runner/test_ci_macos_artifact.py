@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -18,8 +19,8 @@ def tar_writes_pax():
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-@unittest.skipUnless(all(shutil.which(tool) for tool in ("git", "ninja", "bash")) and tar_writes_pax(),
-                     "needs Git, Ninja and a tar that writes the pax format")
+@unittest.skipUnless(all(shutil.which(tool) for tool in ("git", "ninja", "bash", "cmake")) and tar_writes_pax(),
+                     "needs Git, CMake, Ninja and a tar that writes the pax format")
 class MacosArtifactTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -32,9 +33,17 @@ class MacosArtifactTest(unittest.TestCase):
         build = self.root / "build"
         build.mkdir()
         (build / "before-configure").touch()
-        (build / "build.ninja").write_text(
-            "rule copy\n  command = cp $in $out\nbuild qpp: copy ../source\n"
-            "build qore: copy qpp\nbuild qcc: copy qpp\n")
+        # Exercise the trial's own generator options. CONFIGURE_DEPENDS adds a forced glob
+        # check to a normal Ninja graph even when the checkout has not changed.
+        driver = SCRIPT.with_name("test-macos.sh").read_text()
+        options = shlex.split(driver.split("generator=(", 1)[1].split(")", 1)[0])
+        (self.root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.16)\nproject(restore NONE)\n"
+            'file(GLOB inputs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/source")\n'
+            'add_custom_command(OUTPUT qpp COMMAND cp ${inputs} qpp DEPENDS ${inputs})\n'
+            "add_custom_command(OUTPUT qore qcc COMMAND cp qpp qore COMMAND cp qpp qcc DEPENDS qpp)\n"
+            "add_custom_target(tools ALL DEPENDS qore qcc)\n")
+        subprocess.run(["cmake", *options, ".."], cwd=build, check=True, stdout=subprocess.PIPE)
         subprocess.run(["ninja", "qore", "qcc"], cwd=build, check=True, stdout=subprocess.PIPE)
         (build / "qore").chmod(0o755)
         (build / "libqore.1.dylib").touch()
@@ -61,6 +70,14 @@ class MacosArtifactTest(unittest.TestCase):
         self.assertTrue(self.link.is_symlink())
         self.assertEqual(b"module", self.link.read_bytes())
         self.assertTrue(os.access(self.root / "build" / "qore", os.X_OK))
+
+    def test_missing_qpp_is_not_rebuilt(self):
+        self.action("unpack")
+        qpp = self.root / "build" / "qpp"
+        qpp.unlink()
+        self.action("pack")
+        self.assertIn("would rebuild qpp", self.action("unpack", False))
+        self.assertFalse(qpp.exists())
 
     def test_other_commit(self):
         self.env["CI_COMMIT_SHA"] = "b" * 40

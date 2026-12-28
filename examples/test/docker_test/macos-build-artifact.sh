@@ -78,9 +78,12 @@ PY
         # qcc-format-version and qmod symlink maintenance run unconditionally.
         # qpp has no such targets. A dry run must find no work on the fresh VM.
         ninja --version
-        plan=$(ninja -C build -n qpp)
+        plan=$(ninja -C build -d explain -n qpp)
         echo "$plan"
-        grep -Fxq 'ninja: no work to do.' <<< "$plan"
+        if ! grep -Fxq 'ninja: no work to do.' <<< "$plan"; then
+            echo "The restored macOS build would rebuild qpp or regenerate its build files" >&2
+            exit 1
+        fi
         ninja -C build -n qore qcc | awk 'END { print "Runtime dry plan lines:", NR }'
         ;;
     *) exit 2 ;;
