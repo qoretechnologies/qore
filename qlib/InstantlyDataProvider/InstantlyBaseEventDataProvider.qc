@@ -108,7 +108,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
         try {
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();
             hash<auto> body = {
-                "webhook_url": webhook_info.url,
+                "target_hook_url": webhook_info.url,
                 "event_type": getWebhookEventType(),
                 "headers": {
                     SecretHeader: webhook_secret,
@@ -117,7 +117,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
 
             # Optionally filter by campaign
             if (campaign_id) {
-                body.campaign_id = campaign_id;
+                body.campaign = campaign_id;
             }
 
             hash<auto> response = doPost("/webhooks", body);

@@ -2099,6 +2099,7 @@ printf("Created lead: %s\n", result.id);
     @subsection instantlydataproviderv1_6 InstantlyDataProvider v1.6
     - each webhook that a trigger registers gets a header with a new secret, and the trigger drops a delivery that does
       not have it
+    - fixed the names of the address and of the campaign in the registration of a webhook
 
     @subsection instantlydataproviderv1_4 InstantlyDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
