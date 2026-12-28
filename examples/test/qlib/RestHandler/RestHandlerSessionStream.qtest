@@ -50,6 +50,8 @@ class Api {
         Queue reported();
         #! code of the test that a class of the host runs in its method \c getInner()
         *code inner;
+        #! code of the test that runs when an object of the host has found no class for a name
+        *code unknown;
     }
 
     private {
@@ -88,7 +90,13 @@ class HostHandler inherits RestHandler {
         hash<string, AbstractRestClass> found = {};
         #! code of the test that runs when a class is looked up that is not registered
         *code look;
-        #! the listener and the socket of the request, for code that dispatches another one
+        #! code of the test that runs when no class was found
+        *code unknown;
+        #! code of the test that runs in checkAccess()
+        *code access;
+        #! code of the test that runs before the request is served
+        *code before;
+        #! the listener, the socket and the context of the request, for code that dispatches another one
         hash<auto> request = {};
     }
 
@@ -96,17 +104,28 @@ class HostHandler inherits RestHandler {
         bool keep_dedicated;
     }
 
-    constructor(bool keep_dedicated = False) : RestHandler(NOTHING, new NullRestSchemaValidator()) {
+    constructor(bool keep_dedicated = False, *AbstractRestSchemaValidator validator)
+            : RestHandler(NOTHING, validator ?? new NullRestSchemaValidator()) {
         # the handler hands its requests to code that is not trusted
         setHandlerSocketView();
         self.keep_dedicated = keep_dedicated;
     }
 
+    checkAccess(hash<auto> cx) {
+        if (access) {
+            access();
+        }
+    }
+
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data b) {
         *string second = hdr."x-second";
-        request = {"listener": listener, "socket": s, "handler": self};
+        # the context as the handler gives it to the code of its classes
+        request = {"listener": listener, "socket": s, "handler": self, "cx": getRestClassContext(cx + {"hdr": hdr})};
         on_exit request = {};
+        if (before) {
+            before();
+        }
         hash<HttpResponseInfo> rv = RestHandler::handleRequest(listener, s, cx, hdr, b);
         if (second) {
             # another call of the same request, with another path
@@ -124,6 +143,13 @@ class HostHandler inherits RestHandler {
 
     hash<auto> get(hash<auto> cx, *hash<auto> ah) {
         return RestHandler::makeResponse(200, sprintf("root %d %y", gettid(), isPersistent()));
+    }
+
+    private hash<HttpHandlerResponseInfo> unknownSubClassError(string cls_name, hash<auto> cx, *hash<auto> ah) {
+        if (unknown) {
+            unknown(cx, ah);
+        }
+        return RestHandler::unknownSubClassError(cls_name, cx, ah);
     }
 
     hash<auto> getItem(hash<auto> cx, *hash<auto> ah) {
@@ -182,6 +208,13 @@ class StreamClass inherits AbstractRestClass {
     hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
         return RestHandler::makeResponse(200, sprintf("%s %d %y", class_name, gettid(),
             api.getHandler().isPersistent()));
+    }
+
+    private hash<HttpHandlerResponseInfo> unknownSubClassError(string cls_name, hash<auto> cx, *hash<auto> ah) {
+        if (api.unknown) {
+            api.unknown(cx, ah);
+        }
+        return AbstractRestClass::unknownSubClassError(cls_name, cx, ah);
     }
 
     #! makes the connection persistent with an ordinary method
@@ -327,6 +360,10 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
                     \dispatchedTest(), (whose == "own", from));
             }
         }
+        foreach string from in ("validator", "access", "handler", "class") {
+            addTestCase("another owner's code dispatches an object of its host before one is chosen: " + from,
+                \unchosenTest(), from);
+        }
         addTestCase("a class that hands its requests to another class", \handedOnTest());
         addTestCase("a handler that dispatches a request twice", \twiceTest());
         addTestCase("the names in a path are compared as a whole", \namesTest());
@@ -408,9 +445,10 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
     }
 
     #! starts a server with the classes of the host tx, other and h and the class b of the owner b
-    private hash<StreamSetup> start(bool keep_dedicated = False, *hash<HttpServerOptionInfo> opts) {
+    private hash<StreamSetup> start(bool keep_dedicated = False, *hash<HttpServerOptionInfo> opts,
+            *AbstractRestSchemaValidator validator) {
         Api api();
-        HostHandler handler(keep_dedicated);
+        HostHandler handler(keep_dedicated, validator);
         handler.give = giving(api);
         foreach string name in ("tx", "other") {
             handler.addClass(makeStreamClass(name, api));
@@ -838,6 +876,66 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
     #! checks the status and the text of an answer; the text is shown if they are not the expected ones
     private checkAnswer(int status, string text, hash<Answer> r) {
         assertEq((status, True), (r.status, r.body.find(text) != -1), sprintf("%y is answered: %y", text, r.body));
+    }
+
+    #! the request ends without an object that serves it: it is refused before that, or a name has no class
+    unchosenTest(string from) {
+        Queue statuses();
+        *HostHandler handler = NOTHING;
+        *AbstractRestClass target = NOTHING;
+        code run = sub () {
+            hash<auto> request = handler.request;
+            hash<auto> r = owner("a").callFunction("dispatch_stream", target, request, request.cx, {"owner": "a"});
+            statuses.push(r.code);
+        };
+        hash<StreamSetup> env = start(False, NOTHING, from == "validator"
+            ? owner("a").callFunction("make_refusing_validator", run)
+            : NOTHING);
+        on_exit env.server.stop();
+        Api api = env.api;
+        Socket s = connect(env.port);
+        on_exit s.close();
+        handler = env.handler;
+        # only the first request sets the persistence
+        bool first = True;
+        env.handler.before = sub () {
+            if (first) {
+                first = False;
+                api.persist();
+            }
+        };
+        target = env.handler;
+        switch (from) {
+            case "validator":
+                checkAnswer(400, "the message body is refused", post(s, "tx"));
+                break;
+            case "access":
+                env.handler.access = sub () {
+                    run();
+                    throw "TEST-ERROR", "the request is refused";
+                };
+                checkAnswer(409, "the request is refused", get(s, "tx"));
+                env.handler.access = NOTHING;
+                break;
+            case "handler":
+                env.handler.unknown = sub (hash<auto> cx, *hash<auto> ah) { run(); };
+                checkAnswer(404, "none", get(s, "none"));
+                break;
+            case "class":
+                target = makeStreamClass("chosen", api);
+                env.handler.addClass(target);
+                api.unknown = sub (hash<auto> cx, *hash<auto> ah) { run(); };
+                checkAnswer(404, "none", get(s, "chosen/none"));
+                break;
+        }
+        assertEq((1, 200), (statuses.size(), statuses.get(HangGuard)), "the stream that was dispatched has answered");
+        if (from == "validator") {
+            # the validator refuses each request, so none can show the state of the connection
+            assertGt(0, env.api.closed.get(HangGuard), "the persistence ends after the response");
+            assertEq(0, env.api.closed.size(), "the close notification ran once");
+            return;
+        }
+        checkNotGranted(s, env);
     }
 
     #! the stream of another owner is served, but the class that was chosen for the request did not return it

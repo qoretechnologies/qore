@@ -910,8 +910,9 @@ class RestSessionCall {
         bool registered = False;
         #! True once the object chosen for the request has returned a stream handler for it
         bool has_stream = False;
-        #! how many lookups of a class are running: the object that serves the request is not chosen yet
-        int lookups = 0;
+        #! how many choices of an object have not been made: one for the request, and one for each lookup of a class
+        #! below another class; a request that ends without its choice, or a lookup without a result, leaves its own
+        int open_choices = 1;
     }
 
     constructor(RestHandler handler, *AbstractRestSchemaValidator validator) {
@@ -922,9 +923,11 @@ class RestSessionCall {
 
 thread_local *RestSessionCall rest_session_call;
 
-#! Returns the outermost request on the thread if a class is looked up for it now
-*RestSessionCall sub rest_get_lookup_call() {
-    return rest_request_depth == 1 ? rest_session_call : NOTHING;
+#! Notes that an object is to be chosen for the outermost request on the thread, or that one was chosen
+nothing sub rest_note_session_choice(bool chosen) {
+    if (rest_request_depth == 1 && rest_session_call) {
+        rest_session_call.open_choices += chosen ? -1 : 1;
+    }
 }
 
 #! Returns a name in the path of a request as it is compared for persistent sessions
@@ -1817,6 +1820,7 @@ public namespace RestHandler {
             }
             rest_session_call.classes += (cls,);
             rest_session_call.path += rest_get_session_name(name);
+            rest_note_session_choice(True);
         }
         list<auto> objects = rest_session_call.classes && rest_session_call.validator
             ? rest_session_call.classes + (rest_session_call.validator,)
@@ -1845,7 +1849,7 @@ public namespace RestHandler {
         if (rest_request_depth != 1 || !rest_session_call) {
             return;
         }
-        if (!rest_session_call.lookups
+        if (!rest_session_call.open_choices
                 && cls === (rest_session_call.classes.last() ?? rest_session_call.handler)) {
             rest_session_call.has_stream = True;
         }
@@ -2221,17 +2225,9 @@ public namespace RestHandler {
                 cx += {
                     "arg_path": cl,
                 };
-                *AbstractRestClass cls;
-                {
-                    *RestSessionCall call = rest_get_lookup_call();
-                    if (call) {
-                        ++call.lookups;
-                    }
-                    on_exit if (call) {
-                        --call.lookups;
-                    }
-                    cls = subClass(cname, cx, args);
-                }
+                # ends when a class was found (see rest_check_session_code())
+                rest_note_session_choice(False);
+                *AbstractRestClass cls = subClass(cname, cx, args);
                 if (!cls) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
@@ -3639,18 +3635,9 @@ public namespace RestHandler {
 
             if (!cls.val()) {
                 rcls = self;
+                rest_note_session_choice(True);
             } else {
-                *AbstractRestClass c;
-                {
-                    *RestSessionCall call = rest_get_lookup_call();
-                    if (call) {
-                        ++call.lookups;
-                    }
-                    on_exit if (call) {
-                        --call.lookups;
-                    }
-                    c = subClass(cls, cx, args);
-                }
+                *AbstractRestClass c = subClass(cls, cx, args);
                 if (!c) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
@@ -3659,6 +3646,7 @@ public namespace RestHandler {
                         if (RestActions::isAction(self, mname, self)) {
                             rcls = self;
                             method_name = mname;
+                            rest_note_session_choice(True);
                         }
                     }
 

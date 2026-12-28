@@ -10256,7 +10256,8 @@ public class AbstractHttpRequestHandler {
 
         This holds for a stream that the object chosen for the request returned itself.  If the object hands the request
         to another object, or if another method is called in the same way while the request is served, a stream of
-        another owner is served, but its persistence is not granted.
+        another owner is served, but its persistence is not granted.  The same holds if the request ends before an
+        object is chosen for it.
 
         Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
         of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is

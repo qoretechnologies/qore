@@ -26,6 +26,7 @@
 
 %modern
 %requires HttpServerUtil
+%requires RestSchemaValidator
 %requires RestHandler
 
 #! A persistent stream handler that reports each call of its methods by name
@@ -68,6 +69,23 @@ class ReportingStream inherits OwnerStream {
     }
 }
 
+#! A schema validator that runs code before it refuses the message body
+class RefusingValidator inherits NullRestSchemaValidator {
+    private {
+        code run;
+    }
+
+    constructor(code run) {
+        self.run = run;
+    }
+
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash<auto>> headers) {
+        run();
+        throw "SCHEMA-VALIDATION-ERROR", "the message body is refused";
+    }
+}
+
 #! A REST class with a persistent stream of its own Program
 class OwnStreamClass inherits OwnerClass {
     private {
@@ -104,6 +122,10 @@ AbstractRestStreamRequestHandler sub make_reporting_stream(hash<auto> cx, *hash<
 
 AbstractRestClass sub make_own_stream_class(string class_name, hash<string, code> api, code closed) {
     return new OwnStreamClass(class_name, api, closed);
+}
+
+AbstractRestSchemaValidator sub make_refusing_validator(code run) {
+    return new RefusingValidator(run);
 }
 
 AbstractHttpRequestHandler sub make_stream_handler(Queue closed, code give) {
