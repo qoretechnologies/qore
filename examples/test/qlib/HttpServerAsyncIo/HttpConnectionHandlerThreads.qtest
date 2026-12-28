@@ -2567,6 +2567,8 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
         finish(h);
         checkServed();
         checkServed();
+        # the client has the answers before the handlers have returned
+        assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
         hash<auto> rec = getRecords();
         # the last ones can still be open
         if (protocol == "h2") {
@@ -2575,7 +2577,7 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
             assertEq(0, rec.ws_close_records);
         } else {
             assertLe(1, rec.cancelled_server_tunnels, "the session remembers no tunnel that was refused");
-            assertLe(1, rec.dispatched_requests);
+            assertEq(0, rec.dispatched_requests, "no dispatch is recorded");
         }
     }
 
