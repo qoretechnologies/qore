@@ -122,16 +122,25 @@ class TieredCacheConcurrencyTest inherits QUnit::Test {
         Counter gate(1);
         Counter running(NUM_THREADS);
         Queue results();
+        Queue failures();
         for (int t = 0; t < NUM_THREADS; ++t) {
             background sub () {
                 on_exit running.dec();
-                # release all threads at once so they promote the same call sites together
-                gate.waitForZero();
-                results.push(body());
+                try {
+                    # release all threads at once so they promote the same call sites together
+                    gate.waitForZero();
+                    results.push(body());
+                } catch (hash<ExceptionInfo> ex) {
+                    failures.push(ex);
+                }
             }();
         }
         gate.dec();
         running.waitForZero();
+        if (failures.size()) {
+            hash<ExceptionInfo> failure = failures.get();
+            throw failure.err, failure.desc, failure.arg;
+        }
 
         list<int> rv = ();
         for (int t = 0; t < NUM_THREADS; ++t) {
