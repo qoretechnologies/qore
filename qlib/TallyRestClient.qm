@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module TallyRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Tally.so REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -82,10 +82,12 @@ printf("%Y\n", ans.body);
 
     @section TallyRestClientRelnotes Release Notes
 
+    @subsection TallyRestClientv1_2 TallyRestClient v1.2
+    - the help for the API key says that the API is available on all Tally plans
+
     @subsection TallyRestClientv1_1 TallyRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
-    - the help for the API key says that the API is available on all Tally plans
 
     @subsection TallyRestClientv1_0 TallyRestClient v1.0
     - initial release

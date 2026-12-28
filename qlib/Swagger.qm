@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.24";
+    version = "2.25";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -149,6 +149,11 @@ RestHandler handler(NOTHING, swagger);
 /** @page swagger_relnotes Swagger Module Release Notes
 
 
+    @section swagger_2_25 Swagger v2.25
+    - a message body of binary data, or a string for a \c text type, is sent as it is, with the type that the operation
+      names, if it names none that the module can write, such as \c application/pdf or \c image/png; before, it was
+      refused with a \c SERIALIZATION-ERROR. If the operation names several types, the type of the request is used
+
     @section swagger_2_24 Swagger v2.24
     - a path parameter whose text is not a value of its type is refused with \c SCHEMA-VALIDATION-ERROR (by a client
       before it sends the request, by a server with HTTP status 400) like a query parameter: with an integer \c id,
@@ -172,9 +177,6 @@ RestHandler handler(NOTHING, swagger);
     @section swagger_2_23 Swagger v2.23
     - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
       returns; a deeper one is refused
-    - a message body of binary data, or a string for a \c text type, is sent as it is, with the type that the operation
-      names, if it names none that the module can write, such as \c application/pdf or \c image/png; before, it was
-      refused with a \c SERIALIZATION-ERROR. If the operation names several types, the type of the request is used
 
     @section swagger_2_22 Swagger v2.22
     - a segment of a declared path with a parameter and other text, such as \c "{id}.json", matches only what has that
