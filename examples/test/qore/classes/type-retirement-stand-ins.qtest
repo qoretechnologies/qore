@@ -717,6 +717,7 @@ list<auto> sub values() { return (new hash<%%pH%d<int>>(),); }\n", levels, level
     }
 
     #! makes the types of the values types that are kept until library cleanup
+    # debug-builtin-guard: every test case that gets here starts with checkDebug(), which skips it without debugging
     private keep(list<auto> l) {
         foreach auto v in (l) {
             assertTrue(call_function("dbg_make_type_immortal", v));
@@ -734,6 +735,7 @@ list<auto> sub values() { return (new hash<%%pH%d<int>>(),); }\n", levels, level
     }
 
     #! whether each type names a stand-in; nothing for a type whose element type is a parameterized class
+    # debug-builtin-guard: each test case that gets here starts with checkDebug() or checks hasDebug() first
     private list<*bool> standIns(list<auto> kept) {
         list<*bool> rv();
         foreach auto v in (kept) {
@@ -743,6 +745,7 @@ list<auto> sub values() { return (new hash<%%pH%d<int>>(),); }\n", levels, level
     }
 
     #! frees what can be freed and returns the counts of declarations
+    # debug-builtin-guard: each test case that gets here starts with checkDebug() or checks hasDebug() first
     private hash<auto> info() {
         # the queued background JIT compiles of specializations hold back what is retired after they were queued
         call_function("dbg_wait_bg_compile_idle");
