@@ -294,6 +294,10 @@ module HttpServerAsyncIo {
       "HttpAsyncSocketIoController::getWaitingRequestInfo()"
     - an HTTP/2 request with a small body that waits for a handler thread does not stop the other requests of its
       connection any more
+    - an HTTP/1.x connection is closed after an answer of
+      @ref HttpServerAsyncIo::HttpAsyncTarget::tryInlineRequest() "HttpAsyncTarget::tryInlineRequest()" or
+      @ref HttpServerAsyncIo::HttpAsyncTarget::prepareHttpRequest() "HttpAsyncTarget::prepareHttpRequest()" to a
+      request whose body was not read
 
     @subsection httpserverasyncio_v1_18 Version 1.18
     - an HTTP/2 or HTTP/3 request whose answer has a body that a thread must read has its place until that body has

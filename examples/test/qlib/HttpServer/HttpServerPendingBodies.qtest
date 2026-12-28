@@ -75,6 +75,72 @@ class DigestRequest inherits AbstractStreamRequest {
     }
 }
 
+#! answers each request before a handler thread gets it, and does not look at the body
+class EarlyTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    public {
+        #! the path of each request
+        Queue paths();
+        #! True to answer in the first of the two calls
+        bool inline_answer = False;
+        #! True for an answer with a callback after it was sent, which takes another way
+        bool notify = False;
+    }
+
+    *hash<HttpServerAsyncIo::HttpRequestResultInfo> tryInlineRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return inline_answer ? answer(info) : NOTHING;
+    }
+
+    *hash<HttpServerAsyncIo::HttpRequestResultInfo> prepareHttpRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return answer(info);
+    }
+
+    private hash<HttpServerAsyncIo::HttpRequestResultInfo> answer(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        paths.push(info.hdr.path);
+        *code<nothing(bool)> after_send = notify ? sub (bool sent) {} : NOTHING;
+        return <HttpServerAsyncIo::HttpRequestResultInfo>{
+            "code": 503,
+            "status_message": "Service Unavailable",
+            "hdr": {"Content-Type": "text/plain", "Content-Length": "5", "connection": "Keep-Alive"},
+            "body": "early",
+            "return_to_idle": True,
+            "after_send": after_send,
+        };
+    }
+
+    hash<HttpServerAsyncIo::HttpRequestResultInfo> onHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        throw "UNEXPECTED-REQUEST", "the request was answered already";
+    }
+
+    onIdleTimeout(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<HttpServerAsyncIo::WebSocketFrameInfo> frame, *HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpListenerInterface listener, hash<auto> cx) {
+    }
+}
+
+#! a server whose target can be replaced
+class EarlyServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    #! the listeners that are added after this call have the target
+    setTarget(HttpServerAsyncIo::HttpAsyncTarget target) {
+        asyncTarget = target;
+    }
+}
+
 class HttpServerPendingBodiesTest inherits QUnit::Test {
     private {
         const Guard = 60s;
@@ -97,6 +163,7 @@ class HttpServerPendingBodiesTest inherits QUnit::Test {
     constructor() : Test("HttpServerPendingBodiesTest", "1.0", \ARGV) {
         addTestCase("the room of a body is released", \releaseTest());
         addTestCase("no room for another body", \fullTest());
+        addTestCase("a request that is answered before its body was read", \earlyTest());
         addTestCase("a server that stops", \stopTest());
         addTestCase("the memory of the bodies", \roomTest());
         set_return_value(main());
@@ -337,6 +404,125 @@ class HttpServerPendingBodiesTest inherits QUnit::Test {
         }
         map $1.close(), open;
         assertEq(0, left(), "all connections are closed");
+    }
+
+    #! the client sends the rest of a request, sees the answer, and that the connection is closed or kept
+    private checkEarly(EarlyTarget target, Socket s, string path, bool close, string desc) {
+        assertEq({"code": 503, "body": "early", "close": close}, response(s), desc);
+        assertEq(path, target.paths.get(Guard), desc);
+        if (close) {
+            try {
+                assertEq("", s.recv(0, Guard), desc);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-CLOSED", ex.err, desc);
+            }
+        } else {
+            # the connection is at the start of the next request
+            s.send("GET /next HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            assertEq({"code": 503, "body": "early", "close": False}, response(s), desc);
+            assertEq("/next", target.paths.get(Guard), desc);
+        }
+        # no part of the body was taken for a request
+        assertEq(0, target.paths.size(), desc);
+    }
+
+    #! sends a request with its header and body, followed by another request, in one piece
+    private checkEarlyPipeline(EarlyTarget target, int port, string path, string fields, string body, bool close) {
+        Socket s();
+        s.connectINET("127.0.0.1", port, Guard);
+        s.send(sprintf("POST /%s HTTP/1.1\r\nHost: localhost\r\n%s\r\n%s"
+            "GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n", path, fields, body));
+        if (close) {
+            checkEarly(target, s, "/" + path, True, path + ": with another request");
+            return;
+        }
+        assertEq({"code": 503, "body": "early", "close": False}, response(s), path);
+        assertEq("/" + path, target.paths.get(Guard), path);
+        checkEarly(target, s, "/second", False, path + ": the other request");
+    }
+
+    earlyTest() {
+        EarlyServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        server.waitForAsyncIo();
+        EarlyTarget target();
+        server.setTarget(target);
+        int port = HttpServerPendingBodiesTest::listen(server);
+        # a body that is a list of requests
+        string inner = strmul("GET /inner HTTP/1.1\r\nHost: localhost\r\n\r\n", 200);
+        int size = inner.size();
+
+        foreach hash<auto> way in (({}, {"notify": True}, {"inline_answer": True},
+                {"inline_answer": True, "notify": True})) {
+            target.inline_answer = way.inline_answer ?? False;
+            target.notify = way.notify ?? False;
+            earlyBodyTest(target, port, inner);
+        }
+        target.inline_answer = target.notify = False;
+
+        needHook();
+        # no room for another body
+        list<Socket> open = ();
+        on_exit map $1.close(), open;
+        sizes.clear();
+        for (int i = 0; i < MaxBodies; ++i) {
+            Socket s = HttpServerPendingBodiesTest::post(port, "held", Large);
+            s.send("x");
+            open += s;
+        }
+        HttpServerPendingBodiesTest::waitSize(PendingRequestBodies::MaxSize);
+        assertEq(0, target.paths.size(), "the bodies are awaited");
+        # the first one is known only when its first part has arrived: the target is asked with that part
+        {
+            Socket s = HttpServerPendingBodiesTest::post(port, "part", size);
+            s.send(inner.substr(0, size / 2));
+            checkEarly(target, s, "/part", True, "a part was read");
+        }
+        # the next one is known from its header
+        {
+            Socket s = HttpServerPendingBodiesTest::post(port, "header", size);
+            s.send(inner);
+            checkEarly(target, s, "/header", True, "only the header was read");
+        }
+        checkEarlyPipeline(target, port, "no-room", sprintf("Content-Length: %d\r\n", size), inner, True);
+    }
+
+    private earlyBodyTest(EarlyTarget target, int port, string inner) {
+        int size = inner.size();
+        # a chunked body, one part of which has arrived, and a large one: neither is read before the target is asked
+        {
+            Socket s();
+            s.connectINET("127.0.0.1", port, Guard);
+            s.send("POST /chunked HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n" + inner);
+            checkEarly(target, s, "/chunked", True, "chunked");
+        }
+        {
+            Socket s = HttpServerPendingBodiesTest::post(port, "large", Large + 1);
+            s.send(inner);
+            checkEarly(target, s, "/large", True, "large");
+        }
+        # a client that waits for the answer before it sends the body
+        {
+            Socket s();
+            s.connectINET("127.0.0.1", port, Guard);
+            s.send(sprintf("POST /expect HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n"
+                "Content-Length: %d\r\n\r\n", size));
+            checkEarly(target, s, "/expect", True, "expect");
+        }
+        checkEarlyPipeline(target, port, "chunked-whole", "Transfer-Encoding: chunked\r\n",
+            "5\r\nabcde\r\n0\r\n\r\n", True);
+        checkEarlyPipeline(target, port, "expect-whole", "Expect: 100-continue\r\nContent-Length: 5\r\n", "abcde",
+            True);
+        # a body that was read, and no body: the connection is kept
+        checkEarlyPipeline(target, port, "whole", "Content-Length: 5\r\n", "abcde", False);
+        checkEarlyPipeline(target, port, "none", "", "", False);
+        {
+            Socket s = HttpServerPendingBodiesTest::post(port, "small", size);
+            s.send(inner);
+            checkEarly(target, s, "/small", False, "small");
+            HttpServerPendingBodiesTest::sendHeader(s, "empty", 0);
+            checkEarly(target, s, "/empty", False, "empty");
+        }
     }
 
     stopTest() {

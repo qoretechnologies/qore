@@ -1197,7 +1197,7 @@ public class HttpAsyncSocketIoController {
     /** @return the number of requests and their limit, or @ref nothing if their number has no limit (see the
         \c max_waiting_requests option of the constructor)
 
-        @since HttpServerAsyncIo 1.18
+        @since HttpServerAsyncIo 1.19
     */
     *hash<HttpWaitingRequestInfo> getWaitingRequestInfo() {
         return waiting_requests ? waiting_requests.getInfo() : NOTHING;
@@ -1217,9 +1217,8 @@ public class HttpAsyncSocketIoController {
         }
         bool head = conn_info.hdr.method == "HEAD";
         # the rest of a body that was not read cannot be told apart from the next request
-        bool close = !exists ttl || conn_info.header_info.close || (!exists conn_info.header_info.body
-            && (exists http_get_field(conn_info.hdr, "transfer-encoding")
-                || (http_get_field(conn_info.hdr, "content-length") ?? "0") != "0"));
+        bool close = !exists ttl || conn_info.header_info.close
+            || HttpAsyncSocketIoController::bodyIsUnread(conn_info);
         hash<auto> hdr = {"Content-Type": "text/plain", "Retry-After": "1"};
         if (exists ttl) {
             hdr.Connection = close ? "close" : "Keep-Alive";
@@ -1234,6 +1233,34 @@ public class HttpAsyncSocketIoController {
             "return_to_idle": !close,
             "ttl": ttl,
         };
+    }
+
+    #! Returns @ref True "True" if the body of an HTTP/1.x request, or the rest of it, has not been read
+    private:internal static bool bodyIsUnread(hash<HttpConnectionInfo> conn_info) {
+        return !exists conn_info.header_info.body && (exists http_get_field(conn_info.hdr, "transfer-encoding")
+            || (http_get_field(conn_info.hdr, "content-length") ?? "0") != "0");
+    }
+
+    #! Returns the target's answer to an HTTP/1.x request that no handler thread gets
+    /** If the body of the request was not read, the connection is closed after the answer: the rest of the body would
+        be taken for the next request
+
+        @param conn_info the request
+        @param result the result of @ref HttpAsyncTarget::tryInlineRequest() or
+        @ref HttpAsyncTarget::prepareHttpRequest()
+    */
+    private:internal static hash<HttpRequestResultInfo> getEarlyResult(hash<HttpConnectionInfo> conn_info,
+            hash<HttpRequestResultInfo> result) {
+        if (result.return_to_idle && !conn_info.header_info.http2 && !conn_info.header_info.http3
+                && HttpAsyncSocketIoController::bodyIsUnread(conn_info)) {
+            result.close = True;
+            result.return_to_idle = False;
+            if (result.code) {
+                map remove result.hdr{$1}, keys result.hdr, $1.lwr() == "connection";
+                result.hdr.Connection = "close";
+            }
+        }
+        return result;
     }
 
     #! Returns the bytes that are reserved for HTTP/1.x request bodies that are read without a handler thread
@@ -9791,11 +9818,13 @@ public class HttpAsyncSocketIoController {
         # headers, and the body is read on the handler thread, as a stream in parts by a stream handler that wants
         # it, whole otherwise, so that the memory that a stream handler needs for a large body is bounded
         # (qore#7308); a small body is pre-read so that it does not hold a handler thread while it arrives.
+        auto length_field;
         if (!output.info.http2 && !output.info.http3) {
             # the length is parsed as the server does (digits only): a value read differently here would pre-read a
             # body that the handler does not expect, or none that it waits for; an invalid length is left to the
             # handler, which refuses the request
-            *int content_length = HttpServer::http_parse_content_length(http_get_field(output.hdr, "content-length"));
+            length_field = http_get_field(output.hdr, "content-length");
+            *int content_length = HttpServer::http_parse_content_length(length_field);
             bool has_expect = (http_get_list_field(output.hdr, "expect") =~ /100-continue/i);
             bool pre_read_body = (content_length > 0 && content_length <= HttpServer::DefaultBodyStreamThreshold);
             # while the bodies that are read here have no room left, the request gets a handler thread, which checks the
@@ -9906,6 +9935,10 @@ public class HttpAsyncSocketIoController {
             # The inline path skips context setup, auth, and logging for maximum throughput.
             *hash<HttpRequestResultInfo> inline_result = dispatch_target.tryInlineRequest(conn_info);
             if (inline_result) {
+                # the header fields are not read again for a request without a body, as most of them are
+                if (exists length_field || dispatch_sock.pendingHttpChunkedBody()) {
+                    inline_result = HttpAsyncSocketIoController::getEarlyResult(conn_info, remove inline_result);
+                }
                 handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     remove inline_result, dispatch_target);
                 handled1 = True;
@@ -9971,7 +10004,8 @@ public class HttpAsyncSocketIoController {
             }
             if (prepared_result) {
                 handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
-                    remove prepared_result, dispatch_target);
+                    HttpAsyncSocketIoController::getEarlyResult(conn_info, remove prepared_result),
+                    dispatch_target);
                 handled2 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -10643,7 +10677,8 @@ public class HttpAsyncSocketIoController {
             }
             if (prepared_result) {
                 handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
-                    remove prepared_result, dispatch_target);
+                    HttpAsyncSocketIoController::getEarlyResult(conn_info, remove prepared_result),
+                    dispatch_target);
                 handled3 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
