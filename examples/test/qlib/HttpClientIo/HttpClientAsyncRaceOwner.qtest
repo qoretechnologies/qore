@@ -1222,7 +1222,12 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         int closings = 0;
         int closed = 0;
         bool released;
+        # the hook sees every manager: a background thread of an earlier case can release that case's manager now
+        int tid = gettid();
         setStepHook(sub (string hook_key, string point) {
+            if (gettid() != tid) {
+                return;
+            }
             if (hook_key == "" && point == "closed") {
                 AutoLock al(hm);
                 ++closed;
@@ -1236,6 +1241,16 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             }
         });
         on_exit setStepHook();
+        {
+            # that of another manager is not counted
+            *RaceManager other = newManager();
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                delete other;
+            }();
+            ended.waitForZero();
+        }
         in_flight.inc();
         on_exit {
             AutoLock al(hm);
