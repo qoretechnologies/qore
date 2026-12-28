@@ -227,6 +227,7 @@ public class VertexAiTest inherits QUnit::Test {
         addTestCase("missing project_id throws",          \missingProjectTest());
         addTestCase("embedder factory + round-trip",      \embedderTest());
         addTestCase("VertexAiRestConnection constructs",  \connectionTest());
+        addTestCase("connections use HTTPS",              \connectionProtocolTest());
         addTestCase("location options are validated",     \locationOptionsTest());
         addTestCase("a model is processed only in its configured location", \modelLocationTest());
         addTestCase("a custom endpoint must serve the region", \endpointLocationTest());
@@ -802,6 +803,33 @@ public class VertexAiTest inherits QUnit::Test {
                 "gcp_region": "us-central1",
             });
         assertEq("vertex-ai", conn.getType());
+    }
+
+    private connectionProtocolTest() {
+        hash<ConnectionProvider::ConnectionSchemeInfo> info
+            = ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai");
+        hash<auto> config = {
+            "name": "vertex-test",
+            "desc": "test",
+            "opts": {
+                "gcp_project_id": "fake-project",
+            },
+        };
+        # as an application makes it: with the type that the application is registered with
+        foreach string url in ("vertex-ai://us-central1-aiplatform.googleapis.com",
+                "https://us-central1-aiplatform.googleapis.com") {
+            VertexAiRestClient::VertexAiRestConnection conn(config + {"url": url});
+            assertEq("https://us-central1-aiplatform.googleapis.com", conn.real_url, url);
+        }
+        # the port and the path stay
+        assertEq("https://vertex.example.test:8443/gateway",
+            new VertexAiRestClient::VertexAiRestConnection(config
+                + {"url": "vertex-ai://vertex.example.test:8443/gateway"}).real_url);
+        # a server that is given with another protocol is used as it is given
+        assertEq("http://localhost:8080",
+            new VertexAiRestClient::VertexAiRestConnection(config + {"url": "http://localhost:8080"}).real_url);
+        # the location of the key file is not shown
+        assertTrue(info.options.gcp_sa_json_path.sensitive);
     }
 
     private locationOptionsTest() {

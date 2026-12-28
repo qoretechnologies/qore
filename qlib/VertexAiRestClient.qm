@@ -39,7 +39,7 @@
 %requires json
 
 module VertexAiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -212,6 +212,10 @@ provider.deleteCachedContent(cache.name);
     opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
+
+    @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
+    - a \c vertex-ai connection uses HTTPS
+    - the location of the key file (\c gcp_sa_json_path) of a \c vertex-ai connection is not shown
 
     @subsection vertexairestclient_v1_4 VertexAiRestClient v1.4
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()", and
@@ -399,6 +403,9 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                 "service-account JSON key file.",
             "cls": Class::forName("VertexAiRestConnection"),
             "schemes": {"vertex-ai": True},
+            "base_scheme_map": {
+                "https": "vertex-ai",
+            },
             "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "gcp_project_id": <ConnectionOptionInfo>{
                     "display_name": "GCP project ID",
@@ -436,6 +443,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "`file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); when "
                         "omitted, Application Default Credentials are used",
                     "freeform": True,
+                    "sensitive": True,
                 },
                 "gcp_quota_project_id": <ConnectionOptionInfo>{
                     "display_name": "GCP quota project ID",
