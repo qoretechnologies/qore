@@ -53,6 +53,12 @@ class RestSchemaRecordWriteCondition {
             DP_SEARCH_OP_NOT: True,
         };
 
+        # the operators that stand for their argument
+        const ArgumentOps = {
+            DP_EXPR_VALUE: True,
+            DP_EXPR_TEMPLATE: True,
+        };
+
         # the operators and functions that have a result for an operand without a value
         const MissingOps = {
             DP_FUNC_COALESCE: True,
@@ -116,7 +122,7 @@ class RestSchemaRecordWriteCondition {
     }
 
     # raises INVALID-OPERATION if a list is written as a condition: as an operand of a logical operator, by any of its
-    # names and at any depth, or as the whole condition
+    # names and at any depth, or as the whole condition; also in an operator that stands for its argument
     #
     # @param arg a part of the condition
     # @param condition if this part is itself a condition, and not an operand of a comparison or of a function
@@ -136,10 +142,20 @@ class RestSchemaRecordWriteCondition {
         }
         string op = OperatorAliasMap{arg.exp} ?? arg.exp;
         # a condition that is given as a value stays a condition
-        bool conditions = Logical{op} || (condition && op == DP_EXPR_VALUE);
+        bool conditions = Logical{op} || (condition && RestSchemaRecordWriteCondition::standsForArgument(op));
         foreach auto elem in (arg.args) {
             RestSchemaRecordWriteCondition::checkLists(elem, conditions);
         }
+    }
+
+    # returns True for "value" and "template", also if an application has registered the definition of one of them under
+    # another name; it takes one argument
+    private:internal static bool standsForArgument(string op) {
+        if (ArgumentOps{op}) {
+            return True;
+        }
+        *hash<DataProviderExpressionInfo> info = ExpressionTypes::getExpressionInfo(op);
+        return info && ArgumentOps{info.name} && info.args.size() == 1;
     }
 
     # returns True if a logical operator, by any of its names and at any depth, has no operands

@@ -148,6 +148,11 @@ public hashdecl RestSchemaRecordFilterSplit {
     each with this code in its description, and in a search with this code itself.  The elements are combined with
     \c and or \c or instead.  Lists as operands of a comparison, such as those of \c in, are not affected.
 
+    The operators \c value and \c template stand for their argument, also under another name with which an application
+    has registered their definition, so a list in them is refused in the same way.  In an update and a delete, this
+    applies to the value of a template reference too.  A search does not know this value when it checks the condition: a
+    template reference whose value is a list with elements counts as true there.
+
     @since RestSchemaActions 1.12 the records are compared once more before an update or a delete, and a list as a
     condition is refused
 */
