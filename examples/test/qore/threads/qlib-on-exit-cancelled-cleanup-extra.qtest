@@ -1,0 +1,419 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires DebugUtil
+%requires QLS
+%requires QoreCrypto
+%requires DebugProgramControl
+%requires DataProvider
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+
+%exec-class QlibOnExitCancelledCleanupExtraTest
+
+#! Dummy AbstractKeyProvider whose getCurrentKeyId() blocks until cancelled
+class CancelKeyProvider inherits QoreCrypto::AbstractKeyProvider {
+    public {
+        Counter entered(1);
+        Counter hold(1);
+    }
+
+    string getProviderId() {
+        return "cancel-test-kp";
+    }
+
+    string getCurrentKeyId() {
+        entered.dec();
+        hold.waitForZero();
+        return "key-1";
+    }
+
+    hash<WrappedKeyInfo> wrapKey(binary dek, *string key_id, string aad) {
+        return <WrappedKeyInfo>{
+            "key_provider": "cancel-test-kp",
+            "key_id": key_id ?? "key-1",
+            "wrapped_key": make_base64_string(dek),
+            "iv": "",
+            "tag": "",
+        };
+    }
+
+    binary unwrapKey(hash<WrappedKeyInfo> info, string aad) {
+        return parse_base64_string(info.wrapped_key);
+    }
+}
+
+#! Minimal DebugProgramControl subclass for launchProgram() / dataBkpts cancellation cleanup tests
+class CancelDebugProgramControl inherits DebugProgramControl::DebugProgramControl {
+    public {
+        Counter wait_entered(1);
+        Counter wait_hold(1);
+        Counter bcast_entered(1);
+        Counter bcast_hold(1);
+        bool pause_on_broadcast = False;
+    }
+
+    constructor() : DebugProgramControl::DebugProgramControl("cancel-test-dpc") {
+    }
+
+    public sendDataImpl(hash<auto> cx, auto data) {
+    }
+
+    public broadcastDataImpl(auto data) {
+    }
+
+    private hash<auto> getDataBreakpointInfoById(ProgramControl pgm, int id) {
+        if (pause_on_broadcast) {
+            pause_on_broadcast = False;
+            bcast_entered.dec();
+            bcast_hold.waitForZero();
+        }
+        return DebugProgramControl::getDataBreakpointInfoById(pgm, id);
+    }
+
+    private waitForProgramEntry(Counter started) {
+        wait_entered.dec();
+        wait_hold.waitForZero();
+    }
+
+    int callLaunchProgramForTest(Program pgm) {
+        return launchProgram(pgm);
+    }
+
+    hash<auto> callCreateDataBreakpointForTest(ProgramControl pgm, hash<auto> root) {
+        return createDataBreakpoint(pgm, root);
+    }
+}
+
+#! Custom AbstractDataProviderType whose getName() blocks on a Counter after setTypePath() runs
+class CancelTypeCacheType inherits DataProvider::HashDataType {
+    public {
+        Counter entered(1);
+        Counter hold(1);
+        bool pause_on_name = True;
+    }
+
+    constructor() : DataProvider::HashDataType("cancel_type") {
+    }
+
+    string getName() {
+        if (pause_on_name) {
+            pause_on_name = False;
+            entered.dec();
+            hold.waitForZero();
+        }
+        return "cancel_type";
+    }
+}
+
+#! Minimal AbstractDatasource stub for PgsqlTable::clearPartitionCache() cancellation test
+class CancelDummyDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        Counter exec_entered(1);
+        Counter exec_hold(1);
+    }
+
+    auto select(string sql, ...) { return {}; }
+    auto selectRow(string sql, ...) { return {}; }
+    auto selectRows(string sql, ...) { return (); }
+    auto exec(string sql, ...) { return NOTHING; }
+    auto vexec(string sql, *softlist<auto> vargs) { return NOTHING; }
+    auto execRaw(string sql) {
+        exec_entered.dec();
+        exec_hold.waitForZero();
+        return NOTHING;
+    }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectTyped(string sql, *softlist<auto> arguments) { return {}; }
+    auto vselectRowsTyped(string sql, *softlist<auto> arguments) { return (); }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    *string getUserName() { return "u"; }
+    *string getPassword() { return "p"; }
+    *string getDBName() { return "db"; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() { return "127.0.0.1"; }
+    *int getPort() { return 5432; }
+    string getDriverName() { return "pgsql"; }
+    string getDriverRealName() { return "pgsql"; }
+    auto getServerVersion() { return 160000; }
+    auto getClientVersion() { return 160000; }
+    bool inTransaction() { return False; }
+    hash<auto> getConfigHash() { return {}; }
+    string getConfigString() { return "pgsql:u/p@db"; }
+    bool currentThreadInTransaction() { return False; }
+    Qore::SQL::AbstractSQLStatement getSQLStatement() { throw "UNSUPPORTED"; }
+}
+
+#! Tests that helper-locking cleanup blocks across remaining qlib modules complete in a cancelled thread (qore#10170)
+class QlibOnExitCancelledCleanupExtraTest inherits QUnit::Test {
+    constructor() : QUnit::Test("QlibOnExitCancelledCleanupExtraTest", "1.0", \ARGV) {
+        addTestCase("QLSServer handleRequest() removes pending/cancelled request via finishRequest() when cancelled",
+            \testQlsFinishRequest());
+        addTestCase("ResilientKeyProvider clears trial_in_flight via clearTrial() when cancelled",
+            \testResilientKeyProviderClearTrial());
+        addTestCase("DebugProgramControl launchProgram() removes launchingPrograms via programEntered() when cancelled",
+            \testDebugProgramControlProgramEntered());
+        addTestCase("DebugProgramControl createDataBreakpoint() removes dataBkpts entry when cancelled",
+            \testDebugProgramControlCreateDataBreakpoint());
+        addTestCase("DebugUtil ResponseSync::cancel() clears pending when cancelled",
+            \testDebugUtilResponseSyncCancel());
+        addTestCase("DataProviderTypeCache registerType() clears type path via clearTypePathOnError() when cancelled",
+            \testDataProviderTypeCacheClearPath());
+        addTestCase("SqlUtil AbstractTable clears partition cache via clearPartitionCache() when cancelled",
+            \testSqlUtilClearPartitionCache());
+        set_return_value(main());
+    }
+
+    private auto getPrivateMember(object obj, string cls_name, string member_name) {
+        return cast<NormalMember>(Class::forName(cls_name).getMember(member_name)).getValue(obj);
+    }
+
+    private setPrivateMember(object obj, string cls_name, string member_name, auto val) {
+        cast<NormalMember>(Class::forName(cls_name).getMember(member_name)).setValue(obj, val);
+    }
+
+    testQlsFinishRequest() {
+        QLS::QLSServer srv();
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+        hash<auto> mmap = getPrivateMember(srv, "QLS::QLSServer", "methodMap");
+        mmap{"test/cancel"} = *hash<auto> sub (hash<auto> req) {
+            entered.dec();
+            hold.waitForZero();
+            return NOTHING;
+        };
+        setPrivateMember(srv, "QLS::QLSServer", "initialized", True);
+        setPrivateMember(srv, "QLS::QLSServer", "methodMap", mmap);
+        setPrivateMember(srv, "QLS::QLSServer", "pendingRequests", {"1": True});
+
+        NormalMethod handle_req = cast<NormalMethod>(
+            Class::forName("QLS::QLSServer").getMethod("handleRequest"));
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                handle_req.call(srv, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"test/cancel\"}");
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        assertEq(0, entered.waitForZero(10s), "QLSServer handler must enter test/cancel");
+        cancel_thread(tid);
+        q.get(15s);
+
+        hash<auto> pending = getPrivateMember(srv, "QLS::QLSServer", "pendingRequests");
+        assertFalse(pending.hasKey("1"),
+            "QLSServer handleRequest() must remove pendingRequests{1} via finishRequest() when cancelled");
+        assertNothing(getPrivateMember(srv, "QLS::QLSServer", "currentRequestKey"),
+            "QLSServer handleRequest() must clear currentRequestKey when cancelled");
+    }
+
+    testResilientKeyProviderClearTrial() {
+        CancelKeyProvider kp();
+        on_exit if (kp.hold.getCount() > 0) {
+            kp.hold.dec();
+        }
+        QoreCrypto::ResilientKeyProvider rkp(kp);
+        # Pre-seed a half-open circuit so checkCircuit() sets trial_in_flight = True and arms on_error clearTrial()
+        setPrivateMember(rkp, "QoreCrypto::ResilientKeyProvider", "circuits", {
+            QoreCrypto::KEY_PROVIDER_CIRCUIT_PROVIDER: <KeyProviderCircuitState>{
+                "state": QoreCrypto::KEY_PROVIDER_CIRCUIT_HALF_OPEN,
+                "consecutive_failures": 5,
+                "trial_in_flight": False,
+            },
+        });
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                rkp.getCurrentKeyId();
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        kp.entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> circuits = getPrivateMember(rkp, "QoreCrypto::ResilientKeyProvider", "circuits");
+        assertFalse(circuits{QoreCrypto::KEY_PROVIDER_CIRCUIT_PROVIDER}.trial_in_flight,
+            "ResilientKeyProvider must clear trial_in_flight via clearTrial() when cancelled");
+    }
+
+    testDebugProgramControlProgramEntered() {
+        CancelDebugProgramControl dpc();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("sub f() {}", "cancel-dpc-test");
+        string pgm_id = string(pgm.getProgram().getProgramId());
+        on_exit if (dpc.wait_hold.getCount() > 0) {
+            dpc.wait_hold.dec();
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                dpc.callLaunchProgramForTest(pgm);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        dpc.wait_entered.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> launching = getPrivateMember(dpc, "DebugProgramControl::DebugProgramControl", "launchingPrograms");
+        assertFalse(launching.hasKey(pgm_id),
+            "DebugProgramControl launchProgram() must remove launchingPrograms{pgm_id} via programEntered() when cancelled");
+    }
+
+    testDebugProgramControlCreateDataBreakpoint() {
+        CancelDebugProgramControl dpc();
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("our int cancel_watch_var = 1;", "cancel-dpc-dbkpt-test");
+        pgm.run();
+        ProgramControl pc = pgm.getProgram();
+        dpc.addProgram(pc);
+        setPrivateMember(dpc, "DebugProgramControl::DebugProgramControl", "ctxConnection", {"c1": {}});
+        dpc.pause_on_broadcast = True;
+        on_exit {
+            if (dpc.bcast_hold.getCount() > 0) {
+                dpc.bcast_hold.dec();
+            }
+            setPrivateMember(dpc, "DebugProgramControl::DebugProgramControl", "ctxConnection", {});
+            dpc.removeProgram(pc);
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                dpc.callCreateDataBreakpointForTest(pc, {"global": "cancel_watch_var"});
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        assertEq(0, dpc.bcast_entered.waitForZero(10s),
+            "createDataBreakpoint() must reach broadcastDataImpl() after recording dataBkpts");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        hash<auto> dbkpts = getPrivateMember(dpc, "DebugProgramControl::DebugProgramControl", "dataBkpts");
+        assertEq(0, dbkpts.size(),
+            "DebugProgramControl createDataBreakpoint() must remove dataBkpts entry when cancelled");
+    }
+
+    testDebugUtilResponseSyncCancel() {
+        DebugUtil::ResponseSync sync();
+        sync.prepare("u1");
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                on_error sync.cancel();
+                entered.dec();
+                hold.waitForZero();
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        assertEq(0, entered.waitForZero(10s));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        assertFalse(getPrivateMember(sync, "DebugUtil::ResponseSync", "pending"),
+            "DebugUtil ResponseSync::cancel() must clear pending when cancelled");
+        assertNothing(getPrivateMember(sync, "DebugUtil::ResponseSync", "uid"),
+            "DebugUtil ResponseSync::cancel() must clear uid when cancelled");
+    }
+
+    testDataProviderTypeCacheClearPath() {
+        DataProvider::DataProviderTypeCache cache();
+        CancelTypeCacheType typ();
+        on_exit if (typ.hold.getCount() > 0) {
+            typ.hold.dec();
+        }
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                cache.registerType("/cancel/test", typ);
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        typ.entered.waitForZero();
+        assertEq("/cancel/test", typ.getPath(), "registerType() must set type path before calling getName()");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        assertNothing(typ.getPath(),
+            "DataProviderTypeCache registerType() must clear type path via clearTypePathOnError() when cancelled");
+    }
+
+    testSqlUtilClearPartitionCache() {
+        CancelDummyDatasource ds();
+        on_exit if (ds.exec_hold.getCount() > 0) {
+            ds.exec_hold.dec();
+        }
+        PgsqlSqlUtilBase::PgsqlTable tbl(ds, "cancel_part_tbl");
+        # Seed cached partition metadata and mark table as existing so dropPartition() executes ds.execRaw()
+        setPrivateMember(tbl, "SqlUtil::AbstractTable", "inDb", True);
+        setPrivateMember(tbl, "SqlUtil::AbstractTable", "partitionsLoaded", True);
+        setPrivateMember(tbl, "SqlUtil::AbstractTable", "partitions", {
+            "p1": <PartitionInfo>{"name": "p1", "sql_name": "p1", "method": "range"},
+        });
+
+        Queue q();
+        int tid = background sub () {
+            try {
+                tbl.dropPartition("p1");
+                q.push("NONE");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+
+        assertEq(0, ds.exec_entered.waitForZero(10s), "dropPartition() must enter ds.execRaw()");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", q.get(15s));
+
+        assertFalse(getPrivateMember(tbl, "SqlUtil::AbstractTable", "partitionsLoaded"),
+            "SqlUtil AbstractTable must clear partitionsLoaded via clearPartitionCache() when cancelled");
+    }
+}

@@ -15780,9 +15780,11 @@ string sql = table.getCreateTableSql();
     }
 
     private clearPartitionCache() {
-        l.lock();
-        on_exit l.unlock();
-        clearPartitionsUnlocked();
+        defer_thread_cancel(sub () {
+            l.lock();
+            on_exit l.unlock();
+            clearPartitionsUnlocked();
+        });
     }
 
     private assertNontransactionalPartitionExecution() {
