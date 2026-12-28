@@ -46,6 +46,9 @@ class MockGmailRestClient inherits GoogleRestClient::GoogleRestClientIo {
         #! message ID -> thread ID
         hash<auto> thread_ids = {};
 
+        #! message ID -> depth of the multipart parts around the text of the message
+        hash<string, int> part_depths = {};
+
         #! request paths seen, by method
         list<string> gets = ();
         list<string> dels = ();
@@ -119,7 +122,11 @@ class MockGmailRestClient inherits GoogleRestClient::GoogleRestClientIo {
         if (fail_get{id}) {
             throw "MOCK-GET-ERROR", sprintf("retrieval of message %y failed", id);
         }
-        return makeResponse(makeMessage(id));
+        hash<auto> msg = makeMessage(id);
+        if (*int depth = part_depths{id}) {
+            msg.payload.parts = (makePart(depth),);
+        }
+        return makeResponse(msg);
     }
 
     hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
@@ -159,6 +166,23 @@ class MockGmailRestClient inherits GoogleRestClient::GoogleRestClientIo {
                 ),
                 "body": {"size": 0},
             },
+        };
+    }
+
+    #! Returns a text part inside the given number of parts, as Gmail returns it
+    private hash<auto> makePart(int depth) {
+        if (depth == 1) {
+            return {
+                "mimeType": "text/plain",
+                "headers": ({"name": "Content-Type", "value": "text/plain"},),
+                "body": {"size": 2, "data": "aGk"},
+            };
+        }
+        return {
+            "mimeType": "multipart/mixed",
+            "headers": ({"name": "Content-Type", "value": "multipart/mixed"},),
+            "body": {"size": 0},
+            "parts": (makePart(depth - 1),),
         };
     }
 
@@ -202,6 +226,7 @@ public class GmailWatchOrderingTest inherits QUnit::Test {
         addTestCase("watch option validation", \optionValidationTest());
         addTestCase("stream identity covers only the scan-defining options", \streamIdentityTest());
         addTestCase("messages the cursor covers are not retrieved again", \coveredMessageRetrievalTest());
+        addTestCase("parts nested to any depth are delivered", \nestedPartsTest());
 
         set_return_value(main());
     }
@@ -238,6 +263,31 @@ public class GmailWatchOrderingTest inherits QUnit::Test {
 
         assertEq(0, watch.runCycle().dispatched, "nothing is delivered twice");
         assertEq(3, obs.events.size());
+    }
+
+    #! Every level of nested parts has its headers by name and its text decoded
+    nestedPartsTest() {
+        MockGmailRestClient rest = getRest();
+        list<hash<auto>> mailbox = map ("id": "d" + $1, "internal_date": BaseMs + $1 * 1000), xrange(1, 7);
+        rest.setMailbox(mailbox);
+        map rest.part_depths{"d" + $1} = $1, xrange(1, 7);
+        TestGmailWatch watch(rest, {"q": "in:inbox"});
+        RecordingObserver obs();
+        watch.registerObserver(obs);
+        watch.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {});
+
+        assertEq(6, watch.runCycle().dispatched);
+        foreach hash<auto> msg in (obs.events) {
+            int depth = $# + 1;
+            hash<auto> part = msg.payload.parts[0];
+            for (int i = 1; i < depth; ++i) {
+                assertEq("multipart/mixed", part.headers."Content-Type", sprintf("depth %d: level %d", depth, i));
+                part = part.parts[0];
+            }
+            assertEq("text/plain", part.headers."Content-Type", sprintf("depth %d: text part", depth));
+            assertEq("hi", part.body."data", sprintf("depth %d: text", depth));
+        }
+        assertEq(0, watch.runCycle().dispatched, "the cursor moved past the messages");
     }
 
     #! Messages sharing one second must all be delivered and all be remembered at the cursor
