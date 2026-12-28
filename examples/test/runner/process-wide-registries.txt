@@ -253,6 +253,7 @@ gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCrea
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorRestrictions  # the connection domains only
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getFileLocationHandler
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getFileLocationRedirect
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLentDataProviderSource
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLentFileDomainNames  # the file system and network only, for a message
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLentRestrictedDomainNames  # the connection domains only, for a message
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPollImpl  # the connection's own domains (getModuleClientDomains())
@@ -279,6 +280,10 @@ gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::r
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInitFor  # runs a pending initialization in the scope of keepRegistrations() for a sandboxed or process-control-restricted caller, or any caller outside a module load (qore#9062)
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::trustedSchemeInit
+gate - qlib/ConnectionProvider/HttpBasedConnection.qc HttpBasedConnection::startPollConnect
+gate - qlib/ConnectionProvider/HttpBasedConnection.qc HttpBasedConnection::startPollRequest
+gate - qlib/ConnectionProvider/HttpConnection.qc HttpConnection::startPollConnect
+gate - qlib/ConnectionProvider/HttpConnection.qc HttpConnection::startPollRequest
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::clearGenericApiCallChildBuilder
@@ -642,6 +647,7 @@ entry never-handed-out+code qlib/GmailDataProvider/GmailMessageWatchDataProvider
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProvider.qc GoogleCloudStorageDataProvider::registerChild
+gate - qlib/GoogleCloudStorageRestClient.qm GoogleCloudStorageRestConnection::getAccessToken
 entry data-only qlib/GoogleDataProvider/GoogleDataProviderBase.qc GoogleDataProviderBase::registerSchemaInfo
 entry never-handed-out+code qlib/GoogleDriveDataProvider/GoogleDriveDataProvider.qc GoogleDriveDataProvider::registerChild
 gate - qlib/GraphQL/GraphQLExecutor.qc GraphQLExecutor::callerIsRestricted
@@ -892,8 +898,13 @@ gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::dropOwned
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getForOwner  # whether the value for a request is got with the rights of the owner; it stays in the object (qore#10148)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::owner  # the creator of the object, if no sandbox governs it (qore#9899)
+gate - qlib/ImapClient/ImapConnection.qc ImapConnection::startPollConnect
 gate - qlib/McpClientDataProvider/McpClientDataProviderBase.qc McpClientDataProviderBase::constructor  # decides only whether the client that it created is given to the sandboxed caller
+gate - qlib/Pop3Client.qm Pop3Connection::startPollConnect
+gate - qlib/Pop3Client.qm Pop3Connection::startPollFetch
 gate - qlib/QoreRagUtils/QoreRagFactories.qc give_chunker_to_caller  # decides only whether a new chunker is given to the sandboxed caller
+gate - qlib/RestClient.qm AbstractRestConnection::getPollImpl
+gate - qlib/RestClient.qm AbstractRestConnection::startPollConnect
 gate - qlib/RestClientIo.qm RestClientIo::getRequestStarterIntern  # compares the caller with the owner of the client (qore#9992)
 gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client with a shared connection manager (qore#9899)
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
@@ -946,7 +957,10 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.q
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetThreadEndHook
 gate - qlib/ServerSentEventClient/ServerSentEventClientWaitForMessageDataProvider.qc ServerSentEventClientWaitForMessageDataProvider::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
+gate - qlib/ServerSentEventClient/ServerSentEventConnection.qc ServerSentEventConnection::startPollConnect
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
+gate - qlib/SmtpClient.qm SmtpConnection::startPollConnect
+gate - qlib/SmtpClient.qm SmtpConnection::startPollSend
 gate - qlib/SqlUtil/AbstractSqlUtilBase.qc AbstractSqlUtilBase::checkCallerSqlMayUseConnection
 gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getDbType
 gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromObject
@@ -974,6 +988,7 @@ entry frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc S
 entry never-handed-out+code qlib/TallyDataProvider/TallyDataProvider.qc TallyDataProvider::registerChild
 entry never-handed-out+code qlib/TogetherDataProvider/TogetherDataProvider.qc TogetherDataProvider::registerChild
 gate - qlib/UnstructuredRestClient.qm UnstructuredRestClientIo::useTransformProof
+gate - qlib/UnstructuredRestClient.qm UnstructuredRestConnection::getPlatformClient
 gate - qlib/Util.qm check_caller_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm check_creator_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm util_restricted_domain_names  # the domains of a mask, for a message
@@ -988,6 +1003,8 @@ gate - qlib/VoyageRestClient.qm VoyageReranker::doRerank
 gate - qlib/VoyageRestClient.qm VoyageReranker::getRateLimiter
 getter handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClient
 entry handed-out-live:f qlib/VoyageRestClient.qm VoyageRestClientBase::getSharedClientCount
+gate - qlib/VoyageRestClient.qm VoyageRestConnection::startPollConnect
+gate - qlib/WebSocketClient.qm WebSocketConnectionObject::startPollConnect
 gate - qlib/WebSocketHandler.qm WebSocketHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 getter handed-out-live:f+code qlib/YamlTagHandler.qm GlobalTagRegistryHolder::get yaml-tag-handlers
 helper - qlib/YamlTagHandler.qm YamlTagHandlerRegistry::checkChange

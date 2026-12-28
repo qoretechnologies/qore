@@ -1014,11 +1014,18 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @note Before ConnectionProvider 3.1, connections whose client object has no \c startPollConnect() method
         raised an error here
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the module's code starts the poll operation, also with the client of a subclass, only for code that may use
         # the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
@@ -1121,11 +1128,18 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and was not
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @since ConnectionProvider 3.0
     */
     Qore::AbstractPollOperation startPollRequest(string method, string path, auto body,
             *hash<auto> headers, *Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
         try {

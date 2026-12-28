@@ -2038,8 +2038,15 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
 
         @throw UNSTRUCTURED-PLATFORM-URL-ERROR the connection targets a non-hosted/self-hosted
         endpoint and \c platform_url was not configured
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
     */
     UnstructuredPlatformRestClientIo getPlatformClient(*hash<auto> rtopts) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
         UnstructuredPlatformRestClientIo client(
             cast<UnstructuredRestConnection>(getLentTargetSource(rtopts)).getPlatformClientOptions(rtopts));
