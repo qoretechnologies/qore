@@ -243,6 +243,21 @@ class HeadTestHandler inherits AbstractHttpRequestHandler {
             case "/empty":
                 rv = <HttpResponseInfo>{"code": 200};
                 break;
+            case "/204-body":
+            case "/304-body":
+                rv = <HttpResponseInfo>{"code": cx.raw_path.substr(1, 3).toInt(), "body": "not sent",
+                    "hdr": {"Content-Type": "text/plain"}};
+                break;
+            case "/204-chunked":
+            case "/304-chunked":
+                rv = <HttpResponseInfo>{"code": cx.raw_path.substr(1, 3).toInt(),
+                    "chunked_body": new StringInputStream("not sent"), "hdr": {"Content-Type": "text/plain"}};
+                break;
+            case "/204-callback":
+            case "/304-callback":
+                rv = <HttpResponseInfo>{"code": cx.raw_path.substr(1, 3).toInt(),
+                    "send_callback": makeSendCallback("not sent"), "hdr": {"Content-Type": "text/plain"}};
+                break;
             case "/not-modified":
                 rv = <HttpResponseInfo>{"code": 304, "hdr": {"ETag": "\"x\""}};
                 break;
@@ -361,6 +376,7 @@ class HttpServerHeadTest inherits QUnit::Test {
         addTestCase("the Content-Type has the character encoding", \testContentType());
         addTestCase("an empty response, a 304 and an error", \testStatus());
         addTestCase("the connection is usable after HEAD requests", \testConnection());
+        addTestCase("a 204 and a 304 response have no message body", \testStatusWithoutBody());
         foreach string proto in (Protocols) {
             addTestCase(sprintf("%s: HEAD and GET on finite/streamed SSE bodies (qore#8851)", proto),
                 \testSseBodiesByProtocol(), proto);
@@ -537,6 +553,25 @@ class HttpServerHeadTest inherits QUnit::Test {
             assertEq("hello world", get.body.toString(), "request " + i);
             assertEq(404, request(c, "HEAD", "/missing").code);
             assertEq(200, request(c, "HEAD", "/empty").code);
+        }
+    }
+
+    #! a handler's message body is not sent with a 204 or 304 response, in whichever member the handler gives it
+    testStatusWithoutBody() {
+        Socket c = connect();
+        foreach string method in (("GET", "HEAD")) {
+            foreach int code in ((204, 304)) {
+                foreach string member in (("body", "chunked", "callback")) {
+                    string label = sprintf("%s: %d with %s", method, code, member);
+                    int calls = test_handler.getCallbackCalls();
+                    assertEq(code, request(c, method, sprintf("/%d-%s", code, member)).code, label);
+                    # nothing follows the headers: the next response on the connection is read from its start
+                    hash<auto> next = request(c, "GET", "/ascii");
+                    assertEq(200, next.code, label + ": the next response");
+                    assertEq("hello world", next.body.toString(), label + ": the next body");
+                    assertEq(calls, test_handler.getCallbackCalls(), label + ": the callback is not called");
+                }
+            }
         }
     }
 
