@@ -457,12 +457,10 @@ public class IntercomManifest {
                 "groups": (GroupContacts,),
                 "field_order": ("contact_id", "body", "admin_id"),
                 "fields": Common + {
-                    # Intercom's description types this one path variable as an integer and types the
-                    # same value as a string on every other operation that takes it - including the two
-                    # tag operations on the very next path.  A contact ID is a 24-character hex string,
-                    # which this document's own example *for this operation* spells out as
-                    # "contact_id": "6762f0ad1bb69f9f2193bb62", so the declaration contradicts the
-                    # example beside it.  Left alone the option would reject every real contact ID.
+                    # Intercom's description types this one path variable as an integer, although a contact ID
+                    # is a 24-character hex string; the import repairs the declaration (see
+                    # intercom-import.yaml), as the check of the request refuses the ID otherwise.  A number
+                    # is also accepted.
                     "contact_id": ContactOverlay + <RestSchemaFieldOverlayInfo>{
                         "type": AbstractDataProviderTypeMap."softstring",
                     },

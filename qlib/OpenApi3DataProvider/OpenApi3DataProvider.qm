@@ -79,9 +79,9 @@ module OpenApi3DataProvider {
         option; the value of the \c path field is serialized in the \c simple style (a list as its elements
         separated by commas), or in the media type of a parameter with \c content, and every reserved character of
         a value is escaped, so that it is one path segment; a parameter of the \c label or \c matrix style, or an
-        object value, raises \c INVALID-REQUEST there, as the request validation reads a path parameter as one
-        value in the \c simple style only; a value in another style is given serialized in the \c path_vars
-        request option
+        object value, raises \c INVALID-REQUEST there; a value in another style is given serialized in the
+        \c path_vars request option, and the request validation reads it in that style
+        (see @ref openapi3_path_parameters)
 
     A request sends an \c Accept header with the media types of the operation's responses in order of preference
     (see @ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()":

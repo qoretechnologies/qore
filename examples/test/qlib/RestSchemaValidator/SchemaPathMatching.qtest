@@ -158,9 +158,9 @@ class SchemaPathMatchingTest inherits QUnit::Test {
             # no path has an operation for the method: the error is the one of the first path, with its methods
             hash<ExceptionInfo> ex = getError(sub () { find(s, "DELETE", "/services/example/logger"); });
             assertEq("INVALID-METHOD", ex.err, mod);
-            assertEq("DELETE /services/example/logger: no operation defined for this path; known methods: [\"get\"]",
+            assertEq("DELETE /services/example/logger: no operation defined for this path; known methods: [\"GET\"]",
                 ex.desc, mod);
-            assertEq(("get",), ex.arg, mod);
+            assertEq(("GET",), ex.arg, mod);
         }
     }
 

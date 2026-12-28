@@ -531,8 +531,7 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
         prov.getChildProviderPath("tags/*/GET").doRequest({"path": {"ids": ("x",)}});
         assertEq("/tags/x", log.last().raw_path);
 
-        # an object value is not supported, with or without explode, as the request validation cannot read it from a
-        # path, and nothing is sent
+        # an object value is not supported, with or without explode, and nothing is sent
         int count = log.size();
         foreach string path in ("points/*/GET", "epoints/*/GET") {
             assertThrows("INVALID-REQUEST", "path parameter \"pt\" has an object value",

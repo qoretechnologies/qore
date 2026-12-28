@@ -72,3 +72,16 @@ documents:
               minLength: 24
               maxLength: 24
               example: 536e564f316c83104c000020
+      - reason: >-
+          The ID of the contact that a note is added to is declared as an integer, although every other operation
+          declares the same path parameter as a string, and the IDs that the contact operations return, also in the
+          example response of this operation, are 24 hexadecimal digits. The check of path parameters refuses every
+          real contact with this declaration.
+        operations:
+          - POST /contacts/{contact_id}/notes
+        replace_values:
+          - pointer: '#/paths/~1contacts~1{contact_id}~1notes/post/parameters/1/schema'
+            expected:
+              type: integer
+            replacement:
+              type: string

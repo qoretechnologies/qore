@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.19";
+    version = "2.20";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,14 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_20 RestSchemaValidator v2.20
+    - @ref RestSchemaValidator::AbstractParameterObject::convertQueryArg() "AbstractParameterObject::convertQueryArg()"
+      refuses a text that is not a value of the declared type with \c SCHEMA-VALIDATION-ERROR also for numbers (it was
+      taken as \c 0, or as the number that it began with), booleans (it was taken as @ref False), integers that do not
+      fit in 64 bits (the nearest integer was taken) and invalid dates, and has the arguments \a allow_empty and
+      \a dates; the Swagger and OpenApi3 modules convert path parameters with it, too
+      (<a href="https://github.com/qoretechnologies/qore/issues/10342">issue 10342</a>)
 
     @subsection restschemavalidator_2_19 RestSchemaValidator v2.19
     - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -4182,17 +4190,27 @@ public namespace RestSchemaValidator {
             @param method the HTTP method, for error messages
             @param name the parameter name, for error messages
             @param value the value to convert
+            @param allow_empty if @ref True, an empty string is accepted for a number (as \c 0) and for a boolean (as
+            @ref False); for parameters declared with \c allowEmptyValue (since RestSchemaValidator 2.20)
+            @param dates if @ref True, a date, such as \c "2026-01-31", is accepted for every integer, as its
+            epoch seconds; otherwise only for an integer with the format \c "unix-time" (since RestSchemaValidator
+            2.20)
 
             @return the converted value; a value the schema does not describe is returned unchanged
 
-            @throw SCHEMA-VALIDATION-ERROR the value cannot be read as the type declared for it
+            @throw SCHEMA-VALIDATION-ERROR the value cannot be read as the type declared for it: an integer has
+            decimal digits with an optional sign and fits in 64 bits, a number is a finite decimal number with an
+            optional exponent, and a boolean is one of the strings that @ref Util::parse_boolean_strict() accepts
+
+            @note the text of a path parameter is converted with this method, too
 
             @since RestSchemaValidator 2.5
         */
         static auto convertQueryArg(*string type, *string format, *AbstractSchemaObject items, string path,
-                string method, string name, auto value) {
+                string method, string name, auto value, bool allow_empty = False, bool dates = True) {
             if (type != "array") {
-                return AbstractParameterObject::convertQueryScalar(type, format, path, method, name, value);
+                return AbstractParameterObject::convertQueryScalar(type, format, path, method, name, value,
+                    allow_empty, dates);
             }
             switch (value.typeCode()) {
                 case NT_STRING:
@@ -4210,7 +4228,7 @@ public namespace RestSchemaValidator {
             list<auto> rv = ();
             foreach auto v in (value) {
                 rv += AbstractParameterObject::convertQueryScalar(items.type, items.format, path, method,
-                    name, v);
+                    name, v, allow_empty, dates);
             }
             return rv;
         }
@@ -4219,23 +4237,46 @@ public namespace RestSchemaValidator {
         /** @see @ref convertQueryArg()
         */
         private static auto convertQueryScalar(*string type, *string format, string path, string method,
-                string name, auto value) {
+                string name, auto value, bool allow_empty = False, bool dates = True) {
             switch (type) {
                 case "integer": {
                     if (value.typeCode() == NT_STRING) {
-                        if (value =~ /[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-2][0-9]:[0-5][0-9]:[0-5][0-9])?/) {
-                            return date(value).getEpochSeconds();
+                        if ((dates || format == "unix-time")
+                            && value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-2][0-9]:[0-5][0-9]:[0-5][0-9])?/) {
+                            try {
+                                return date(value).getEpochSeconds();
+                            } catch (hash<ExceptionInfo> ex) {
+                                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method "
+                                    "%y of type \"integer\" is invalid (%s)", name, path, method, ex.err);
+                            }
                         }
-                        if (value !~ /^([+-])?[0-9]+$/) {
+                        # \z and not $, which also matches before a newline at the end
+                        if (value !~ /^[+-]?[0-9]+\z/) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method "
                                 "%y of type \"integer\" is invalid", name, path, method);
                         }
-                        return value.toInt();
+                        int rv = value.toInt();
+                        # toInt() gives the nearest integer for a value that does not fit
+                        if (value.toNumber() != rv) {
+                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method "
+                                "%y of type \"integer\" is invalid: the value does not fit in 64 bits", name, path,
+                                method);
+                        }
+                        return rv;
                     }
                     break;
                 }
                 case "number":
                     if (value.typeCode() == NT_STRING) {
+                        if (value == "" && allow_empty) {
+                            return 0n;
+                        }
+                        # toNumber() reads any text, as 0 if it does not begin with a number
+                        if (value !~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/
+                            || value.toFloat().infp()) {
+                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method "
+                                "%y of type \"number\" is invalid", name, path, method);
+                        }
                         return value.toNumber();
                     }
                     break;
@@ -4268,8 +4309,18 @@ public namespace RestSchemaValidator {
                             }
                     }
                     break;
-                case "boolean":
+                case "boolean": {
+                    if (value.typeCode() == NT_STRING && !(value == "" && allow_empty)) {
+                        # parse_boolean() reads any other text as False
+                        *bool rv = parse_boolean_strict(value);
+                        if (!exists rv) {
+                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method "
+                                "%y of type \"boolean\" is invalid", name, path, method);
+                        }
+                        return rv;
+                    }
                     return parse_boolean(value);
+                }
             }
             return value;
         }
@@ -4322,7 +4373,8 @@ public namespace RestSchemaValidator {
 
             @return the operation object for the given method
 
-            @throws INVALID-METHOD the given path does not have any operation defined for the given method
+            @throws INVALID-METHOD the given path does not have any operation defined for the given method; the
+            \c arg argument is the list of the methods that have one, in upper case
         */
         abstract AbstractOperationObject getOperation(string method, string path);
 
@@ -5520,7 +5572,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throw SCHEMA-VALIDATION-ERROR this exception should be thrown if there is a validation error in the
             request so that a <tt>400 Bad Request</tt> response can be returned to the caller
             @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of
-            acceptable HTTP methods for this request
+            acceptable HTTP methods for this request, in upper case, as a server puts them in the \c Allow header
         */
         hash<RestRequestServerInfo> parseRequest(string method, string path, *data http_body,
                 reference<hash<auto>> headers) {
@@ -5921,7 +5973,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw DESERIALIZATION-ERROR the request body could not be deserialized, results in a <tt>400 Bad Request</tt> response returned to the caller
             @throw SCHEMA-VALIDATION-ERROR this exception should be thrown if there is a validation error in the request so that a <tt>400 Bad Request</tt> response can be returned to the caller
-            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of acceptable HTTP methods for this request
+            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of
+            acceptable HTTP methods for this request, in upper case, as a server puts them in the \c Allow header
         */
         private abstract hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
                 reference<hash> headers);
@@ -6297,7 +6350,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw DESERIALIZATION-ERROR the request body could not be deserialized, results in a <tt>400 Bad Request</tt> response returned to the caller
             @throw SCHEMA-VALIDATION-ERROR this exception should be thrown if there is a validation error in the request so that a <tt>400 Bad Request</tt> response can be returned to the caller
-            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of acceptable HTTP methods for this request
+            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of
+            acceptable HTTP methods for this request, in upper case, as a server puts them in the \c Allow header
         */
         private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
                 reference<hash> headers) {
