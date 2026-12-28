@@ -199,6 +199,10 @@ x=null@endverbatim
     raises is raised by the deletion; a holder outside the Program then holds a deleted object.  Objects of builtin
     classes and of the classes of binary modules, which do not depend on the Program, are not deleted.
 
+    An object that is held only by the value of a @ref switch_case_values "switch case" that was computed when the parse
+    was committed, or by such values and constants, is deleted at the same time; one that something else holds as well
+    is not deleted because a case holds it.
+
     @anchor program_deletion_types
     A value can outlive the Program whose classes, @ref hashdecl "hashdecls" and enums its type names: a value of
     type \c list<*Foo> or \c hash<string, Foo> returned by a function of the Program, an object of a generic class or

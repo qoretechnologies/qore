@@ -195,6 +195,11 @@ public:
 
     //! Returns true if the value of the case is computed when the parse is committed and has not been computed yet
     DLLLOCAL bool hasPendingValue() const;
+
+    //! Returns true if the Program releases the value of the case while its code can still run
+    /** Compiled code must not hold the value then: it is deleted with the code (see QoreDeferredCaseValueNode)
+    */
+    DLLLOCAL bool isValueReleasedByProgram() const;
 };
 
 class SwitchStatement : public AbstractStatement {
