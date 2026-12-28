@@ -77,7 +77,7 @@ public class ZohoInventoryUpdateSalesOrderDataProvider inherits ZohoInventoryDat
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventorySalesOrderUpdateDataType();
+        return new ZohoInventoryUpdateSalesOrderRequestDataType();
     }
 
     #! Returns the response type
@@ -88,12 +88,15 @@ public class ZohoInventoryUpdateSalesOrderDataProvider inherits ZohoInventoryDat
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.salesorder_id ?? request_options.salesorder_id ?? salesorder_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "salesorder_id is required for update operation";
+        string id = getPathId("salesorder_id",
+            (remove req.salesorder_id) ?? request_options.salesorder_id ?? salesorder_id,
+            "update");
+        # the argument switches the automatic numbering of the API off, so that it takes the number that is given
+        string path = "/salesorders/" + id;
+        if (req.salesorder_number.val()) {
+            path += "?ignore_auto_number_generation=true";
         }
-        hash<auto> body = req - "salesorder_id";
-        hash<auto> response = doPut(sprintf("/salesorders/%s", id), body, org_id);
+        hash<auto> response = doPut(path, req, org_id);
         return response.salesorder;
     }
 

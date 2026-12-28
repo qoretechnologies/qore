@@ -68,7 +68,7 @@ public class ZohoInventoryCreateInvoiceDataProvider inherits ZohoInventoryDataPr
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
-        # the API takes a number that it did not make itself only with this argument
+        # the argument switches the automatic numbering of the API off, so that it takes the number that is given
         string path = "/invoices";
         if (req.invoice_number.val()) {
             path += "?ignore_auto_number_generation=true";
