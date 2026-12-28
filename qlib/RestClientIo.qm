@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.51
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.55
+%requires(reexport) HttpClientIo >= 1.56
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.39";
+    version = "1.40";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,11 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_40 Version 1.40
+    - an asynchronous request with cookies that sandboxed code starts for a target that this code may use returns its
+      answer and keeps the cookies of the answer, also if the code owns the connection manager with a proof (requires
+      HttpClientIo 1.56)
 
     @subsection restclientio_v1_39 Version 1.39
     - the ID of a resumable upload (\c upload_id) in the \c Location header of an error response is masked in the whole
@@ -9751,8 +9756,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             The manager belongs to the Program that took the proof, not to the one that calls this method or that makes
             a request.  If a sandbox restricts the Program that took the proof, an I/O thread does not act for it: a
             request to another origin that an I/O thread continues, such as one of
-            @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" or one that follows a
-            redirect, can be refused, also after it was sent.
+            @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()", can be refused before it is
+            sent, and one that follows a redirect or answers a login challenge also after the first request was sent.
 
             @par Example
             A manager for clients that are lent to restricted code:
@@ -11241,6 +11246,9 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
     start() {
         setStarted();
         starter = RestClientIoCookieAccess::getStarter(rcio, maker, self);
+        if (starter) {
+            starter.decideOrigin(rcio.getConnectionManager(), rcio.getUrl());
+        }
         HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
     }
 
@@ -11957,6 +11965,9 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         }
         start_id = observable.getStartId();
         starter = RestClientIoCookieAccess::getStarter(rcio, makers, self);
+        if (starter) {
+            starter.decideOrigin(rcio.getConnectionManager(), rcio.getUrl());
+        }
         HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
     }
 

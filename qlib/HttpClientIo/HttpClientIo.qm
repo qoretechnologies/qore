@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.55";
+    version = "1.56";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,13 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_56 Version 1.56
+    - a request with cookies that sandboxed code starts with
+      @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" for a target that this code may
+      use returns its answer and keeps the cookies of the answer, also if the code owns the connection manager with a
+      proof; added
+      @ref HttpClientIo::HttpClientOwnerIdentity::decideOrigin() "HttpClientOwnerIdentity::decideOrigin()"
 
     @subsection httpclientio_v1_55 Version 1.55
     - added the request option @ref HttpClientIo::HttpClientRequestOptions::hide_target "hide_target": the messages of

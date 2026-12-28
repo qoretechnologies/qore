@@ -4338,7 +4338,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
     private:internal storeResponseCookiesIntern(string url, string path, *hash<auto> resp_headers, *CookieJar jar) {
         jar = jar ?? cookie_jar;
         if (jar && resp_headers) {
-            hash<UrlInfo> url_info = parseRequestUrl(url);
+            # without a caller, the origin counts that the starter of the request decided before it was sent
+            hash<UrlInfo> url_info = isDecidedOrigin(url) ? parseRequestUrlIntern(url) : parseRequestUrl(url);
             jar.processResponseHeaders(url_info.host, path, url_info.protocol == "https", resp_headers);
         }
     }
@@ -5982,6 +5983,52 @@ printf("%d connection(s) migrated\n", migrated);
         @throw HTTPCLIENT-PROXY-ERROR a UNIX domain socket target was requested with a proxy configured
     */
     private hash<UrlInfo> parseRequestUrl(string url) {
+        hash<UrlInfo> url_info = parseRequestUrlIntern(url);
+        checkBoundOrigin(url_info, getBindingProof());
+        return url_info;
+    }
+
+    #! Returns the origin of a URL if the calling code is not bound to a target, otherwise @ref nothing
+    /** Used by @ref HttpClientOwnerIdentity::decideOrigin().  A URL that is refused has no origin: the request raises
+        the error
+
+        @param url the URL
+
+        @return the origin (see @ref HttpClientCreatorProof::getOriginKey()), or @ref nothing also if the manager binds
+        nobody, as no decision is needed then
+
+        @since %HttpClientIo 1.56
+    */
+    *string getUnboundOrigin(string url) {
+        if (!lent_proof || getBindingProof()) {
+            return;
+        }
+        try {
+            return HttpClientConnectionManager::getUrlOriginKey(parseRequestUrlIntern(url));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTPCLIENT-URL-ERROR" && ex.err != "HTTP-CLIENT-UNKNOWN-PROTOCOL"
+                && ex.err != "HTTPCLIENT-PROXY-ERROR" && ex.err != "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Returns @ref True if a thread without a caller continues a request whose starter decided the origin of the URL
+    private:internal bool isDecidedOrigin(string url) {
+        return lent_proof && http_client_request_starter && !http_client_request_limit
+            && !exists SandboxManager::getCallerProgramId()
+            && http_client_request_starter.isDecidedOrigin(self,
+                HttpClientConnectionManager::getUrlOriginKey(parseRequestUrlIntern(url)));
+    }
+
+    #! Returns the canonical form of the origin of a parsed URL
+    private:internal static string getUrlOriginKey(hash<UrlInfo> url_info) {
+        return HttpClientCreatorProof::getOriginKey(url_info.protocol == "https", url_info.host ?? "",
+            url_info.port ?? 0);
+    }
+
+    #! The body of @ref parseRequestUrl(), without the check of the target that binds the calling code
+    private:internal hash<UrlInfo> parseRequestUrlIntern(string url) {
         HttpClientConnectionManager::checkTlsCredentialOrigin(url);
         hash<UrlInfo> url_info;
         try {
@@ -6017,7 +6064,6 @@ printf("%d connection(s) migrated\n", migrated);
             }
             # connections take an integer port; 0 marks the UNIX domain socket target
             url_info.port = 0;
-            checkBoundOrigin(url_info, getBindingProof());
             return url_info;
         }
         if (url_info.protocol != "http" && url_info.protocol != "https") {
@@ -6028,7 +6074,6 @@ printf("%d connection(s) migrated\n", migrated);
         if (!url_info.port) {
             url_info.port = url_info.protocol == "https" ? 443 : 80;
         }
-        checkBoundOrigin(url_info, getBindingProof());
         return url_info;
     }
 
