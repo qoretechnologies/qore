@@ -840,8 +840,8 @@
           "message": "既存の連絡先を更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\n**Important**: This uses PUT semantics (full replace). Any fields not included in the request will be cleared to their default values. Include all fields you want to preserve",
-          "message": "Constant Contactの既存の連絡先を更新します。\n\n**重要**: これはPUTセマンティクス（完全置換）を使用します。リクエストに含まれていないフィールドはすべてデフォルト値にクリアされます。保持したいすべてのフィールドを含めてください"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Constant Contactの既存の連絡先を更新します。\n\n省略したフィールドの値はそのまま残り、空として入力したフィールドは空になります。連絡先は最初に読み取られ、変更を加えて送り返されるため、2 つのリクエストの間に行われた変更は失われることがあります"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1024,8 +1024,8 @@
           "message": "連絡先更新のソース"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.desc": {
-          "source": "The source of the contact update",
-          "message": "連絡先更新のソース"
+          "source": "The source of the contact update; `Account` if it is left out",
+          "message": "連絡先更新のソース。省略した場合は `Account`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.allowed-value.c3RyaW5nOkFjY291bnQ.display_name": {
           "source": "Account",
@@ -1076,8 +1076,8 @@
           "message": "誕生月 (1-12)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.desc": {
-          "source": "The birthday month of the contact (`1`-`12`)",
-          "message": "連絡先の誕生月 (`1`-`12`)"
+          "source": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
+          "message": "連絡先の誕生月 (`1`-`12`)。`0` で誕生日を空にします"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
           "source": "Birthday day",
@@ -1088,8 +1088,8 @@
           "message": "誕生日の日 (1-31)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.desc": {
-          "source": "The birthday day of the contact (`1`-`31`)",
-          "message": "連絡先の誕生日の日 (`1`-`31`)"
+          "source": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
+          "message": "連絡先の誕生日の日 (`1`-`31`)。`0` で誕生日を空にします"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YW5uaXZlcnNhcnk.display_name": {
           "source": "Anniversary",
