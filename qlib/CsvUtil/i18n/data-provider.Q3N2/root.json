@@ -448,8 +448,8 @@
           "message": "Verifies input data to ensure it has the expected structure"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "Verifies input data to ensure it has the expected structure"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",

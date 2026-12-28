@@ -448,8 +448,8 @@
           "message": "入力データを検証して期待される構造を持っていることを確認します"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "`true`（デフォルト: `false`）の場合、他の行と列数またはフィールド数が異なる行が解析されると、`ABSTRACTCSVITERATOR-ERROR` 例外が発生します\n\nこのオプションを有効にするとパフォーマンスが低下することに注意してください"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "`true`（デフォルト: `false`）の場合、他の行と列数またはフィールド数が異なる行が解析されると、`ABSTRACTCSVITERATOR-ERROR` 例外が発生します。区切り文字で終わるヘッダー行には名前のない最後の列があり、各行にその列が必要です\n\nこのオプションを有効にするとパフォーマンスが低下することに注意してください"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "入力データを検証して期待される構造を持っていることを確認します"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "`true`（デフォルト: `false`）の場合、他の行と列数またはフィールド数が異なる行が解析されると、`ABSTRACTCSVITERATOR-ERROR` 例外が発生します\n\nこのオプションを有効にするとパフォーマンスが低下することに注意してください"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "`true`（デフォルト: `false`）の場合、他の行と列数またはフィールド数が異なる行が解析されると、`ABSTRACTCSVITERATOR-ERROR` 例外が発生します。区切り文字で終わるヘッダー行には名前のない最後の列があり、各行にその列が必要です\n\nこのオプションを有効にするとパフォーマンスが低下することに注意してください"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",

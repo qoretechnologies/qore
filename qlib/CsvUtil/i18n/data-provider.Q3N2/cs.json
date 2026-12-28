@@ -448,8 +448,8 @@
           "message": "Ověří vstupní data a zajistí, že mají očekávanou strukturu"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Pokud je `true` (výchozí `false`) a je naparsován řádek s jiným počtem sloupců či polí než ostatní řádky, vyvolá se výjimka `ABSTRACTCSVITERATOR-ERROR`\n\nPovolení této možnosti sníží výkon"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "Pokud je `true` (výchozí `false`) a je naparsován řádek s jiným počtem sloupců či polí než ostatní řádky, vyvolá se výjimka `ABSTRACTCSVITERATOR-ERROR`; řádek záhlaví, který končí oddělovačem, má poslední sloupec bez názvu, který musí mít každý řádek\n\nPovolení této možnosti sníží výkon"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "Ověří vstupní data a zajistí, že mají očekávanou strukturu"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Pokud je `true` (výchozí `false`) a je naparsován řádek s jiným počtem sloupců či polí než ostatní řádky, vyvolá se výjimka `ABSTRACTCSVITERATOR-ERROR`\n\nPovolení této možnosti sníží výkon"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "Pokud je `true` (výchozí `false`) a je naparsován řádek s jiným počtem sloupců či polí než ostatní řádky, vyvolá se výjimka `ABSTRACTCSVITERATOR-ERROR`; řádek záhlaví, který končí oddělovačem, má poslední sloupec bez názvu, který musí mít každý řádek\n\nPovolení této možnosti sníží výkon"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",

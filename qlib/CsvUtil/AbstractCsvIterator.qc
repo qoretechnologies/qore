@@ -66,7 +66,7 @@ public namespace CsvUtil {
             not a collision even with \c "tolwr") (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
-        |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then a line that does not have the number of columns of the header or of a record type raises \c ABSTRACTCSVITERATOR-ERROR; an empty field after a separator at the end of a line counts as a column, with or without quotes
+        |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then a line that does not have the number of columns of the header or of a record type raises \c ABSTRACTCSVITERATOR-ERROR; an empty field after a separator at the end of a line counts as a column, with or without quotes, so that a header line that ends with a separator has a last column without a name, which each line must have
 
         <b>AbstractCsvIterator Single-type-only Options </b>
         |!Option|!Data Type|!Description
