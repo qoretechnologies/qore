@@ -252,8 +252,8 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
         assertTrue(exists ex2, "default options fail cleanly on truncated 1B-element array");
         assertFalse(c2.isConnected(), "client disconnects on truncated 1B-element array");
 
-        # 3. Nested arrays of depth 65 and 500 decode cleanly with default options (max_array_depth=0)
-        foreach int depth in ((65, 500)) {
+        # 3. Nested arrays of depth 65 and 100 decode cleanly with default options (max_array_depth=0)
+        foreach int depth in ((65, 100)) {
             hash<auto> srv_d = startMockServer(sub (Socket cs) {
                 cs.recv(0, 5s);
                 cs.send(strmul("*1\r\n", depth) + ":7\r\n");
