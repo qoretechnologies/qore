@@ -241,6 +241,16 @@ module CsvUtil {
       empty value of a field of type \c "bool" raise \c FIELD-VALUE-ERROR; they were @ref False "False" (see
       @ref abstractcsviterator_option_field_types "Option Field Types";
       <a href="https://github.com/qoretechnologies/qore/issues/10411">issue 10411</a>)
+    - values that were changed without an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>):
+      - a field of type \c "int" reads \c "1e1" as 10 and no longer as 1, and refuses a value that does not fit into an
+        integer with \c FIELD-VALUE-ERROR; it was the largest or smallest integer
+      - a field of type \c "bool" reads \c "t" and \c "f", as PostgreSQL writes them
+      - the writers write a \c "*bool" field without a value as an empty field and no longer as \c false, and \c NULL in
+        a field whose type starts with \c "*" as an empty field and no longer as \c null
+    - a value of a field of type \c "date" that is not a date raises \c FIELD-VALUE-ERROR with the field, its type and
+      the line; it was \c INVALID-DATE without them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - the option \c verify_columns counts an empty field after a separator at the end of a line, with or without quotes:
       <tt>1,</tt> has two fields and was refused with a header of two columns, and <tt>1,2,</tt> has three and was
       accepted.  With the option, a header line that ends with a separator, such as <tt>A,B,</tt>, has a last column

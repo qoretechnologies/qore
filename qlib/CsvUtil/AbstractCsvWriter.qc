@@ -88,6 +88,11 @@ public namespace CsvUtil {
 "a","",,,1,1.5
         @endcode
 
+        Without the \c "quote_null" option, a \c NULL value is written as an empty field only if the field has a type
+        that starts with \c "*", which is also the type of a field of the \c "headers" option without a description;
+        without field types it is written as the text \c null, so give the types of the fields to write data with
+        \c NULL values, such as the rows of an SQL query.
+
         @note the CSV readers of this module read an empty quoted field and an empty unquoted field the same way: as an
         empty string for a \c "string" field and as @ref nothing for a \c "*string" field, so that the difference is
         meaningful only for other readers
@@ -540,6 +545,11 @@ public namespace CsvUtil {
                     if (spec.timezone) {
                         tz = spec.timezone;
                     }
+                    # a missing value of a field that can be empty is written as an empty field, also an SQL NULL,
+                    # which would become the text "null" (qore#10419)
+                    if (values[i] === NULL && spec.type && spec.type[0] == "*") {
+                        values[i] = NOTHING;
+                    }
                     switch (spec.type) {
                         case "bool": {
                             if (values[i].typeCode() != NT_BOOLEAN)
@@ -551,12 +561,14 @@ public namespace CsvUtil {
                             break;
                         }
                         case "*bool": {
-                            if (!values[i].empty() && values[i].typeCode() != NT_BOOLEAN)
+                            if (values[i].typeCode() == NT_BOOLEAN) {
+                                values[i] = values[i] ? "true": "false";
+                            } else if (!values[i].empty()) {
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a boolean "
                                     "value: %s", lineNo, j,
                                     DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
                                     DataProvider::AbstractDataProvider::getErrorValue(values[i]));
-                            values[i] = values[i] ? "true": "false";
+                            }
                             break;
                         }
                         case "int": {

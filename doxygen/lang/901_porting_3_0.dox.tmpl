@@ -2071,6 +2071,11 @@
     Use \c "*date" or \c "*bool" for a field that can be empty; see
     @ref abstractcsviterator_option_field_types "Option Field Types" (issues #10410 and #10411).
 
+    @par CsvUtil Refuses Integers Out of Range and Writes Missing Values as Empty Fields
+    An \c "int" value that does not fit is refused, and a value that is no date raises \c FIELD-VALUE-ERROR instead
+    of \c INVALID-DATE.  The writers write a missing \c "*bool" value, which was \c false, and \c NULL in a field whose
+    type starts with \c "*", which was \c null, as an empty field; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+
     @par OpenAI Assistants API Removed
     OpenAiDataProvider removes the retired Assistants API providers and actions. See
     @ref openaidataprovidermigration "Migrating to the Responses API" for migration to Responses and Conversations (<a
