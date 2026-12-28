@@ -213,7 +213,7 @@ public class CsvChangedValuesTest inherits QUnit::Test {
         # without field types
         CsvStringWriter w0({"write_headers": False});
         w0.writeLine((NULL, NOTHING, 1));
-        assertEq("null,,1\n", w0.getContent());
+        assertEq(",,1\n", w0.getContent());
     }
 
     private quoteTest() {

@@ -2071,10 +2071,15 @@
     Use \c "*date" or \c "*bool" for a field that can be empty; see
     @ref abstractcsviterator_option_field_types "Option Field Types" (issues #10410 and #10411).
 
-    @par CsvUtil Refuses Integers Out of Range and Writes Missing Values as Empty Fields
-    An \c "int" value that does not fit is refused, and a value that is no date raises \c FIELD-VALUE-ERROR instead
-    of \c INVALID-DATE.  The writers write a missing \c "*bool" value, which was \c false, and \c NULL in a field whose
-    type starts with \c "*", which was \c null, as an empty field; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+    @par CsvUtil Reads More Forms of Values and Refuses Integers Out of Range
+    \c "1e1" in an \c "int" field is 10 (it was 1), \c "t" and \c "T" in a \c "bool" field are @ref True "True" (they
+    were @ref False "False"), an \c "int" value that does not fit is refused, and a value that is no date raises
+    \c FIELD-VALUE-ERROR instead of \c INVALID-DATE; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+
+    @par CsvUtil Writes Numbers with All Digits and Missing Values as Empty Fields
+    Decimal numbers were written with 9 digits (99999999.99 as \c 100000000.0).  A missing \c "*bool" value, which was
+    \c false, and \c NULL, which was \c null, are written as an empty field.  Infinite numbers and values that do not
+    fit a \c "*bool", \c "*int" or \c "*date" field are refused; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
 
     @par CsvUtil Writes Dates with a 24-Hour Clock by Default
     Without the \c date_format option the hour is written from \c 00 to \c 23; it was from \c 01 to \c 12 without AM or

@@ -93,7 +93,8 @@ public namespace CsvUtil {
         <b>AbstractCsvIterator Option Field Types</b>
 
         A line with fewer values than the fields has an empty value for the fields after its last value.  A
-        \c FIELD-VALUE-ERROR names the field, its type and the line.
+        \c FIELD-VALUE-ERROR names the field, its type and the line.  An empty field of type \c "int", \c "float",
+        \c "number", \c "date" or \c "bool" is refused; use \c "*int" etc for values that can be missing.
 
         |!Name|!Description
         |\c "bool"|the value will be converted to a \c bool: the texts that @ref Util::parse_boolean_strict() "parse_boolean_strict()" takes (\c "true", \c "on", \c "yes", \c "y" and \c "enable" or \c "false", \c "off", \c "no", \c "n" and \c "disable", in upper or lower case), \c "t" or \c "f", or a whole number in a form that \c "int" takes, where \c 0 is @ref False "False"; any other value, also an empty value, raises \c FIELD-VALUE-ERROR
@@ -890,13 +891,16 @@ while (i.next()) {
             @param val the value for the exception
             @param num the text of a whole number, without thousands separators
 
-            @throw FIELD-VALUE-ERROR the value does not fit into an integer
+            @throw FIELD-VALUE-ERROR the value does not fit into an integer, or it has decimals
         */
         private static int parseLargeInt(string type, string val, string num) {
             number n = number(num);
             int rv = n.toInt();
             if (n == rv) {
                 return rv;
+            }
+            if (abs(n) < 9223372036854775807) {
+                throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
             }
             throw "FIELD-VALUE-ERROR", sprintf("%s value out of range: %s", type,
                 DataProvider::AbstractDataProvider::getErrorValue(val));
@@ -993,11 +997,21 @@ while (i.next()) {
                     break;
                 }
                 default:
-                    rv = val;
+                    # an empty last field of a "string" field, which the split drops
+                    rv = val ?? getEmptyLastField(fh.idx);
                     break;
             }
 
             return rv;
+        }
+
+        #! Returns an empty string for an empty field after a separator at the end of the line
+        /** @param idx the index of a field without a value
+
+            @return an empty string if the line has the field, or @ref nothing if it ends before it
+        */
+        private *string getEmptyLastField(int idx) {
+            return idx == getCurrentSplitLine().size() && endsWithSeparator() ? "" : NOTHING;
         }
 
         #! Returns a value read with the \c "mask" attribute of its field
