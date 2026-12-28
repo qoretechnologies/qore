@@ -1409,7 +1409,8 @@ cio.getChildProvider("track-event").doRequest({
       the key for it only on its own pages
     - the values that a request sends, which can have the address of a webhook, are not logged
     - fixed the triggers: the webhook is registered as the API expects it, and the deliveries of Customer.io are
-      recognized; an event has all fields on one level, as its type declares
+      recognized, also when a person subscribes or unsubscribes through a message; an event has all fields on one
+      level, as its type declares
     - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
       no ID that can be used, and the error says that a webhook may be left at the service
 

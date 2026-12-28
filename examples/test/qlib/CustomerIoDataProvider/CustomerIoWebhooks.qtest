@@ -207,13 +207,28 @@ class CustomerIoWebhooksTest inherits QUnit::Test {
         observer.events = ();
         list<auto> others = (
             {"metric": "forged"},
-            {"object_type": "forged"},
             {"metric": object_type + "_" + metric},
             {"metric": NOTHING},
-            {"object_type": NOTHING},
             {"metric": ("forged",)},
             {"object_type": {"forged": 1}},
         );
+        # a person can subscribe or unsubscribe through a message; the type of the object is then its channel
+        list<auto> types = ("email", "forged", NOTHING);
+        if (object_type == "customer") {
+            foreach auto value in (types) {
+                observer.events = ();
+                config.callback(delivery + {"object_type": value});
+                assertEq(1, observer.events.size(), sprintf("%y", value));
+                assertEq("customer_" + metric, observer.events[0].metric);
+                assertEq(value, observer.events[0].object_type);
+                assertEq("c-1", observer.events[0].customer_id);
+                assertEq(observer.events[0],
+                    provider.getEventTypes(){name}.type.acceptsValue(observer.events[0]){keys observer.events[0]});
+            }
+            observer.events = ();
+        } else {
+            others += map {"object_type": $1}, types, $1 != object_type;
+        }
         foreach hash<auto> other in (others) {
             config.callback(delivery + other);
             assertEq(0, observer.events.size(), sprintf("%y", other));

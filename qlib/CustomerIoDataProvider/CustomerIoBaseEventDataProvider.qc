@@ -233,15 +233,17 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
 {"event_id": "...", "object_type": "email", "metric": "sent", "timestamp": 1700000000, "data": {"subject": "..."}}
         @endcode
         The event has all fields on one level, and \c metric is the name of the event, ex: \c "email_sent".
+
+        When a person subscribes or unsubscribes through a message, \c object_type is the channel of the message, ex:
+        \c "email", and not \c "customer".
     */
     private handleWebhookEvent(auto payload) {
         string event_type = getEventType();
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify metric matches
-        if (payload.typeCode() != NT_HASH || payload.object_type.typeCode() != NT_STRING
-            || payload.metric.typeCode() != NT_STRING
-            || payload.object_type + "_" + payload.metric != getMetricName()) {
+        if (payload.typeCode() != NT_HASH || payload.metric.typeCode() != NT_STRING
+            || !isEventType(payload.object_type, payload.metric)) {
             log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another event (expecting %s)", getMetricName());
             return;
         }
@@ -258,6 +260,16 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         }
 
         notifyObservers(event_type, event);
+    }
+
+    #! Returns @ref True if a delivery with the given type of the object and metric is for this trigger
+    private bool isEventType(auto object_type, string metric) {
+        string name = getMetricName();
+        if (name == "customer_" + metric) {
+            # the webhook is registered only for this event of the person
+            return !exists object_type || object_type.typeCode() == NT_STRING;
+        }
+        return object_type.typeCode() == NT_STRING && object_type + "_" + metric == name;
     }
 }
 
