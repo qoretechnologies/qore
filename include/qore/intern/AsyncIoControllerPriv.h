@@ -1760,6 +1760,9 @@ public:
     //! Returns true if the calling thread is a callback worker that processes an item, also a poll step or a release
     DLLLOCAL static bool onCallbackWorker();
 
+    //! Returns true if the calling thread runs a task of submitTask(), or releases what the task held
+    DLLLOCAL static bool onTaskWorker();
+
     //! Returns true if the calling thread is an I/O thread of this controller or runs a continuePoll() of it
     /** The calling thread then keeps the poll operations of this controller that are written in Qore from making
         progress, so it cannot wait for one of them; see SocketSyncPoll::onIoExecutionPath() for the check that is

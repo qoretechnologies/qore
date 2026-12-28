@@ -114,6 +114,10 @@ bool qore_dbg_wait_thread_pool_worker_exit_held(int timeout_ms) {
 
 thread_local constinit ThreadPoolThread* ThreadPoolThread::current = nullptr;
 
+bool ThreadPoolThread::onIoTaskWorker() {
+    return current && current->getPool().isIoTaskPool();
+}
+
 ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, QoreSandboxManager* charge_sbx, ExceptionSink* xsink) : tp(n_tp) {
     // a worker runs the tasks of every submitter, each under the sandbox the task captured when it was submitted
     // (see ThreadTask), so it does not inherit the sandbox of the code that happens to start it

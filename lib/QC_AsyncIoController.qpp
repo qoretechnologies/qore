@@ -776,6 +776,27 @@ static bool AsyncIoController::onCallbackWorker() [flags=RET_VALUE_ONLY] {
     return AsyncIoControllerPriv::onCallbackWorker();
 }
 
+//! Returns @ref True "True" if the calling thread runs a task submitted with @ref submitTask()
+/** This is also the case in the destructors of the objects that are released with the task.  Such a task must not wait
+    for another task: if all threads of the pool wait, the other one never starts.
+
+    Callbacks run on other threads: see @ref onCallbackWorker().
+
+    @return @ref True "True" if the calling thread runs a task of the controller, @ref False "False" if not
+
+    @par Example:
+    @code{.py}
+if (!AsyncIoController::onTaskWorker()) {
+    tasks_done.waitForZero();
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
+    return AsyncIoControllerPriv::onTaskWorker();
+}
+
 //! Returns @ref True "True" if the calling thread runs a callback of the global singleton that a flush waits for
 /** A callback (the completion of an operation, its cancellation, a timer) runs on a callback worker, and
     @ref flushCallbacks() called by another thread waits for it to return.  Code that can run in a callback and must

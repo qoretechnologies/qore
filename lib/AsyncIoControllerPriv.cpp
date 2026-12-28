@@ -6324,6 +6324,7 @@ int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedC
                 thread_pool = nullptr;
                 return -1;
             }
+            thread_pool->setIoTaskPool();
         }
         tp = thread_pool;
     }
@@ -6397,6 +6398,10 @@ bool AsyncIoControllerPriv::inCallback() const {
 
 bool AsyncIoControllerPriv::onCallbackWorker() {
     return on_callback_worker;
+}
+
+bool AsyncIoControllerPriv::onTaskWorker() {
+    return ThreadPoolThread::onIoTaskWorker();
 }
 
 QoreValue AsyncIoControllerPriv::waitOutsideCallback(int flusher_tid, const ResolvedCallReferenceNode* code,
