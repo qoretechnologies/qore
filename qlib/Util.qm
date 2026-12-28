@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.13";
+    version = "3.14";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -116,6 +116,11 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_14 Util 3.14
+    - @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" masks the whole login of a URL if its user name has a
+      percent-encoded \c ":", and the values of the options in braces at the end of a file location, except those of
+      options that hold no login
 
     @section util_3_13 Util 3.13
     - added @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" to mask credentials, user-name-only tokens, and
@@ -4065,7 +4070,9 @@ public string sub format_safe_url_host(*string host) {
       \c "<masked>" is returned.
     - User information: any password is replaced with \c "<masked>" (keeping the user name as \c "user:<masked>@"
       when \a mask_userinfo is @ref False "False"); user-name-only user information (such as \c "https://token@host",
-      \c "//token@host", or schemeless \c "token@host:port") is replaced with \c "<masked>@"; when \a mask_userinfo
+      \c "//token@host", or schemeless \c "token@host:port") is replaced with \c "<masked>@", and so is a login whose
+      user name has a percent-encoded \c ":" (such as \c "user%3Apass:x@host", also if the \c "%" is percent-encoded
+      again), because the text after it can be a password; when \a mask_userinfo
       is @ref True "True", all user information (including \c "user:password@") is replaced with \c "<masked>@".
     - Percent-encoded separators (\c "%3F", \c "%3B", \c "%23") in path segments are treated as path text and left
       unchanged, with one exception: a nested percent-encoded URL carrying user information in a path segment (such as
@@ -4076,6 +4083,12 @@ public string sub format_safe_url_host(*string host) {
       unchanged).  Because a path parameter value extends to the next \c "&", \c "#", \c ";" or end of string, any
       subsequent path segment or query after a path parameter is masked with it (for example,
       \c "/a;jsessionid=SECRET/b?x=1" becomes \c "/a;jsessionid=<masked>").
+    - Options in braces at the end, as in a file location (such as \c "https://host/x{timeout=5s,headers=...}"): the
+      names are kept and the values are replaced with \c "<masked>", except the simple values of options that hold no
+      login, such as \c "timeout" and \c "encoding".  After a value that is not a simple one or a string in double
+      quotes, the rest of the options is masked.  If the options have a \c "@", the text before them is masked as a
+      whole, as the brace can be a part of a password.  Text in braces without a \c "=", as in \c "/users/{id}", is no
+      list of options and is kept.
 
     @par Example:
     @code{.py}
@@ -4106,6 +4119,20 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
     if (!url.isEncodingValid()) {
         return "<masked>";
     }
+    # with a query, a fragment or a path parameter before it, the brace is a part of a value, which is masked below
+    try {
+        int brace = url.find("{");
+        if (brace >= 0 && url[url.length() - 1] == "}" && url.find("=", brace) >= 0) {
+            string location = url.substr(0, brace);
+            if (location !~ /[?#;]/) {
+                string opts = url.substr(brace);
+                return (opts.find("@") >= 0 ? "<masked>" : mask_diagnostic_url(location, mask_userinfo))
+                    + mask_location_options(opts);
+            }
+        }
+    } catch () {
+        return "<masked>";
+    }
     string masked = get_masked_url(url);
     if (masked == "<masked>" || !masked.isEncodingValid()) {
         return "<masked>";
@@ -4118,9 +4145,10 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
         } else {
             # Mask user-name-only credentials (excluding only "user:<masked>@" already produced by get_masked_url())
             # in authority (//token@host, //token:@host) or schemeless authority (token@host:port), including tokens
-            # containing whitespace, double quotes, '<', or '>'
-            masked =~ s/(\/\/)(?![^\/?#]*:<masked>@)[^\/?#]*@/$1<masked>@/g;
-            masked =~ s/^(?![^\/?#]*:<masked>@)[^\/?#]*@/<masked>@/;
+            # containing whitespace, double quotes, '<', or '>'; a user name with an encoded ":" is not given, because
+            # the text after it can be a password
+            masked =~ s/(\/\/)(?!(?:(?!%(?:25)*3[Aa])[^\/?#])*:<masked>@)[^\/?#]*@/$1<masked>@/g;
+            masked =~ s/^(?!(?:(?!%(?:25)*3[Aa])[^\/?#])*:<masked>@)[^\/?#]*@/<masked>@/;
         }
         # Mask userinfo inside a nested percent-encoded URL in a path segment (e.g. /r/https%3A%2F%2Fa%3AV%40b)
         masked =~ s/([A-Za-z][A-Za-z0-9+.-]*%3[Aa]%2[Ff]%2[Ff])(?:(?!%2[Ff]|%3[Ff]|%23|[\/?#]).)*%40/$1<masked>%40/g;
@@ -4131,6 +4159,38 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
         return "<masked>";
     }
     return masked;
+}
+
+# the name of an option of a file location with the "=" after it, and a value whose end is known without parsing it: a
+# string in double quotes or a text without quotes, brackets, or backslashes
+const LocationOptionName = "[A-Za-z_][A-Za-z0-9_-]*+\\s*+=\\s*+";
+const LocationOptionValue = "(?:\"(?:[^\"\\\\]|\\\\.)*+\"|[^,\"'(){}\\[\\]\\\\]*+)";
+
+# the options of file locations that hold no login
+const LocationOptionsShown = ("append", "connect_timeout", "encoding", "encoding_errors", "encoding_passthru",
+    "error_passthru", "file_permissions", "follow_url", "http_version", "max_file_len", "max_redirects",
+    "max_response_body_size", "method", "path_is_id", "redirect_passthru", "ssl_verify_cert", "stream_nonblock_open",
+    "stream_read_io_timeout", "timeout");
+
+# Returns the options of a file location, in braces, with the values masked that can hold a login.  The options are not
+# parsed, so that no limit or error of the parser matters: they are read up to the first value whose end is not known,
+# and the rest is masked.  All quantifiers are possessive, so the time is linear in the length of the text
+string sub mask_location_options(string opts) {
+    try {
+        string known = regex_extract(opts, "^(\\{(?:\\s*+" + LocationOptionName + LocationOptionValue
+            + "\\s*+(?:,|(?=\\}$)))*+)", RE_DotAll)[0];
+        string rest = opts.substr(known.length());
+        string shown = (foldl $1 + "|" + $2, LocationOptionsShown);
+        string rv = regex_subst(known, "([{,]\\s*+(?!(?:" + shown + ")\\s*+=\\s*+[A-Za-z0-9_.:-]*+\\s*+(?:,|$))"
+            + LocationOptionName + ")" + LocationOptionValue, "$1<masked>", RE_Global | RE_DotAll);
+        if (rest == "}") {
+            return rv + rest;
+        }
+        *list<*string> name = regex_extract(rest, "^(\\s*+" + LocationOptionName + ")");
+        return rv + (name[0] ?? "") + "<masked>}";
+    } catch () {
+        return "{<masked>}";
+    }
 }
 
 #! Returns an IPv6 address with an optional zone after a single "%" in brackets with the zone after "%25", or NOTHING
