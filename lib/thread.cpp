@@ -3736,6 +3736,9 @@ static inline void set_thread_current_pgm(ThreadData* td, QoreProgram* pgm) {
 /** Called where the thread's outermost exit from Qore code is complete, with no lock of the Program held
 */
 static inline void qore_type_retirement_exit_scan(ThreadData* td) {
+    if (!td->current_pgm && qore_deferred_type_decl_refs.load(std::memory_order_relaxed)) {
+        qore_release_deferred_type_decl_refs();
+    }
     if (!td->current_pgm && qore_type_retirement_pending.load(std::memory_order_relaxed)) {
         qore_type_retirement_free();
     }
@@ -11453,6 +11456,10 @@ void qore_dbg_program_plock_enter() {
 void qore_dbg_program_plock_leave() {
     assert(qore_dbg_program_plock_depth > 0);
     --qore_dbg_program_plock_depth;
+}
+
+bool qore_dbg_program_plock_held() {
+    return qore_dbg_program_plock_depth;
 }
 #endif
 

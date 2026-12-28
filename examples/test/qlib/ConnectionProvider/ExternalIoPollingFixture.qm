@@ -1,0 +1,263 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ExternalIoPollingFixture.qm registers an app with external I/O that is not sandbox-aware, and defines a connection of
+# each connection class with polling methods, or a client or a data provider of its own, for
+# ConnectionExternalIoPolling.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+%requires ConnectionProvider
+%requires RestClient
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires ServerSentEventClient
+%requires WebSocketClient
+%requires GoogleCloudStorageRestClient
+%requires UnstructuredRestClient
+%requires VoyageRestClient
+%requires ConnectDataProvider
+%requires GoogleRestClient
+%requires DiscordRestClient
+%requires QoreRagTypes
+
+module ExternalIoPollingFixture {
+    version = "1.0";
+    desc = "external I/O polling fixture: not sandbox-aware";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": PollingFixtureClients::AppName,
+            "display_name": PollingFixtureClients::AppName,
+            "short_desc": "external I/O polling fixture",
+            "desc": "external I/O polling fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "fixture",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+        } + {"external_io": True}));
+    };
+}
+
+#! Counts the clients that the fixture's connections create, and the requests that their rate limiters admit
+/** A client is counted where the connection class creates it: in getImpl(), for the server-sent events connection also
+    in getAsyncImpl(), and for the Platform API client of the Unstructured connection in the method that gives its
+    options.  A poll operation that a class makes from the URL and the options of the connection, without a client, is
+    not counted, nor is the client that a data provider makes from them
+*/
+public class PollingFixtureClients {
+    public {
+        #! The app of the module
+        const AppName = "QoreTestExternalIoPollingApp";
+
+        static int count = 0;
+
+        #! The rate limiters that the connections have used, each one once
+        static list<EmbedderRateLimiter> limiters = ();
+    }
+
+    static int getCount() {
+        return count;
+    }
+
+    #! Remembers a rate limiter
+    static addLimiter(EmbedderRateLimiter limiter) {
+        foreach EmbedderRateLimiter i in (limiters) {
+            if (i === limiter) {
+                return;
+            }
+        }
+        push limiters, limiter;
+    }
+
+    #! Returns the number of requests that the rate limiters have admitted
+    static int getAdmitted() {
+        int rv = 0;
+        foreach EmbedderRateLimiter i in (limiters) {
+            rv += i.usage().requests;
+        }
+        return rv;
+    }
+}
+
+public class PollingFixtureHttp inherits HttpConnection {
+    constructor(hash<auto> config) : HttpConnection(config) {
+    }
+
+    private HTTPClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return cast<HTTPClient>(HttpConnection::getImpl(connect, rtopts));
+    }
+}
+
+#! A connection that uses the polling methods of HttpBasedConnection as they are
+public class PollingFixtureHttpBased inherits HttpBasedConnection {
+    constructor(hash<auto> config) : HttpBasedConnection(config) {
+    }
+
+    string getType() {
+        return "http";
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return HttpConnection::ConnectionScheme;
+    }
+
+    private HTTPClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        HTTPClient rv({"url": url});
+        if (connect) {
+            rv.connect();
+        }
+        return rv;
+    }
+}
+
+public class PollingFixtureRest inherits RestConnection {
+    constructor(hash<auto> config) : RestConnection(config) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return RestConnection::getImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixtureSmtp inherits SmtpConnection {
+    constructor(hash<auto> config) : SmtpConnection(config) {
+    }
+
+    private SmtpClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return SmtpConnection::getImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixturePop3 inherits Pop3Connection {
+    constructor(hash<auto> config) : Pop3Connection(config) {
+    }
+
+    private Pop3Client getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return Pop3Connection::getImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixtureImap inherits ImapConnection {
+    constructor(hash<auto> config) : ImapConnection(config) {
+    }
+
+    private ImapClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return ImapConnection::getImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixtureSse inherits ServerSentEventConnection {
+    constructor(hash<auto> config) : ServerSentEventConnection(config) {
+    }
+
+    private ServerSentEventClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return ServerSentEventConnection::getImpl(connect, rtopts);
+    }
+
+    private ServerSentEventClientIo getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return ServerSentEventConnection::getAsyncImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixtureWebSocket inherits WebSocketConnectionObject {
+    constructor(hash<auto> config) : WebSocketConnectionObject(config) {
+    }
+
+    private WebSocketClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return WebSocketConnectionObject::getImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixtureGcs inherits GoogleCloudStorageRestConnection {
+    constructor(hash<auto> config) : GoogleCloudStorageRestConnection(config) {
+    }
+
+    private GoogleCloudStorageRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return GoogleCloudStorageRestConnection::getImpl(connect, rtopts);
+    }
+}
+
+public class PollingFixtureUnstructured inherits UnstructuredRestConnection {
+    constructor(hash<auto> config) : UnstructuredRestConnection(config) {
+    }
+
+    private UnstructuredRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return UnstructuredRestConnection::getImpl(connect, rtopts);
+    }
+
+    private hash<auto> getPlatformClientOptions(*hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return UnstructuredRestConnection::getPlatformClientOptions(rtopts);
+    }
+}
+
+#! A connection whose ping is a request that its rate limiter admits first
+public class PollingFixtureVoyage inherits VoyageRestConnection {
+    constructor(hash<auto> config) : VoyageRestConnection(config) {
+    }
+
+    private VoyageRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return VoyageRestConnection::getImpl(connect, rtopts);
+    }
+
+    #! Remembers the limiter of the call: sandboxed code gets one of its own Program, not the host's
+    private *hash<auto> getRateLimitedPing() {
+        *hash<auto> rv = VoyageRestConnection::getRateLimitedPing();
+        if (rv) {
+            PollingFixtureClients::addLimiter(rv.limiter);
+        }
+        return rv;
+    }
+}
+
+#! A connection whose data provider makes the client from the options of the connection
+public class PollingFixtureConnect inherits ConnectConnection {
+    constructor(hash<auto> config) : ConnectConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureFile inherits FilesystemConnection {
+    constructor(hash<auto> config) : FilesystemConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureFtp inherits FtpConnection {
+    constructor(hash<auto> config) : FtpConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureGmail inherits GmailRestConnection {
+    constructor(hash<auto> config) : GmailRestConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureDiscord inherits DiscordRestConnection {
+    constructor(hash<auto> config) : DiscordRestConnection(config) {
+    }
+
+    #! The gateway is the server of the connection, so it is not asked for at Discord
+    private *string getGatewayUrl() {
+        return replace(url, "http://", "ws://");
+    }
+}
