@@ -4083,6 +4083,54 @@
           "source": "Fires for each new commit in the watched repository, across every branch.\n\nThe event carries the commit record Bitbucket returns, including its hash, message, author and date.",
           "message": "Fires for each new commit in the watched repository, across every branch.\n\nThe event carries the commit record Bitbucket returns, including its hash, message, author and date."
         },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "Workspace"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "The workspace holding the repository to watch"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "The workspace holding the repository to watch, as its slug or its UUID in braces"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "The repository to watch"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "The repository to watch, as its slug or its UUID in braces"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "How often to poll, in seconds"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "How often to poll Bitbucket, in seconds (minimum 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Since"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Deliver records created at or after this time"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered"
+        },
         "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.display_name": {
           "source": "New deployment",
           "message": "New deployment"
@@ -4095,6 +4143,54 @@
           "source": "Fires for each new deployment in the watched repository.\n\nThe event carries the deployment record Bitbucket returns, including the environment it went to, the state it reached and the release it deployed.",
           "message": "Fires for each new deployment in the watched repository.\n\nThe event carries the deployment record Bitbucket returns, including the environment it went to, the state it reached and the release it deployed."
         },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "Workspace"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "The workspace holding the repository to watch"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "The workspace holding the repository to watch, as its slug or its UUID in braces"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "The repository to watch"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "The repository to watch, as its slug or its UUID in braces"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "How often to poll, in seconds"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "How often to poll Bitbucket, in seconds (minimum 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Since"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Deliver records created at or after this time"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered"
+        },
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
           "source": "New pull request",
           "message": "New pull request"
@@ -4106,6 +4202,82 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers."
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "Workspace"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "The workspace holding the repository to watch"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "The workspace holding the repository to watch, as its slug or its UUID in braces"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "Repository"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "The repository to watch"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "The repository to watch, as its slug or its UUID in braces"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Poll interval"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "How often to poll, in seconds"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "How often to poll Bitbucket, in seconds (minimum 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Since"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Deliver records created at or after this time"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "State"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.short_desc": {
+          "source": "Only report pull requests in this state",
+          "message": "Only report pull requests in this state"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.desc": {
+          "source": "Only report pull requests in this state: `OPEN`, `MERGED`, `DECLINED` or `SUPERSEDED`; `OPEN` when unset",
+          "message": "Only report pull requests in this state: `OPEN`, `MERGED`, `DECLINED` or `SUPERSEDED`; `OPEN` when unset"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk9QRU4.desc": {
+          "source": "open pull requests",
+          "message": "open pull requests"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk1FUkdFRA.desc": {
+          "source": "merged pull requests",
+          "message": "merged pull requests"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOkRFQ0xJTkVE.desc": {
+          "source": "declined pull requests",
+          "message": "declined pull requests"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOlNVUEVSU0VERUQ.desc": {
+          "source": "superseded pull requests",
+          "message": "superseded pull requests"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNo.display_name": {
           "source": "Search records",

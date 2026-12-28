@@ -7,8 +7,16 @@
 %requires QUnit
 %requires Util
 %requires DataProvider
+%requires BitbucketDataProvider
+%requires BitbucketRestClient
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires ClickFunnelsDataProvider
+%requires ClickFunnelsRestClient
 %requires GitLabDataProvider
 %requires GitLabRestClient
+%requires KlaviyoDataProvider
+%requires KlaviyoRestClient
 %requires SharePointDataProvider
 %requires OneDriveRestClient
 %requires reflection
@@ -130,6 +138,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
         addTestCase("values of the action", \valuesTest());
         addTestCase("options of the connection", \connectionOptionsTest());
         addTestCase("values of the connection as defaults", \defaultsTest());
+        addTestCase("the values alone", \valuesAloneTest());
         addTestCase("an event without options", \clientOnlyTest());
         addTestCase("one event after the other", \sequenceTest());
         addTestCase("two events at the same time", \threadTest());
@@ -210,6 +219,18 @@ public class EventActionOptionsTest inherits QUnit::Test {
         assertEq({"project": "p0"}, defaults);
     }
 
+    # for a parent that creates the event itself
+    private valuesAloneTest() {
+        assertEq({}, DataProviderActionCatalog::getEventOptionValues(Event) ?? {});
+        DataProviderDataContextHelper dch({"url": "https://other.invalid", "project": "p1", "labels": NOTHING,
+            "unknown": 1});
+        assertEq({"project": "p1"}, DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions));
+        assertEq({"url": "https://connection.invalid", "project": "p1", "interval": 5},
+            DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions,
+                {"url": "https://connection.invalid", "project": "p0", "interval": 5}));
+        assertEq({}, DataProviderActionCatalog::getEventOptionValues(ClientOnlyEvent) ?? {});
+    }
+
     private clientOnlyTest() {
         foreach *hash<auto> ctx in ((NOTHING, {"project": "p1", "client": new TestClient("other")})) {
             TestEventBase event = create(ctx, NOTHING, ClientOnlyEvent);
@@ -287,6 +308,53 @@ public class EventActionOptionsTest inherits QUnit::Test {
     */
     private list<hash<auto>> getApplications() {
         return (
+            {
+                "app": BitbucketDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BitbucketEventsDataProvider(
+                        new BitbucketRestClient::BitbucketRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": map {$1: ("repo_slug", "workspace")}, keys BitbucketEventsDataProvider::EventMap,
+            },
+            {
+                "app": ClickFunnelsDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ClickFunnelsEventsDataProvider(
+                        new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
+                },
+                "connection": keys ClickFunnelsDataProviderBase::BaseConstructorOptions,
+                # a form and a course are read by their own ID, without the workspace
+                "required": (map {$1.action: ("workspace_id",)},
+                    DataProviderActionCatalog::getActions(ClickFunnelsDataProvider::AppName),
+                    $1.action_code == DPAT_EVENT) + {
+                    "form-submission-created": ("form_id",),
+                    "enrollment-created": ("course_id",),
+                },
+            },
+            {
+                "app": CdsRestDataProvider::DynamicsAppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CdsEventsDataProvider(
+                        new CdsRestClient::CdsRestClientIo({"url": "http://127.0.0.1:1", "token": "x",
+                            "oauth2_client_id": "x", "oauth2_client_secret": "x"}));
+                },
+                "connection": (),
+                "required": {"new-custom-entity": ("entityName",)},
+            },
+            {
+                "app": KlaviyoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KlaviyoEventsDataProvider(
+                        new KlaviyoRestClient::KlaviyoRestClientIo({"token": "x"}));
+                },
+                "connection": (),
+                "required": {
+                    KlaviyoNewEventDataProvider::EventName: ("metric",),
+                    KlaviyoNewListProfileDataProvider::EventName: ("list",),
+                    KlaviyoNewSegmentProfileDataProvider::EventName: ("segment",),
+                },
+            },
             {
                 "app": GitLabDataProvider::AppName,
                 "parent": AbstractDataProvider sub () {

@@ -2345,6 +2345,9 @@ private *AbstractDataProvider getChildProviderImpl(string name) {
     - A value in the data context for an option that the event does not declare is ignored.
     - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
       default of the provider.
+    - A parent whose events have a constructor with other arguments gets the values alone from
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()".
     - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
       must therefore accept that a required option is missing; the event raises the error when it is started.
 

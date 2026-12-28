@@ -30,14 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.7
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10.0";
+    version = "2.11.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -187,6 +187,8 @@ module CdsRestDataProvider {
                 "action_code": DPAT_EVENT,
                 "action_val": i.key,
                 "groups": ("Events",),
+                "options": DataProviderActionCatalog::getEventActionOptions(
+                    Class::forName("CdsRestDataProvider::CdsEntityWatchDataProvider")),
             };
         }
         push events, <DataProviderActionInfo>{
@@ -200,6 +202,8 @@ module CdsRestDataProvider {
             "action_code": DPAT_EVENT,
             "action_val": CdsCustomEntityWatchDataProvider::EventName,
             "groups": ("Events",),
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                Class::forName("CdsRestDataProvider::CdsCustomEntityWatchDataProvider")),
         };
         dynamics_actions += events;
         DataProviderActionCatalog::registerActions(dynamics_actions);
@@ -398,6 +402,12 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_11 CdsRestDataProvider v2.11
+    - the event actions of the Dynamics application declare the options of their events, and the values that are set on
+      an action reach its event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).
+      The entity is required for \c new-custom-entity: the event could not read anything without it before either, but
+      the action did not say so
 
     @subsection cdsrestdataprovider_v2_10 CdsRestDataProvider v2.10
     - an update or a delete reads all pages of the search, and checks \c max_records and the key of each record,

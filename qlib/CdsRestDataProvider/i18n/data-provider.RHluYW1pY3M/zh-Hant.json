@@ -471,6 +471,58 @@
           "source": "Fires for each account created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "針對組織中建立的每個客戶觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.display_name": {
           "source": "New or updated case",
           "message": "新增或更新的案例"
@@ -482,6 +534,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.desc": {
           "source": "Fires for each case created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `incident`.",
           "message": "針對組織中建立的每個案例觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。\n\nDataverse 將此資料表稱為 `incident`。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.display_name": {
           "source": "New or updated contact",
@@ -495,6 +599,58 @@
           "source": "Fires for each contact created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "針對組織中建立的每個聯絡人觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.display_name": {
           "source": "New or updated invoice",
           "message": "新增或更新的發票"
@@ -506,6 +662,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.desc": {
           "source": "Fires for each invoice created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "針對組織中建立的每張發票觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.display_name": {
           "source": "New or updated lead",
@@ -519,6 +727,58 @@
           "source": "Fires for each lead created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "針對組織中建立的每筆潛在客戶觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.display_name": {
           "source": "New or updated opportunity",
           "message": "新增或更新的商機"
@@ -530,6 +790,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.desc": {
           "source": "Fires for each opportunity created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "針對組織中建立的每個商機觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.display_name": {
           "source": "New or updated order",
@@ -543,6 +855,58 @@
           "source": "Fires for each order created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `salesorder`.",
           "message": "針對組織中建立的每筆訂單觸發；當條件為 `updated` 時，會在後續每次變更時再次觸發。\n\nDataverse 將此資料表稱為 `salesorder`。"
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
+        },
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.display_name": {
           "source": "New or updated custom entity",
           "message": "新增或更新的自訂實體"
@@ -554,6 +918,70 @@
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.desc": {
           "source": "Fires for each record created or changed in a Dataverse table named when the subscription is created.\n\nThe table is given by its logical name, ex: `account`; its entity set and primary key are read from the organisation's entity definition, so a custom table whose set name is not simply its logical name pluralised works unchanged.",
           "message": "針對建立訂閱時所指定 Dataverse 資料表中建立或變更的每筆記錄觸發。\n\n資料表是以其邏輯名稱指定（例如：`account`）；其實體集與主索引鍵是從組織的實體定義中讀取，因此即使自訂資料表的集合名稱並非單純將邏輯名稱複數化，也能正常運作。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "狀況"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "僅在建立時觸發，或在每次變更時觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "每筆記錄僅在建立時觸發一次（`created`，依 `createdon` 定位），或在建立時以及之後每次變更時再次觸發（`updated`，依 `modifiedon` 定位）。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "已建立"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "每筆記錄在建立時觸發一次"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "更新時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "在建立記錄時觸發，並在每次變更時再次觸發"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "輪詢 Dynamics 365 的頻率，以秒為單位（最少 60）。\n\nDataverse 會將每次呼叫計入每位使用者的服務保護限制，最小值即為保護此限制。"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "傳遞位置在此時間或之後的記錄"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "傳遞位置在此時間或之後的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此組織中既有的內容不會傳遞"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.display_name": {
+          "source": "Entity",
+          "message": "實體"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.short_desc": {
+          "source": "The logical name of the table to watch",
+          "message": "要監看之資料表的邏輯名稱"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.desc": {
+          "source": "The logical name of the Dataverse table to watch, ex: `account`.\n\nThis is the singular logical name, not the entity set name; the entity set and the primary key are resolved from the organisation's entity definition.",
+          "message": "要監看之 Dataverse 資料表的邏輯名稱，例如 `account`。\n\n這是單數形式的邏輯名稱，而非實體集名稱；實體集與主索引鍵會從組織的實體定義解析。"
         }
       }
     }
