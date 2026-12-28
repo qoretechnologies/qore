@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.67";
+    version = "3.68";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2413,8 +2413,13 @@ private *AbstractDataProvider getChildProviderImpl(string name) {
       example).  They are not offered on the action, and a value for one of them in the data context is never handed to
       the event.
     - A value in the data context for an option that the event does not declare is ignored.
+    - A value is converted to the type that the event declares for its option, such as the text \c "60" to a number for
+      an option of type \c softint.  A value that this type does not accept is given to the event as it is.
     - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
       default of the provider.
+    - A parent whose events have a constructor with other arguments gets the values alone from
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()".
     - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
       must therefore accept that a required option is missing; the event raises the error when it is started.
 
@@ -2543,6 +2548,18 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_68 DataProvider v3.68
+    - @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()" converts the values that are set on an event action to the types
+      that the event declares for its options, and
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()" was added, which returns these values for a data provider whose
+      constructor takes other arguments, too; see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - @ref DataProvider::DataProviderPipeline::waitDone() "DataProviderPipeline::waitDone()" also returns after a run on
+      the caller's thread in which no data was submitted, because the source had none or raised an exception; it waited
+      without end
 
     @section dataprovider_v3_67 DataProvider v3.67
     - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data

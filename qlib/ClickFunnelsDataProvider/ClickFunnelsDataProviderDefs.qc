@@ -73,6 +73,11 @@ public namespace ClickFunnelsDataProvider {
     #! Event name for new enrollment created
     public const EVENT_ENROLLMENT_CREATED = "courses/enrollment.created";
 
+    #! Name of the data provider for the event for new enrollments
+    /** The name of the event cannot be a step in the path of an action, as it contains a slash
+    */
+    public const EnrollmentCreatedProviderName = "enrollment.created";
+
     #! Event name for new fulfillment created
     public const EVENT_FULFILLMENT_CREATED = "fulfillment.created";
 
