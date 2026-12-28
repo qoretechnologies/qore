@@ -953,10 +953,8 @@ AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_like("%Sm
     @note
     - The argument of the operator is the pattern \c ^...$ with the options \c "s" (@ref Qore::RE_DotAll "RE_DotAll")
       and @ref Qore::RE_DollarEndOnly "RE_DollarEndOnly", so that the whole text must match, as with \c LIKE in SQL:
-      \c dp_op_like("abc") does not match \c "abc\n".  This applies to the operator in a hash condition; the \c like
-      expression, if it is evaluated in memory, also matches before a line end at the end of the text.
-      Expression-capable providers for PostgreSQL, Oracle, MySQL, MariaDB and SQLite3 translate it to the form of the
-      database
+      \c dp_op_like("abc") does not match \c "abc\n".  Expression-capable providers for PostgreSQL, Oracle, MySQL,
+      MariaDB and SQLite3 translate it to the form of the database
     - In a pattern of @ref dp_op_regex(), \c $ also matches before a line end at the end of the text, and \c "."
       matches no line end without the option \c "s", except on PostgreSQL and on MySQL before 8.0.4
 

@@ -925,6 +925,11 @@ public class MissingValuesTest inherits QUnit::Test {
 
         # an expression that is not a condition gives the value that it gave
         foreach string f in ("n", "nl") {
+            foreach string call in ("substr(@%s, 0)", "substr(@%s, 0, 1)", "substr(\"abc\", @%s)",
+                "substr(\"abc\", 0, @%s)") {
+                assertNothing(AbstractDataProvider::evalGenericExpression(Rec,
+                    DataProvider::parseDpqlExpression(sprintf(call, f))), sprintf(call, f));
+            }
             assertEq(1, AbstractDataProvider::evalGenericExpression(Rec,
                 DataProvider::parseDpqlExpression(sprintf("@%s + 1", f))), f);
             assertEq(0, AbstractDataProvider::evalGenericExpression(Rec,
@@ -939,6 +944,7 @@ public class MissingValuesTest inherits QUnit::Test {
         list<string> calls = (
             "upr(@%s) == \"A\"", "lwr(@%s) == \"a\"", "trim(@%s) == \"a\"", "ltrim(@%s) == \"a\"",
             "rtrim(@%s) == \"a\"", "substr(@%s, 0, 1) == \"a\"", "substr(\"abc\", @%s) == \"a\"",
+            "substr(\"abc\", 0, @%s) == \"a\"",
             "replace(@%s, \"a\", \"b\") == \"b\"", "replace(\"abc\", \"a\", @%s) == \"b\"",
             "split(\",\", @%s) == (\"a\",)", "encode_url(@%s) == \"a\"", "abs(@%s) == 1", "round(@%s) == 1",
             "floor(@%s) < 9", "ceil(@%s) < 9", "mod(@%s, 2) == 0", "mod(4, @%s) == 0", "get_year(@%s) == 2026",

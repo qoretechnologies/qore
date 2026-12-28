@@ -830,15 +830,11 @@ bool sub dp_is_missing(auto value) {
     if (dp_is_missing(value)) {
         return;
     }
-    bool unknown;
-    foreach auto v in (l) {
-        if (dp_is_missing(v)) {
-            unknown = True;
-        } else if (dp_eq(value, v)) {
-            return True;
-        }
+    list<auto> known = select l, !dp_is_missing($1);
+    if (dp_inlist(value, known)) {
+        return True;
     }
-    return unknown ? NOTHING : False;
+    return known.size() < l.size() ? NOTHING : False;
 }
 
 #! Returns True if an argument of a condition is "no value" as written, or a template reference without a value
