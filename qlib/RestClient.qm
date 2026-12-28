@@ -13856,9 +13856,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     #! Returns an unconnected object for a non-blocking poll operation
     /** @return an unconnected object for a non-blocking poll operation
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+
         @since %RestClient 1.9.1
     */
     object getPollImpl() {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the synchronous client is not given to code restricted from NETWORK (qore#7262; see
         # HttpBasedConnection::checkLentClientTarget())
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
@@ -14071,10 +14079,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @throw PERMISSION-DENIED without \c ping_method, the calling code is restricted from the \c NETWORK domain and
         the connection is not a lent connection whose target the client's is (see
         @ref ConnectionProvider::AbstractConnection::checkLentNetworkTarget() "checkLentNetworkTarget()")
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @see supportsPollingApi()
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # issue #7236: as for a synchronous ping, a connection whose configuration cannot work fails the ping with the
         # configuration's error (a monitor handles it as a ping that could not be started, which marks it down)
         checkConfiguration(getConnectionOptions());

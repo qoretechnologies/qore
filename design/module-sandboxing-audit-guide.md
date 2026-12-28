@@ -2151,7 +2151,10 @@ decides, so an action hash cannot name an allowed app with another app's class),
 `createWithTemplate()`, `getProviderFromExample()`, `getExampleProviderRecordOutput()`) refuses a factory whose class
 belongs to a module that registers such an app, however the factory was obtained (`DataProvider::getFactoryObject()`,
 `getFactory()`, `getFactoryEx()`, or creating it); reading its info is not refused. Every `AbstractConnection` method
-that does I/O (`get()`, `getAsync()`, `ping()`, `getFileLocationHandler()`, `getFileLocationRedirect()`) refuses a
+that does I/O or gives out a client (`get()`, `getAsync()`, `getPollImpl()`, `ping()`, `getFileLocationHandler()`,
+`getFileLocationRedirect()`, and the methods of its subclasses that start a poll operation or give out a client or a
+token, such as `startPollConnect()`, `startPollRequest()`, `SmtpConnection::startPollSend()`,
+`Pop3Connection::startPollFetch()` and `UnstructuredRestConnection::getPlatformClient()`) refuses a
 connection whose class belongs to such a module, also when trusted code created it, and a refused ping does not
 change the connection's status. Factories and connections decide with `DataProviderSandboxCheck` by their class
 hierarchy, so a subclass defined elsewhere is refused too; a module's deferred app (`registerPendingApp()`) is

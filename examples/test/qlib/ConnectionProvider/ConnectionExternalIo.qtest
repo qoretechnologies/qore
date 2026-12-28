@@ -74,6 +74,7 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         assertRefused(p, sub () { conn.get(); }, "get()");
         assertRefused(p, sub () { conn.get(False); }, "get(False)");
         assertRefused(p, sub () { conn.getAsync(); }, "getAsync()");
+        assertRefused(p, sub () { conn.getPollImpl(); }, "getPollImpl()");
         assertRefused(p, sub () { conn.ping(); }, "ping()");
         assertRefused(p, sub () { conn.ping(True); }, "ping(True)");
         assertRefused(p, sub () { conn.ping(PF_THROW_EXCEPTION); }, "ping(PF_THROW_EXCEPTION)");
@@ -88,8 +89,9 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         int count = ioCount();
         assertEq("ExternalIoFixtureClient", conn.get().className(), "trusted get()");
         assertEq("ExternalIoFixtureClient", conn.getAsync().className(), "trusted getAsync()");
+        assertEq("ExternalIoFixtureClient", conn.getPollImpl().className(), "trusted getPollImpl()");
         assertTrue(conn.ping().ok, "trusted ping()");
-        assertEq(count + 3, ioCount(), "trusted I/O");
+        assertEq(count + 4, ioCount(), "trusted I/O");
     }
 
     pingStatusTest() {
@@ -128,6 +130,7 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         assertEq("QoreTestSomeOtherApp", conn.getAppName());
         Program p = getSandboxed();
         assertRefused(p, sub () { conn.get(); }, "subclass get()");
+        assertRefused(p, sub () { conn.getPollImpl(); }, "subclass getPollImpl()");
         assertRefused(p, sub () { conn.ping(); }, "subclass ping()");
     }
 
@@ -149,6 +152,8 @@ public class ConnectionExternalIoTest inherits QUnit::Test {
         Program p = getSandboxed();
         assertEq("ControlledClient", p.callFunction("through", auto sub () { return conn.get().className(); }),
             "sandboxed get()");
+        assertEq("ControlledClient", p.callFunction("through", auto sub () { return conn.getPollImpl().className(); }),
+            "sandboxed getPollImpl()");
         assertTrue(p.callFunction("through", auto sub () { return conn.ping().ok; }), "sandboxed ping()");
         p.callFunction("through", sub () { conn.checkSandboxAccess(); });
         conn.checkSandboxAccess(True);

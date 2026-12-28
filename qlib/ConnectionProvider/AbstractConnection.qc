@@ -661,10 +661,12 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         @ref DataProvider::DataProviderAppInfo::external_io "external_io" and without
         @ref DataProvider::DataProviderAppInfo::sandbox_aware "sandbox_aware" (see the DataProvider module's
         documentation of apps with external I/O) does that I/O for its callers, so a sandboxed caller
-        is refused it, also when trusted code created the connection: get(), getAsync(), ping(),
-        getFileLocationHandler() and getFileLocationRedirect() call this method first.  The connection's class
-        hierarchy decides, as DataProvider::DataProviderSandboxCheck describes, so a subclass defined elsewhere is
-        refused like the class that it inherits.
+        is refused it, also when trusted code created the connection: get(), getAsync(), getPollImpl(), ping(),
+        getFileLocationHandler() and getFileLocationRedirect() call this method first, and so do the methods of the
+        connection classes delivered with %Qore that start a poll operation (ex: \c startPollConnect(),
+        \c startPollRequest()) or give out another client or a token.  The connection's class hierarchy decides, as
+        DataProvider::DataProviderSandboxCheck describes, so a subclass defined elsewhere is refused like the class
+        that it inherits.
 
         A connection subclass calls this method in any other public method that does I/O.  Code that serves a
         sandboxed caller on a thread that no sandbox governs (ex: a request of a sandboxed user handled by a server
@@ -3386,10 +3388,16 @@ conn.checkSandboxAccess(True);
         @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
         @ref FilesystemConnection, and the calling code is restricted from the functional domain of its clients and
         was not lent the connection (see checkCallerClientDomains(); qore#6954)
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see checkSandboxAccess()
 
         @since ConnectionProvider 1.7.1
     */
     object getPollImpl() {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the client is created by the module's code only for code that may use its domain (qore#6954)
         checkCallerClientDomains(getModuleClientDomains());
         # the client is handed to the caller as get()'s is: it is checked for code restricted from NETWORK (qore#7262)

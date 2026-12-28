@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+%requires RestClient
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires ServerSentEventClient
+%requires WebSocketClient
+%requires GoogleCloudStorageRestClient
+%requires UnstructuredRestClient
+%requires VoyageRestClient
+%requires MailMessage
+
+%exec-class ConnectionExternalIoPollingTest
+
+#! An HTTP-based connection of a program, which registers no app
+/** The methods of HttpBasedConnection are used as they are
+*/
+class PlainHttpBasedConnection inherits HttpBasedConnection {
+    constructor(hash<auto> config) : HttpBasedConnection(config) {
+    }
+
+    string getType() {
+        return "http";
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return HttpConnection::ConnectionScheme;
+    }
+
+    private HTTPClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        HTTPClient rv({"url": url});
+        if (connect) {
+            rv.connect();
+        }
+        return rv;
+    }
+}
+
+#! Tests that the polling methods of a connection, and those that give a client, check the caller as get() does
+/** A method that is called for its result is named by the connection class of the fixture and the method; the same
+    calls are made by code in a sandbox, which is refused, by the host, and by the same code in a sandbox with a
+    connection class whose module registers no app with uncontrolled external I/O
+*/
+public class ConnectionExternalIoPollingTest inherits QUnit::Test {
+    public {
+        #! The app of the fixture
+        const AppName = "QoreTestExternalIoPollingApp";
+
+        #! The calls by the kind of the connection: the suffix of the fixture's class, unless Config gives another one
+        const Calls = {
+            "Http": ("getPollImpl", "startPollConnect", "startPollRequest"),
+            "HttpBased": ("getPollImpl", "startPollConnect", "startPollRequest"),
+            "Rest": ("getPollImpl", "startPollConnect", "startPollRequest"),
+            # with a request as the ping, which is made without the client of getPollImpl()
+            "HttpRequest": ("startPollConnect",),
+            "HttpBasedRequest": ("startPollConnect",),
+            "RestRequest": ("startPollConnect",),
+            "Smtp": ("getPollImpl", "startPollConnect", "startPollSend"),
+            "Pop3": ("getPollImpl", "startPollConnect", "startPollFetch"),
+            "Imap": ("getPollImpl", "startPollConnect"),
+            "Sse": ("getPollImpl", "startPollConnect"),
+            "WebSocket": ("getPollImpl", "startPollConnect"),
+            "Gcs": ("getPollImpl", "startPollConnect", "startPollRequest", "getAccessToken"),
+            "Unstructured": ("getPollImpl", "startPollConnect", "startPollRequest", "getPlatformClient"),
+            "Voyage": ("getPollImpl", "startPollConnect", "startPollRequest"),
+        };
+
+        #! The calls that make no client: the class makes the poll operation, or gives the token, without one
+        const WithoutClient = {
+            "Http": ("startPollRequest",),
+            "HttpBased": ("startPollRequest",),
+            "Rest": ("startPollRequest",),
+            "HttpRequest": ("startPollConnect",),
+            "HttpBasedRequest": ("startPollConnect",),
+            "RestRequest": ("startPollConnect",),
+            "Sse": ("startPollConnect",),
+            "WebSocket": ("startPollConnect",),
+            "Gcs": ("startPollRequest", "getAccessToken"),
+            "Unstructured": ("startPollRequest",),
+            "Voyage": ("startPollConnect", "startPollRequest"),
+        };
+
+        #! The connection classes whose modules register no such app
+        const PlainClasses = {
+            "Http": "HttpConnection",
+            "HttpBased": "PlainHttpBasedConnection",
+            "Rest": "RestConnection",
+            "Smtp": "SmtpConnection",
+            "Pop3": "Pop3Connection",
+            "Imap": "ImapConnection",
+            "Sse": "ServerSentEventConnection",
+            "WebSocket": "WebSocketConnectionObject",
+            "Gcs": "GoogleCloudStorageRestConnection",
+            "Unstructured": "UnstructuredRestConnection",
+            "Voyage": "VoyageRestConnection",
+        };
+
+        #! The options for a ping with a request
+        const PingRequest = {"ping_method": "GET", "ping_path": "/x"};
+
+        #! The URL scheme, the login and the options of the connections; the default is "http" without the others
+        const Config = {
+            "HttpRequest": {"class": "Http", "opts": PingRequest},
+            "HttpBasedRequest": {"class": "HttpBased", "opts": PingRequest},
+            "RestRequest": {"class": "Rest", "opts": PingRequest},
+            "Smtp": {"scheme": "smtp"},
+            "Pop3": {"scheme": "pop3", "login": "user:password@"},
+            "Imap": {"scheme": "imap", "login": "user:password@"},
+            "Sse": {"scheme": "sse"},
+            "WebSocket": {"scheme": "ws"},
+            "Gcs": {"opts": {"gcp_project_id": "test", "gcp_access_token": "test-token"}},
+            "Unstructured": {"opts": {"platform_url": True, "apikey": "test"}},
+            "Voyage": {"opts": {"apikey": "test"}},
+        };
+    }
+
+    constructor() : Test("ConnectionProvider external I/O sandbox: polling", "1.0") {
+        addTestCase("a sandboxed caller is refused before a client is created", \refusedTest());
+        addTestCase("the host uses the same connections", \hostTest());
+        addTestCase("a sandboxed caller uses an allowed connection", \allowedTest());
+        addTestCase("the pings of HTTP-based connections", \pingTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        load_module(normalize_dir(get_script_dir()) + "/ExternalIoPollingFixture.qm");
+    }
+
+    #! Returns a Program with a sandbox that calls the code it is given
+    private static Program getSandboxed() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("auto sub through(code c) { return c(); }", "connection-external-io-polling-sandbox");
+        return p;
+    }
+
+    #! Returns the number of clients that the fixture's connections have created
+    private static int clientCount() {
+        return call_static_method("PollingFixtureClients", "getCount");
+    }
+
+    #! Returns the number of requests that the rate limiters of the fixture's connections have admitted
+    private static int admittedCount() {
+        return call_static_method("PollingFixtureClients", "getAdmitted");
+    }
+
+    #! Returns True if a call that is not refused makes a client; hostTest() checks it for each call
+    private static bool makesClient(string kind, string method) {
+        return !inlist(method, WithoutClient{kind} ?? ());
+    }
+
+    #! Makes a socket that takes TCP connections
+    private static Socket getListener() {
+        Socket rv();
+        rv.bindINET("127.0.0.1", 0, True);
+        rv.listen(20);
+        return rv;
+    }
+
+    #! Creates a connection to the socket
+    /** @param kind the kind of the connection
+        @param external if it is a connection of the fixture
+        @param listener the socket
+    */
+    private static AbstractConnection getConnection(string kind, bool external, Socket listener) {
+        hash<auto> config = Config{kind} ?? {};
+        string address = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+        hash<auto!> opts = config.opts ?? {};
+        if (opts.platform_url) {
+            opts.platform_url = "http://" + address;
+        }
+        string cls = config."class" ?? kind;
+        return Class::forName(external ? "PollingFixture" + cls : PlainClasses{cls}).newObject({
+            "name": "external-io-" + kind,
+            "desc": "external I/O polling",
+            "url": sprintf("%s://%s%s", config.scheme ?? "http", config.login, address),
+            "opts": opts,
+        });
+    }
+
+    #! Calls a method
+    private static auto callMethod(AbstractConnection conn, string method) {
+        switch (method) {
+            case "startPollRequest":
+                return conn.startPollRequest("GET", "/x");
+            case "startPollSend": {
+                MailMessage::Message message("a@example.com", "test");
+                message.addTO("b@example.com");
+                message.setBody("test");
+                return call_object_method(conn, method, message);
+            }
+        }
+        return call_object_method(conn, method);
+    }
+
+    #! Checks the result of a call that is not refused
+    private checkResult(string method, auto result, string label) {
+        switch (method) {
+            case "getPollImpl":
+            case "getPlatformClient":
+                assertEq(NT_OBJECT, result.typeCode(), label);
+                break;
+            case "getAccessToken":
+                assertEq("test-token", result, label);
+                break;
+            case "startPollFetch":
+                assertEq("Pop3FetchPollOperation", result.className(), label);
+                break;
+            default:
+                assertTrue(result instanceof AbstractPollOperation, label);
+        }
+    }
+
+    #! Drives the start of a connection to its goal
+    private static bool drive(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (!Socket::poll((info,), 10s)) {
+                throw "POLL-TIMEOUT", "the poll operation did not reach its goal";
+            }
+        }
+        return op.goalReached();
+    }
+
+    refusedTest() {
+        Program p = getSandboxed();
+        foreach hash<auto> i in (Calls.pairIterator()) {
+            Socket listener = getListener();
+            AbstractConnection conn = getConnection(i.key, True, listener);
+            string status = conn.status;
+            foreach string method in (("get", "ping") + i.value) {
+                string label = i.key + " " + method + "()";
+                int count = clientCount();
+                int admitted = admittedCount();
+                assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, sub () {
+                    p.callFunction("through", auto sub () { return callMethod(conn, method); });
+                }, NOTHING, label);
+                # not for ping(): what it uses depends on the class, and hostTest() does not call it
+                if (method != "ping" && makesClient(i.key, method)) {
+                    assertEq(count, clientCount(), label + ": no client is created");
+                }
+                if (i.key == "Voyage") {
+                    assertEq(admitted, admittedCount(), label + ": no request is taken from a rate limiter");
+                }
+            }
+            assertFalse(listener.isDataAvailable(0), i.key + ": no connection is made");
+            assertEq(status, conn.status, i.key + ": the status is unchanged");
+        }
+    }
+
+    hostTest() {
+        foreach hash<auto> i in (Calls.pairIterator()) {
+            Socket listener = getListener();
+            AbstractConnection conn = getConnection(i.key, True, listener);
+            foreach string method in (i.value) {
+                string label = i.key + " " + method + "()";
+                int count = clientCount();
+                int admitted = admittedCount();
+                checkResult(method, callMethod(conn, method), label);
+                # the counters that refusedTest() reads count these calls
+                assertEq(makesClient(i.key, method), clientCount() > count, label + ": a client is created");
+                assertEq((i.key == "Voyage" && method == "startPollConnect") ? 1 : 0, admittedCount() - admitted,
+                    label + ": requests taken from a rate limiter");
+            }
+        }
+    }
+
+    allowedTest() {
+        Program p = getSandboxed();
+        assertTrue(p.callFunction("through", auto sub () { return SandboxManager::isRestricted(); }),
+            "the caller is restricted");
+        foreach hash<auto> i in (Calls.pairIterator()) {
+            Socket listener = getListener();
+            AbstractConnection conn = getConnection(i.key, False, listener);
+            foreach string method in (i.value) {
+                checkResult(method, p.callFunction("through", auto sub () { return callMethod(conn, method); }),
+                    i.key + " " + method + "()");
+            }
+        }
+    }
+
+    #! The three implementations of a polling ping of HTTP-based connections
+    pingTest() {
+        Program p = getSandboxed();
+        foreach string kind in (("Http", "HttpBased", "Rest")) {
+            Socket listener = getListener();
+            # the host's own poll of a connection that sandboxed code cannot use
+            AbstractConnection conn = getConnection(kind, True, listener);
+            assertTrue(drive(conn.startPollConnect()), kind + ": the host's polling ping");
+            assertTrue(listener.isDataAvailable(10s), kind + ": it makes a connection");
+            assertTrue(conn.ping().ok, kind + ": the host's ping");
+
+            conn = getConnection(kind, False, listener);
+            assertTrue(p.callFunction("through", auto sub () { return drive(conn.startPollConnect()); }), kind
+                + ": the polling ping of an allowed connection");
+            assertTrue(p.callFunction("through", auto sub () { return conn.ping().ok; }), kind
+                + ": the ping of an allowed connection");
+        }
+    }
+}
