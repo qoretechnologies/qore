@@ -29,7 +29,14 @@ public namespace ShipStationDataProvider {
 /** This abstract class provides common functionality for all ShipStation webhook-based event providers.
 
     ShipStation webhooks are registered via POST /webhooks/subscribe and deliver events via HTTP POST.
-    The webhook payload contains a resource_url that must be fetched to get the full data.
+    A delivery has no data: it names the orders or shipments of the event with a \c resource_url, and the trigger reads
+    them from there with the login of the connection.
+
+    ShipStation does not sign its deliveries, so a delivery cannot be verified; the address of the webhook is random and
+    new at each start.  The trigger therefore takes nothing but the \c resource_url from a delivery, and only if it is
+    a list of the orders (or, for a shipment event, of the shipments) of ShipStation's own API; it always sends the
+    request to the server of the connection and takes no answer from another one.  Any other delivery is dropped and
+    logged without its content.
 */
 public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -46,6 +53,12 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     }
 
     private {
+        #! The servers of ShipStation's API, which can be numbered
+        const ApiOriginRegex = "^https://ssapi[0-9]{0,4}\\.shipstation\\.com\\z";
+
+        #! A query with the characters that a URL can have there
+        const QueryRegex = "^[A-Za-z0-9._~!$&'()*+,;=:@/?%-]*\\z";
+
         #! Store ID to filter events (optional)
         *int store_id;
 
@@ -192,20 +205,32 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         # }
 
         # Verify the event type matches
-        string received_type = payload.resource_type ?? "";
-        if (received_type && received_type != getWebhookEventType()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
-                received_type, getWebhookEventType());
+        auto received_type = payload.resource_type;
+        if (received_type.val() && received_type !== getWebhookEventType()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another event type (expecting %s)",
+                getWebhookEventType());
+            return;
+        }
+
+        *string path = getResourcePath(payload.resource_url);
+        if (!path) {
+            log(LoggerLevel::ERROR, "handleWebhookEvent: dropping a delivery for %s events: its \"resource_url\" is "
+                "not a list of %s of the ShipStation API", event_type, getResourceName());
             return;
         }
 
         # Fetch full data from resource_url
-        hash<auto> event_data;
+        *hash<auto> event_data;
         try {
-            event_data = fetchResourceData(payload.resource_url);
+            event_data = fetchResourceData(path);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "handleWebhookEvent: error fetching resource data: %s",
                 http_get_masked_exception_string(ex));
+            return;
+        }
+        if (!event_data) {
+            log(LoggerLevel::WARN, "handleWebhookEvent: dropping a delivery for %s events: ShipStation has no %s for "
+                "it", event_type, getResourceName());
             return;
         }
 
@@ -213,7 +238,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         hash<auto!> transformed = {
             "event": event_type,
             "resource_url": payload.resource_url,
-            "resource_type": payload.resource_type,
+            "resource_type": getWebhookEventType(),
         };
 
         # Add event-specific fields
@@ -222,31 +247,60 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         notifyObservers(event_type, transformed);
     }
 
-    #! Fetches the full resource data from the resource_url
-    private hash<auto> fetchResourceData(string resource_url) {
-        # The resource_url is a full URL to the ShipStation API
-        # We can use our REST client to fetch it since it has the auth credentials
-        # But we need to extract the path from the URL
+    #! Returns the name of the list in the API that has the data of the events: \c "orders" or \c "shipments"
+    private string getResourceName() {
+        return getWebhookEventType() =~ /SHIP/ ? "shipments" : "orders";
+    }
 
-        # Parse the URL to get the path
-        hash<auto> url_info = parse_url(resource_url);
-        string path = url_info.path ?? "";
-        if (url_info.query) {
-            path += "?" + url_info.query;
+    #! Returns the path and the query of the resource of a delivery
+    /** @param resource_url the \c resource_url of the delivery, which can come from anybody who knows the address of
+        the webhook
+
+        @return the path with the query, or @ref nothing if it is not a list of the trigger's resource on a server of
+        ShipStation's API or on the server of the connection
+    */
+    private *string getResourcePath(auto resource_url) {
+        if (resource_url.typeCode() != NT_STRING) {
+            return;
         }
-
-        log(LoggerLevel::DEBUG, "fetchResourceData: fetching %s", path);
-        hash<auto> response = doGet(path);
-
-        # ShipStation returns different structures depending on the endpoint
-        # For orders, it might be a single order or a list
-        if (response.orders && response.orders.typeCode() == NT_LIST && elements response.orders > 0) {
-            return response.orders[0];
-        } else if (response.shipments && response.shipments.typeCode() == NT_LIST && elements response.shipments > 0) {
-            return response.shipments[0];
+        string resource = "/" + getResourceName();
+        *string query;
+        int pos = resource_url.find("?");
+        string address = pos == -1 ? resource_url : resource_url.substr(0, pos);
+        if (pos != -1) {
+            query = resource_url.substr(pos);
+            if (!regex(query, QueryRegex)) {
+                return;
+            }
         }
+        if (address.size() <= resource.size() || address.substr(-resource.size()) != resource) {
+            return;
+        }
+        string origin = address.substr(0, address.size() - resource.size());
+        if (!regex(origin, ApiOriginRegex) && origin != regex_subst(rest.getUrl(), "/+\\z", "")) {
+            return;
+        }
+        return resource + query;
+    }
 
-        return response;
+    #! Returns the first order or shipment of the resource, or @ref nothing if there is none
+    /** @param path the path and the query, from getResourcePath()
+
+        @throw SHIPSTATION-WEBHOOK-ERROR the server of the connection sent the request on to another one
+    */
+    private *hash<auto> fetchResourceData(string path) {
+        log(LoggerLevel::DEBUG, "fetchResourceData: fetching the %s of a delivery", getResourceName());
+        hash<auto> response = rest.restGet(path);
+        checkResponse(response);
+        # the client sends the login only to the server of the connection; no other one can give the data of an event
+        if (response.effective_url.val()
+            && parse_url(response.effective_url).host != parse_url(rest.getUrl()).host) {
+            throw "SHIPSTATION-WEBHOOK-ERROR", "the request was redirected to another server; its answer is ignored";
+        }
+        auto records = ShipStationDateType::convertReply(response.body){getResourceName()};
+        if (records.typeCode() == NT_LIST && records[0].typeCode() == NT_HASH) {
+            return records[0];
+        }
     }
 
     #! Returns event-specific fields from the fetched data

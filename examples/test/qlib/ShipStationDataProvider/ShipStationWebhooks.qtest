@@ -1,0 +1,332 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires ShipStationRestClient
+%requires ShipStationDataProvider
+%requires Logger
+%requires json
+
+%exec-class ShipStationWebhooksTest
+
+#! A server that keeps the requests that it gets, as the API of ShipStation or as another one
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the path of each GET request
+        list<string> read = ();
+        #! the body of each POST request
+        list<hash<auto>> registered = ();
+        #! True if each request had a login
+        bool login = True;
+        #! True if any request had a login
+        bool any_login;
+        #! where each GET request is sent on to
+        *string location;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        login = login && hdr.authorization =~ /^Basic /;
+        any_login = any_login || exists hdr.authorization;
+        switch (hdr.method) {
+            case "POST":
+                registered += parse_json(body.toString());
+                return makeReply({"id": 123});
+            case "DELETE":
+                return makeReply({"success": True});
+        }
+        read += hdr.path;
+        if (location) {
+            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": location}};
+        }
+        if (hdr.path =~ /unknown/) {
+            return makeReply({"orders": (), "shipments": (), "total": 0, "page": 1, "pages": 0});
+        }
+        return hdr.path =~ /^shipments/
+            ? makeReply({"shipments": ({"shipmentId": 9, "trackingNumber": "T-9"},), "total": 1, "page": 1, "pages": 1})
+            : makeReply({"orders": ({"orderId": 7, "orderNumber": "N-7"},), "total": 1, "page": 1, "pages": 1});
+    }
+
+    private hash<HttpResponseInfo> makeReply(hash<auto> body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(body)};
+    }
+}
+
+#! Hands the parsed body of each delivery to the callback of the webhook
+class WebhookHandler inherits AbstractHttpRequestHandler {
+    public {
+        *hash<auto> config;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        config.callback(parse_json(body.toString()));
+        return makeResponse(200, "");
+    }
+}
+
+#! Counts the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! The triggers read only what they are for, and only from the API of the connection
+class ShipStationWebhooksTest inherits QUnit::Test {
+    private {
+        const Triggers = {
+            "ORDER_NOTIFY": Class::forName("ShipStationOrderNotifyEventDataProvider"),
+            "ITEM_ORDER_NOTIFY": Class::forName("ShipStationItemOrderNotifyEventDataProvider"),
+            "SHIP_NOTIFY": Class::forName("ShipStationShipNotifyEventDataProvider"),
+            "ITEM_SHIP_NOTIFY": Class::forName("ShipStationItemShipNotifyEventDataProvider"),
+        };
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        HttpServer other_server(<HttpServerOptionInfo>{});
+        HttpServer webhook_server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        ApiHandler other();
+        WebhookHandler webhook();
+        string url;
+        string other_url;
+        HTTPClient sender;
+
+        DelayedObservable provider;
+        EventCounter observer;
+        MemoryAppender log;
+        string type;
+        string resource;
+    }
+
+    constructor() : Test("ShipStationWebhooks test", "1.0") {
+        url = start(server, api);
+        other_url = start(other_server, other, "127.0.0.2");
+        sender = new HTTPClient({"url": start(webhook_server, webhook), "timeout": 30s, "connect_timeout": 30s});
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            webhook.config = asked;
+            return {"url": "https://hooks.example.invalid/7f3a9c-random-part"};
+        }, sub (hash<auto> info) {
+            remove webhook.config;
+        });
+        foreach string key in (keys Triggers) {
+            addTestCase(key + ": the resource of a delivery is read", \readTest(), (key,));
+            addTestCase(key + ": any other address is refused", \refusedTest(), (key,));
+            addTestCase(key + ": redirects", \redirectTest(), (key,));
+            addTestCase(key + ": deliveries without an event", \noEventTest(), (key,));
+        }
+        set_return_value(main());
+    }
+
+    private string start(HttpServer server, AbstractHttpRequestHandler handler, string node = "127.0.0.1") {
+        server.setDefaultHandler("test", handler);
+        return sprintf("http://%s:%d", node,
+            server.addListener(<HttpListenerOptionInfo>{"node": node, "service": 0}).port);
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+        webhook_server.stop();
+    }
+
+    private startTrigger(string type) {
+        self.type = type;
+        resource = type =~ /SHIP/ ? "shipments" : "orders";
+        provider = Triggers{type}.newObject(new ShipStationRestClient::ShipStationRestClientIo({
+            "api_key": "invented-key",
+            "api_secret": "invented-secret",
+            "url": url,
+        }));
+        log = new MemoryAppender();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(provider).setLogger(logger);
+        observer = new EventCounter();
+        provider.registerObserver(observer);
+        provider.observersReady();
+        api.read = other.read = ();
+        remove api.location;
+    }
+
+    private deliver(auto resource_url) {
+        sender.post("/7f3a9c", make_json({"resource_url": resource_url, "resource_type": type}),
+            {"Content-Type": MimeTypeJson});
+    }
+
+    readTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        list<string> origins = ("https://ssapi.shipstation.com", "https://ssapi6.shipstation.com", url);
+        string query = type =~ /SHIP/
+            ? "?batchId=1ab-23&includeShipmentItems=True"
+            : "?storeID=12&importBatch=1ab-23%2f4";
+        foreach string origin in (origins) {
+            deliver(origin + "/" + resource + query);
+        }
+        deliver(url + "/" + resource);
+        assertEq(4, observer.events.size(), log.text);
+        # the request goes to the server of the connection, whatever server the delivery names
+        assertEq((resource + query, resource + query, resource + query, resource), api.read);
+        assertTrue(api.login);
+        hash<auto> event = observer.events[0];
+        assertEq(type, event.resource_type);
+        assertEq(origins[0] + "/" + resource + query, event.resource_url);
+        if (type =~ /SHIP/) {
+            assertEq({"shipmentId": 9, "trackingNumber": "T-9"}, event{"shipmentId", "trackingNumber"});
+        } else {
+            assertEq({"orderId": 7, "orderNumber": "N-7"}, event{"orderId", "orderNumber"});
+        }
+        assertEq(-1, log.text.find("7f3a9c"), log.text);
+    }
+
+    refusedTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        string api = "https://ssapi.shipstation.com";
+        string r = "/" + resource;
+        string host = other_url.substr(7);
+        list<auto> refused = (
+            # other servers
+            other_url + r,
+            "https://" + host + r,
+            "https://note-4711.example.invalid" + r,
+            "https://ssapi.shipstation.com.example.invalid" + r,
+            "https://ssapi-shipstation.com" + r,
+            "https://xssapi.shipstation.com" + r,
+            "https://ssapix.shipstation.com" + r,
+            "https://ssapi.shipstation.com@" + host + r,
+            "https://" + host + "#ssapi.shipstation.com" + r,
+            "https://" + host + "/https://ssapi.shipstation.com" + r,
+            "https://" + host + "\\ssapi.shipstation.com" + r,
+            "https://user:pass@ssapi.shipstation.com" + r,
+            # another scheme or port
+            "http://ssapi.shipstation.com" + r,
+            "file://ssapi.shipstation.com" + r,
+            "https://ssapi.shipstation.com:8443" + r,
+            "//ssapi.shipstation.com" + r,
+            # other paths, or an address in the path
+            api + "/webhooks",
+            api + "/accounts/listtags",
+            api + "/fulfillments",
+            api + (type =~ /SHIP/ ? "/orders" : "/shipments"),
+            api + r + "/",
+            api + r + "/7",
+            api + r + "/../webhooks",
+            api + "/webhooks/.." + r,
+            api + "/" + r,
+            api + "//" + host + r,
+            api + "/" + other_url + r,
+            api + r + "#x",
+            api + "/webhooks#" + r,
+            api + r.upr(),
+            url + "/webhooks",
+            url + "/" + r,
+            # no address
+            r,
+            resource,
+            "?" + other_url + r,
+            other_url + "?" + api + r,
+            "",
+            "note-4711",
+            # characters that a URL does not have
+            api + r + "\n",
+            api + "\n" + r,
+            api + r + "?a=1\n",
+            api + r + "?a=1 HTTP/1.1\r\nX-Note: 4711\r\n\r\n",
+            api + r + "?a=\u00e4",
+            api + r + "?a=\0",
+            # other types
+            NOTHING,
+            7,
+            True,
+            (api + r,),
+            {"url": api + r},
+        );
+        foreach auto address in (refused) {
+            deliver(address);
+        }
+        assertEq((), self.api.read);
+        assertEq((), other.read);
+        assertEq((), observer.events);
+        assertEq(refused.size(), (log.text =~ x/(dropping a delivery)/g).size(), log.text);
+        foreach string text in (("4711", host, "listtags", "invented", "7f3a9c")) {
+            assertEq(-1, log.text.find(text), text);
+        }
+
+        # a right one is taken after that
+        deliver(api + r);
+        assertEq(1, observer.events.size(), log.text);
+    }
+
+    #! The login is not sent to another server if the server of the connection answers with a redirect to it
+    redirectTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        api.location = other_url + "/" + resource;
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(1, api.read.size());
+        assertTrue(api.login);
+        assertEq(1, other.read.size());
+        assertFalse(other.any_login, "the login is sent only to the server of the connection");
+        assertEq((), observer.events, "the answer of the other server is not used");
+        assertRegex("redirected to another server", log.text);
+        assertEq(-1, log.text.find("invented"), log.text);
+    }
+
+    noEventTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+
+        # ShipStation does not know the batch
+        deliver("https://ssapi.shipstation.com/" + resource + "?importBatch=unknown");
+        assertEq((resource + "?importBatch=unknown",), api.read);
+        assertRegex("ShipStation has no " + resource, log.text);
+
+        # another type of event, and values that are no type
+        foreach auto other_type in ((type =~ /ORDER/ ? "SHIP_NOTIFY" : "ORDER_NOTIFY", "note-4711", 7, ("a",))) {
+            sender.post("/7f3a9c", make_json({
+                "resource_url": "https://ssapi.shipstation.com/" + resource,
+                "resource_type": other_type,
+            }), {"Content-Type": MimeTypeJson});
+        }
+        assertEq(1, api.read.size());
+        assertEq((), observer.events);
+        assertEq(-1, log.text.find("4711"), log.text);
+
+        # the type can be missing
+        sender.post("/7f3a9c", make_json({"resource_url": "https://ssapi.shipstation.com/" + resource}),
+            {"Content-Type": MimeTypeJson});
+        assertEq(1, observer.events.size(), log.text);
+        assertEq(type, observer.events[0].resource_type);
+    }
+}

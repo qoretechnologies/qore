@@ -40,7 +40,7 @@
 module ShipStationDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4.3";
+    version = "1.5";
     desc = "User module providing a data provider API for ShipStation shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -903,7 +903,9 @@ module ShipStationDataProvider {
             "display_name": "Order created/updated",
             "short_desc": "Trigger when an order is created or updated",
             "desc": "Fires when a new order is created or an existing order is updated in ShipStation. "
-                "Provides order details without line item information.",
+                "Provides order details without line item information. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_NOTIFY,
             "data_provider_info": ShipStationOrderNotifyEventDataProvider::ProviderInfo,
@@ -928,7 +930,9 @@ module ShipStationDataProvider {
             "display_name": "Order created/updated (with items)",
             "short_desc": "Trigger when an order is created or updated (includes items)",
             "desc": "Fires when a new order is created or an existing order is updated in ShipStation. "
-                "Provides full order details including all line items.",
+                "Provides full order details including all line items. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ITEM_ORDER_NOTIFY,
             "data_provider_info": ShipStationItemOrderNotifyEventDataProvider::ProviderInfo,
@@ -953,7 +957,9 @@ module ShipStationDataProvider {
             "display_name": "Label created",
             "short_desc": "Trigger when a shipping label is created",
             "desc": "Fires when a shipping label is generated for an order. Provides shipment details "
-                "including tracking number, carrier, and shipping address.",
+                "including tracking number, carrier, and shipping address. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SHIP_NOTIFY,
             "data_provider_info": ShipStationShipNotifyEventDataProvider::ProviderInfo,
@@ -978,7 +984,9 @@ module ShipStationDataProvider {
             "display_name": "Label created (with items)",
             "short_desc": "Trigger when a shipping label is created (includes items)",
             "desc": "Fires when a shipping label is generated for an order. Provides full shipment details "
-                "including tracking number, carrier, shipping address, and all items in the shipment.",
+                "including tracking number, carrier, shipping address, and all items in the shipment. "
+                "The service does not sign its deliveries; the address that receives them is random and new at each "
+                "start.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ITEM_SHIP_NOTIFY,
             "data_provider_info": ShipStationItemShipNotifyEventDataProvider::ProviderInfo,
@@ -1077,6 +1085,10 @@ printf("Created order: %d\n", result.orderId);
     @endcode
 
     @section shipstationdataproviderrelnotes Release Notes
+
+    @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
+    - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation
+      has no order or shipment gives no event
 
     @subsection shipstationdataproviderv1_4_2 ShipStationDataProvider v1.4.2
     - fixed receiving the events of one store only

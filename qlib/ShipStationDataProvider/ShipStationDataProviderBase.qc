@@ -185,7 +185,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s, the body has %y", path, keys body));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -203,7 +203,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     list<auto> doPostList(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPostList: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPostList: POST %s, the body has %y", path, keys body));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         # the dates of the reply as dates (see ShipStationDateType::convertReply())
@@ -220,7 +220,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s, the body has %y", path, keys body));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
