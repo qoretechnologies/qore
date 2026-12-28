@@ -327,6 +327,9 @@ module HttpServerAsyncIo {
       \c HTTP2-REQUEST-ENDED when the request ends, and ensured resuming multiplexed reading runs with the server's own
       authority so a sandboxed handler does not resubmit the connection operation under its own sandbox
       (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>)
+    - the close frame of an HTTP/1.1 WebSocket client is answered also if the handler, or an object that the code of a
+      message uses, is deleted while a message before it is processed; before, the connection stayed open until the
+      client gave up
 
     @subsection httpserverasyncio_v1_21 Version 1.21
     - the internal cleanup that takes a lock also completes in a thread that is canceled

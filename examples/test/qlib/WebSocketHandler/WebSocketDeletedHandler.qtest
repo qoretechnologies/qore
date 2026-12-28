@@ -25,6 +25,8 @@
 %requires AsyncSocketIo
 %requires WebSocketHandler
 %requires WebSocketClient
+%requires WebSocketUtil
+%requires HttpClientIo
 %requires ../../TestCertificates.qm
 
 %exec-class WebSocketDeletedHandlerTest
@@ -98,6 +100,10 @@ class Events {
         Queue in_log();
         #! lets the end of the connection go on
         Queue log_go();
+        #! what happens to an object while the first frame is processed; see testDeletedBeforeClose()
+        *string use_deleted;
+        #! ends the client of testDeletedBeforeClose()
+        *code client_end;
         #! the handler is deleted when the connection is registered
         bool delete_handler_in_registered = False;
         #! the connection's client takes its messages too slowly
@@ -124,6 +130,15 @@ class Events {
         bool log_error = False;
         #! an error of the connection's destructor
         bool destructor_error = False;
+    }
+
+    #! uses an object that has been deleted
+    useDeletedObject() {
+        Queue q();
+        # the first variable is NOTHING afterwards; the other one keeps referring to the deleted object
+        Queue other = q;
+        delete q;
+        other.size();
     }
 
     #! deletes the handler if this is the point for it
@@ -295,6 +310,15 @@ class EventConnection inherits DeletionGate, WebSocketConnection {
         }
     }
 
+    int gotRawMessage(hash<WsMsgInfo> h) {
+        if ((events.use_deleted == "raw" && h.op == WSOP_Text && h.msg == "first")
+            || (events.use_deleted == "ping" && h.op == WSOP_Ping)) {
+            events.received.push("first");
+            events.useDeletedObject();
+        }
+        return WebSocketConnection::gotRawMessage(h);
+    }
+
     gotMessage(string msg) {
         events.received.push(msg);
         if (msg == "no answer") {
@@ -303,6 +327,16 @@ class EventConnection inherits DeletionGate, WebSocketConnection {
         }
         if (events.delete_in_message) {
             delete self;
+            return;
+        }
+        if (events.use_deleted == "handler") {
+            events.delete_handler();
+            return;
+        }
+        if (events.use_deleted) {
+            if (events.use_deleted == "message" && msg == "first") {
+                events.useDeletedObject();
+            }
             return;
         }
         send("echo-" + msg);
@@ -411,6 +445,14 @@ class DeletedHandler inherits WebSocketHandler {
         if (events.socket_view) {
             setHandlerSocketView();
         }
+    }
+
+    messageReceived(WebSocketConnection wsc, data msg) {
+        if (events.use_deleted == "received" && msg == "first") {
+            events.received.push("first");
+            events.useDeletedObject();
+        }
+        WebSocketHandler::messageReceived(wsc, msg);
     }
 
     #! deletes the handler, whose method that starts a connection calls this, if the test asks for it
@@ -610,6 +652,14 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
                 \testServerStop(), ver);
             addTestCase(sprintf("HTTP/%s: threads that wait for a connection of a deleted handler go on", ver),
                 \testWaiters(), ver);
+            map addTestCase(sprintf("HTTP/%s: %s that a close frame follows", ver, $1.value),
+                \testDeletedBeforeClose(), (ver, $1.key)), {
+                    "handler": "a handler is deleted in a message",
+                    "message": "gotMessage() uses a deleted object for a message",
+                    "raw": "gotRawMessage() uses a deleted object for a message",
+                    "received": "messageReceived() uses a deleted object for a message",
+                    "ping": "gotRawMessage() uses a deleted object for a ping",
+                }.pairIterator();
             addTestCase(sprintf("HTTP/%s: a thread cancelled in the connection's hook for its end", ver),
                 \testCancelled(), ver);
             addTestCase(sprintf("HTTP/%s: a handler whose log raises errors", ver), \testLogError(), ver);
@@ -857,6 +907,111 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         }();
         on_error conn.forceStop();
         assertTrue(flushed.get(HangGuard), "flush() returns");
+    }
+
+    #! the client's close frame waits behind a frame whose processing raises OBJECT-ALREADY-DELETED
+    /** @param ver the version of HTTP
+        @param kind "handler": the handler is deleted; else where the code of the frame uses another deleted object
+    */
+    testDeletedBeforeClose(string ver, string kind) {
+        Events events();
+        events.use_deleted = kind;
+        hash<auto> h = startServer(events, NOTHING, "auto");
+        on_exit {
+            h.server.stop();
+            delete h.server;
+        }
+        # the frames arrive together
+        binary frames = ws_encode_message("first", kind == "ping" ? WSOP_Ping : WSOP_Text, True)
+            + ws_encode_message("second", WSOP_Text, True)
+            + ws_encode_message(4001.encodeMsb(2), WSOP_Close, True);
+        # over HTTP/2 and HTTP/3, an error of gotMessage() ends the stream, as the deletion of the handler does
+        bool goes_on = ver == "1.1" || (kind != "handler" && kind != "message");
+        # the pong with its five bytes; FIN and the close opcode, two bytes of data, and the code of the client
+        binary expected = (kind == "ping" ? <8a05> + binary("first") : binary())
+            + (goes_on ? <8802> + 4001.encodeMsb(2) : binary());
+        binary answer = ver == "1.1" ? sendFramesOnSocket(h.port, frames, events, expected.size())
+            : sendFramesOnStream(ver == "2.0" ? "h2" : "h3", h.port, frames, events, expected.size());
+        assertEq(expected, answer, "the client is not left waiting");
+        assertEq("first", events.received.get(HangGuard));
+        # the client is still there: its end is not what ends the connection
+        assertTrue(events.server_ended.get(HangGuard), "the server's end of the connection has run");
+        if (goes_on && kind != "handler") {
+            assertEq("second", events.received.get(HangGuard), "the next message is processed");
+        }
+        assertEq(0, events.received.size(), "no other message is processed");
+        list<string> errors = getLoggedErrors(events);
+        if (kind == "handler") {
+            assertEq((), errors, "nothing is logged without the handler");
+        } else {
+            assertEq(1, errors.size(), sprintf("one error is logged: %y", errors));
+            assertRegex("OBJECT-ALREADY-DELETED", errors[0], "the error of the deleted object");
+        }
+        if (events.client_end) {
+            events.client_end();
+        }
+    }
+
+    #! sends the frames at once on an HTTP/1.1 connection, and returns the first bytes of the answer
+    private binary sendFramesOnSocket(int port, binary frames, Events events, int size) {
+        Socket s();
+        # the connection is kept until the server has ended its side
+        events.client_end = sub () { s.close(); };
+        s.acceptAllCertificates(True);
+        s.connectSSL("127.0.0.1:" + port, HangGuard);
+        s.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + get_random_string(16).toBase64() + "\r\n\r\n");
+        assertEq(101, s.readHTTPHeader(HangGuard).status_code);
+        assertTrue(events.started.get(HangGuard));
+        s.send(frames);
+        return s.recvBinary(size, HangGuard);
+    }
+
+    #! sends the frames at once on a stream, and returns the first bytes of the answer, up to the end of the stream
+    /** @param size the bytes to read; if there are none, the end of the stream is waited for
+    */
+    private binary sendFramesOnStream(string protocol, int port, binary frames, Events events, int size) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        HttpClientStreamHandle s = mgr.acquireStream(sprintf("https://127.0.0.1:%d/", port));
+        # the stream is kept until the server has ended its side
+        events.client_end = sub () {
+            s.cancel();
+            delete mgr;
+        };
+        s.startStreaming("CONNECT", "/", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        assertEq(200, s.readData(HangGuard).status_code);
+        assertTrue(events.started.get(HangGuard));
+        s.sendData(frames);
+        binary rv = binary();
+        while (!size || rv.size() < size) {
+            auto d = s.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-ERROR", "the server neither answered nor ended the stream";
+            }
+            if (d.typeCode() != NT_HASH) {
+                rv += binary(d);
+                continue;
+            }
+            if (d.error) {
+                throw "TEST-ERROR", sprintf("error reading the stream: %y", d.error);
+            }
+            if (d.body) {
+                rv += d.body;
+            }
+            if (d.end_stream) {
+                break;
+            }
+        }
+        return rv;
     }
 
     #! the server's end of a connection runs on another thread while the object is deleted

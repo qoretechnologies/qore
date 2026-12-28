@@ -77,6 +77,10 @@ class ThreadConnection inherits WebSocketConnection {
         self.name = name;
     }
 
+    destructor() {
+        th.destroyed.push(name);
+    }
+
     registered() {
         th.registered_queue.push(self);
     }
@@ -129,6 +133,8 @@ class ThreadHandler inherits WebSocketHandler {
         Queue messages();
         Queue returned();
         Queue closed();
+        #! gets an entry when the object of a connection is destroyed
+        Queue destroyed();
         Queue pings();
         #! the debug messages of the handler and the threads in which it was called
         Queue debug_log();
@@ -538,6 +544,12 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
             addTestCase(p + ": a restricted handler has more than one turn", \run(),
                 (p, \restrictedTurnTest(), {"max_handler_threads": 1}));
         }
+        foreach string p in ("h2", "h3") {
+            addTestCase(p + ": a notification that comes during the end of a stream takes no thread", \run(),
+                (p, \lateNotificationTest()));
+        }
+        addTestCase("h1: a thread gives the connection up before it hands its turn over", \run(),
+            ("h1", \turnGivenUpTest()));
         addTestCase("the end of a connection in a shared thread runs no code of the handler", \sharedCloseTest());
         set_return_value(main());
     }
@@ -800,6 +812,47 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
         assertEq("ws", handler.closed.get(HangGuard));
     }
 
+    #! The stream ends after a notification has found it open, and before the notification takes the claim
+    /** A task for it would do nothing, but count as a thread of the connection after the end of the WebSocket
+    */
+    private lateNotificationTest() {
+        AbstractTurnClient s = openTurnClient("ws");
+        ThreadConnection conn = handler.registered_queue.get(HangGuard);
+        # two messages: the notification of the first one can come after the registration of the stream has read it
+        foreach string msg in ("setup", "first") {
+            s.send(msg);
+            assertEq("ECHO:" + msg, s.read());
+            ctrl.waitIdle();
+        }
+        ctrl.submitted.clear();
+        object proc = Class::forName("WebSocketHandler::WebSocketConnection").getNormalMember("stream_processor")
+            .getValue(conn);
+        remove conn;
+        Class cls = Class::getClass(proc);
+        Mutex claim = cls.getNormalMember("notify_lock").getValue(proc);
+        Counter started(1);
+        Counter done(1);
+        {
+            AutoLock al(claim);
+            background sub () {
+                on_exit done.dec();
+                started.dec();
+                proc.notifyIo();
+            }();
+            assertEq(0, started.waitForZero(HangGuard));
+            # until the thread waits for the lock; if it comes later, it finds the stream closed, which is right too
+            usleep(100ms);
+            assertTrue(cls.getNormalMethod("markClosedOnce").call(proc));
+        }
+        assertEq(0, done.waitForZero(HangGuard));
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket has ended");
+        ctrl.waitIdle();
+        # the server's end of the connection, and then the end of its request
+        assertEq(2, ctrl.submitted.size(), "only the end of the WebSocket has taken threads");
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+        s.cancel();
+    }
+
     private sharedCloseTest() {
         foreach bool shared in (False, True) {
             Queue errors();
@@ -974,6 +1027,31 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
         release("ws");
         assertEq("ws:slow0", taken.get(HangGuard), "another thread has the next message when the submission fails");
         checkLongTurn(s, conn);
+    }
+
+    #! The connection ends in the next turn while the thread of the turn before is still in the submission
+    /** That thread must not keep the connection: its object would be destroyed there
+    */
+    private turnGivenUpTest() {
+        ThreadConnection conn;
+        AbstractTurnClient s = holdLongTurn(\conn);
+        remove conn;
+        Queue result();
+        ctrl.after_submission = sub () {
+            try {
+                s.close();
+                result.push(handler.destroyed.get(HangGuard));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        };
+        release("ws");
+        # longer than the wait above
+        assertEq("ws", result.get(HangGuard * 2), "the connection is destroyed before the thread goes on");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket has ended");
+        s.cancel();
+        ctrl.waitIdle();
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
     }
 
     private turnCancelledTest() {

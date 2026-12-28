@@ -149,15 +149,36 @@ class SseCreatingOperation inherits AbstractPollOperation<auto> {
     }
 }
 
-#! a controller that tells when no thread of its handler pool runs or has work
+#! returns a task that counts as ended when the one given has ended; created outside of a method (see above)
+code<nothing()> sub make_counted_task(Counter tasks, code<nothing()> body) {
+    return sub () {
+        on_exit tasks.dec();
+        # released before the task counts as ended
+        code<nothing()> call = remove body;
+        call();
+    };
+}
+
+#! a controller that tells when its handler pool has no work
 class IdleController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    private {
+        #! the tasks that have not ended, also those that wait for a thread, which the pool does not count as active
+        Counter tasks();
+    }
+
     constructor(AsyncSocketIo::AsyncSocketIoController ctrl, LoggerInterface logger)
             : HttpAsyncSocketIoController(ctrl, logger) {
     }
 
-    #! returns True when the pool has no work, False if it had some for the whole timeout
+    submitToHandlerPool(HttpServerAsyncIo::HttpAsyncTarget target, code<nothing()> body) {
+        tasks.inc();
+        on_error tasks.dec();
+        HttpAsyncSocketIoController::submitToHandlerPool(target, make_counted_task(tasks, remove body));
+    }
+
+    #! returns True when the tasks submitted before have ended, False if they have not within the timeout
     bool waitIdle(timeout to) {
-        return !handler_pool.active.waitForZero(to);
+        return !tasks.waitForZero(to);
     }
 }
 
