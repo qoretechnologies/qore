@@ -3026,6 +3026,8 @@ struct QoreTypeAccountTable {
     size_t sweep_at = 64;
     //! true once the library cleanup has released the accounts
     std::atomic<bool> closed{false};
+    //! the holders of the lock take no other lock; a child of fork() gets it free
+    QoreForkStdMutex fork_handler{lck, QFLR_TYPE_ACCOUNTS, "type_accounts"};
 };
 }
 
@@ -3034,6 +3036,10 @@ static QoreTypeAccountTable& qore_type_account_table() {
     static QoreNeverDestroyed<QoreTypeAccountTable> table;
     return table.value;
 }
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held (see design/fork-handlers.md)
+[[maybe_unused]] static QoreTypeAccountTable& qore_type_account_table_init = qore_type_account_table();
 
 std::shared_ptr<QoreTypeAccount> QoreTypeAccount::getForDomain(const std::string& domain) {
     assert(!domain.empty());
@@ -3094,12 +3100,23 @@ static void qore_add_type_account(std::shared_ptr<QoreTypeAccount> account, qore
 std::shared_ptr<QoreTypeAccount> QoreSandboxComposition::getTypeAccount(const QoreSandboxManager* sm) {
     assert(!members(sm));
     auto* priv = sm->fs_mgr.priv;
-    std::lock_guard<std::mutex> lck(priv->domain_lock);
-    if (!priv->type_account) {
-        priv->type_account = priv->isolation_domain.empty() ? std::make_shared<QoreTypeAccount>()
-            : QoreTypeAccount::getForDomain(priv->isolation_domain);
+    std::shared_ptr<QoreTypeAccount> account;
+    std::string domain;
+    while (true) {
+        {
+            std::lock_guard<std::mutex> lck(priv->domain_lock);
+            if (!priv->type_account && account && domain == priv->isolation_domain) {
+                priv->type_account = std::move(account);
+            }
+            if (priv->type_account) {
+                return priv->type_account;
+            }
+            domain = priv->isolation_domain;
+        }
+        // made without the lock of the manager, which is held only for short reads and writes; it is used only if the
+        // manager still has the domain that it was made for, and no other thread has set one
+        account = domain.empty() ? std::make_shared<QoreTypeAccount>() : QoreTypeAccount::getForDomain(domain);
     }
-    return priv->type_account;
 }
 
 void qore_add_sandbox_type_accounts(const QoreSandboxManager* sm, qore_type_accounts_t& accounts) {
@@ -3306,6 +3323,8 @@ int QoreSandboxComposition::inheritIsolationDomain(QoreSandboxManager* sm, Excep
     std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
     assert(!sm->fs_mgr.priv->governs.load(std::memory_order_relaxed));
     sm->fs_mgr.priv->isolation_domain = std::move(domain);
+    // the account of the domain is used from now on
+    sm->fs_mgr.priv->type_account.reset();
     return 0;
 }
 

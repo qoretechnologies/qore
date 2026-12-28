@@ -1370,12 +1370,13 @@ const TypedHashDecl* qore_hashdecl_tombstone(const TypedHashDecl* hd) {
 const QoreEnumDecl* qore_enum_tombstone(const QoreEnumDecl* ed) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
-    if (r.freed) {
+    const QoreTypeOwner* owner = &qore_enum_decl_private::get(*ed)->type_owner;
+    if (r.freed || r.refused.count(owner)) {
         return nullptr;
     }
     QoreTombstoneBuilder b(r);
     QoreEnumDecl* rv = b.tombEnum(ed);
-    return b.finish() ? rv : nullptr;
+    return b.finish(owner) ? rv : nullptr;
 }
 
 const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok, const QoreTypeOwner* owner) {

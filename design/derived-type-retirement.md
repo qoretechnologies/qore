@@ -333,7 +333,9 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
 - Tombstones are **interned by a fingerprint** of the properties above (back references in cycles are written as the
   distance from the top of the fingerprint's stack, and the fingerprint of a declaration that refers back to nothing
   outside it is reused, so a hierarchy that reaches a declaration by many paths is fingerprinted once), so a Program created and deleted repeatedly from the same source adds no
-  tombstone after the first deletion.
+  tombstone after the first deletion.  The exception is a cycle of declarations: the fingerprints of its members
+  depend on the member that it is entered at and on the members that have a tombstone already, so a deletion that keeps
+  the members in another order can add the tombstones of that order, once for each order.
 - The recursion ends at builtin declarations and builtin types, which are referenced directly; a user declaration is
   always tombstoned, live or not, so a tombstone never points to a user declaration and keeps nothing alive.
 - The tombstone of each declaration is cached in its `QoreTypeOwner` (`type_owner_tombstone`).  A tombstone is made when

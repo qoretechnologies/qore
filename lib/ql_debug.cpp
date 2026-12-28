@@ -118,6 +118,7 @@
 #include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreTypeAccount.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/qore_aot_deps.h"
@@ -66296,6 +66297,29 @@ static QoreValue f_dbg_module_init_barrier_call(const QoreListNode* params, Runt
     return result.release();
 }
 
+//! Returns the type accounts in which the code of a Program counts (see QoreTypeAccount)
+/** @return a list of hashes, one for each account: \c id: a number that identifies the account while something holds
+    it, \c domain: its isolation domain, or an empty string if it has none
+*/
+static QoreValue f_dbg_program_type_accounts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    qore_type_accounts_t accounts;
+    qore_add_program_type_accounts(*pgm, accounts);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    for (const std::shared_ptr<QoreTypeAccount>& account : accounts) {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("id", static_cast<int64>(reinterpret_cast<uintptr_t>(account.get())), xsink);
+        h->setKeyValue("domain", new QoreStringNode(account->domain), xsink);
+        rv->push(h.release(), xsink);
+    }
+    return rv.release();
+}
+
 //! Returns the number of call budget frames of the current thread
 static QoreValue f_dbg_sandbox_budget_frames(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_sandbox_dbg_budget_frames();
@@ -67840,6 +67864,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_module_init_barrier_records", f_dbg_fail_next_module_init_barrier_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_program_type_accounts", f_dbg_program_type_accounts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        autoTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program");
     qns.addBuiltinVariant("dbg_sandbox_acting_extra", f_dbg_sandbox_acting_extra, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "program");
     qns.addBuiltinVariant("dbg_sandbox_foreign_code_call", f_dbg_sandbox_foreign_code_call, QCF_NO_FLAGS,
