@@ -6140,7 +6140,8 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
       \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
       Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation
-      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).
+      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).  The working memory
+      of decompression is charged as well.
 
     When the memory in use exceeds the limit, the thread that exceeded it raises a \c SANDBOX-MEMORY-LIMIT exception
     (with <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>) at its next
@@ -6148,7 +6149,8 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     the limit.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
     lets the data that the failed operation created go) can go on.  An allocation itself never fails because of the
     limit; operations that know a large size in advance, such as @ref Qore::strmul() "strmul()" and
-    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.
+    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  Decompression, such
+    as with @ref Qore::gunzip_to_binary() "gunzip_to_binary()", checks each growth of its result in the same way.
 
     @code{.py}
 SandboxManager sm();

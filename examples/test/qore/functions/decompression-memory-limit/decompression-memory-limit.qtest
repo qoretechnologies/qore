@@ -1,0 +1,434 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires FsUtil
+%requires Mime
+%requires WebSocketUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class DecompressionMemoryLimitTest
+
+#! Answers with a gzip-encoded body
+class GzipHandler inherits HttpServer::AbstractHttpRequestHandler {
+    private {
+        hash<string, binary> bodies;
+    }
+
+    constructor(hash<string, binary> bodies) {
+        self.bodies = bodies;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": hdr.path =~ /large/ ? bodies.large : bodies.small,
+            "hdr": {"Content-Encoding": "gzip", "Content-Type": MimeTypeOctetStream},
+        };
+    }
+}
+
+#! Tests that decompressing data asks the memory limit of the sandbox before its output is allocated (qore#10367)
+/** The result can be many times larger than the input, so a limit that is only noticed afterwards does not hold.
+*/
+class DecompressionMemoryLimitTest inherits QUnit::Test {
+    public {
+        #! the size of the decompressed data
+        const Size = 6 * 1024 * 1024;
+
+        #! what a decoder may need for itself, with the string or binary object
+        const DecoderSize = 6 * 1024 * 1024;
+
+        const Formats = {
+            "zlib": <auto>{"bin": "uncompress_to_binary", "str": "uncompress_to_string",
+                "alg": COMPRESSION_ALG_ZLIB, "err": "ZLIB-ERROR"},
+            "gzip": <auto>{"bin": "gunzip_to_binary", "str": "gunzip_to_string", "alg": COMPRESSION_ALG_GZIP,
+                "err": "ZLIB-ERROR"},
+            "raw deflate": <auto>{"bin": "inflate_raw_to_binary", "str": "inflate_raw_to_string",
+                "err": "ZLIB-ERROR"},
+            "bzip2": <auto>{"bin": "bunzip2_to_binary", "str": "bunzip2_to_string", "alg": COMPRESSION_ALG_BZIP2,
+                "err": "BZIP2-DECOMPRESS-ERROR"},
+            "brotli": <auto>{"bin": "unbrotli_to_binary", "str": "unbrotli_to_string",
+                "alg": COMPRESSION_ALG_BROTLI, "err": "BROTLI-ERROR"},
+            "zstd": <auto>{"bin": "unzstd_to_binary", "str": "unzstd_to_string", "alg": COMPRESSION_ALG_ZSTD,
+                "err": "ZSTD-ERROR"},
+            "lz4": <auto>{"bin": "unlz4_to_binary", "str": "unlz4_to_string", "err": "LZ4-ERROR"},
+        };
+    }
+
+    private {
+        SandboxManager sm;
+        Program p;
+        #! the data
+        string text;
+        #! the compressed data for each format
+        hash<string, binary> input;
+    }
+
+    constructor() : QUnit::Test("DecompressionMemoryLimitTest", "1.0", \ARGV) {
+        sm = new SandboxManager();
+        # for the row of the HTTP client
+        sm.setNetworkDefaultPolicy(True);
+        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        # trusted code that the sandboxed code calls runs in its call
+        p.parse("%modern\nauto sub call(code c) { return c(); }", "sandboxed");
+
+        text = strmul("0123456789abcdef", Size / 16);
+        input = {
+            "zlib": compress(text),
+            "gzip": gzip(text),
+            "raw deflate": deflate_raw(text),
+            "bzip2": bzip2(text),
+            "brotli": brotli(text, 5),
+            "zstd": zstd(text),
+            "lz4": lz4(text),
+        };
+
+        addTestCase("data larger than the limit is refused before it is allocated", \refusedTest());
+        addTestCase("the memory of the process does not grow beyond the limit", \peakTest());
+        addTestCase("data just within the limit is decompressed", \withinTest());
+        addTestCase("without a limit nothing changes", \unlimitedTest());
+        addTestCase("results that are kept add up", \sumTest());
+        addTestCase("the lower of the limit and the maximum size of the caller counts", \maxSizeTest());
+        addTestCase("damaged data gives its memory back", \damagedTest());
+        addTestCase("a size that the data only claims is not allocated", \claimTest());
+        addTestCase("several threads share the limit", \threadTest());
+        addTestCase("a stream needs only its buffers and its decoder", \streamTest());
+        addTestCase("the bodies of HTTP messages", \httpTest());
+        addTestCase("WebSocket messages", \webSocketTest());
+        set_return_value(main());
+    }
+
+    #! Runs the code in a call of the sandbox with the given memory limit
+    private auto call(int limit, code c) {
+        sm.setMemoryLimit(limit);
+        return p.callFunction("call", c);
+    }
+
+    #! Calls the decompression function
+    /** LZ4 data has no size, and the default estimate is too small for the data of this test
+    */
+    private static auto unpack(string func, binary b) {
+        return func =~ /lz4/ ? call_function(func, b, Size * 2) : call_function(func, b);
+    }
+
+    private assertRefused(int limit, code c, string label) {
+        sm.setMemoryLimit(limit);
+        assertThrows("SANDBOX-MEMORY-LIMIT", "would exceed the sandbox memory limit", \p.callFunction(),
+            ("call", c), label);
+        assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+    }
+
+    refusedTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            binary b = input{i.key};
+            assertLt(Size / 100, b.size(), i.key + ": the input is small");
+            foreach string func in (i.value.bin, i.value.str) {
+                assertRefused(Size / 3, auto sub () { return unpack(func, b); }, func + "() far above");
+                # the data alone uses up the limit, without a decoder
+                assertRefused(Size - 1, auto sub () { return unpack(func, b); }, func + "() just above");
+            }
+        }
+        # LZ4 with the estimate, which is enough for this data
+        binary random = get_random_bytes(1024 * 1024);
+        binary b = lz4(random);
+        assertRefused(random.size() - 1, binary sub () { return unlz4_to_binary(b); }, "lz4 with the estimate");
+        assertEq(random, call(random.size() + 64 * 1024, binary sub () { return unlz4_to_binary(b); }),
+            "an estimate above the limit is not refused if the data fits");
+    }
+
+    peakTest() {
+        if (!is_file("/proc/self/status")) {
+            testSkip("needs /proc/self/status");
+        }
+        int size = 48 * 1024 * 1024;
+        int limit = 8 * 1024 * 1024;
+        string large = strmul("0123456789abcdef", size / 16);
+        TmpDir dir();
+        hash<string, binary> data = {
+            "zlib": compress(large),
+            "gzip": gzip(large),
+            "raw deflate": deflate_raw(large),
+            "bzip2": bzip2(large),
+            "brotli": brotli(large, 5),
+            "zstd": zstd(large),
+            "lz4": lz4(large),
+        };
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            string path = dir.path + "/input";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(data{i.key});
+            f.close();
+            foreach string func in (i.value.bin, i.value.str) {
+                string out = backquote(sprintf("%s %s/peak.q %s %s %d 2>&1", TestInterpreter::qore_interpreter(),
+                    get_script_dir(), func, path, limit));
+                assertRegex("^SANDBOX-MEMORY-LIMIT\n", out, func + "()");
+                *list<*string> m = (out =~ x/grown: ([0-9]+)/);
+                # with some room for the interpreter itself
+                assertLt((limit + 6 * 1024 * 1024) / 1024, m[0].toInt(), func + "() grows by less, in kB");
+            }
+        }
+    }
+
+    withinTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            binary b = input{i.key};
+            auto rv = call(Size + DecoderSize, auto sub () { return unpack(i.value.bin, b); });
+            assertEq(binary(text), rv, i.key + " to binary");
+            assertGe(Size, sm.getMemoryUsage(), i.key + ": the binary object is charged");
+            assertLt(Size + Size / 100, sm.getMemoryUsage(), i.key + ": only the binary object is charged");
+            remove rv;
+            assertEq(0, sm.getMemoryUsage());
+
+            rv = call(Size + DecoderSize, auto sub () { return unpack(i.value.str, b); });
+            assertEq(text, rv, i.key + " to string");
+            assertGe(Size, sm.getMemoryUsage(), i.key + ": the string is charged");
+            assertLt(Size + Size / 100, sm.getMemoryUsage(), i.key + ": only the string is charged");
+            remove rv;
+            assertEq(0, sm.getMemoryUsage());
+
+            # empty data
+            b = {
+                "zlib": compress(""), "gzip": gzip(""), "raw deflate": deflate_raw(""), "bzip2": bzip2(""),
+                "brotli": brotli(""), "zstd": zstd(""), "lz4": lz4(""),
+            }{i.key};
+            assertEq("", call(Size + DecoderSize, auto sub () { return unpack(i.value.str, b); }),
+                i.key + ": an empty string");
+            assertEq(0, call(Size + DecoderSize, auto sub () { return unpack(i.value.bin, b).size(); }),
+                i.key + ": an empty binary object");
+        }
+        # the decoder of these needs little, so the limit can be close to the data
+        foreach string key in ("zlib", "gzip", "raw deflate", "zstd", "lz4") {
+            binary b = input{key};
+            int extra = key == "zstd" ? 512 * 1024 : 64 * 1024;
+            assertEq(Size, call(Size + extra, int sub () { return unpack(Formats{key}.bin, b).size(); }),
+                key + " with the limit just above the data");
+            assertEq(0, sm.getMemoryUsage());
+        }
+    }
+
+    unlimitedTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            binary b = input{i.key};
+            # outside of a sandbox
+            assertEq(text, unpack(i.value.str, b), i.key + " to string outside of a sandbox");
+            assertEq(binary(text), unpack(i.value.bin, b), i.key + " to binary outside of a sandbox");
+            # in a sandbox without a memory limit
+            assertEq(text, call(0, auto sub () { return unpack(i.value.str, b); }), i.key + " without a limit");
+        }
+    }
+
+    sumTest() {
+        binary b = gzip(strmul("x", 1024 * 1024));
+        int count = 0;
+        assertRefused(10 * 1024 * 1024, sub () {
+            list<binary> l();
+            while (True) {
+                l += gunzip_to_binary(b);
+                ++count;
+            }
+        }, "many results");
+        assertGe(8, count, "results up to the limit are kept");
+        assertLt(10, count);
+
+        # results that are not kept do not add up
+        assertEq(50, call(4 * 1024 * 1024, int sub () {
+            int n = 0;
+            for (int i = 0; i < 50; ++i) {
+                n += gunzip_to_binary(b).size() / (1024 * 1024);
+            }
+            return n;
+        }));
+    }
+
+    maxSizeTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            if (i.key == "lz4") {
+                # the maximum size is the size of the buffer
+                continue;
+            }
+            binary b = input{i.key};
+            sm.setMemoryLimit(Size + DecoderSize);
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \p.callFunction(),
+                ("call", auto sub () { return call_function(i.value.bin, b, Size / 2); }), i.key);
+            assertEq(0, sm.getMemoryUsage());
+            assertRefused(Size / 2, auto sub () { return call_function(i.value.bin, b, Size * 2); },
+                i.key + " with a higher maximum");
+            # a maximum above the size of the data changes nothing
+            assertEq(Size, call(Size + DecoderSize, int sub () {
+                return call_function(i.value.bin, b, Size).size();
+            }), i.key + " with the exact maximum");
+        }
+    }
+
+    damagedTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            # cut off near the end
+            binary b = input{i.key};
+            b = b.substr(0, b.size() - 12);
+            foreach int limit in (Size + DecoderSize, Size * 2 + DecoderSize) {
+                sm.setMemoryLimit(limit);
+                assertThrows(i.value.err, \p.callFunction(),
+                    ("call", auto sub () { return unpack(i.value.str, b); }), i.key);
+                assertEq(0, sm.getMemoryUsage(), i.key + ": the memory is given back");
+            }
+            # what is left of the Brotli and LZ4 data has no large result
+            if (i.key != "brotli" && i.key != "lz4") {
+                assertRefused(Size / 3, auto sub () { return unpack(i.value.str, b); }, i.key + " damaged");
+            }
+        }
+    }
+
+    claimTest() {
+        # frames with one byte of data in a raw block
+        # declares 64 MB of content in a single segment
+        binary content = <28b52ffda00000000409000058>;
+        # declares a window of 128 MB
+        binary window = <28b52ffd008809000058>;
+        assertRefused(4 * 1024 * 1024, binary sub () { return unzstd_to_binary(content); }, "claimed content");
+        assertRefused(4 * 1024 * 1024, binary sub () { return unzstd_to_binary(window); }, "claimed window");
+        # without a limit, the window is allowed
+        assertEq(binary("X"), unzstd_to_binary(window));
+        # the stream refuses the window as well
+        assertRefused(4 * 1024 * 1024, *binary sub () {
+            return new TransformInputStream(new BinaryInputStream(window),
+                get_decompressor(COMPRESSION_ALG_ZSTD)).read(10);
+        }, "claimed window in a stream");
+    }
+
+    threadTest() {
+        binary b = input.gzip;
+        # two results fit
+        int limit = Size * 2 + 1024 * 1024;
+        hash<string, int> count = {"ok": 0, "refused": 0};
+        Mutex m();
+        call(limit, sub () {
+            Counter done(4);
+            for (int i = 0; i < 4; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    string key = "ok";
+                    try {
+                        for (int j = 0; j < 5; ++j) {
+                            gunzip_to_binary(b);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        key = ex.err == "SANDBOX-MEMORY-LIMIT" ? "refused" : ex.err;
+                    }
+                    AutoLock al(m);
+                    count{key} = (count{key} ?? 0) + 1;
+                }();
+            }
+            done.waitForZero();
+        });
+        assertEq(4, count.ok + count.refused, sprintf("each thread ends with a result or the refusal: %y", count));
+        # the threads can still hold small values here, but no buffers
+        assertLt(Size / 10, sm.getMemoryUsage(), "the buffers of all threads are given back");
+
+        # what another thread holds counts: only one result fits
+        Queue ready();
+        Queue go();
+        Counter done(1);
+        sm.setMemoryLimit(limit - Size);
+        *string err;
+        background sub () {
+            on_exit done.dec();
+            p.callFunction("call", sub () {
+                binary held = gunzip_to_binary(b);
+                ready.push(held.size());
+                go.get();
+            });
+        }();
+        assertEq(Size, ready.get());
+        try {
+            p.callFunction("call", int sub () { return gunzip_to_binary(b).size(); });
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        go.push(True);
+        done.waitForZero();
+        assertEq("SANDBOX-MEMORY-LIMIT", err, "the memory held by another thread counts");
+        # the string was created in the sandbox
+        remove err;
+        assertLt(Size / 10, sm.getMemoryUsage(), "the buffers of both threads are given back");
+    }
+
+    streamTest() {
+        foreach hash<auto> i in (Formats.pairIterator()) {
+            if (!i.value.alg) {
+                continue;
+            }
+            binary b = input{i.key};
+            # the limit is smaller than the data
+            int limit = i.key == "brotli" ? Size - 1024 * 1024 : Size / 2;
+            assertEq(Size, call(limit, int sub () {
+                TransformInputStream s(new BinaryInputStream(b), get_decompressor(i.value.alg));
+                int size = 0;
+                while (*binary chunk = s.read(65536)) {
+                    size += chunk.size();
+                }
+                return size;
+            }), i.key);
+            assertEq(0, sm.getMemoryUsage(), i.key + ": the decoder is released");
+            # the memory of the decoder counts
+            if (i.key != "zlib" && i.key != "gzip") {
+                assertRefused(100 * 1024, *binary sub () {
+                    return new TransformInputStream(new BinaryInputStream(b), get_decompressor(i.value.alg))
+                        .read(65536);
+                }, i.key + ": the memory of the decoder");
+            }
+        }
+    }
+
+    httpTest() {
+        binary body = input.gzip;
+        # the decoding of request bodies in the HTTP server
+        foreach string coding in ("gzip", "deflate", "bzip2", "br", "zstd") {
+            binary b = input{{"deflate": "zlib", "br": "brotli"}{coding} ?? coding};
+            assertRefused(Size / 3, auto sub () { return AbstractHttpRequestHandler::decodeBody(coding, b); },
+                coding + " request body");
+            assertEq(Size, call(Size + DecoderSize, int sub () {
+                return AbstractHttpRequestHandler::decodeBody(coding, b, "utf-8").size();
+            }), coding + " request body within the limit");
+        }
+
+        # the client
+        # listener-tls: plain-http - a local server for the client's decoding only
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("gzip", new GzipHandler({
+            "large": body,
+            "small": gzip("small"),
+        }));
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        HTTPClient client({"url": "http://127.0.0.1:" + port});
+        sm.setMemoryLimit(Size / 3);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(),
+            ("call", *data sub () { return client.get("/large"); }), "a large answer");
+        assertEq("small", call(Size / 3, string sub () { return client.get("/small").toString(); }),
+            "the client can be used after the refusal");
+        assertEq(Size, call(Size * 3, int sub () { return client.get("/large").size(); }),
+            "a large answer within the limit");
+    }
+
+    webSocketTest() {
+        PerMessageDeflateExtension ext();
+        ext.setActive(True);
+        binary msg = input."raw deflate";
+        hash<auto> ctx = {"rsv1": True, "op": WSOP_Binary};
+        sm.setMemoryLimit(Size / 3);
+        assertThrows("WEBSOCKET-EXTENSION-ERROR", "SANDBOX-MEMORY-LIMIT", \p.callFunction(),
+            ("call", data sub () { return ext.transformIncoming(msg, ctx); }));
+        assertEq(0, sm.getMemoryUsage(), "the memory is given back");
+        assertEq(Size, call(Size + DecoderSize, int sub () { return ext.transformIncoming(msg, ctx).size(); }));
+    }
+}

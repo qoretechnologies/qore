@@ -173,14 +173,16 @@ private:
 class ZlibInflateTransform : public Transform {
 
 public:
-    ZlibInflateTransform(ExceptionSink *xsink, bool gzipFormat) : state(STATE_NOT_INIT) {
-        strm.zalloc = Z_NULL;
-        strm.zfree = Z_NULL;
-        strm.opaque = Z_NULL;
+    ZlibInflateTransform(ExceptionSink *xsink, bool gzipFormat) : mem(xsink), state(STATE_NOT_INIT) {
+        strm.zalloc = QoreDecoderMemory::allocZlib;
+        strm.zfree = QoreDecoderMemory::release;
+        strm.opaque = &mem;
 
         int rc = inflateInit2(&strm, 15 + (gzipFormat ? 16 : 0));
         if (rc != Z_OK) {
-            CompressionErrorHelper::mapZlibError(rc, xsink);
+            if (!mem.refused()) {
+                CompressionErrorHelper::mapZlibError(rc, xsink);
+            }
             return;
         }
         state = STATE_OK;
@@ -208,7 +210,12 @@ public:
         strm.avail_in = srcLen;
         strm.next_out = static_cast<Bytef *>(dst);
         strm.avail_out = dstLen;
+        mem.setSink(xsink);
         int rc = inflate(&strm, Z_NO_FLUSH);
+        if (mem.refused()) {
+            state = STATE_ERROR;
+            return std::make_pair(0, 0);
+        }
         if (rc == Z_STREAM_END) {
             if (strm.avail_in != 0) {
                 xsink->raiseException("ZLIB-ERROR", "Unexpected extra bytes at the end of the compressed data stream");
@@ -235,6 +242,7 @@ private:
     };
 
 private:
+    QoreDecoderMemory mem;
     z_stream strm;
     State state;
 };
@@ -313,14 +321,16 @@ private:
 class Bzip2DecompressTransform : public Transform {
 
 public:
-        Bzip2DecompressTransform(ExceptionSink *xsink) : state(STATE_NOT_INIT) {
-        strm.bzalloc = Z_NULL;
-        strm.bzfree = Z_NULL;
-        strm.opaque = Z_NULL;
+        Bzip2DecompressTransform(ExceptionSink *xsink) : mem(xsink), state(STATE_NOT_INIT) {
+        strm.bzalloc = QoreDecoderMemory::allocBzip2;
+        strm.bzfree = QoreDecoderMemory::release;
+        strm.opaque = &mem;
 
         int rc = BZ2_bzDecompressInit(&strm, 0, 0);
-        if (rc != Z_OK) {
-            CompressionErrorHelper::mapBzip2Error(rc, xsink);
+        if (rc != BZ_OK) {
+            if (!mem.refused()) {
+                CompressionErrorHelper::mapBzip2Error(rc, xsink);
+            }
             return;
         }
         state = STATE_OK;
@@ -348,7 +358,12 @@ public:
         strm.avail_in = srcLen;
         strm.next_out = static_cast<char *>(dst);
         strm.avail_out = dstLen;
+        mem.setSink(xsink);
         int rc = BZ2_bzDecompress(&strm);
+        if (mem.refused()) {
+            state = STATE_ERROR;
+            return std::make_pair(0, 0);
+        }
         if (rc == BZ_STREAM_END) {
             if (strm.avail_in != 0) {
                 xsink->raiseException("BZIP2-ERROR", "Unexpected extra bytes at the end of the compressed data stream");
@@ -374,6 +389,7 @@ private:
     };
 
 private:
+    QoreDecoderMemory mem;
     bz_stream strm;
     State state;
 };
@@ -438,10 +454,12 @@ private:
 class BrotliDecompressTransform : public Transform {
 
 public:
-    BrotliDecompressTransform(ExceptionSink *xsink) : state(nullptr), finished(false) {
-        state = BrotliDecoderCreateInstance(nullptr, nullptr, nullptr);
+    BrotliDecompressTransform(ExceptionSink *xsink) : mem(xsink), state(nullptr), finished(false) {
+        state = BrotliDecoderCreateInstance(QoreDecoderMemory::alloc, QoreDecoderMemory::release, &mem);
         if (!state) {
-            xsink->raiseException("BROTLI-ERROR", "failed to create Brotli decoder instance");
+            if (!mem.refused()) {
+                xsink->raiseException("BROTLI-ERROR", "failed to create Brotli decoder instance");
+            }
             return;
         }
     }
@@ -470,7 +488,11 @@ public:
         uint8_t* next_out = static_cast<uint8_t*>(dst);
         size_t avail_out = dstLen;
 
+        mem.setSink(xsink);
         BrotliDecoderResult result = BrotliDecoderDecompressStream(state, &avail_in, &next_in, &avail_out, &next_out, nullptr);
+        if (mem.refused()) {
+            return std::make_pair(0, 0);
+        }
 
         if (result == BROTLI_DECODER_RESULT_ERROR) {
             BrotliDecoderErrorCode error = BrotliDecoderGetErrorCode(state);
@@ -494,6 +516,7 @@ public:
     }
 
 private:
+    QoreDecoderMemory mem;
     BrotliDecoderState* state;
     bool finished;
 };
@@ -622,9 +645,17 @@ public:
         ZSTD_inBuffer input = { src, static_cast<size_t>(src ? srcLen : 0), 0 };
         ZSTD_outBuffer output = { dst, static_cast<size_t>(dstLen), 0 };
 
+        if (!started) {
+            mem.prepare(dstream);
+            started = true;
+        }
         size_t result = ZSTD_decompressStream(dstream, &output, &input);
+        mem.sync(dstream);
 
         if (ZSTD_isError(result)) {
+            if (mem.checkError(result, xsink)) {
+                return std::make_pair(0, 0);
+            }
             xsink->raiseException("ZSTD-ERROR", "Zstd decompression failed: %s",
                 ZSTD_getErrorName(result));
             return std::make_pair(0, 0);
@@ -646,7 +677,10 @@ public:
     }
 
 private:
+    QoreZstdDecoderMemory mem;
     ZSTD_DStream* dstream;
+    // set when the decoder has got its first input
+    bool started = false;
     bool finished;
 };
 

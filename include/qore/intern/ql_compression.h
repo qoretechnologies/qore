@@ -33,7 +33,70 @@
 
 #define QORE_QL_COMPRESSION_H
 
+#include "qore/intern/QoreSandboxMemory.h"
+
 DLLLOCAL void init_compression_functions(QoreNamespace& ns);
+
+//! The memory of a decoder: what a compression library allocates for itself counts against the sandbox's memory limit
+/** How much a decoder needs can depend on what the compressed data declares, such as the size of its window, so each
+    request is checked before it is allocated.  A request that does not fit raises \c SANDBOX-MEMORY-LIMIT and fails in
+    the library, whose own error must not be raised then: see refused().
+
+    An object must live as long as the decoder that uses it.
+*/
+class QoreDecoderMemory {
+public:
+    DLLLOCAL QoreDecoderMemory(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    //! Sets the exception sink for the calls that follow, for a decoder that is used by several calls
+    DLLLOCAL void setSink(ExceptionSink* new_xsink) {
+        xsink = new_xsink;
+        denied = false;
+    }
+
+    //! Returns true if a request was refused, and an exception has been raised for it
+    DLLLOCAL bool refused() const {
+        return denied;
+    }
+
+    //! The allocation functions in the forms of the libraries, with this object as the opaque pointer
+    DLLLOCAL static void* alloc(void* self, size_t size);
+    DLLLOCAL static void* allocZlib(void* self, unsigned items, unsigned size);
+    DLLLOCAL static void* allocBzip2(void* self, int items, int size);
+    DLLLOCAL static void release(void* self, void* ptr);
+
+private:
+    ExceptionSink* xsink;
+    bool denied = false;
+};
+
+//! The working memory of a Zstd decoder, which has no allocation functions in the stable API of the library
+/** The decoder reserves a window of the size that the data declares.  prepare() allows only windows that fit the
+    sandbox's memory limit, and sync() charges what the decoder really has.
+*/
+class QoreZstdDecoderMemory {
+public:
+    DLLLOCAL ~QoreZstdDecoderMemory() {
+        sb.release();
+    }
+
+    //! Limits the window of a new decoder (a ZSTD_DStream)
+    DLLLOCAL void prepare(void* dstream);
+
+    //! Charges the present memory of the decoder
+    DLLLOCAL void sync(const void* dstream);
+
+    //! Raises SANDBOX-MEMORY-LIMIT if the error of the decoder means that a window was not allowed by prepare()
+    /** @return true if an exception was raised
+    */
+    DLLLOCAL bool checkError(size_t rc, ExceptionSink* xsink) const;
+
+private:
+    QoreSandboxChargeRecord sb;
+    //! the largest window that prepare() allowed, as a power of 2; 0 = the default of the library
+    int window_log = 0;
+};
 
 //! Raises DECOMPRESSION-LIMIT-EXCEEDED for decompressed data that exceeds the given maximum size
 DLLLOCAL void qore_raise_decompression_limit_exceeded(const char* alg, size_t max_size, ExceptionSink* xsink);

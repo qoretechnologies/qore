@@ -40,6 +40,7 @@
 #include <brotli/encode.h>
 #include <brotli/decode.h>
 #include <zstd.h>
+#include <zstd_errors.h>
 #include <lz4.h>
 #include "qore/intern/ql_compression.h"
 #include "qore/intern/CompressionTransforms.h"
@@ -75,10 +76,72 @@ int qore_check_decompression_max_size(int64 max_size, ExceptionSink* xsink) {
     return 0;
 }
 
+void* QoreDecoderMemory::alloc(void* self, size_t size) {
+    QoreDecoderMemory* m = static_cast<QoreDecoderMemory*>(self);
+    if (qore_sb_check_alloc(size, m->xsink, "decompression")) {
+        m->denied = true;
+        return nullptr;
+    }
+    // the library reports a failed allocation itself
+    return q_sb_malloc(size, nullptr);
+}
+
+void* QoreDecoderMemory::allocZlib(void* self, unsigned items, unsigned size) {
+    return alloc(self, static_cast<size_t>(items) * size);
+}
+
+void* QoreDecoderMemory::allocBzip2(void* self, int items, int size) {
+    return alloc(self, static_cast<size_t>(items) * size);
+}
+
+void QoreDecoderMemory::release([[maybe_unused]] void* self, void* ptr) {
+    q_sb_free(ptr);
+}
+
+// The largest window that the Zstd library accepts by default, and the smallest that can be set, as powers of 2
+static constexpr int ZSTD_DEFAULT_WINDOW_LOG_MAX = 27;
+static constexpr int ZSTD_MIN_WINDOW_LOG_MAX = 10;
+
+// Returns the memory that a Zstd decoder needs for a window: also buffers for three blocks of at most 128 KB
+static constexpr size_t zstd_window_memory(int log) {
+    return (static_cast<size_t>(1) << log) + 3 * 128 * 1024;
+}
+
+void QoreZstdDecoderMemory::prepare(void* dstream) {
+    size_t available = qore_sb_available();
+    if (available == SIZE_MAX) {
+        return;
+    }
+    // the decoder replaces the buffers that it has if they are too small
+    available += std::min(sb.charged, SIZE_MAX - available);
+    window_log = ZSTD_DEFAULT_WINDOW_LOG_MAX;
+    while (window_log > ZSTD_MIN_WINDOW_LOG_MAX && zstd_window_memory(window_log) > available) {
+        --window_log;
+    }
+    ZSTD_DCtx_setParameter(static_cast<ZSTD_DStream*>(dstream), ZSTD_d_windowLogMax, window_log);
+}
+
+void QoreZstdDecoderMemory::sync(const void* dstream) {
+    sb.sync(ZSTD_sizeof_DStream(static_cast<const ZSTD_DStream*>(dstream)));
+}
+
+bool QoreZstdDecoderMemory::checkError(size_t rc, ExceptionSink* xsink) const {
+    // the refused window is larger than the largest one allowed
+    return window_log && window_log < ZSTD_DEFAULT_WINDOW_LOG_MAX
+        && ZSTD_getErrorCode(rc) == ZSTD_error_frameParameter_windowTooLarge
+        && qore_sb_check_alloc(zstd_window_memory(window_log + 1), xsink, "Zstd decompression");
+}
+
 // The output buffer of a one-shot decompression, bounded by an optional maximum decompressed size
 /* The buffer never grows beyond the maximum size plus one byte; the extra byte detects output beyond the
     maximum without decompressing any further, so a small input that expands to a huge output never allocates more
     than the maximum.
+
+    The memory limit of a sandbox is asked before each growth, and the buffer is charged while it grows.  When the
+    buffer grows, the old and the new one can exist at the same time, so both have to fit.  If they do not, the data can
+    still fit without the old one: the buffer is freed, the rest of the data is only counted, and a second pass gets a
+    buffer of the right size.  The count ends as soon as the data does not fit, so the limit is never exceeded, and data
+    is decompressed twice only if it needs more than about a third of what is left.
 */
 class DecompressionOutput {
 public:
@@ -92,12 +155,19 @@ public:
     }
 
     DLLLOCAL ~DecompressionOutput() {
-        free(buf);
+        freeBuffer();
+        free(scratch);
     }
 
-    // Sets the size of the first allocation; must be called before reserve()
+    DecompressionOutput(const DecompressionOutput&) = delete;
+    DecompressionOutput& operator=(const DecompressionOutput&) = delete;
+
+    // Sets the size of the first allocation; must be called before reserve(); ignored in the second pass
     DLLLOCAL void setInitialSize(size_t size) {
         assert(!buf);
+        if (second_pass) {
+            return;
+        }
         initial_size = size ? size : 1;
         if (max_size && initial_size > max_size) {
             initial_size = max_size + 1;
@@ -116,19 +186,19 @@ public:
 
     // Returns the position for the next decompressed byte
     DLLLOCAL char* next() const {
-        return buf + used;
+        return scratch ? scratch : buf + used;
     }
 
     // Returns the free space in the buffer
     DLLLOCAL size_t avail() const {
-        return cap - used;
+        return scratch ? SCRATCH_SIZE : cap - used;
     }
 
     // Ensures that the buffer has free space
     /* @return 0 for OK, -1 if an exception was raised
     */
     DLLLOCAL int reserve(ExceptionSink* xsink) {
-        if (used < cap) {
+        if (scratch || used < cap) {
             return 0;
         }
         // a full buffer at the limit has already raised an exception in produced()
@@ -146,18 +216,31 @@ public:
         if (max_size && ncap > max_size) {
             ncap = max_size + 1;
         }
+        // the present buffer is charged already
+        if (ncap > qore_sb_available()) {
+            if (!second_pass) {
+                return startCounting(xsink);
+            }
+            // goes on if another thread has given memory back in the meantime
+            if (checkMemory(ncap, xsink)) {
+                return -1;
+            }
+        }
+        sb.sync(cap + ncap);
         void* p = realloc(buf, ncap);
         if (!p) {
+            sb.sync(cap);
             xsink->outOfMemory();
             return -1;
         }
         buf = static_cast<char*>(p);
         cap = ncap;
+        sb.sync(cap);
         return 0;
     }
 
     // Records decompressed bytes written at next()
-    /* @return 0 for OK, -1 if the output exceeds the maximum size (an exception has been raised)
+    /* @return 0 for OK, -1 if the output exceeds the maximum size or the memory limit (an exception has been raised)
     */
     DLLLOCAL int produced(size_t n, ExceptionSink* xsink) {
         assert(n <= avail());
@@ -166,11 +249,26 @@ public:
             raiseMaxSizeExceeded(xsink);
             return -1;
         }
-        return 0;
+        return scratch ? checkMemory(used + 1, xsink) : 0;
+    }
+
+    // Returns true if the data has only been counted and has to be decompressed again, into a buffer of its size
+    DLLLOCAL bool startSecondPass() {
+        if (!scratch) {
+            return false;
+        }
+        free(scratch);
+        scratch = nullptr;
+        second_pass = true;
+        // the extra byte lets the decoder find the end of its data without another growth
+        initial_size = used + 1;
+        used = 0;
+        return true;
     }
 
     // Returns the decompressed data as a binary object and releases the buffer
     DLLLOCAL BinaryNode* takeBinary() {
+        assert(!scratch);
         // release the unused part of the buffer, which can be as large as the data
         if (buf && used < cap) {
             if (!used) {
@@ -180,6 +278,8 @@ public:
                 buf = static_cast<char*>(p);
             }
         }
+        // the object charges the data itself
+        sb.release();
         BinaryNode* rv = new BinaryNode(buf, used);
         buf = nullptr;
         cap = used = 0;
@@ -188,24 +288,94 @@ public:
 
     // Returns the decompressed data as a string and releases the buffer
     DLLLOCAL QoreStringNode* takeString(const QoreEncoding* enc) {
+        assert(!scratch);
+        // the object charges the data itself
+        sb.release();
         if (!buf) {
             return new QoreStringNode(enc);
         }
-        // passing the length as the allocated size makes the constructor add the terminator
-        QoreStringNode* rv = new QoreStringNode(buf, used, used, enc);
+        // a buffer of the right size with the terminator; the string would add a quarter to one without room for it
+        if (cap != used + 1) {
+            if (void* p = realloc(buf, used + 1)) {
+                buf = static_cast<char*>(p);
+                cap = used + 1;
+            }
+        }
+        QoreStringNode* rv;
+        if (used < cap) {
+            buf[used] = '\0';
+            rv = new QoreStringNode(buf, used, cap, enc);
+        } else {
+            // passing the length as the allocated size makes the constructor add the terminator
+            rv = new QoreStringNode(buf, used, used, enc);
+        }
         buf = nullptr;
         cap = used = 0;
         return rv;
     }
 
 private:
+    // the size of the buffer for data that is only counted
+    static constexpr size_t SCRATCH_SIZE = 32 * 1024;
+
     const char* alg;
     size_t max_size;
     size_t initial_size = 1;
     char* buf = nullptr;
     size_t cap = 0;
+    // the bytes decompressed in this pass
     size_t used = 0;
+    // set while the data is only counted
+    char* scratch = nullptr;
+    bool second_pass = false;
+    // what the buffer has charged to the sandbox
+    QoreSandboxChargeRecord sb;
+
+    DLLLOCAL void freeBuffer() {
+        free(buf);
+        buf = nullptr;
+        cap = 0;
+        sb.release();
+    }
+
+    // Raises SANDBOX-MEMORY-LIMIT if the given number of bytes does not fit
+    DLLLOCAL int checkMemory(size_t size, ExceptionSink* xsink) const {
+        if (size <= qore_sb_available()) {
+            return 0;
+        }
+        std::string operation(alg);
+        operation += " decompression";
+        return qore_sb_check_alloc(size, xsink, operation.c_str());
+    }
+
+    // Frees the buffer and counts the rest of the data
+    DLLLOCAL int startCounting(ExceptionSink* xsink) {
+        freeBuffer();
+        if (checkMemory(used + 1, xsink)) {
+            return -1;
+        }
+        scratch = static_cast<char*>(malloc(SCRATCH_SIZE));
+        if (!scratch) {
+            xsink->outOfMemory();
+            return -1;
+        }
+        return 0;
+    }
 };
+
+// Decompresses data into an output buffer, in a second pass if the memory limit of the sandbox made it necessary
+/* @param out the output buffer
+    @param decompress decompresses all of the data from its start; returns 0 for OK, -1 if an exception was raised
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+template <typename F>
+static int run_decompression(DecompressionOutput& out, F decompress) {
+    if (decompress()) {
+        return -1;
+    }
+    return out.startSecondPass() ? decompress() : 0;
+}
 
 // Returns the initial output buffer size for a one-shot decompression from the compressed size
 static size_t get_initial_decompression_size(size_t compressed_size, size_t factor) {
@@ -301,14 +471,19 @@ public:
 };
 
 class qore_bz_decompressor : public qore_bz_stream {
+    QoreDecoderMemory mem;
     bool ok;
 
 public:
-    DLLLOCAL qore_bz_decompressor(ExceptionSink* xsink) {
+    DLLLOCAL qore_bz_decompressor(ExceptionSink* xsink) : mem(xsink) {
+        bzalloc = QoreDecoderMemory::allocBzip2;
+        bzfree = QoreDecoderMemory::release;
+        opaque = &mem;
         int rc = BZ2_bzDecompressInit(this, QORE_BZ2_VERBOSITY, 0);
         ok = (rc == BZ_OK);
-        if (!ok)
+        if (!ok && !mem.refused()) {
             xsink->raiseException("BZIP2-DECOMPRESS-ERROR", "code %d returned from BZ2_bzDecompressInit()", rc);
+        }
     }
 
     DLLLOCAL ~qore_bz_decompressor() {
@@ -344,6 +519,9 @@ public:
             int rc = BZ2_bzDecompress(this);
             //printd(5, "avail_out: %d, rc: %d\n", avail_out, rc);
             if (rc != BZ_OK && rc != BZ_STREAM_END) {
+                if (mem.refused()) {
+                    return -1;
+                }
                 xsink->raiseException("BZIP2-DECOMPRESS-ERROR", "error code %d returned from BZ2_bzDecompress()", rc);
                 return -1;
             }
@@ -380,14 +558,19 @@ BinaryNode* qore_bunzip2_to_binary(const BinaryNode* b, ExceptionSink* xsink) {
     return qore_bunzip2_to_binary(b, 0, xsink);
 }
 
-BinaryNode* qore_bunzip2_to_binary(const BinaryNode* b, size_t max_size, ExceptionSink* xsink) {
-    qore_bz_decompressor c(xsink);
-    if (!c) {
-        return nullptr;
-    }
+// Decompresses bzip2 data
+/* @return 0 for OK, -1 if an exception was raised
+*/
+static int qore_bunzip2_intern(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
+    return run_decompression(out, [&out, b, xsink]() {
+        qore_bz_decompressor c(xsink);
+        return c ? c.decompress(out, b->getPtr(), b->size(), xsink) : -1;
+    });
+}
 
+BinaryNode* qore_bunzip2_to_binary(const BinaryNode* b, size_t max_size, ExceptionSink* xsink) {
     DecompressionOutput out("bzip2", max_size, get_initial_decompression_size(b->size(), 2));
-    return c.decompress(out, b->getPtr(), b->size(), xsink) ? nullptr : out.takeBinary();
+    return qore_bunzip2_intern(out, b, xsink) ? nullptr : out.takeBinary();
 }
 
 QoreStringNode* qore_bunzip2_to_string(const BinaryNode* b, const QoreEncoding* enc, ExceptionSink* xsink) {
@@ -396,13 +579,8 @@ QoreStringNode* qore_bunzip2_to_string(const BinaryNode* b, const QoreEncoding* 
 
 QoreStringNode* qore_bunzip2_to_string(const BinaryNode* b, const QoreEncoding* enc, size_t max_size,
         ExceptionSink* xsink) {
-    qore_bz_decompressor c(xsink);
-    if (!c) {
-        return nullptr;
-    }
-
     DecompressionOutput out("bzip2", max_size, get_initial_decompression_size(b->size(), 2));
-    return c.decompress(out, b->getPtr(), b->size(), xsink) ? nullptr : out.takeString(enc);
+    return qore_bunzip2_intern(out, b, xsink) ? nullptr : out.takeString(enc);
 }
 
 #ifdef HAVE_GZ_HEADER
@@ -558,19 +736,22 @@ static BinaryNode* qore_deflate_intern(const void* ptr, unsigned long len, int l
 
     @return 0 for OK, -1 if an exception was raised
 */
-static int qore_inflate_intern(DecompressionOutput& out, const BinaryNode* b, int window_bits, bool raw,
+static int qore_inflate_pass(DecompressionOutput& out, const BinaryNode* b, int window_bits, bool raw,
         ExceptionSink* xsink) {
+    QoreDecoderMemory mem(xsink);
     z_stream d_stream; // decompression stream
-    d_stream.zalloc = Z_NULL;
-    d_stream.zfree = Z_NULL;
-    d_stream.opaque = Z_NULL;
+    d_stream.zalloc = QoreDecoderMemory::allocZlib;
+    d_stream.zfree = QoreDecoderMemory::release;
+    d_stream.opaque = &mem;
     d_stream.next_in = const_cast<Bytef*>(static_cast<const Bytef*>(b->getPtr()));
     d_stream.avail_in = api_len(b->size());
     size_t remaining = b->size() - d_stream.avail_in;
 
     int rc = inflateInit2(&d_stream, window_bits);
     if (rc != Z_OK) {
-        do_zlib_exception(rc, "inflateInit2", xsink);
+        if (!mem.refused()) {
+            do_zlib_exception(rc, "inflateInit2", xsink);
+        }
         return -1;
     }
 
@@ -595,7 +776,9 @@ static int qore_inflate_intern(DecompressionOutput& out, const BinaryNode* b, in
 
         rc = inflate(&d_stream, Z_NO_FLUSH);
         if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
-            do_zlib_exception(rc, "inflate", xsink);
+            if (!mem.refused()) {
+                do_zlib_exception(rc, "inflate", xsink);
+            }
             return -1;
         }
         if (out.produced(avail - d_stream.avail_out, xsink)) {
@@ -621,6 +804,14 @@ static int qore_inflate_intern(DecompressionOutput& out, const BinaryNode* b, in
         return -1;
     }
     return 0;
+}
+
+// Decompresses zlib, gzip, or raw DEFLATE data; see qore_inflate_pass()
+static int qore_inflate_intern(DecompressionOutput& out, const BinaryNode* b, int window_bits, bool raw,
+        ExceptionSink* xsink) {
+    return run_decompression(out, [&out, b, window_bits, raw, xsink]() {
+        return qore_inflate_pass(out, b, window_bits, raw, xsink);
+    });
 }
 
 // The zlib window bits for zlib or gzip data
@@ -809,10 +1000,14 @@ BinaryNode* qore_brotli(const void* ptr, unsigned long len, int quality, Excepti
 // Decompresses Brotli data
 /* @return 0 for OK, -1 if an exception was raised
 */
-static int qore_unbrotli_intern(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
-    BrotliDecoderState* state = BrotliDecoderCreateInstance(nullptr, nullptr, nullptr);
+static int qore_unbrotli_pass(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
+    QoreDecoderMemory mem(xsink);
+    BrotliDecoderState* state = BrotliDecoderCreateInstance(QoreDecoderMemory::alloc, QoreDecoderMemory::release,
+        &mem);
     if (!state) {
-        xsink->raiseException("BROTLI-ERROR", "failed to create Brotli decoder instance");
+        if (!mem.refused()) {
+            xsink->raiseException("BROTLI-ERROR", "failed to create Brotli decoder instance");
+        }
         return -1;
     }
     ON_BLOCK_EXIT(BrotliDecoderDestroyInstance, state);
@@ -835,6 +1030,9 @@ static int qore_unbrotli_intern(DecompressionOutput& out, const BinaryNode* b, E
         BrotliDecoderResult result = BrotliDecoderDecompressStream(state, &avail_in, &next_in, &avail_out,
             &next_out, nullptr);
         if (result == BROTLI_DECODER_RESULT_ERROR) {
+            if (mem.refused()) {
+                return -1;
+            }
             xsink->raiseException("BROTLI-ERROR", "Brotli decompression failed: %s",
                 BrotliDecoderErrorString(BrotliDecoderGetErrorCode(state)));
             return -1;
@@ -857,6 +1055,13 @@ static int qore_unbrotli_intern(DecompressionOutput& out, const BinaryNode* b, E
         return -1;
     }
     return 0;
+}
+
+// Decompresses Brotli data; see qore_unbrotli_pass()
+static int qore_unbrotli_intern(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
+    return run_decompression(out, [&out, b, xsink]() {
+        return qore_unbrotli_pass(out, b, xsink);
+    });
 }
 
 BinaryNode* qore_unbrotli_to_binary(const BinaryNode* b, size_t max_size, ExceptionSink* xsink) {
@@ -901,7 +1106,7 @@ BinaryNode* qore_zstd(const void* ptr, unsigned long len, int level, ExceptionSi
 // Decompresses Zstd data, which may consist of several frames
 /* @return 0 for OK, -1 if an exception was raised
 */
-static int qore_unzstd_intern(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
+static int qore_unzstd_pass(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
     // the frame header may declare the decompressed size of the first frame
     unsigned long long content_size = ZSTD_getFrameContentSize(b->getPtr(), b->size());
     if (content_size == ZSTD_CONTENTSIZE_ERROR) {
@@ -925,6 +1130,7 @@ static int qore_unzstd_intern(DecompressionOutput& out, const BinaryNode* b, Exc
         return -1;
     }
     ON_BLOCK_EXIT(ZSTD_freeDStream, dstream);
+    QoreZstdDecoderMemory mem;
 
     size_t rc = ZSTD_initDStream(dstream);
     if (ZSTD_isError(rc)) {
@@ -934,6 +1140,7 @@ static int qore_unzstd_intern(DecompressionOutput& out, const BinaryNode* b, Exc
 
     ZSTD_inBuffer input = { b->getPtr(), b->size(), 0 };
     int iter = 0;
+    bool new_frame = true;
     while (true) {
         if (++iter % 10 == 0 && qore_check_cancel(xsink, "decompressing Zstd data")) {
             return -1;
@@ -941,15 +1148,24 @@ static int qore_unzstd_intern(DecompressionOutput& out, const BinaryNode* b, Exc
         if (out.reserve(xsink)) {
             return -1;
         }
+        // each frame declares its window; it needs none if its data fits the output buffer
+        if (new_frame) {
+            mem.prepare(dstream);
+        }
         ZSTD_outBuffer output = { out.next(), out.avail(), 0 };
         rc = ZSTD_decompressStream(dstream, &output, &input);
+        mem.sync(dstream);
         if (ZSTD_isError(rc)) {
+            if (mem.checkError(rc, xsink)) {
+                return -1;
+            }
             xsink->raiseException("ZSTD-ERROR", "Zstd decompression failed: %s", ZSTD_getErrorName(rc));
             return -1;
         }
         if (out.produced(output.pos, xsink)) {
             return -1;
         }
+        new_frame = !rc;
         // a return value of 0 means that a frame has been completely decoded and flushed; any further input is
         // decoded as another frame
         if (input.pos == input.size) {
@@ -964,6 +1180,13 @@ static int qore_unzstd_intern(DecompressionOutput& out, const BinaryNode* b, Exc
         }
     }
     return 0;
+}
+
+// Decompresses Zstd data; see qore_unzstd_pass()
+static int qore_unzstd_intern(DecompressionOutput& out, const BinaryNode* b, ExceptionSink* xsink) {
+    return run_decompression(out, [&out, b, xsink]() {
+        return qore_unzstd_pass(out, b, xsink);
+    });
 }
 
 BinaryNode* qore_unzstd_to_binary(const BinaryNode* b, size_t max_size, ExceptionSink* xsink) {
@@ -1004,7 +1227,52 @@ BinaryNode* qore_lz4(const void* ptr, unsigned long len, int acceleration, Excep
     return b.release();
 }
 
-static char* qore_unlz4_intern(const BinaryNode* b, int& decoded_size, int max_output_size, ExceptionSink* xsink) {
+// Returns the size of the decompressed data of an LZ4 block, or a smaller size if the block is damaged
+/* A block is a list of literals and copies with their lengths, so nothing has to be decompressed for it
+*/
+static size_t get_lz4_decompressed_size(const BinaryNode* b) {
+    const unsigned char* p = static_cast<const unsigned char*>(b->getPtr());
+    const unsigned char* end = p + b->size();
+    size_t total = 0;
+    // reads the rest of a length; returns false at the end of the data
+    auto add_length = [&p, end](size_t& len) {
+        if (len == 15) {
+            unsigned char c;
+            do {
+                if (p == end) {
+                    return false;
+                }
+                c = *p++;
+                len += c;
+            } while (c == 255);
+        }
+        return true;
+    };
+    while (p < end) {
+        unsigned char token = *p++;
+        size_t literals = token >> 4;
+        if (!add_length(literals) || literals > static_cast<size_t>(end - p)) {
+            break;
+        }
+        total += literals;
+        p += literals;
+        // the last sequence has literals only; a copy has an offset of two bytes
+        if (end - p < 2) {
+            break;
+        }
+        p += 2;
+        size_t copy = token & 15;
+        if (!add_length(copy)) {
+            break;
+        }
+        total += copy + 4;
+    }
+    return total;
+}
+
+static char* qore_unlz4_intern(const BinaryNode* b, int& decoded_size, bool& terminated, int max_output_size,
+        ExceptionSink* xsink) {
+    terminated = false;
     // LZ4 needs to know the maximum decompressed size upfront.
     // If max_output_size is not provided, we use a conservative estimate based
     // on the compressed size. For highly compressed data, the real size may be
@@ -1026,6 +1294,22 @@ static char* qore_unlz4_intern(const BinaryNode* b, int& decoded_size, int max_o
         buf_size = 4096;
     }
 
+    // the size is an estimate, or the maximum that the caller allows: if it does not fit the memory limit, only the
+    // size that the data has counts
+    size_t available = qore_sb_available();
+    if (static_cast<size_t>(buf_size) > available) {
+        size_t size = std::max(get_lz4_decompressed_size(b), static_cast<size_t>(1));
+        if (size < static_cast<size_t>(buf_size)) {
+            buf_size = static_cast<int>(size);
+        }
+        if (qore_sb_check_alloc(buf_size, xsink, "LZ4 decompression")) {
+            return nullptr;
+        }
+    }
+
+    QoreSandboxChargeRecord sb;
+    sb.sync(buf_size);
+    ON_BLOCK_EXIT_OBJ(sb, &QoreSandboxChargeRecord::release);
     void* buf = malloc(buf_size);
     if (!buf) {
         xsink->outOfMemory();
@@ -1046,20 +1330,42 @@ static char* qore_unlz4_intern(const BinaryNode* b, int& decoded_size, int max_o
     }
 
     decoded_size = result;
+    if (available == SIZE_MAX) {
+        return static_cast<char*>(buf);
+    }
+    // only the data is charged from now on: release the unused part of the buffer, and leave room for the terminator of
+    // a string.  A small result is copied, as the system calls that shrink a large buffer take longer
+    void* p;
+    if (buf_size > 0x20000 && result < 0x10000) {
+        p = malloc(static_cast<size_t>(result) + 1);
+        if (p) {
+            memcpy(p, buf, result);
+            free(buf);
+        }
+    } else {
+        p = realloc(buf, static_cast<size_t>(result) + 1);
+    }
+    if (p) {
+        buf = p;
+        static_cast<char*>(buf)[result] = '\0';
+        terminated = true;
+    }
     return static_cast<char*>(buf);
 }
 
 BinaryNode* qore_unlz4_to_binary(const BinaryNode* b, int max_output_size, ExceptionSink* xsink) {
     int len;
-    char* buf = qore_unlz4_intern(b, len, max_output_size, xsink);
+    bool terminated;
+    char* buf = qore_unlz4_intern(b, len, terminated, max_output_size, xsink);
     return buf ? new BinaryNode(buf, len) : nullptr;
 }
 
 QoreStringNode* qore_unlz4_to_string(const BinaryNode* b, int max_output_size, const QoreEncoding* enc, ExceptionSink* xsink) {
     int len;
-    char* buf = qore_unlz4_intern(b, len, max_output_size, xsink);
-    // NOTE: the null terminator is added by the QoreStringNode constructor
-    return buf ? new QoreStringNode(buf, len, len, enc) : nullptr;
+    bool terminated;
+    char* buf = qore_unlz4_intern(b, len, terminated, max_output_size, xsink);
+    // NOTE: the null terminator is added by the QoreStringNode constructor if the allocated size is the length
+    return buf ? new QoreStringNode(buf, len, terminated ? static_cast<size_t>(len) + 1 : len, enc) : nullptr;
 }
 
 /** @defgroup compression_constants Compression Constants

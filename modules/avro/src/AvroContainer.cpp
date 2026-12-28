@@ -180,28 +180,65 @@ AvroSink* avro_sink_from_stream(OutputStream* os) {
 // -----------------------------------------------------------------------------------------------
 // buffered input
 
+int AvroBuffer::resize(size_t n, ExceptionSink* xsink) {
+    if (n > cap) {
+        // more than needed is allocated only if it fits
+        size_t ncap = cap + cap / 2;
+        void* p = nullptr;
+        if (ncap > n) {
+            ExceptionSink probe;
+            p = q_sb_realloc(ptr, ncap, &probe);
+            probe.clear();
+        }
+        if (!p) {
+            ncap = n;
+            p = q_sb_realloc(ptr, ncap, xsink);
+            if (!p) {
+                return -1;
+            }
+        }
+        ptr = static_cast<unsigned char*>(p);
+        cap = ncap;
+    }
+    len = n;
+    return 0;
+}
+
+void AvroBuffer::shrink() {
+    if (len && len < cap) {
+        if (void* p = q_sb_realloc(ptr, len, nullptr)) {
+            ptr = static_cast<unsigned char*>(p);
+            cap = len;
+        }
+    }
+}
+
 int64 AvroInput::fill(size_t need, ExceptionSink* xsink) {
     if (avail() >= need) {
         return (int64)avail();
     }
     // drop the consumed prefix before growing the buffer
     if (pos) {
-        buf.erase(buf.begin(), buf.begin() + pos);
+        buf.erase(pos);
         pos = 0;
     }
     while (buf.size() < need && !src_at_end) {
         size_t chunk = need - buf.size();
         if (chunk < AVRO_READ_CHUNK) {
             chunk = AVRO_READ_CHUNK;
+        } else if (chunk > AVRO_MAX_READ_CHUNK) {
+            chunk = AVRO_MAX_READ_CHUNK;
         }
         size_t old = buf.size();
-        buf.resize(old + chunk);
-        int64 rc = src->read(&buf[old], chunk, xsink);
-        if (rc < 0) {
-            buf.resize(old);
+        if (buf.resize(old + chunk, xsink)) {
             return -1;
         }
-        buf.resize(old + (size_t)rc);
+        int64 rc = src->read(buf.data() + old, chunk, xsink);
+        // a smaller size needs no memory
+        buf.resize(old + (rc < 0 ? 0 : (size_t)rc), xsink);
+        if (rc < 0) {
+            return -1;
+        }
         if (!rc) {
             src_at_end = true;
         }
@@ -209,7 +246,7 @@ int64 AvroInput::fill(size_t need, ExceptionSink* xsink) {
     return (int64)avail();
 }
 
-int AvroInput::readExact(void* dest, size_t n, ExceptionSink* xsink) {
+int AvroInput::require(size_t n, ExceptionSink* xsink) {
     int64 have = fill(n, xsink);
     if (have < 0) {
         return -1;
@@ -219,7 +256,14 @@ int AvroInput::readExact(void* dest, size_t n, ExceptionSink* xsink) {
             "needed, but only " QLLD " remain", n, n == 1 ? " is" : "s are", have);
         return -1;
     }
-    memcpy(dest, &buf[pos], n);
+    return 0;
+}
+
+int AvroInput::readExact(void* dest, size_t n, ExceptionSink* xsink) {
+    if (require(n, xsink)) {
+        return -1;
+    }
+    memcpy(dest, buf.data() + pos, n);
     pos += n;
     return 0;
 }
@@ -236,7 +280,7 @@ int AvroInput::readLong(int64& v, ExceptionSink* xsink) {
                 "variable-length integer is cut short at the end of the input");
             return -1;
         }
-        unsigned char b = buf[pos++];
+        unsigned char b = buf.data()[pos++];
         if (shift == 63 && (b & 0xfe)) {
             xsink->raiseException("AVRO-FILE-ERROR", "variable-length integer in the Avro "
                 "container framing overflows 64 bits");
@@ -293,7 +337,7 @@ static int avro_raw_deflate(std::vector<unsigned char>& out, const void* in, siz
 }
 
 //! decompresses a raw DEFLATE stream
-static int avro_raw_inflate(std::vector<unsigned char>& out, const void* in, size_t len,
+static int avro_raw_inflate(AvroBuffer& out, const void* in, size_t len,
         ExceptionSink* xsink) {
     z_stream zs;
     memset(&zs, 0, sizeof(zs));
@@ -306,7 +350,9 @@ static int avro_raw_inflate(std::vector<unsigned char>& out, const void* in, siz
 
     zs.next_in = const_cast<Bytef*>(static_cast<const Bytef*>(in));
     zs.avail_in = (uInt)len;
-    out.resize(len ? len * 4 + 64 : 64);
+    if (out.resize(len ? len * 4 + 64 : 64, xsink)) {
+        return -1;
+    }
     size_t written = 0;
     while (true) {
         // a compressed block may expand by orders of magnitude, so the expansion loop is a
@@ -314,7 +360,7 @@ static int avro_raw_inflate(std::vector<unsigned char>& out, const void* in, siz
         if (qore_check_cancel(xsink, "decompressing an Avro container file block")) {
             return -1;
         }
-        zs.next_out = &out[written];
+        zs.next_out = out.data() + written;
         zs.avail_out = (uInt)(out.size() - written);
         rc = inflate(&zs, Z_NO_FLUSH);
         written = out.size() - zs.avail_out;
@@ -332,7 +378,14 @@ static int avro_raw_inflate(std::vector<unsigned char>& out, const void* in, siz
                     "more than the maximum of %d bytes", AVRO_MAX_BLOCK_SIZE);
                 return -1;
             }
-            out.resize(out.size() * 2);
+            // a buffer that cannot be doubled within the memory limit grows in smaller steps
+            ExceptionSink probe;
+            if (out.resize(written * 2, &probe)) {
+                probe.clear();
+                if (out.resize(written + written / 8 + 64, xsink)) {
+                    return -1;
+                }
+            }
             continue;
         }
         if (!zs.avail_in && rc == Z_BUF_ERROR) {
@@ -341,7 +394,8 @@ static int avro_raw_inflate(std::vector<unsigned char>& out, const void* in, siz
             return -1;
         }
     }
-    out.resize(written);
+    out.resize(written, xsink);
+    out.shrink();
     return 0;
 }
 
@@ -409,6 +463,9 @@ QoreAvroFileReader::QoreAvroFileReader(AvroSource* src, ExceptionSink* xsink)
                     QLLD, klen);
                 return;
             }
+            if (input->require((size_t)klen, xsink)) {
+                return;
+            }
             QoreString key(QCS_UTF8);
             key.reserve((size_t)klen);
             if (klen) {
@@ -434,7 +491,13 @@ QoreAvroFileReader::QoreAvroFileReader(AvroSource* src, ExceptionSink* xsink)
             }
             SimpleRefHolder<BinaryNode> val(new BinaryNode);
             if (vlen) {
-                val->preallocate((size_t)vlen);
+                if (input->require((size_t)vlen, xsink)) {
+                    return;
+                }
+                if (val->preallocate((size_t)vlen)) {
+                    xsink->outOfMemory();
+                    return;
+                }
                 if (input->readExact(const_cast<void*>(val->getPtr()), (size_t)vlen, xsink)) {
                     return;
                 }
@@ -523,8 +586,9 @@ int QoreAvroFileReader::readBlock(ExceptionSink* xsink) {
         return -1;
     }
 
-    std::vector<unsigned char> raw((size_t)nbytes);
-    if (nbytes && input->readExact(&raw[0], (size_t)nbytes, xsink)) {
+    AvroBuffer raw;
+    if (nbytes && (input->require((size_t)nbytes, xsink) || raw.resize((size_t)nbytes, xsink)
+            || input->readExact(raw.data(), (size_t)nbytes, xsink))) {
         return -1;
     }
 
@@ -539,7 +603,7 @@ int QoreAvroFileReader::readBlock(ExceptionSink* xsink) {
     }
 
     if (codec == "deflate") {
-        if (avro_raw_inflate(block, nbytes ? &raw[0] : nullptr, (size_t)nbytes, xsink)) {
+        if (avro_raw_inflate(block, raw.data(), (size_t)nbytes, xsink)) {
             return -1;
         }
     } else {
@@ -547,7 +611,7 @@ int QoreAvroFileReader::readBlock(ExceptionSink* xsink) {
     }
 
     static const unsigned char empty_block = 0;
-    decoder.reset(new AvroDecoder(block.empty() ? &empty_block : &block[0], block.size()));
+    decoder.reset(new AvroDecoder(block.size() ? block.data() : &empty_block, block.size()));
     block_remaining = count;
     return 1;
 }
