@@ -238,6 +238,11 @@ module HttpServerAsyncIo {
     - A WebSocket whose client sends without a pause does not keep its thread: after 100 ms the messages that still wait
       go behind the other work that waits for a thread of the handler pool.  A single message is never interrupted.  If
       the pool takes no work, as when it stops, the thread goes on with the messages.
+    - An event stream counts while the callback that makes the message of its heartbeat waits for a thread or runs (see
+      @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()
+      "AbstractSseConnection::setHeartbeatMessageCallback()").  The callback is called only if a place is free; if not,
+      the stream sends its fixed heartbeat message.  It must not wait for another request of the same connection, which
+      can wait for a place itself.
     - When the server stops, the requests that wait are still started until the drain ends (see
       @ref HttpServer::HttpServer::stop()).  The stream of one that is not handled is then reset with
       \c REFUSED_STREAM (HTTP/2) or \c H3_REQUEST_REJECTED (HTTP/3), which tells the client that it can send the
@@ -276,6 +281,9 @@ module HttpServerAsyncIo {
       among the handler threads of their connection (see @ref httpserverasyncio_connection_threads)
     - the thread that processes the messages of an HTTP/1.1 WebSocket is given back after 100 ms if more messages wait;
       they go behind the other work that waits for a thread of the handler pool
+    - the callback that makes the message of a heartbeat of an event stream
+      (@ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback() "setHeartbeatMessageCallback()")
+      runs on the handler pool; if it does not return in time, the stream sends its fixed message
 
     @subsection httpserverasyncio_v1_20 Version 1.20
     - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a
