@@ -23936,7 +23936,7 @@ load_local_done:
                 }
                 [[fallthrough]];
             case QoreIROpcode::AddInt:
-                if (inst->opcode == QoreIROpcode::AddInt && inst->interpreter_gives_call_args) [[unlikely]] {
+                if (inst->interpreter_gives_call_args && inst->opcode == QoreIROpcode::AddInt) [[unlikely]] {
                     ++ip;
                     break;
                 }
