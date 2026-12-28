@@ -215,9 +215,22 @@ void QoreLoggerAppender::open(ExceptionSink* xsink) {
         return;
     }
     ON_BLOCK_EXIT_OBJ(*this, &QoreLoggerAppender::endChange);
+    // without the lock, as the close event: its code can use the appender, or wait for a thread that does; a thread
+    // that logs meanwhile waits for the end of the change in post() (waitForOpen())
+    pushEvent(xsink, EVENT_OPEN);
     QoreAutoRWWriteLocker awl(lock);
-    pushEventLocked(xsink, EVENT_OPEN);
     active = true;
+}
+
+void QoreLoggerAppender::waitForOpen() {
+    if (change != Change::OPEN) {
+        return;
+    }
+    AutoLocker al(change_m);
+    // not the thread that opens the appender, which would wait for itself: the appender is not open for it yet
+    while (change == Change::OPEN && change_tid != q_gettid()) {
+        change_cond.wait(change_m);
+    }
 }
 
 //! Releases any resources allocated by the appender and closes it
@@ -450,28 +463,6 @@ bool QoreLoggerAppender::pushQueueLocked(ExceptionSink* xsink, int64 type, const
     return v->getAsBool();
 }
 
-//! Pushes the given event on the queue or calls @ref processEvent() in case of synchronous processing
-/**
-    @param type the event type
-    @param params parameters for the event according to the event type
-
-    @return @ref True if the event was accepted/processed, @ref False if not
-
-    @see @ref processEvent()
-*/
-bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreValue params) {
-    // see pushEvent() (qore#7881)
-    if (queue && !(qqueue && qqueue->isClosed())) {
-        bool rv = pushQueueLocked(xsink, type, params);
-        if (rv || *xsink || !qqueue || !qqueue->isClosed()) {
-            return rv;
-        }
-    }
-
-    dispatchEvent(type, params, xsink);
-    return true;
-}
-
 //! Posts the given event to the output queue
 /**
     Invokes filters; when the event is accepted then it is posted to the queue in case of
@@ -524,15 +515,25 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         }
     }
 
+    // an event that is logged while another thread opens the appender is logged once it is open
+    waitForOpen();
     {
-        QoreAutoRWReadLocker arl(lock);
-        if (!active) {
-            return false;
+        // the filters run without the lock, as their code can change the appender or wait for a thread that does; a
+        // change sets a new list (setFiltersLocked()), so the filters of this event are those that it started with
+        ReferenceHolder<QoreListNode> event_filters(xsink);
+        {
+            QoreAutoRWReadLocker arl(lock);
+            if (!active) {
+                return false;
+            }
+            if (filters) {
+                event_filters = filters->listRefSelf();
+            }
         }
 
-        if (filters) {
+        if (event_filters) {
             assert(!*xsink);
-            ConstListIterator i(filters);
+            ConstListIterator i(*event_filters);
             QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
             while (i.next()) {
                 QoreObject* filter = const_cast<QoreObject*>(i.getValue().get<QoreObject>());

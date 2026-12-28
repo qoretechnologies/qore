@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class AppenderChangeCodeTest
+
+#! An appender that runs code when it is opened
+class OpenAppender inherits LoggerAppender {
+    public {
+        #! What was logged
+        list<string> lines = ();
+        *code<nothing()> on_open;
+    }
+
+    constructor() : LoggerAppender("open") {
+    }
+
+    public auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_OPEN && on_open) {
+            on_open();
+        } else if (type == EVENT_LOG) {
+            lines += params;
+        }
+    }
+}
+
+#! A filter that runs code
+class CodeFilter inherits LoggerFilter {
+    private {
+        code<int()> c;
+    }
+
+    constructor(code<int()> c) {
+        self.c = c;
+    }
+
+    public int eval(LoggerEvent event) {
+        return c();
+    }
+}
+
+#! The code of a filter and of the open event can use the appender (qore#9880)
+public class AppenderChangeCodeTest inherits QUnit::Test {
+    private {
+        const Wait = 20s;
+        # how long a call that has to wait is watched
+        const Watch = 200ms;
+    }
+
+    constructor() : Test("logger_bin code of a filter and of open()", "1.0", \ARGV) {
+        addTestCase("a filter changes the filters", \filterChangeTest());
+        addTestCase("a filter closes the appender", \filterCloseTest());
+        addTestCase("a filter waits for a thread that changes the appender", \filterThreadTest());
+        addTestCase("the results of filters", \filterResultTest());
+        addTestCase("the open code uses the appender", \openCodeTest());
+        addTestCase("the open code waits for a thread that uses the appender", \openThreadTest());
+        addTestCase("a line logged while another thread opens the appender", \openLogTest());
+        addTestCase("an error in the open code", \openErrorTest());
+        set_return_value(main());
+    }
+
+    #! Runs code in another thread; the queue gets an entry when it has ended: "ok" or the code of the error
+    private static Queue run(code<nothing()> c) {
+        Queue done();
+        background sub () {
+            string rv = "ok";
+            on_exit done.push(rv);
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+        }();
+        return done;
+    }
+
+    #! Runs code in another thread and waits for its end, so that a test fails and does not hang
+    private static string runWait(code<nothing()> c) {
+        return AppenderChangeCodeTest::run(c).get(Wait);
+    }
+
+    private static Logger newLogger(LoggerAppender appender) {
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        return logger;
+    }
+
+    private filterChangeTest() {
+        OpenAppender appender();
+        appender.open();
+        Logger logger = newLogger(appender);
+        int added = 0;
+        CodeFilter second(int sub () {
+            ++added;
+            return LoggerFilter::NEUTRAL;
+        });
+        *CodeFilter first;
+        first = new CodeFilter(int sub () {
+            appender.removeFilter(first);
+            appender.addFilter(second);
+            return LoggerFilter::NEUTRAL;
+        });
+        appender.addFilter(first);
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("one"); }));
+        # the event is filtered with the filters that it started with
+        assertEq(0, added);
+        assertEq((second,), appender.getFilters());
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("two"); }));
+        assertEq(1, added);
+        assertEq(("one", "two"), appender.lines);
+
+        appender.addFilter(new CodeFilter(int sub () {
+            appender.removeAllFilters();
+            return LoggerFilter::NEUTRAL;
+        }), True);
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("three"); }));
+        assertEq(2, added);
+        assertEq((), appender.getFilters());
+        assertEq(("one", "two", "three"), appender.lines);
+    }
+
+    private filterCloseTest() {
+        OpenAppender appender();
+        appender.open();
+        Logger logger = newLogger(appender);
+        appender.addFilter(new CodeFilter(int sub () {
+            appender.close();
+            return LoggerFilter::NEUTRAL;
+        }));
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("one"); }));
+        assertFalse(appender.isOpen());
+        int lines = appender.lines.size();
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("two"); }));
+        assertEq(lines, appender.lines.size(), "a closed appender logs nothing");
+    }
+
+    private filterThreadTest() {
+        OpenAppender appender();
+        appender.open();
+        Logger logger = newLogger(appender);
+        *string changed;
+        appender.addFilter(new CodeFilter(int sub () {
+            changed = changed ?? AppenderChangeCodeTest::runWait(nothing sub () {
+                appender.addFilter(new LoggerFilterLevel(LoggerLevel::ALL, LoggerLevel::OFF));
+            });
+            return LoggerFilter::NEUTRAL;
+        }));
+        logger.info("one");
+        assertEq("ok", changed);
+        assertEq(2, appender.getFilters().size());
+        assertEq(("one",), appender.lines);
+    }
+
+    private filterResultTest() {
+        OpenAppender appender();
+        appender.open();
+        Logger logger = newLogger(appender);
+        int result = LoggerFilter::DENY;
+        int next = 0;
+        appender.addFilter(new CodeFilter(int sub () { return result; }));
+        appender.addFilter(new CodeFilter(int sub () { ++next; return LoggerFilter::NEUTRAL; }));
+        logger.info("denied");
+        assertEq(0, next);
+        result = LoggerFilter::ACCEPT;
+        logger.info("accepted");
+        assertEq(0, next);
+        result = LoggerFilter::NEUTRAL;
+        logger.info("neutral");
+        assertEq(1, next);
+        assertEq(("accepted", "neutral"), appender.lines);
+
+        appender.addFilter(new CodeFilter(int sub () { throw "FILTER-ERROR"; }), True);
+        assertThrows("FILTER-ERROR", \logger.info(), "error");
+        assertEq(("accepted", "neutral"), appender.lines);
+        # the appender can be used after the error
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { appender.removeAllFilters(); }));
+        logger.info("after");
+        assertEq(("accepted", "neutral", "after"), appender.lines);
+    }
+
+    private openCodeTest() {
+        OpenAppender appender();
+        Logger logger = newLogger(appender);
+        *bool open;
+        appender.on_open = nothing sub () {
+            open = appender.isOpen();
+            # the appender is not open yet: the line is dropped
+            logger.info("dropped");
+            appender.addFilter(new LoggerFilterLevel(LoggerLevel::ALL, LoggerLevel::OFF));
+        };
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { appender.open(); }));
+        assertEq(False, open);
+        assertTrue(appender.isOpen());
+        assertEq(1, appender.getFilters().size());
+        logger.info("logged");
+        assertEq(("logged",), appender.lines);
+    }
+
+    private openThreadTest() {
+        OpenAppender appender();
+        *string used;
+        appender.on_open = nothing sub () {
+            used = AppenderChangeCodeTest::runWait(nothing sub () {
+                appender.addFilter(new LoggerFilterLevel(LoggerLevel::ALL, LoggerLevel::OFF));
+                appender.getFilters();
+            });
+        };
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { appender.open(); }));
+        assertEq("ok", used);
+        assertEq(1, appender.getFilters().size());
+    }
+
+    private openLogTest() {
+        OpenAppender appender();
+        Logger logger = newLogger(appender);
+        *Queue logged;
+        *string early;
+        appender.on_open = nothing sub () {
+            Queue calling();
+            logged = AppenderChangeCodeTest::run(nothing sub () {
+                calling.push(True);
+                logger.info("waits");
+            });
+            calling.get(Wait);
+            try {
+                early = logged.get(Watch);
+            } catch (hash<ExceptionInfo> ex) {
+                early = ex.err;
+            }
+        };
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { appender.open(); }));
+        assertEq("QUEUE-TIMEOUT", early, "the line waits for the end of open()");
+        assertEq("ok", logged.get(Wait));
+        assertEq(("waits",), appender.lines);
+    }
+
+    private openErrorTest() {
+        OpenAppender appender();
+        Logger logger = newLogger(appender);
+        appender.on_open = nothing sub () { throw "OPEN-ERROR"; };
+        assertThrows("OPEN-ERROR", \appender.open());
+        # as before, an error of the open code does not keep the appender closed
+        assertTrue(appender.isOpen());
+        assertEq("ok", AppenderChangeCodeTest::runWait(nothing sub () { logger.info("after"); }));
+        assertEq(("after",), appender.lines);
+    }
+}

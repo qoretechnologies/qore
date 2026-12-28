@@ -76,7 +76,8 @@ public:
     DLLLOCAL QoreObject* getQueue();
 
     //! Opens logging resources
-    /** Waits for a close() that is still running in another thread; does nothing in the thread that runs it
+    /** Waits for a close() that is still running in another thread; does nothing in the thread that runs it.  The open
+        event is processed without \c lock
     */
     DLLLOCAL void open(ExceptionSink* xsink);
 
@@ -204,6 +205,11 @@ protected:
     DLLLOCAL bool startChange(Change c);
     DLLLOCAL void endChange();
 
+    //! Waits until an open() that another thread runs has ended, so that an event logged meanwhile is not dropped
+    /** Called without \c lock held
+    */
+    DLLLOCAL void waitForOpen();
+
     //! Filter chain; referenced by the filters internal member, or here after the object is destroyed (owns_refs);
     //! changed only with values_m held (qore#8061)
     QoreLoggerVisitedField<QoreListNode*> filters;
@@ -257,9 +263,6 @@ protected:
 
     //! Set direct flags
     DLLLOCAL void setDirect(ExceptionSink* xsink);
-
-    //! Pushes the given event on the queue or calls @ref processEvent() in case of synchronous processing
-    DLLLOCAL bool pushEventLocked(ExceptionSink* xsink, int64 type, QoreValue params = QoreValue());
 
     // Pushes data on the queue
     DLLLOCAL bool pushQueueLocked(ExceptionSink* xsink, int64 type, const QoreValue params);
