@@ -6590,19 +6590,21 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
 
     #! Removes a broadcast that no longer waits for the client of the connection
     private:internal removeWaitingBroadcast(string key, int id) {
-        Mutex broadcast_lock_pin = broadcast_lock;
-        AutoLock al(broadcast_lock_pin);
-        *list<int> ids = waiting_broadcasts{key};
-        if (!ids) {
-            return;
-        }
-        ids = select ids, $1 != id;
-        if (ids) {
-            waiting_broadcasts{key} = ids;
-        } else {
-            remove waiting_broadcasts{key};
-        }
-        broadcast_cond.broadcast();
+        defer_thread_cancel(sub () {
+            Mutex broadcast_lock_pin = broadcast_lock;
+            AutoLock al(broadcast_lock_pin);
+            *list<int> ids = waiting_broadcasts{key};
+            if (!ids) {
+                return;
+            }
+            ids = select ids, $1 != id;
+            if (ids) {
+                waiting_broadcasts{key} = ids;
+            } else {
+                remove waiting_broadcasts{key};
+            }
+            broadcast_cond.broadcast();
+        });
     }
 
     #! Removes what a broadcast that ended early left behind

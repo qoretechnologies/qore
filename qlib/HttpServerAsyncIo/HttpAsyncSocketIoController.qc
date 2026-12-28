@@ -3975,9 +3975,9 @@ public class HttpAsyncSocketIoController {
         }
         # a listener whose accept operations cannot be made, as with verification flags or a certificate that are not
         # valid, is not kept, so that it can be added again
-        on_error {
+        on_error defer_thread_cancel(sub () {
             removeListenerIntern(lhash, listener, registration);
-        }
+        });
 
         # Submit N concurrent accept operations
         for (int i = 0; i < DefaultAcceptOps; ++i) {
@@ -5222,10 +5222,10 @@ public class HttpAsyncSocketIoController {
     private:internal closeUnsentConnection(string uh, Socket sock) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        {
+        defer_thread_cancel(sub () {
             AutoWriteLock al(m_pin);
             remove connections{uh};
-        }
+        });
         try { sock.close(); } catch () {}
     }
 
