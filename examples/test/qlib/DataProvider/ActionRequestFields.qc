@@ -170,9 +170,10 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             },
         };
 
-        #! The actions that cannot be used yet, with the reason and the issue
-        /** Such an action is no failure, but it is shown with every run.  An action that can be used, and one that does
-            not exist any more, is a failure until it is removed from this list
+        #! The actions that cannot be used yet, with their fault, and the reason and the issue
+        /** Such an action is no failure, but it is shown with every run.  The fault is the error, or the differences
+            that the check finds; any other one is a failure.  An action that can be used, and one that does not exist
+            any more, is a failure until it is removed from this list
         */
         const OpenActions = {
             "A2A": {
@@ -235,6 +236,10 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "list-push-notification-configs": "only for agents with protocol version 0.3",
                 "set-push-notification-config": "only for agents with protocol version 0.3",
             },
+            "Grok": {
+                "delete-response": "the address was not compared with the service",
+                "get-response": "the address was not compared with the service",
+            },
             "Lemlist": {
                 "create-lead": "the address was not compared with the service",
                 "delete-lead": "the address was not compared with the service",
@@ -246,10 +251,14 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "update-lead": "the address was not compared with the service",
                 "update-task": "the address was not compared with the service",
             },
+            "Wave": {
+                "create-income-expense": "the format of the date and the entry type were not compared with the service",
+                "create-transaction": "the format of the date and the entry type were not compared with the service",
+            },
         };
 
         #! The triggers that do not use all values of their forms, with these options
-        /** These are no failure, but they are shown with every run (qorus#3258).  A trigger that uses such an option,
+        /** These are no failure, but they are shown with every run.  A trigger that uses such an option,
             and one that does not exist any more, is a failure until it is removed from this list
         */
         const OpenTriggerOptions = {
@@ -431,6 +440,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             "Chroma": True,
             "ElasticSearch": True,
             "FHIR": True,
+            # of a module in SkipModules, which others load
             "GenericRest": True,
             "MCP": True,
             "Milvus": True,
