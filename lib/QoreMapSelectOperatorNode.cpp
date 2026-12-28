@@ -423,6 +423,9 @@ bool QoreFunctionalMapSelectIteratorOperator<StrictBoolean>::getNextImpl(ValueOp
 template <bool StrictBoolean>
 bool QoreFunctionalMapSelectOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (counts && cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return false;
+        }
         // get current value
         ValueOptionalRefHolder iv(xsink);
         if (f->getNext(iv, xsink))

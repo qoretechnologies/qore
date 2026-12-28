@@ -53,6 +53,20 @@ public:
    DLLLOCAL virtual bool singleIsResult() const {
       return false;
    }
+
+   //! Returns true if the iterator of the operator checks the limits of sandboxed code for the elements that it takes
+   /** Exactly one operator of a chain counts the elements of the source (QoreElementCancelCheck): one that takes its
+       elements from another operator leaves the count to that operator only if this function returns true there.
+       There is no default, so every operator has to answer (qore#10378)
+   */
+   DLLLOCAL virtual bool countsElements() const = 0;
+
+   //! Returns true if an operator with the given source has to count the elements itself
+   /** @param source the operator that gives the elements, or nullptr if the source is no functional operator
+   */
+   DLLLOCAL static bool mustCount(const FunctionalOperator* source) {
+      return !source || !source->countsElements();
+   }
 };
 
 #endif

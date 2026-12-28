@@ -418,6 +418,9 @@ bool QoreFunctionalMapIteratorOperator::getNextImpl(ValueOptionalRefHolder& val,
 }
 
 bool QoreFunctionalMapOperator::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
+    if (counts && cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+        return false;
+    }
     ValueOptionalRefHolder iv(xsink);
     if (f->getNext(iv, xsink))
         return true;

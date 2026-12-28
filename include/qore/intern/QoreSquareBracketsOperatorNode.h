@@ -123,6 +123,11 @@ protected:
 
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
 
+    //! The operator that takes the elements counts them; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return false;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 

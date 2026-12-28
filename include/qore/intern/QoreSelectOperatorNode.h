@@ -88,6 +88,11 @@ public:
         return rv;
     }
 
+    //! The iterator counts the elements or leaves it to its source; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return true;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
@@ -209,7 +214,7 @@ template <bool StrictBoolean>
 class QoreFunctionalSelectOperator : public FunctionalOperatorInterface {
 public:
     DLLLOCAL QoreFunctionalSelectOperator(const QoreSelectOperatorNode* s, FunctionalOperatorInterface* n_f)
-            : select(s), f(n_f) {
+            : select(s), f(n_f), counts(FunctionalOperator::mustCount(s->iterator_func)) {
     }
 
     DLLLOCAL ~QoreFunctionalSelectOperator() {
@@ -226,6 +231,9 @@ protected:
     const QoreSelectOperatorNode* select;
     FunctionalOperatorInterface* f;
     size_t index = 0;
+    //! counts the elements if the source does not
+    QoreElementCancelCheck cancel;
+    const bool counts;
 };
 
 #endif

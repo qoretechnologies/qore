@@ -30,8 +30,6 @@ hashdecl ElementCase {
     int stop = 100;
     #! the start of the description
     string prefix = "";
-    #! true if AST's source functional iterator does not check element limits (only IR/JIT/tiered/qcc check)
-    bool ir_only = False;
 }
 
 class OperatorElementLimitsTest inherits QUnit::Test {
@@ -138,7 +136,7 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "f_chain_first_map": <ElementCase>{"kind": "ints", "label": "first operator expression",
                 "value": string sub (int i) { return NT_NOTHING.toString(); }},
             "f_chain_map_drop0": <ElementCase>{"kind": "ints", "value": n, "label": "drop operator expression"},
-            "f_chain_selectors": <ElementCase>{"kind": "ints", "value": n, "label": Select, "ir_only": True},
+            "f_chain_selectors": <ElementCase>{"kind": "ints", "value": n, "label": Select},
             # iterator without a position (qore#10249)
             "f_map_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
             "f_select_nopos_iter": <ElementCase>{"kind": "nopos", "value": odd, "label": Select},
@@ -167,6 +165,38 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "t_own_closure": <ElementCase>{"kind": "ints", "value": n, "label": Map},
             "t_own_sum_closure": <ElementCase>{"kind": "ints", "value": sum, "label": Fold},
         };
+        # the source is an operator that counts no elements: the operator that takes them counts, and the exception names
+        # it (qore#10378)
+        foreach hash<auto> i in ({
+            "range": "num", "keys": "hash", "slice": "ints", "index": "ints", "multi": "ints", "neg": "ints",
+            "iter": "ints", "iter_int": "num",
+        }.pairIterator()) {
+            cases{"s_map_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": Map};
+            cases{"s_mapsel_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": Map};
+            cases{"s_select_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": Select};
+            cases{"s_foldl_" + i.key} = <ElementCase>{"kind": i.value, "value": sum, "label": Fold};
+            cases{"s_take_" + i.key} = <ElementCase>{"kind": i.value, "value": n, "label": "take operator expression"};
+        }
+        # the longest key; the elements of "iterate n" start with 0
+        cases.s_foldl_keys.value = string sub (int i) { return ("k" + i).size().toString(); };
+        cases.s_foldl_iter_int.value = string sub (int i) { return (i * (i - 1) / 2).toString(); };
+        cases += {
+            "s_void_range": <ElementCase>{"kind": "num", "value": n, "label": Map},
+            "s_hmap_range": <ElementCase>{"kind": "num", "value": n, "label": Map},
+            "s_foldr_range": <ElementCase>{"kind": "num", "value": sum, "label": Fold},
+            "s_first_range": <ElementCase>{"kind": "num", "label": "first operator expression",
+                "value": string sub (int i) { return NT_NOTHING.toString(); }},
+            "s_takewhile_range": <ElementCase>{"kind": "num", "value": n, "label": "takewhile operator expression"},
+            # in a chain, exactly one operator counts: the one that takes the elements from the source
+            "s_three": <ElementCase>{"kind": "num", "value": n, "label": Select},
+            # the elements read count, not those passed on
+            "s_reject_all": <ElementCase>{"kind": "num", "label": Select,
+                "value": string sub (int i) { return "0"; }},
+            # the elements of the list that a terminal operator gives
+            "s_terminal_list": <ElementCase>{"kind": "ints", "value": n, "label": "take operator expression"},
+            # the characters selected from a string are one value
+            "s_string": <ElementCase>{"kind": "text", "value": n},
+        };
         # code of trusted modules finishes, whoever calls it
         foreach string f in (Trusted) {
             cases{f} = <ElementCase>{"kind": "ints", "value": f =~ /native|sum/ ? sum : n};
@@ -174,14 +204,11 @@ class OperatorElementLimitsTest inherits QUnit::Test {
     }
 
     #! writes the list of the cases for a host and returns the lines that the host must print
-    private list<string> writeCases(string path, string mode) {
+    private list<string> writeCases(string path) {
         list<string> rv = ();
         string input;
         foreach hash<auto> i in (cases.pairIterator()) {
             hash<ElementCase> c = i.value;
-            if (c.ir_only && mode == "ast") {
-                continue;
-            }
             foreach int n in (Sizes) {
                 input += sprintf("%s %s %d\n", i.key, c.kind, n);
                 rv += sprintf("%s %d: %s", i.key, n, c.label && n >= c.stop
@@ -216,7 +243,7 @@ class OperatorElementLimitsTest inherits QUnit::Test {
     elementTest(string mode) {
         TmpDir tmp("qore-element-limits-");
         string path = tmp.path + DirSep + "cases.txt";
-        list<string> expected = writeCases(path, mode);
+        list<string> expected = writeCases(path);
         checkCases(expected, ExecModeHarness::run_stdout(command(mode, "case-host.q",
             quote(dir + DirSep + "own.q") + " " + quote(path)), ExecModeHarness::NativeCheck::None), mode);
     }
@@ -281,7 +308,7 @@ class OperatorElementLimitsTest inherits QUnit::Test {
         TmpDir tmp("qore-element-limits-qcc-");
         string p = realpath(tmp.path) + DirSep;
         string lib = realpath(libdir);
-        list<string> expected = writeCases(p + "cases.txt", "qcc");
+        list<string> expected = writeCases(p + "cases.txt");
         string env = sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s ", quote(lib), quote(lib),
             quote(p + ":" + (ENV.QORE_MODULE_DIR ?? "")));
         string out = ExecModeHarness::run_any(sprintf("%s%s --module -o %s %s", env, quote(qcc_bin),
