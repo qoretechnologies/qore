@@ -1932,6 +1932,17 @@
     limit for an integer outside of them; a @ref mapperintro "Mapper" copied the integer unchanged (see
     @ref dataprovider_v3_66 "DataProvider v3.66"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
 
+    @par The Output Time Zone of Date Types Applies to Dates
+    With the \c timezone option of a \c Mapper or \c TableMapper, or \c date.output_timezone, a date is written in that
+    zone, not its own: the same point in time, but the \c odbc driver stores another local time, also in \c DATE and
+    \c TIME columns.  Durations do not change.  Remove the option to keep the zone of the dates (see
+    @ref mapper_date_fields "date fields"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
+    @par Mapper Fields of the Types "*date", "softdate" and "*softdate"
+    These output fields work like type \c "date" now: numbers count the seconds from 1970-01-01 UTC, not local time;
+    text of a duration (\c "P1D"), text in another format than \c date_format and empty text raise \c TYPE-VALUE-ERROR;
+    empty text gives no value with \c empty_strings_to_nothing if optional (@ref mapper_date_fields "details"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
     @par Mapper Checks Fields That Name an Input Field With the Same Name
     A mapping such as <tt>"count": {"name": "count", "type": "int"}</tt> or <tt>"count": "count"</tt> copied the value
     without any check; now its type, length, default and \c mand apply as for every other field, and wrong data raises

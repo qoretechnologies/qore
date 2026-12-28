@@ -2438,6 +2438,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       string options \c string.encoding and \c string.empty_to_nothing had no effect there if they were set after the
       type was created, and the integer options \c number.min and \c number.max had none at all
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the option \c date.output_timezone of a date type applies to every date that is written to the type; a
+      @ref mapperintro "Mapper" and the date columns of \c SqlUtil kept the time zone of the date, so
+      that a \c TableMapper with a time zone for the output did not use it (see @ref porting_3_0); a duration (a
+      relative date) has no time zone and is not changed, where the type made a date in 1970 of it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the date types keep the fraction of a second of a \c float or \c number value, to the microsecond; it was dropped
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
     - added @ref DataProvider::AbstractDataProviderType::getValueTypeCodes()
       "AbstractDataProviderType::getValueTypeCodes()", the types of the values that a type has, also if its options
       convert them; a search condition on a string field with the option \c string.encoding is no longer refused, and a

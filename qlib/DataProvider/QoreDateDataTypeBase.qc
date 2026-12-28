@@ -34,7 +34,7 @@ public class QoreDateDataTypeBase inherits QoreDataType {
         const hash<string, hash<DataProviderTypeOptionInfo>> SupportedOptions = {
             "date.output_timezone": <DataProviderTypeOptionInfo>{
                 "type": "object<TimeZone>",
-                "desc": "the time zone to use when writing to the type",
+                "desc": "the time zone to use when writing to the type; durations are not changed",
             },
         };
 
@@ -59,13 +59,18 @@ public class QoreDateDataTypeBase inherits QoreDataType {
             throw "TYPE-ERROR", sprintf("cannot create a %s object from type %y", self.className(),
                 type.getName());
         }
-        # translations are performed on date types if there is an output_timezone
-        if (options.output_timezone) {
-            remove base_type_hash{NT_DATE};
-        }
         # set the input timezone option unconditionally
         if (!options."date.input_timezone") {
             self.options."date.input_timezone" = TimeZone::get();
+        }
+    }
+
+    #! sets the given option without any validation of the option
+    private setOptionIntern(string opt, auto value) {
+        QoreDataType::setOptionIntern(opt, value);
+        # dates are converted if there is an output time zone
+        if (opt == "date.output_timezone") {
+            setBaseTypeDirect(!value);
         }
     }
 
@@ -101,7 +106,14 @@ public class QoreDateDataTypeBase inherits QoreDataType {
                         getName(), value.type());
                 }
                 try {
-                    value = options."date.input_timezone".date(value, options."date.format");
+                    if (value.typeCode() == NT_FLOAT || value.typeCode() == NT_NUMBER) {
+                        # TimeZone::date() takes whole seconds: the fraction is given as microseconds
+                        int seconds = value.toInt();
+                        value = options."date.input_timezone".date(seconds,
+                            round((value - seconds) * 1000000).toInt());
+                    } else {
+                        value = options."date.input_timezone".date(value, options."date.format");
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     # text that is not a date is a refused value, as non-numeric text is for the soft numeric types
                     if (ex.err != "INVALID-DATE") {
@@ -112,8 +124,9 @@ public class QoreDateDataTypeBase inherits QoreDataType {
                 }
             }
 
-            # convert to the output TimeZone if necessary
-            if (options."date.output_timezone") {
+            # convert to the output TimeZone if necessary; a duration has no time zone, and TimeZone::date() would make
+            # an absolute date of it
+            if (options."date.output_timezone" && value.absolute()) {
                 value = options."date.output_timezone".date(value);
             }
             checkConstraints(value);
