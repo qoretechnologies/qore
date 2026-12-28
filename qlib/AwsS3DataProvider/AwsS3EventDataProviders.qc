@@ -64,15 +64,13 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
     #! Creates the object from an AwsRestClientIo
     constructor(AwsRestClient::AwsRestClientIo rest, bool path_style = True, *hash<auto> options)
             : AwsS3DataProviderBase(rest, path_style),
-              AbstractTimestampWatchDataProvider(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval), options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = CommonWatchOptions)
             : AwsS3DataProviderBase(options, con_opts),
-              AbstractTimestampWatchDataProvider(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval), options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! The upstream ordering is not relied on

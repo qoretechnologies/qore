@@ -129,18 +129,14 @@ public class UnstructuredJobWatchDataProvider inherits DataProvider::AbstractDat
 
     #! Creates the object from a client and options
     constructor(*UnstructuredRestClient::UnstructuredPlatformRestClientIo rest, *hash<auto> options)
-            : AbstractTimestampWatchDataProvider(
-                max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                options.start_date) {
+            : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         self.rest = rest;
         workflow_id = options.workflow_id;
     }
 
     #! Creates the object from options alone
     constructor(*hash<auto> options)
-            : AbstractTimestampWatchDataProvider(
-                max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                options.start_date) {
+            : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         rest = options.platformclient;
         workflow_id = options.workflow_id;
     }

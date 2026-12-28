@@ -1,0 +1,215 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class WatchDataProviderOptionsTest
+
+#! A watch provider that polls without an order
+class PlainWatch inherits DataProvider::AbstractWatchDataProviderBase {
+    public {
+        const DefaultInterval = 60;
+        const MinInterval = 15;
+    }
+
+    constructor(*hash<auto> options) : AbstractWatchDataProviderBase(options, DefaultInterval, MinInterval) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private pollOnce() {
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+}
+
+#! A watch provider with the shared template for an ordered feed
+class OrderedWatch inherits DataProvider::AbstractOrderedWatchDataProvider {
+    constructor(*hash<auto> options) : AbstractOrderedWatchDataProvider(options, PlainWatch::DefaultInterval,
+            PlainWatch::MinInterval) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        return ();
+    }
+
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return False;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+    }
+
+    private advanceWatchCursor(hash<WatchItemInfo> item) {
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+
+    private logWatchInfo(string fmt, ...) {
+    }
+}
+
+#! A watch provider whose cursor is a time
+class TimestampWatch inherits DataProvider::AbstractTimestampWatchDataProvider {
+    constructor(*hash<auto> options) : AbstractTimestampWatchDataProvider(options, PlainWatch::DefaultInterval,
+            PlainWatch::MinInterval) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private list<hash<auto>> fetchRecords(date since) {
+        return ();
+    }
+
+    private string getTimestampField() {
+        return "created";
+    }
+
+    private string getIdField() {
+        return "id";
+    }
+
+    string getEventName() {
+        return "created";
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+
+    private logWatchInfo(string fmt, ...) {
+    }
+}
+
+public class WatchDataProviderOptionsTest inherits QUnit::Test {
+    constructor() : Test("WatchDataProviderOptions", "1.0") {
+        addTestCase("the options of the constructor", \constructorOptionsTest());
+        addTestCase("the values of the action", \actionValuesTest());
+        addTestCase("an option goes before the value of the action", \optionFirstTest());
+        set_return_value(main());
+    }
+
+    #! Returns one provider of each kind
+    private static list<AbstractWatchDataProviderBase> getProviders(*hash<auto> options) {
+        return (new PlainWatch(options), new OrderedWatch(options), new TimestampWatch(options));
+    }
+
+    constructorOptionsTest() {
+        foreach hash<auto> i in ((
+            {"interval": 60},
+            {"options": {}, "interval": 60},
+            {"options": {"poll_interval": NOTHING}, "interval": 60},
+            {"options": {"poll_interval": 300}, "interval": 300},
+            {"options": {"poll_interval": "300"}, "interval": 300},
+            {"options": {"poll_interval": 15}, "interval": 15},
+            # a shorter interval is raised to the shortest one
+            {"options": {"poll_interval": 14}, "interval": 15},
+            {"options": {"poll_interval": 0}, "interval": 15},
+            {"options": {"poll_interval": -1}, "interval": 15},
+        )) {
+            foreach AbstractWatchDataProviderBase prov in (WatchDataProviderOptionsTest::getProviders(i.options)) {
+                assertEq(i.interval, prov.getPollIntervalSeconds(), sprintf("%s: %y", prov.className(), i.options));
+            }
+        }
+
+        date before = now_us();
+        TimestampWatch no_date({});
+        assertEq(True, no_date.getLastCheck() >= before);
+        assertEq({"start_date": NOTHING}, no_date.getWatchStreamIdentity());
+
+        TimestampWatch with_date({"start_date": 2026-01-02T03:04:05Z});
+        assertEq(2026-01-02T03:04:05Z, with_date.getLastCheck());
+        assertEq({"start_date": 2026-01-02T03:04:05Z}, with_date.getWatchStreamIdentity());
+
+        assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () {
+            new TimestampWatch({"start_date": 1D});
+        });
+    }
+
+    actionValuesTest() {
+        foreach hash<auto> i in ((
+            {"values": {"poll_interval": 300}, "interval": 300},
+            {"values": {"poll_interval": "300"}, "interval": 300},
+            {"values": {"poll_interval": 1}, "interval": 15},
+            # an empty field of a form
+            {"values": {"poll_interval": NOTHING}, "interval": 60},
+            {"values": {"poll_interval": NULL}, "interval": 60},
+            {"values": {"poll_interval": ""}, "interval": 60},
+            {"values": {"other": 300}, "interval": 60},
+            # not the values of a form
+            {"values": 300, "interval": 60},
+        )) {
+            DataProviderDataContextHelper dch(i.values);
+            foreach *hash<auto> options in ((NOTHING, {}, {"poll_interval": NOTHING}, {"other": 1})) {
+                foreach AbstractWatchDataProviderBase prov in (WatchDataProviderOptionsTest::getProviders(options)) {
+                    assertEq(i.interval, prov.getPollIntervalSeconds(), sprintf("%s: %y, options: %y",
+                        prov.className(), i.values, options));
+                }
+            }
+        }
+        # outside the action
+        assertEq(60, (new PlainWatch()).getPollIntervalSeconds());
+
+        foreach auto value in ((2026-01-02T03:04:05Z, "2026-01-02T03:04:05Z")) {
+            DataProviderDataContextHelper dch({"start_date": value});
+            TimestampWatch watch();
+            assertEq(2026-01-02T03:04:05Z, watch.getLastCheck());
+            # another start date is another feed
+            assertEq({"start_date": 2026-01-02T03:04:05Z}, watch.getWatchStreamIdentity());
+        }
+        foreach auto value in ((NOTHING, NULL, "")) {
+            DataProviderDataContextHelper dch({"start_date": value});
+            date before = now_us();
+            TimestampWatch watch();
+            assertEq(True, watch.getLastCheck() >= before, sprintf("%y", value));
+            assertEq({"start_date": NOTHING}, watch.getWatchStreamIdentity());
+        }
+        {
+            DataProviderDataContextHelper dch({"start_date": 1D});
+            assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () { new TimestampWatch(); });
+        }
+    }
+
+    optionFirstTest() {
+        DataProviderDataContextHelper dch({"poll_interval": 300, "start_date": 2026-01-02Z});
+        foreach AbstractWatchDataProviderBase prov in
+                (WatchDataProviderOptionsTest::getProviders({"poll_interval": 90})) {
+            assertEq(90, prov.getPollIntervalSeconds(), prov.className());
+        }
+        TimestampWatch watch({"start_date": 2025-06-07Z});
+        assertEq(2025-06-07Z, watch.getLastCheck());
+        assertEq(300, watch.getPollIntervalSeconds());
+
+        # the constructor with the interval does not use the values of the action
+        assertEq(30, (new FixedWatch()).getPollIntervalSeconds());
+    }
+}
+
+#! A watch provider with a fixed interval
+class FixedWatch inherits DataProvider::AbstractWatchDataProviderBase {
+    constructor() : AbstractWatchDataProviderBase(30) {
+    }
+
+    destructor() {
+        stopEventsIntern();
+    }
+
+    private pollOnce() {
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+    }
+}

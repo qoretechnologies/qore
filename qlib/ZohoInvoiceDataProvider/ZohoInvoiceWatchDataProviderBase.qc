@@ -50,8 +50,7 @@ public class ZohoInvoiceWatchDataProviderBase inherits ZohoInvoiceDataProviderBa
     #! Creates the object with a REST client
     constructor(ZohoInvoiceRestClient::ZohoInvoiceRestClientIo rest, *hash<auto> options)
             : ZohoInvoiceDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread

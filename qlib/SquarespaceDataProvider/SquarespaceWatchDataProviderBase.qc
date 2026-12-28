@@ -50,8 +50,7 @@ public class SquarespaceWatchDataProviderBase inherits SquarespaceDataProviderBa
     #! Creates the object with a REST client
     constructor(SquarespaceRestClient::SquarespaceRestClientIo rest, *hash<auto> options)
             : SquarespaceDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread

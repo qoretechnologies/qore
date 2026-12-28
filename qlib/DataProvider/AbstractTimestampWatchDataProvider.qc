@@ -95,6 +95,44 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         @throw WATCH-CHECKPOINT-ERROR the start date is a relative date/time value
     */
     constructor(int poll_interval_secs, *date start_date) : AbstractOrderedWatchDataProvider(poll_interval_secs) {
+        setStartDate(start_date);
+    }
+
+    #! Creates the object with the polling interval and the start date of its options
+    /** The options are \c poll_interval and \c start_date.  An option that is not given is taken from the values of
+        the action that the provider is made for (see @ref DataProviderDataContextHelper), so a trigger works as its
+        form says.
+
+        @param options the options that the provider was created with
+        @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
+        @param min_interval_secs the shortest polling interval in seconds; a shorter one is raised to it
+
+        @throw WATCH-CHECKPOINT-ERROR the start date is a relative date/time value
+
+        @par Example
+        @code{.py}
+constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+        : AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
+}
+        @endcode
+
+        @since DataProvider 3.63
+    */
+    constructor(*hash<auto> options, int default_interval_secs, int min_interval_secs)
+            : AbstractOrderedWatchDataProvider(options, default_interval_secs, min_interval_secs) {
+        *softdate start_date = options.start_date;
+        if (!exists start_date) {
+            auto value = DataProviderDataContextHelper::getHash().start_date;
+            # the value of a form can be empty
+            if (value.val()) {
+                start_date = value;
+            }
+        }
+        setStartDate(start_date);
+    }
+
+    #! Sets the position where the feed is entered
+    private setStartDate(*date start_date) {
         if (exists start_date && !start_date.absolute()) {
             throw "WATCH-CHECKPOINT-ERROR", sprintf("the watch start date must be an absolute date/time value; got "
                 "%y", start_date);

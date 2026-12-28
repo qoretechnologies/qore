@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.63
 %requires(reexport) ConstantContactRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module ConstantContactDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Constant Contact email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1575,6 +1575,9 @@ module ConstantContactDataProvider {
       the data provider factory for Constant Contact
 
     @section constantcontactdataproviderrelnotes Release Notes
+
+    @subsection constantcontactdataproviderv1_6 ConstantContactDataProvider v1.6
+    - the triggers use the poll interval of their form; before, they always used the default interval
 
     @subsection constantcontactdataproviderv1_5 ConstantContactDataProvider v1.5
     - the actions \c import-contacts and \c export-contacts have the paths of their data providers, so that they can be

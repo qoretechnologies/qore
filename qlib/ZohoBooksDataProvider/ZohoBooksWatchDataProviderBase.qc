@@ -53,8 +53,7 @@ public class ZohoBooksWatchDataProviderBase inherits ZohoBooksDataProviderBase,
     #! Creates the object with a REST client
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest, *hash<auto> options)
             : ZohoBooksDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread

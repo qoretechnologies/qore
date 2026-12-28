@@ -90,16 +90,14 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
     #! Creates the object from a RestClientIo client
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             : GoogleDriveDataProviderBase(rest),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
+              AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
         setWatchOptions(options);
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = CommonWatchOptions)
             : GoogleDriveDataProviderBase(options, con_opts),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
+              AbstractWatchDataProviderBase(options, DefaultPollInterval, MinPollInterval) {
         setWatchOptions(options);
     }
 

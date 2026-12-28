@@ -53,8 +53,7 @@ public class ZohoInventoryWatchDataProviderBase inherits ZohoInventoryDataProvid
     #! Creates the object with a REST client
     constructor(ZohoInventoryRestClient::ZohoInventoryRestClientIo rest, *hash<auto> options)
             : ZohoInventoryDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread

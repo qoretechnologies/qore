@@ -47,33 +47,15 @@ public class TableauPollEventDataProviderBase inherits TableauDataProviderBase,
         };
     }
 
-    private {
-        #! Poll interval in seconds
-        int poll_secs;
-
-        #! Start date for filtering
-        date start_date;
-    }
-
     #! Creates the object with a REST client
     constructor(TableauRestClient::TableauRestClientIo rest, *hash<auto> options)
             : TableauDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(TableauPollEventDataProviderBase::getPollInterval(options),
-                  options.start_date) {
-        poll_secs = TableauPollEventDataProviderBase::getPollInterval(options);
-        if (options.start_date) {
-            start_date = options.start_date;
-        }
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread
     destructor() {
         stopEventsIntern();
-    }
-
-    #! Returns the effective poll interval in seconds
-    private static int getPollInterval(*hash<auto> options) {
-        return max(options.poll_interval ?? DefaultPollInterval, MinPollInterval);
     }
 
     #! The upstream ordering is not relied on; records are ordered by timestamp before delivery

@@ -61,8 +61,7 @@ public class FreshBooksWatchDataProviderBase inherits FreshBooksDataProviderBase
     #! Creates the object with a REST client
     constructor(FreshBooksRestClient::FreshBooksRestClientIo rest, *hash<auto> options)
             : FreshBooksDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
         if (options.account_id.val()) {
             watch_account_id = options.account_id.toString();
         }

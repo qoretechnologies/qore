@@ -50,8 +50,7 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
     #! Creates the object with a REST client
     constructor(BigCommerceRestClient::BigCommerceRestClientIo rest, *hash<auto> options)
             : BigCommerceDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread
