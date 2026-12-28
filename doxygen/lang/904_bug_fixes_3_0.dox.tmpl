@@ -2240,6 +2240,9 @@
 
     @section bug_fixes_3_0_data_providers Data Providers, Connections and File Locations
 
+    - a data provider search with the option \c limit set to 0 returns no records with every provider; providers that
+      take 0 as no limit returned all records (see @ref dataproviderintro "DataProvider" 3.65;
+      <a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
     - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
       DataProvider 3.31, RestSchemaValidator 2.10, OpenApi3 1.6, Swagger 2.13, AsyncApi 1.1, RestClient 2.18,

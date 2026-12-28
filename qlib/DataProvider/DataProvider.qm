@@ -2437,6 +2437,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"
       keep the location and the argument of the original exception; the descriptions of the expressions \c encrypt and
       \c decrypt name the cipher \c "aes256" as it must be given
+    - a search with the option \c limit set to 0 returns no records and sends no query with every provider; providers
+      that take 0 as no limit returned all records
+      (<a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
+    - the expressions \c in and \c notIn are faster with long lists of numbers: they convert the compared value once
+      (<a href="https://github.com/qoretechnologies/qore/issues/10228">issue 10228</a>)
 
     @section dataprovider_v3_64 DataProvider v3.64
     - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
