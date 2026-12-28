@@ -1276,20 +1276,8 @@
           "message": "Spustiť pri vytvorení zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.desc": {
-          "source": "Fires when a new datasource is created in Tableau. Uses webhooks to detect events.",
-          "message": "Spustí sa, keď sa v Tableau vytvorí nový zdroj údajov. Na detekciu udalostí používa webhooky."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Interval sledovania"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové udalosti (minimálne 30 sekúnd)"
+          "source": "Fires when a new datasource is created in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
+          "message": "Spustí sa, keď sa v Tableau vytvorí nový zdroj údajov. Vyžaduje pripojenie správcu lokality alebo servera; Tableau odosiela udalosti na tento server pomocou HTTPS."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.display_name": {
           "source": "Datasource deleted",
@@ -1300,20 +1288,8 @@
           "message": "Spustiť pri odstránení zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.desc": {
-          "source": "Fires when a datasource is deleted in Tableau. Uses webhooks to detect events.",
-          "message": "Spustí sa pri odstránení zdroja údajov v Tableau. Na detekciu udalostí používa webhooky."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Interval sledovania"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové udalosti (minimálne 30 sekúnd)"
+          "source": "Fires when a datasource is deleted in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
+          "message": "Spustí sa pri odstránení zdroja údajov v Tableau. Vyžaduje pripojenie správcu lokality alebo servera; Tableau odosiela udalosti na tento server pomocou HTTPS."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.display_name": {
           "source": "Datasource updated",
@@ -1324,20 +1300,8 @@
           "message": "Spustiť pri aktualizácii zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.desc": {
-          "source": "Fires when a datasource is updated in Tableau. Uses webhooks to detect events.",
-          "message": "Spustí sa, keď sa v Tableau aktualizuje zdroj údajov. Na detekciu udalostí používa webhooky."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Interval sledovania"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové udalosti (minimálne 30 sekúnd)"
+          "source": "Fires when a datasource is updated in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
+          "message": "Spustí sa, keď sa v Tableau aktualizuje zdroj údajov. Vyžaduje pripojenie správcu lokality alebo servera; Tableau odosiela udalosti na tento server pomocou HTTPS."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.display_name": {
           "source": "Datasource refresh started",
@@ -1348,20 +1312,8 @@
           "message": "Spustiť pri začatí obnovenia zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.desc": {
-          "source": "Fires when a datasource extract refresh starts in Tableau. Uses webhooks to detect events.",
-          "message": "Spustí sa pri spustení obnovenia extraktu zdroja údajov v Tableau. Na detekciu udalostí používa webhooky."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Interval sledovania"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové udalosti (minimálne 30 sekúnd)"
+          "source": "Fires when a datasource extract refresh starts in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
+          "message": "Spustí sa pri spustení obnovenia extraktu zdroja údajov v Tableau. Vyžaduje pripojenie správcu lokality alebo servera; Tableau odosiela udalosti na tento server pomocou HTTPS."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.display_name": {
           "source": "Datasource refresh succeeded",
@@ -1372,20 +1324,8 @@
           "message": "Spustiť pri úspešnom obnovení zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.desc": {
-          "source": "Fires when a datasource extract refresh succeeds in Tableau. Uses webhooks to detect events.",
-          "message": "Spustí sa pri úspešnom obnovení extraktu zdroja údajov v Tableau. Na detekciu udalostí používa webhooky."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Interval sledovania"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové udalosti (minimálne 30 sekúnd)"
+          "source": "Fires when a datasource extract refresh succeeds in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
+          "message": "Spustí sa pri úspešnom obnovení extraktu zdroja údajov v Tableau. Vyžaduje pripojenie správcu lokality alebo servera; Tableau odosiela udalosti na tento server pomocou HTTPS."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.display_name": {
           "source": "Datasource refresh failed",
@@ -1396,20 +1336,8 @@
           "message": "Spustiť pri zlyhaní obnovenia zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.desc": {
-          "source": "Fires when a datasource extract refresh fails in Tableau. Uses webhooks to detect events.",
-          "message": "Spustí sa pri zlyhaní obnovenia extraktu zdroja údajov v Tableau. Na detekciu udalostí používa webhooky."
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "Interval sledovania"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Interval dopytovania v sekundách"
-        },
-        "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new events (minimum 30 seconds)",
-          "message": "Ako často kontrolovať nové udalosti (minimálne 30 sekúnd)"
+          "source": "Fires when a datasource extract refresh fails in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
+          "message": "Spustí sa pri zlyhaní obnovenia extraktu zdroja údajov v Tableau. Vyžaduje pripojenie správcu lokality alebo servera; Tableau odosiela udalosti na tento server pomocou HTTPS."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.display_name": {
           "source": "New datasource",

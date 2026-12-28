@@ -56,6 +56,12 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         int expire_session;
         #! the number of requests still to be answered with 429 Too Many Requests
         int rate_limited;
+        #! the answer to a request for a new webhook, if it is not a new webhook
+        *hash<HttpResponseInfo> webhook_response;
+        #! the IDs of the webhooks that exist
+        hash<string, bool> webhooks = {};
+        #! the number of webhooks created
+        int webhook_count;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -99,6 +105,28 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"error": {"summary": "Resource Not Found", "code": "404002"}}),
             };
         }
+        if (hdr.path =~ /\/webhooks$/ && hdr.method == "POST") {
+            if (webhook_response) {
+                return webhook_response;
+            }
+            string id = "webhook-" + ++webhook_count;
+            webhooks{id} = True;
+            return <HttpResponseInfo>{
+                "code": 201,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"webhook": requests.last().body.webhook + {"id": id}}),
+            };
+        }
+        if (*string id = (hdr.path =~ x/\/webhooks\/([^\/]+)$/)[0]) {
+            if (hdr.method != "DELETE" || !remove webhooks{id}) {
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"error": {"summary": "Resource Not Found", "code": "404038"}}),
+                };
+            }
+            return <HttpResponseInfo>{"code": 204};
+        }
         if (hdr.method == "POST") {
             return <HttpResponseInfo>{
                 "code": 201,
@@ -114,6 +142,18 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
                 "projects": {"project": ({"id": "p1", "name": "Default"},)},
             }),
         };
+    }
+}
+
+#! An observer that keeps the events of a trigger
+class EventObserver inherits DataProvider::Observer {
+    public {
+        #! the events received
+        list<hash<auto>> events = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events += {"id": event_id, "data": data_};
     }
 }
 
@@ -156,6 +196,12 @@ public class TableauDataProviderTest inherits QUnit::Test {
         #! Logger for verbose output
         Logger logger;
 
+        #! What a trigger asked for when it got an address for its events
+        *hash<auto> endpoint;
+
+        #! The addresses for events that were removed
+        list<string> removed_endpoints = ();
+
         #! Custom command-line options
         const MyOpts = Opts + {
             "subdomain": "d,subdomain=s",
@@ -183,6 +229,8 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("child provider tests", \childProviderTests());
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("trigger example data tests", \triggerExampleDataTests());
+        addTestCase("webhook trigger tests", \webhookTriggerTests());
+        addTestCase("refused webhook tests", \refusedWebhookTests());
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
@@ -801,6 +849,215 @@ public class TableauDataProviderTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    #! Starts a local Tableau server and returns its handler, a data provider for it, and the server
+    private hash<auto> startTableau() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeTableauHandler handler();
+        server.setHandler("tableau", "", NOTHING, handler);
+        server.setDefaultHandler("tableau", handler);
+        return {
+            "server": server,
+            "handler": handler,
+            "provider": new TableauDataProvider::TableauDataProvider(new TableauRestClient::TableauRestClientIo({
+                "url": "http://127.0.0.1:" + port + "/api/3.27",
+                "token_name": "pat-name",
+                "token_secret": "pat-secret",
+            })),
+        };
+    }
+
+    #! Registers the functions that give a trigger an address for its events
+    /** They can be registered only once, so the state is kept in the object
+    */
+    private registerWebhookFunctions() {
+        remove endpoint;
+        removed_endpoints = ();
+        if (!DataProviderWebhook::hasWebhookSupport()) {
+            DataProviderWebhook::registerWebhookApis(
+                hash<auto> sub (hash<auto> config) {
+                    endpoint = config;
+                    return {"url": "https://qore.example.com/hooks/1", "ctx": "ctx-1"};
+                },
+                sub (hash<auto> info) {
+                    removed_endpoints += info.url;
+                }
+            );
+        }
+    }
+
+    #! The triggers create a webhook, report its events, and delete it again
+    webhookTriggerTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+
+        foreach hash<auto> i in (EventNameToTableauType.pairIterator()) {
+            tableau.handler.requests = ();
+            removed_endpoints = ();
+            object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx(i.key);
+            EventObserver observer();
+            trigger.registerObserver(observer);
+            assertEq(0, tableau.handler.webhooks.size(), i.key + ": no webhook before the start");
+            trigger.observersReady();
+
+            # the request is as in the documentation of Tableau's REST API ("Notifications Methods")
+            hash<auto> request = tableau.handler.requests.last();
+            assertEq("POST", request.method, i.key);
+            assertEq("api/3.27/sites/site-1/webhooks", request.path, i.key);
+            assertEq(("webhook",), keys request.body, i.key);
+            hash<auto> webhook = request.body.webhook;
+            assertEq(("event", "name", "webhook-destination"), sort(keys webhook), i.key);
+            assertEq(i.value, webhook.event, i.key);
+            assertRegex("^Qore " + i.key + " [a-zA-Z0-9]{12}$", webhook.name, i.key);
+            assertEq({"webhook-destination-http": {"method": "POST", "url": "https://qore.example.com/hooks/1"}},
+                webhook."webhook-destination", i.key);
+            assertEq(1, tableau.handler.webhooks.size(), i.key + ": one webhook");
+            assertEq("POST", endpoint.method, i.key);
+
+            # an event as in the documentation of Tableau's webhooks ("Trigger Events and Payload")
+            hash<auto> payload = parse_json(make_json({
+                "resource": i.key =~ /refresh/ ? "EXTRACTS" : "DATASOURCE",
+                "event_type": i.value,
+                "resource_name": "Sales",
+                "site_luid": "site-1",
+                "resource_luid": "ds-1",
+                "created_at": "2018-11-15T17:14:45Z",
+            }));
+            endpoint.callback(payload);
+            assertEq(1, observer.events.size(), i.key + ": the event is reported");
+            assertEq(i.key, observer.events[0].id);
+            assertEq(payload + {"created_at": 2018-11-15T17:14:45Z}, observer.events[0].data, i.key);
+            AbstractDataProviderType type = trigger.getEventTypes(){i.key}.type;
+            assertEq(observer.events[0].data, type.acceptsValue(observer.events[0].data), i.key + ": as declared");
+
+            # the example of the trigger looks like an event
+            assertEq(payload.resource, trigger.getExampleEventData(i.key).resource, i.key);
+            assertEq(sort(keys payload), sort(keys trigger.getExampleEventData(i.key)), i.key);
+
+            # Tableau can send an event again; for updates it does not say if the time is the one of the update
+            endpoint.callback(payload);
+            assertEq(i.key == "datasource-updated" ? 2 : 1, observer.events.size(), i.key + ": the event sent again");
+            int count = observer.events.size();
+            endpoint.callback(payload + {"created_at": "2018-11-15T17:14:46Z"});
+            assertEq(++count, observer.events.size(), i.key + ": another event of the same datasource");
+            endpoint.callback(payload + {"resource_luid": "ds-2"});
+            assertEq(++count, observer.events.size(), i.key + ": an event of another datasource");
+
+            # nothing else is reported
+            endpoint.callback(payload + {"event_type": "WorkbookCreated", "resource_luid": "ds-3"});
+            endpoint.callback(payload + {"site_luid": "site-2", "resource_luid": "ds-3"});
+            endpoint.callback(payload - "site_luid" + {"resource_luid": "ds-3"});
+            endpoint.callback({});
+            assertEq(count, observer.events.size(), i.key + ": other events are ignored");
+
+            # a time that cannot be read does not lose the event
+            endpoint.callback(payload + {"created_at": "?", "resource_luid": "ds-4"});
+            assertEq(++count, observer.events.size(), i.key + ": an event without a readable time");
+            assertFalse(observer.events.last().data.hasKey("created_at"), i.key);
+
+            trigger.stopEvents();
+            request = tableau.handler.requests.last();
+            assertEq("DELETE", request.method, i.key);
+            assertRegex("^api/3.27/sites/site-1/webhooks/webhook-[0-9]+$", request.path, i.key);
+            assertEq(0, tableau.handler.webhooks.size(), i.key + ": the webhook is deleted");
+            assertEq(("https://qore.example.com/hooks/1",), removed_endpoints, i.key);
+
+            # stopping again does nothing
+            count = tableau.handler.requests.size();
+            trigger.stopEvents();
+            assertEq(count, tableau.handler.requests.size(), i.key);
+            assertEq(1, removed_endpoints.size(), i.key);
+
+            # the trigger can be started again, and deletes its webhook with the object
+            trigger.observersReady();
+            assertEq(1, tableau.handler.webhooks.size(), i.key + ": started again");
+            delete trigger;
+            assertEq(0, tableau.handler.webhooks.size(), i.key + ": deleted with the trigger");
+            assertEq(2, removed_endpoints.size(), i.key);
+        }
+
+        # a webhook that somebody deleted in Tableau does not keep the trigger from stopping
+        object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx("datasource-created");
+        trigger.observersReady();
+        tableau.handler.webhooks = {};
+        removed_endpoints = ();
+        trigger.stopEvents();
+        assertEq(("https://qore.example.com/hooks/1",), removed_endpoints);
+
+        # only the events that were reported last are remembered
+        EventObserver observer();
+        trigger.registerObserver(observer);
+        trigger.observersReady();
+        hash<auto> payload = {"event_type": "DatasourceCreated", "site_luid": "site-1"};
+        int max = TableauWebhookEventDataProviderBase::MaxSeenEvents;
+        map endpoint.callback(payload + {"resource_luid": "ds-" + $1}), xrange(0, max + 1);
+        int reported = observer.events.size();
+        assertGt(max - 1, reported);
+        endpoint.callback(payload + {"resource_luid": "ds-" + max});
+        assertEq(reported, observer.events.size(), "the last event is remembered");
+        endpoint.callback(payload + {"resource_luid": "ds-0"});
+        assertEq(reported + 1, observer.events.size(), "the first event is not remembered anymore");
+        trigger.stopEvents();
+
+        # the forms have no option that has no effect
+        hash<string, hash<DataProviderActionInfo>> actions = map {$1.action: $1},
+            DataProviderActionCatalog::getActions(TableauDataProvider::AppName);
+        map assertFalse((actions{$1}.options ?? {}).hasKey("poll_interval"), $1), keys EventNameToTableauType;
+        assertTrue(actions."watch-projects".options.hasKey("poll_interval"));
+    }
+
+    #! A trigger whose webhook is refused does not start, and says why
+    refusedWebhookTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx("datasource-created");
+
+        tableau.handler.webhook_response = <HttpResponseInfo>{
+            "code": 403,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"error": {
+                "summary": "Forbidden",
+                "detail": "The user is not an administrator",
+                "code": "403157",
+            }}),
+        };
+        assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: The user is not an administrator "
+            "\\(code: 403157\\).*administrator.*HTTPS", \trigger.observersReady());
+        assertEq(("https://qore.example.com/hooks/1",), removed_endpoints, "the address is removed");
+
+        # only a summary
+        tableau.handler.webhook_response.body = make_json({"error": {"summary": "Bad Request"}});
+        assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: Bad Request;", \trigger.observersReady());
+
+        # no reason
+        tableau.handler.webhook_response.body = make_json({});
+        assertThrows("REST-RESPONSE-ERROR", "DatasourceCreated events: .*403", \trigger.observersReady());
+
+        # an answer without the ID of the webhook, which could not be deleted later
+        tableau.handler.webhook_response.code = 201;
+        assertThrows("TABLEAU-WEBHOOK-ERROR", "no ID", \trigger.observersReady());
+        assertEq(4, removed_endpoints.size(), "the address is removed each time");
+
+        # nothing is left to delete
+        int count = tableau.handler.requests.size();
+        trigger.stopEvents();
+        assertEq(count, tableau.handler.requests.size());
+        assertEq(4, removed_endpoints.size());
+
+        # it can be started when the reason is gone
+        remove tableau.handler.webhook_response;
+        trigger.observersReady();
+        assertEq(1, tableau.handler.webhooks.size());
+        trigger.stopEvents();
+        assertEq(0, tableau.handler.webhooks.size());
     }
 
     #! An explicit url option is honored, and copyWithUrl() keeps the credentials
