@@ -35,7 +35,7 @@ public class SystemeIoContactFieldDataType inherits HashDataType {
                 "short_desc": "Field slug identifier",
                 "desc": "The unique slug identifier of the custom contact field",
             },
-            "name": {
+            "fieldName": {
                 "type": StringOrNothingType,
                 "display_name": "Name",
                 "short_desc": "Field display name",
@@ -59,7 +59,7 @@ public class SystemeIoContactFieldDataType inherits HashDataType {
 public class SystemeIoCreateContactFieldRequestDataType inherits HashDataType {
     public {
         const Fields = {
-            "name": {
+            "fieldName": {
                 "type": StringType,
                 "display_name": "Name",
                 "short_desc": "Field display name",
@@ -71,7 +71,7 @@ public class SystemeIoCreateContactFieldRequestDataType inherits HashDataType {
                 "type": StringType,
                 "display_name": "Slug",
                 "short_desc": "Field slug identifier",
-                "desc": "The unique slug identifier for the custom contact field",
+                "desc": "The unique slug identifier for the custom contact field: letters, digits, and `_`",
                 "required": True,
                 "example_value": "company",
             },
@@ -94,12 +94,12 @@ public class SystemeIoUpdateContactFieldRequestDataType inherits HashDataType {
                 "desc": "The unique slug identifier of the custom contact field to update",
                 "required": True,
             },
-            "name": {
-                "type": StringOrNothingType,
+            "fieldName": {
+                "type": StringType,
                 "display_name": "Name",
                 "short_desc": "New field display name",
                 "desc": "The new display name for the custom contact field",
-                "attr": {"preselected": True},
+                "required": True,
             },
         };
     }

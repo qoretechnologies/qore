@@ -35,7 +35,8 @@ public class SystemeIoContactFieldsDataProvider inherits SystemeIoDataProviderBa
             "has_record": True,
             "supports_read": True,
             "supports_native_search": True,
-            "supports_children": False,
+            "supports_children": True,
+            "children_can_support_apis": True,
             "constructor_options": ConstructorOptions,
             "search_options": GenericRecordSearchOptions + SearchOptions,
         };
@@ -67,6 +68,12 @@ public class SystemeIoContactFieldsDataProvider inherits SystemeIoDataProviderBa
                 ),
             },
         };
+
+        const ChildMap = {
+            "create": Class::forName("SystemeIoCreateContactFieldDataProvider"),
+            "update": Class::forName("SystemeIoUpdateContactFieldDataProvider"),
+            "delete": Class::forName("SystemeIoDeleteContactFieldDataProvider"),
+        };
     }
 
     constructor(RestClientIo::RestClientIo rest) : SystemeIoDataProviderBase(rest) {
@@ -78,6 +85,17 @@ public class SystemeIoContactFieldsDataProvider inherits SystemeIoDataProviderBa
 
     *string getDesc() {
         return "Systeme.io contact fields data provider for listing and searching contact fields";
+    }
+
+    private *list<string> getChildProviderNamesImpl() {
+        return keys ChildMap;
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        *Class cls = ChildMap{name};
+        if (cls) {
+            return cls.newObject(rest);
+        }
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

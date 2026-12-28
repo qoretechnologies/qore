@@ -34,12 +34,73 @@
 %requires RestClient
 %requires RestClientIo
 
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+%requires ../../TestConnectionCount.qm
+
 %requires json
 
 %requires SystemeIoRestClient
 %requires SystemeIoDataProvider
 
 %exec-class SystemeIoDataProviderTest
+
+#! A stand-in for the contact fields of Systeme.io, which checks requests as the API documents them
+class FakeSystemeIoHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> request = {
+            "request": hdr.method + " " + hdr.path,
+            "key": hdr."x-api-key",
+            "type": hdr."content-type",
+            "body": body ? parse_json(body.typeCode() == NT_BINARY ? body.toString() : body) : NOTHING,
+        };
+        requests += request;
+        switch (hdr.method) {
+            case "POST":
+                return hdr.path == "api/contact_fields" && request.body.slug =~ /^\w+$/
+                    && request.body.fieldName.val()
+                    ? makeResponse(201, request.body{"slug", "fieldName"}) : refuse("fieldName");
+            case "PATCH":
+                if (request.type !~ /^application\/merge-patch\+json/) {
+                    return makeResponse(415, {"title": "An error occurred", "detail": "wrong media type"});
+                }
+                return hdr.path == "api/contact_fields/company" && request.body.fieldName.val()
+                    ? makeResponse(200, {"slug": "company", "fieldName": request.body.fieldName})
+                    : refuse("fieldName");
+            case "DELETE":
+                return hdr.path == "api/contact_fields/company" ? <HttpResponseInfo>{"code": 204}
+                    : makeResponse(404, {"title": "An error occurred", "detail": "Not Found"});
+        }
+        return hdr.path =~ /^api\/contact_fields\/company/
+            ? makeResponse(200, {"slug": "company", "fieldName": "Company"})
+            : makeResponse(200, {"items": ({"slug": "company", "fieldName": "Company"},), "hasMore": False});
+    }
+
+    private static hash<HttpResponseInfo> refuse(string field) {
+        return makeResponse(422, {
+            "title": "An error occurred",
+            "detail": field + ": This value should not be blank.",
+            "violations": ({"propertyPath": field, "message": "This value should not be blank."},),
+        });
+    }
+
+    private static hash<HttpResponseInfo> makeResponse(int code, hash<auto> body) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(body),
+        };
+    }
+}
 
 public class SystemeIoDataProviderTest inherits QUnit::Test {
     private {
@@ -65,6 +126,7 @@ public class SystemeIoDataProviderTest inherits QUnit::Test {
         addTestCase("data type tests", \dataTypeTests());
         addTestCase("fake example data tests", \fakeExampleDataTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("the actions for contact fields", \contactFieldActionTests());
 
         # Integration tests (require Systeme.io credentials)
         addTestCase("tag CRUD tests", \tagCrudTests());
@@ -119,6 +181,67 @@ public class SystemeIoDataProviderTest inherits QUnit::Test {
     }
 
     # ========== UNIT TESTS ==========
+
+    #! The requests of the actions, from the path of each action, and the errors of the service
+    contactFieldActionTests() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeSystemeIoHandler handler();
+        server.setHandler("systemeio", "", NOTHING, handler);
+        server.setDefaultHandler("systemeio", handler);
+
+        SystemeIoRestClient::SystemeIoRestClientIo rest({
+            "apikey": "test-key", "url": sprintf("http://127.0.0.1:%d/api", port),
+        });
+        SystemeIoDataProvider::SystemeIoDataProvider provider(rest);
+        code get = AbstractDataProvider sub (string action) {
+            return provider.getChildProviderPath(DataProviderActionCatalog::getAppActionEx(
+                SystemeIoDataProvider::AppName, action).path);
+        };
+        # returns the only request that the code makes
+        code takeRequest = hash<auto> sub () {
+            assertEq(1, handler.requests.size());
+            hash<auto> rv = handler.requests[0];
+            handler.requests = ();
+            assertEq("test-key", rv.key);
+            return rv;
+        };
+
+        hash<auto> field = {"slug": "company", "fieldName": "Company"};
+        assertEq(field, get("create-contact-field").doRequest(field));
+        hash<auto> request = takeRequest();
+        assertEq(("POST api/contact_fields", field), (request.request, request.body));
+
+        hash<auto> changed = {"slug": "company", "fieldName": "Firm"};
+        assertEq(changed, get("update-contact-field").doRequest(changed));
+        request = takeRequest();
+        assertEq(("PATCH api/contact_fields/company", {"fieldName": "Firm"}), (request.request, request.body));
+
+        assertEq({}, get("delete-contact-field").doRequest({"slug": "company"}));
+        request = takeRequest();
+        assertEq("DELETE api/contact_fields/company", request.request);
+        assertNothing(request.body);
+
+        # the records have the display name with the same key
+        assertEq(field, get("get-contact-field").searchSingleRecordWithOptions({"slug": "company"}));
+        assertEq((field,), (map $1, get("list-contact-fields").searchRecordsWithOptions({})));
+        assertEq({}, field - keys get("list-contact-fields").getRecordType());
+        handler.requests = ();
+
+        # a request without a display name is refused before it is sent
+        foreach string action in ("create-contact-field", "update-contact-field") {
+            assertThrows("INVALID-REQUEST", "fieldName", \get(action).doRequest(), ({"slug": "company"},), action);
+        }
+        assertEq((), handler.requests);
+        # the text of the service is a part of the error
+        assertThrows("REST-RESPONSE-ERROR", "should not be blank", \get("create-contact-field").doRequest(),
+            ({"slug": "company", "fieldName": ""},));
+        assertThrows("REST-RESPONSE-ERROR", "Not Found", \get("delete-contact-field").doRequest(),
+            ({"slug": "other"},));
+    }
 
     sanityTests() {
         assertEq("SystemeIo", SystemeIoDataProvider::AppName);
@@ -215,7 +338,7 @@ public class SystemeIoDataProviderTest inherits QUnit::Test {
         SystemeIoDataProvider::SystemeIoContactFieldDataType cf_type();
         hash<auto> cfields = cf_type.getFields();
         assertEq(True, cfields.hasKey("slug"), "contact field type has slug field");
-        assertEq(True, cfields.hasKey("name"), "contact field type has name field");
+        assertEq(True, cfields.hasKey("fieldName"), "contact field type has the field for the display name");
 
         SystemeIoDataProvider::SystemeIoCourseDataType course_type();
         hash<auto> cofields = course_type.getFields();
