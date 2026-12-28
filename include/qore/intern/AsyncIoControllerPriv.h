@@ -2464,6 +2464,14 @@ private:
         bool dbg_counted = false;
 #endif
         bool continue_poll_in_flight;   //!< True when continuePoll() dispatched to worker
+        //! True if the operation was woken while its step ran on a worker (continue_poll_in_flight)
+        /** Set for a wake of its socket (a WakeSocket command, a close wake), which cannot queue the operation then;
+            the result of the step queues it once more if it still waits, and clears it.  A step that wakes its own
+            operation thus gets one further step, not more: the mark is not counted.  A wake of another object than
+            the one that the operation waited for last (one that its step starts to wait for) finds no operation, and
+            is lost as before, unless the result of the step finds the object ready
+        */
+        bool woken_in_flight = false;
         bool socket_async_io;           //!< True if this operation owns a Socket async I/O claim
         int64 poll_timeout_deadline_us; //!< Absolute deadline for protocol-level poll timeout (QUIC)
         //! The earliest deadline of this operation's entries in the timeout heap; 0 if it has none
@@ -3157,6 +3165,13 @@ private:
 
         //! IDs of the operations needing their first continuePoll (empty cached_sock_hash)
         std::vector<uint64_t> new_entry_ids;
+
+        //! IDs of the operations that were woken while their step ran on a worker, and still wait (see
+        //! PollInfo::woken_in_flight): queued again as for a wake of their socket
+        std::vector<uint64_t> woken_op_ids;
+        //! True if an operation could not be added to woken_op_ids: Phase 1 then queues every operation whose mark
+        //! (PollInfo::woken_in_flight) is set while its step is no longer in flight
+        bool woken_op_scan = false;
 
         //! Timeout min-heap entry
         struct TimeoutEntry {

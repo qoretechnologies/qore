@@ -599,8 +599,9 @@ void AsyncIoControllerPriv::wakeOpIoThread(SocketPollOperationBase* op) {
         }
         sock_obj->ref();
     }
-    // a wake is only a hint (the operation runs again at its next event in any case): an error, such as a socket
-    // object without private data any more, is not raised to the caller, which can be a step of an operation
+    // an error of the wake, such as a socket object without private data any more, is not raised to the caller, which
+    // can be a step of an operation; an operation that waits for no event runs again only for a wake, which is kept
+    // if its step runs on a worker meanwhile (see PollInfo::woken_in_flight)
     ExceptionSink wake_xsink;
     ctrl->wakeSocketByObject(sock_obj, &wake_xsink);
     wake_xsink.clear();
@@ -6890,6 +6891,8 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         uint64_t inherited_key_token = 0;
         // true if the same operation is submitted again while a step of it is in flight on a worker
         bool step_in_flight = false;
+        // a wake kept for the step (see PollInfo::woken_in_flight), which the new submission takes over
+        bool step_woken = false;
         auto it = t.cache.find(uh);
         if (it != t.cache.end()) {
             // a submission that does not replace is refused for every caller (qore#7108); one that replaces is refused
@@ -6915,6 +6918,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                 // the new submission waits for the step: no second step of the operation may run meanwhile, and
                 // the step's result, for the same operation ID, is the new submission's
                 step_in_flight = old_pinfo.continue_poll_in_flight;
+                step_woken = old_pinfo.woken_in_flight;
                 old_pinfo.cleanup(xsink);
             } else {
                 ASYNC_IO_TRACE("cache.erase SUBMIT_REPLACE_DIRECT key='%s' owner='%s'\n",
@@ -6977,6 +6981,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         pinfo.key_token = key_token ? key_token : (inherited_key_token ? inherited_key_token
             : key_registry.adopt(uh, t.thread_idx, app_id, spop_obj));
         pinfo.continue_poll_in_flight = step_in_flight;
+        pinfo.woken_in_flight = step_woken;
         pinfo.sock_obj = sock_obj;
         sock_obj->ref();
         pinfo.sock = sock;
@@ -10981,7 +10986,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #ifdef DEBUG
             if (t.dbg_phase1_time_offset) {
                 bool has_ready = !ready_socket_hashes.empty() || !ready_socket_events.empty()
-                    || !ready_key_events.empty() || !ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty();
+                    || !ready_key_events.empty() || !ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty()
+                    || !t.woken_op_ids.empty();
                 dbg_time_offset_us = t.dbg_phase1_time_offset(t, has_ready);
             }
 #endif
@@ -11084,8 +11090,10 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 return pinfo.timeout_us > 0 && pinfo.last_woken_gen != t.phase1_gen && io_thread_step
                     && qore_poll_op_completes_in_last_attempt(pinfo.spop_base);
             };
+            // woken: the operation's socket was woken (a WakeSocket command, a close wake), which is kept for an
+            // operation whose step runs on a worker (see PollInfo::woken_in_flight)
             auto try_queue = [&](PollInfo& pinfo, bool timed_out,
-                    bool ready = false, int ready_events = 0, bool event_ready = false) -> bool {
+                    bool ready = false, int ready_events = 0, bool event_ready = false, bool woken = false) -> bool {
                 if (ready && !event_ready) {
                     // a woken op gets no last attempt at its deadline, also if its descriptor was reported ready
                     // in this iteration as well (qore#7480)
@@ -11113,7 +11121,13 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     return false;  // already queued this iteration
                 }
                 if (pinfo.continue_poll_in_flight) {
-                    return false;  // dispatched to worker
+                    // dispatched to worker: the result of the step decides on the next one, and as the wake may have
+                    // come after the step looked at its state, the result queues the operation again if it still
+                    // waits; an operation that waits for no event would otherwise never run again
+                    if (woken) {
+                        pinfo.woken_in_flight = true;
+                    }
+                    return false;
                 }
                 bool io_thread_step = pinfo.spop_base && !pinfo.spop_base->needsWorkerDispatch();
                 pinfo.last_queued_gen = t.phase1_gen;
@@ -11130,9 +11144,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             };
             // queues the operation with the given ID, if it is still in the cache
             auto try_queue_id = [&](uint64_t op_id, bool timed_out, bool ready = false,
-                    int ready_events = 0, bool event_ready = false) -> bool {
+                    int ready_events = 0, bool event_ready = false, bool woken = false) -> bool {
                 OpCache::node_t* node = t.cache.findId(op_id);
-                return node ? try_queue(node->second, timed_out, ready, ready_events, event_ready) : false;
+                return node ? try_queue(node->second, timed_out, ready, ready_events, event_ready, woken) : false;
             };
 
             // --- Step A: New entries (need first continuePoll) ---
@@ -11156,12 +11170,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
             // --- Step B: Ready sockets (epoll) and woken sockets (WakeSocket) ---
             auto expand_hashes = [&](const std::unordered_set<std::string>& hashes,
-                    bool ready = false) {
+                    bool ready = false, bool woken = false) {
                 for (auto& sock_hash : hashes) {
                     auto sit = t.sock_hash_to_ops.find(sock_hash);
                     if (sit != t.sock_hash_to_ops.end()) {
                         for (uint64_t op_id : sit->second) {
-                            try_queue_id(op_id, false, ready);
+                            try_queue_id(op_id, false, ready, 0, false, woken);
                         }
                         continue;
                     }
@@ -11182,7 +11196,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // race that motivated the fallback is still covered.
                     for (auto& [key, pinfo] : t.cache) {
                         if (pollsSocket(pinfo, sock_hash)) {
-                            try_queue(pinfo, false, ready);
+                            try_queue(pinfo, false, ready, 0, false, woken);
                         }
                     }
                 }
@@ -11230,7 +11244,21 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             expand_ready_key_events(ready_key_events);
             expand_ready_events(ready_socket_events);
             expand_hashes(ready_socket_hashes, true);
-            expand_hashes(woken_hashes, true);
+            expand_hashes(woken_hashes, true, true);
+            // the operations whose wake came while their step ran on a worker, and that still wait
+            for (uint64_t op_id : t.woken_op_ids) {
+                try_queue_id(op_id, false, true);
+            }
+            t.woken_op_ids.clear();
+            if (t.woken_op_scan) {
+                t.woken_op_scan = false;
+                for (auto& [key, pinfo] : t.cache) {
+                    if (pinfo.woken_in_flight && !pinfo.continue_poll_in_flight) {
+                        pinfo.woken_in_flight = false;
+                        try_queue(pinfo, false, true);
+                    }
+                }
+            }
             if (wake_all) {
                 // every operation of the thread runs again, as for a wake of its socket, also one whose own socket has
                 // no registered descriptor (one that waits only for extra descriptors, such as another Socket's): the
@@ -11246,7 +11274,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #endif
                     ops_to_poll.reserve(ops_to_poll.size() + t.cache.size());
                     for (auto& [key, pinfo] : t.cache) {
-                        try_queue(pinfo, false, true);
+                        try_queue(pinfo, false, true, 0, false, true);
                     }
                 } catch (...) {
                     std::shared_ptr<CloseWakeQueue>& q = t.close_wakes;
@@ -12206,7 +12234,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
         // Calculate poll timeout
         int timeout_ms = -1;  // Wait indefinitely by default
-        if (!ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty() || !t.new_entry_ids.empty()) {
+        if (!ssl_deferred_hashes.empty() || !t.wake_socket_hashes.empty() || !t.new_entry_ids.empty()
+                || !t.woken_op_ids.empty() || t.woken_op_scan) {
             // Deferred data discovered in Phase 3 — don't block in
             // kqueue/epoll, just check for new kernel events and return
             // immediately so the next iteration processes the deferred
@@ -12214,7 +12243,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             // close wakes and the results of steps on workers that left
             // application-level data buffered (hasPendingData()).
             // new_entry_ids is set in this iteration by a submit made on the I/O thread (a continuePoll() of Phase 2)
-            // or by a result with no poll info: no event comes for such an operation before its first step
+            // or by a result with no poll info: no event comes for such an operation before its first step;
+            // woken_op_ids by the result of a step during which the operation was woken (PollInfo::woken_in_flight)
             timeout_ms = 0;
         } else if (poll_deadline_us > 0) {
             int64 now_us = get_epoch_us();
@@ -13942,6 +13972,8 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     uint64_t inherited_key_token = 0;
                     // true if the same operation is submitted again while a step of it is in flight on a worker
                     bool step_in_flight = false;
+                    // a wake kept for the step (see PollInfo::woken_in_flight), which the new submission takes over
+                    bool step_woken = false;
                     {
                         auto it = t.cache.find(cmd.key);
                         // sandboxed code does not replace the operation of another application: its operation is not
@@ -13982,6 +14014,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 // meanwhile, and the step's result, for the same operation ID, is the new
                                 // submission's
                                 step_in_flight = old_pinfo.continue_poll_in_flight;
+                                step_woken = old_pinfo.woken_in_flight;
                                 old_pinfo.cleanup(xsink);
                             } else if (!cmd.submit_replace) {
                                 // A different operation under the key, and the caller did not ask to replace it (as
@@ -14042,6 +14075,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             cmd.submit_spop_obj));
                     cmd.submit_key_token = 0;
                     pinfo.continue_poll_in_flight = step_in_flight;
+                    pinfo.woken_in_flight = step_woken;
                     pinfo.sock_obj = cmd.submit_sock_obj;       // ownership transferred
                     pinfo.sock = cmd.submit_sock;               // ownership transferred
 #ifdef DEBUG
@@ -14259,6 +14293,21 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         } else {
                             releaseOpPollInfo(pinfo, xsink);
                             pinfo.poll_info = cmd.continue_poll_result;
+                            // a wake that came while the step ran (see PollInfo::woken_in_flight): the operation runs
+                            // once more if it waits for an event, as the step may have looked at its state before the
+                            // wake; an operation that runs again at once below needs nothing more
+                            bool woken = pinfo.woken_in_flight;
+                            pinfo.woken_in_flight = false;
+                            // queues the operation once more; an allocation failure leaves the mark for a scan of
+                            // Phase 1, as nothing may leave the I/O thread
+                            auto requeue_woken = [&]() {
+                                try {
+                                    t.woken_op_ids.push_back(pinfo.op_id);
+                                } catch (...) {
+                                    pinfo.woken_in_flight = true;
+                                    t.woken_op_scan = true;
+                                }
+                            };
 
                             if (!cmd.continue_poll_result) {
                                 pinfo.cached_sock_hash.clear();
@@ -14336,6 +14385,13 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                     }
                                     updateExtraFds(t, pinfo.op_id, poll_sock,
                                         cmd.continue_poll_result, xsink);
+                                    if (woken) {
+                                        requeue_woken();
+                                    }
+                                } else if (woken) {
+                                    // the wait could not be registered: the operation, which waits for nothing then,
+                                    // runs once more for the wake
+                                    requeue_woken();
                                 }
                                 snapshotSocketWaitGeneration(pinfo, cmd.continue_poll_result);
 
