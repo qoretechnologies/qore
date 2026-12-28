@@ -79,7 +79,7 @@ class CMakeGenericGenerationTest inherits CMakeBuildHelpersTestBase::GenericQccO
                 + generation_no_op);
         assertEq(link_stamp_before, read(build_dir + "/linked.qo.content.stamp"),
             "an unchanged generation does not relink: " + generation_no_op);
-        write(provider, read(provider) + "# generation map change\n");
+        write(provider, read(provider) + "/* generation map change */\n");
         string generation_change = runBuild(project.root, buildCommand(build_dir));
         assertNeq(generation_before, read(generation_map),
             "a source change publishes a new generation: " + generation_change);

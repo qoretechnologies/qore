@@ -97,7 +97,7 @@ class CMakeGenericMovedSourceTest inherits CMakeBuildHelpersTestBase::GenericQcc
         assertEq(changed_source_out, changed_static_out,
             "one-pass native-body incremental rebuild remains load-equivalent");
 
-        string aba_provider = read(provider) + "# stable A after transient B\n";
+        string aba_provider = read(provider) + "/* stable A after transient B */\n";
         string aba_transient_provider = replace(aba_provider,
             "return \"changed-body\";", "return \"transient-aba-body\";");
         string aba_provider_copy = src_dir + "/provider-aba-final.qc";
