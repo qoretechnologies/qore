@@ -34,6 +34,7 @@
 
 #include "qore/OutputStream.h"
 #include "qore/Transform.h"
+#include "qore/intern/QoreInUseMark.h"
 
 #include <memory>
 
@@ -56,18 +57,22 @@ public:
     }
 
     DLLLOCAL void close(ExceptionSink* xsink) override {
+        // the write() method of a stream written in Qore can call this object again
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return;
+        }
         // the transform's output buffer size can be large, so the buffer is not on the stack
         std::unique_ptr<char[]> buf(new char[bufsize]);
         while (true) {
-            std::pair<int64, int64> r = t->apply(nullptr, 0, buf.get(), bufsize, xsink);
+            std::pair<int64, int64> r = t->applyShared(nullptr, 0, buf.get(), bufsize, xsink);
             if (*xsink) {
                 break;
             }
             if (!r.second) {
                 break;
             }
-            os->write(buf.get(), r.second, xsink);
-            if (*xsink) {
+            if (writeOutput(buf.get(), r.second, xsink)) {
                 break;
             }
         }
@@ -79,19 +84,20 @@ public:
         if (!len) {
             return;
         }
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        if (!call) {
+            return;
+        }
         const char *src = static_cast<const char*>(ptr);
         // the transform's output buffer size can be large, so the buffer is not on the stack
         std::unique_ptr<char[]> buf(new char[bufsize]);
         while (true) {
-            std::pair<int64, int64> r = t->apply(src, len, buf.get(), bufsize, xsink);
+            std::pair<int64, int64> r = t->applyShared(src, len, buf.get(), bufsize, xsink);
             if (*xsink) {
                 return;
             }
-            if (r.second) {
-                os->write(buf.get(), r.second, xsink);
-                if (*xsink) {
-                    return;
-                }
+            if (r.second && writeOutput(buf.get(), r.second, xsink)) {
+                return;
             }
             src += r.first;
             len -= r.first;
@@ -105,8 +111,21 @@ public:
     }
 
 private:
+    //! writes to the stream; returns 0 for OK, -1 if an exception was raised
+    DLLLOCAL int writeOutput(const char* ptr, int64 len, ExceptionSink* xsink) {
+        // the stream belongs to the caller, too, who can have closed it
+        if (os->isClosed()) {
+            xsink->raiseException("OUTPUT-STREAM-CLOSED-ERROR", "the %s object that this %s object writes to has been "
+                "already closed", os->getName(), getName());
+            return -1;
+        }
+        os->write(ptr, len, xsink);
+        return *xsink ? -1 : 0;
+    }
+
     SimpleRefHolder<OutputStream> os;
     SimpleRefHolder<Transform> t;
+    QoreInUseMark mark;
     size_t bufsize;
     bool closed;
 };

@@ -95,7 +95,10 @@ public:
 
         // update the stream reader's encoding if necessary
         if (enc != sr->getEncoding()) {
-            sr->setEncoding(enc);
+            StreamReader::CallHelper call(*sr, xsink);
+            if (call) {
+                sr->setEncoding(enc);
+            }
         }
     }
 
@@ -108,10 +111,17 @@ public:
             xsink->raiseException("ITERATOR-ERROR", "the line iterator could not be created");
             return false;
         }
+        // the reader can be used by the caller and by other iterators, too
+        StreamReader::CallHelper call(**reader, xsink);
+        if (!call) {
+            return false;
+        }
         // Make sure to use a new string if the iterator was already valid.
         if (validp && line && !line->empty()) {
             line.discard();
         }
+        // the iterator has no value while the next line is read, which can call Qore code
+        validp = false;
         uint64_t consumed = reader->getConsumed();
         validp = getLine(xsink);
         if (validp) {

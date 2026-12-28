@@ -49,6 +49,9 @@ StreamReader sr(is, "UTF-8");
 int i = sr.readi4();
     @endcode
 
+    @note An object of this class is used by one call at a time.  A second call while one is running, from another thread
+    or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::InputStream
  */
 qclass StreamReader [arg=StreamReader* sr; ns=Qore; internal_members=InputStream is; flags=noQoreValues];
@@ -110,7 +113,10 @@ nothing StreamReader::setEncodingErrors(*string encoding_errors) [flags=NAMED_AR
     if (q_get_encoding_errors(encoding_errors, ee, xsink)) {
         return QoreValue();
     }
-    sr->setEncodingErrors(ee);
+    StreamReader::CallHelper call(*sr, xsink);
+    if (call) {
+        sr->setEncodingErrors(ee);
+    }
 }
 
 //! Returns what text read that is not valid in the @ref character_encoding "character encoding" of the reader gives
@@ -167,7 +173,8 @@ string str = sr.read(len);
     - %Qore 3.0 the text read is checked with the @ref encoding_errors "encoding_errors" option, also when all of the data is read; \c INVALID-ENCODING is raised where \c STREAM-ENCODING-ERROR was raised before
  */
 *string StreamReader::readString(int limit = -1) [flags=NAMED_ARGS] {
-    return sr->readString(limit, xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readString(limit, xsink) : nullptr;
 }
 
 //! Reads a text line from the input stream.
@@ -199,7 +206,8 @@ string line = sr.readLine("\n");
     - %Qore 3.0 the line read is checked with the @ref encoding_errors "encoding_errors" option
  */
 *string StreamReader::readLine(*string line_separator, bool trim_line = True) [flags=NAMED_ARGS] {
-    return sr->readLine(line_separator, trim_line, xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readLine(line_separator, trim_line, xsink) : nullptr;
 }
 
 //! Reads binary data from the input stream up to a given limit.
@@ -217,7 +225,8 @@ string line = sr.readLine("\n");
     - other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 *binary StreamReader::readBinary(int limit = -1) [flags=NAMED_ARGS] {
-    return sr->readBinary(limit, xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readBinary(limit, xsink) : nullptr;
 }
 
 //! Reads a 1-byte signed integer from the input stream.
@@ -233,7 +242,8 @@ int i = sr.readi1();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi1() {
-    return sr->readi1(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi1(xsink) : 0;
 }
 
 //! Reads a 2-byte (16 bit) signed integer from the input stream in binary big-endian format.
@@ -249,7 +259,8 @@ int i = sr.readi2();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi2() {
-   return sr->readi2(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi2(xsink) : 0;
 }
 
 //! Reads a 4-byte (32 bit) signed integer from the input stream in binary big-endian format.
@@ -265,7 +276,8 @@ int i = sr.readi4();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi4() {
-   return sr->readi4(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi4(xsink) : 0;
 }
 
 //! Reads a 8-byte (64 bit) signed integer from the input stream in binary big-endian format.
@@ -281,7 +293,8 @@ int i = sr.readi8();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi8() {
-   return sr->readi8(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi8(xsink) : 0;
 }
 
 //! Reads a 2-byte (16 bit) signed integer from the input stream in binary little-endian format.
@@ -297,7 +310,8 @@ int i = sr.readi2LSB();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi2LSB() {
-   return sr->readi2LSB(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi2LSB(xsink) : 0;
 }
 
 //! Reads a 4-byte (32 bit) signed integer from the input stream in binary little-endian format.
@@ -313,7 +327,8 @@ int i = sr.readi4LSB();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi4LSB() {
-   return sr->readi4LSB(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi4LSB(xsink) : 0;
 }
 
 //! Reads a 8-byte (64 bit) signed integer from the input stream in binary little-endian format.
@@ -329,7 +344,8 @@ int i = sr.readi8LSB();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readi8LSB() {
-   return sr->readi8LSB(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readi8LSB(xsink) : 0;
 }
 
 //! Reads a 1-byte unsigned integer from the input stream.
@@ -345,7 +361,8 @@ int i = sr.readu1();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readu1() {
-   return sr->readu1(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readu1(xsink) : 0;
 }
 
 //! Reads a 2-byte (16 bit) unsigned integer from the input stream in binary big-endian format.
@@ -361,7 +378,8 @@ int i = sr.readu2();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readu2() {
-   return sr->readu2(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readu2(xsink) : 0;
 }
 
 //! Reads a 4-byte (32 bit) unsigned integer from the input stream in binary big-endian format.
@@ -377,7 +395,8 @@ int i = sr.readu4();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readu4() {
-   return sr->readu4(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readu4(xsink) : 0;
 }
 
 //! Reads a 2-byte (16 bit) unsigned integer from the input stream in binary little-endian format.
@@ -393,7 +412,8 @@ int i = sr.readu2LSB();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readu2LSB() {
-   return sr->readu2LSB(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readu2LSB(xsink) : 0;
 }
 
 //! Reads a 4-byte (32 bit) unsigned integer from the input stream in binary little-endian format.
@@ -409,5 +429,6 @@ int i = sr.readu4LSB();
     @note other stream read errors could be thrown here depending on the underlying @ref InputStream implementation
  */
 int StreamReader::readu4LSB() {
-   return sr->readu4LSB(xsink);
+    StreamReader::CallHelper call(*sr, xsink);
+    return call ? sr->readu4LSB(xsink) : 0;
 }

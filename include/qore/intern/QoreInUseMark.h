@@ -65,10 +65,15 @@ public:
         @param cls the name of the class of the object, for the description of the exception
         @param xsink the exception is raised here
     */
-    DLLLOCAL QoreInUseHelper(QoreInUseMark& m, const char* err, const char* cls, ExceptionSink* xsink) {
+    DLLLOCAL QoreInUseHelper(QoreInUseMark& m, const char* err, const char* cls, ExceptionSink* xsink)
+            : QoreInUseHelper(m.in_use, err, cls, xsink) {
+    }
+
+    //! for a class in a public header, which has the flag itself
+    DLLLOCAL QoreInUseHelper(std::atomic<bool>& in_use, const char* err, const char* cls, ExceptionSink* xsink) {
         bool expected = false;
-        if (m.in_use.compare_exchange_strong(expected, true, std::memory_order_acquire, std::memory_order_relaxed)) {
-            mark = &m;
+        if (in_use.compare_exchange_strong(expected, true, std::memory_order_acquire, std::memory_order_relaxed)) {
+            mark = &in_use;
             return;
         }
         raise(err, cls, xsink);
@@ -77,7 +82,7 @@ public:
     //! gives the mark back if it was taken
     DLLLOCAL ~QoreInUseHelper() {
         if (mark) {
-            mark->in_use.store(false, std::memory_order_release);
+            mark->store(false, std::memory_order_release);
         }
     }
 
@@ -96,7 +101,7 @@ public:
     }
 
 private:
-    QoreInUseMark* mark = nullptr;
+    std::atomic<bool>* mark = nullptr;
 };
 
 #endif

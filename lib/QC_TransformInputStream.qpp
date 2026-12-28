@@ -46,6 +46,9 @@ extern QoreClass* QC_TRANSFORM;
     method in the thread that currently owns the stream, and the
     @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" method in the new thread.
 
+    @note An object of this class is used by one call at a time.  A second call while one is running, from another thread
+    or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::StreamReader "StreamReader" for a class that can be used to read various kinds of data from an @ref Qore::InputStream "InputStream"
 
     @since %Qore 0.8.13

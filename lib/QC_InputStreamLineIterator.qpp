@@ -49,6 +49,10 @@ while (it.next()) {
     @endcode
 
     @see @ref Qore::DataLineIterator
+
+    @note An object of this class is used by one call at a time.  A second call while one is running, from another thread
+    or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
+
     @see @ref Qore::FileLineIterator
  */
 qclass InputStreamLineIterator [arg=InputStreamLineIterator* isli; ns=Qore; vparent=AbstractLineIterator; internal_members=InputStream is,StreamReader sr; flags=noQoreValues];

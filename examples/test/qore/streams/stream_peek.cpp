@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  *
  * Checks that the native stream readers return every byte value (0 - 255) from peek and keep bytes 0x80 - 0xff in
- * null-terminated string reads; run by stream-peek-bytes.qtest
+ * null-terminated string reads, and refuse a number of bytes read that is not possible; run by stream-peek-bytes.qtest
  */
 #include <qore/Qore.h>
 #include "qore/intern/QoreLibIntern.h"
@@ -14,6 +14,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 static void require(bool valid, const std::string& message) {
     if (!valid) {
@@ -106,11 +107,101 @@ static void check_stream_peek() {
     }
 }
 
+//! gives some bytes, and then says that it read a number of bytes that it cannot have read
+class CountInputStream : public InputStream {
+public:
+    DLLLOCAL CountInputStream(const std::string& good, bool negative, int64 count) : good(good), negative(negative),
+            count(count) {
+    }
+
+    DLLLOCAL const char* getName() override {
+        return "CountInputStream";
+    }
+
+    DLLLOCAL int64 read(void* ptr, int64 limit, ExceptionSink* xsink) override {
+        if (pos < good.size()) {
+            *static_cast<char*>(ptr) = good[pos++];
+            return 1;
+        }
+        return negative ? -count : limit + count;
+    }
+
+    DLLLOCAL int64 peek(ExceptionSink* xsink) override {
+        return 'a';
+    }
+
+private:
+    std::string good;
+    size_t pos = 0;
+    bool negative;
+    int64 count;
+};
+
+//! uses the stream in each way; the readers are called by Qore code, as they are not a part of the library's API
+static const char* count_program = R"(
+%modern
+string sub check(string cls, string method, InputStream is) {
+    try {
+        if (cls == "TransformInputStream") {
+            TransformInputStream t(is, get_compressor(COMPRESSION_ALG_GZIP));
+            while (t.read(100)) {
+            }
+        } else {
+            StreamReader r = cls == "BufferedStreamReader"
+                ? new BufferedStreamReader(is, "UTF-8", 3)
+                : new StreamReader(is, cls == "StreamReader UTF-16LE" ? "UTF-16LE" : "UTF-8");
+            call_object_method(r, method);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "no exception";
+}
+)";
+
+//! checks that a stream that gives a number of bytes above the limit or below 0 is refused
+static void check_counts() {
+    ExceptionSink xsink;
+    QoreProgramHelper pgm(PO_DEFAULT, xsink);
+    pgm->parse(count_program, "counts", &xsink);
+    require(!xsink, "the program for the counts");
+    const std::pair<const char*, const char*> calls[] = {
+        {"StreamReader", "readBinary"}, {"StreamReader", "readLine"}, {"StreamReader", "readString"},
+        {"StreamReader", "readi8"}, {"BufferedStreamReader", "readBinary"}, {"BufferedStreamReader", "readLine"},
+        {"BufferedStreamReader", "readString"}, {"BufferedStreamReader", "readi8"}, {"TransformInputStream", ""},
+        {"StreamReader UTF-16LE", "readLine"},
+    };
+    // the bytes that are read before
+    const std::vector<std::string> text = {std::string(), "aaaaa"};
+    // after a carriage return in UTF-16, the reader looks for a line feed
+    const std::vector<std::string> line = {std::string(), std::string("a\0\r\0", 4), std::string("a\0\r\0\n", 5)};
+    for (const auto& call : calls) {
+        for (const std::string& good : std::string(call.first) == "StreamReader UTF-16LE" ? line : text) {
+            for (bool negative : {false, true}) {
+                for (int64 count : {static_cast<int64>(1), static_cast<int64>(4), static_cast<int64>(1) << 40}) {
+                    std::string label = std::string(call.first) + " " + call.second + " " + std::to_string(good.size())
+                        + (negative ? " -" : " +") + std::to_string(count);
+                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
+                    args->push(new QoreStringNode(call.first), &xsink);
+                    args->push(new QoreStringNode(call.second), &xsink);
+                    args->push(new QoreObject(QC_INPUTSTREAM, *pgm, new CountInputStream(good, negative, count)),
+                        &xsink);
+                    ValueHolder rv(pgm->callFunction("check", *args, &xsink), &xsink);
+                    require(!xsink && rv->getType() == NT_STRING, label + ": the call failed");
+                    std::string err = rv->get<const QoreStringNode>()->c_str();
+                    require(err == "INPUT-STREAM-ERROR", label + ": " + err);
+                }
+            }
+        }
+    }
+}
+
 int main() {
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     int status = 0;
     try {
         check_stream_peek();
+        check_counts();
         for (int64 bufsize : {0, 1, 3, 4096}) {
             check_reader_peek(bufsize);
             check_reader_strings(bufsize);
