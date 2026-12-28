@@ -4373,7 +4373,8 @@ public namespace RestSchemaValidator {
 
             @return the operation object for the given method
 
-            @throws INVALID-METHOD the given path does not have any operation defined for the given method
+            @throws INVALID-METHOD the given path does not have any operation defined for the given method; the
+            \c arg argument is the list of the methods that have one, in upper case
         */
         abstract AbstractOperationObject getOperation(string method, string path);
 
@@ -5571,7 +5572,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throw SCHEMA-VALIDATION-ERROR this exception should be thrown if there is a validation error in the
             request so that a <tt>400 Bad Request</tt> response can be returned to the caller
             @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of
-            acceptable HTTP methods for this request
+            acceptable HTTP methods for this request, in upper case, as a server puts them in the \c Allow header
         */
         hash<RestRequestServerInfo> parseRequest(string method, string path, *data http_body,
                 reference<hash<auto>> headers) {
@@ -5972,7 +5973,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw DESERIALIZATION-ERROR the request body could not be deserialized, results in a <tt>400 Bad Request</tt> response returned to the caller
             @throw SCHEMA-VALIDATION-ERROR this exception should be thrown if there is a validation error in the request so that a <tt>400 Bad Request</tt> response can be returned to the caller
-            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of acceptable HTTP methods for this request
+            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of
+            acceptable HTTP methods for this request, in upper case, as a server puts them in the \c Allow header
         */
         private abstract hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
                 reference<hash> headers);
@@ -6348,7 +6350,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw DESERIALIZATION-ERROR the request body could not be deserialized, results in a <tt>400 Bad Request</tt> response returned to the caller
             @throw SCHEMA-VALIDATION-ERROR this exception should be thrown if there is a validation error in the request so that a <tt>400 Bad Request</tt> response can be returned to the caller
-            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of acceptable HTTP methods for this request
+            @throw INVALID-METHOD invalid HTTP method for the request; the \c arg argument should have a list of
+            acceptable HTTP methods for this request, in upper case, as a server puts them in the \c Allow header
         */
         private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
                 reference<hash> headers) {

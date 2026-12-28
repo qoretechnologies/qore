@@ -453,6 +453,10 @@ or a date, and a \c date-time string property of an object alternative a date
       prefix, and arrays and objects are split into their elements and properties
     - query parameters that are numbers or booleans refuse any other text, such as \c "abc" or \c "nan"; it was taken
       as \c 0, as the number that it began with, or as @ref False
+    - the error for a method without an operation (\c INVALID-METHOD) names the methods that have one in upper case,
+      also in its argument, from which a server makes the \c Allow header of its 405 response; HTTP methods are
+      case-sensitive
+      (<a href="https://github.com/qoretechnologies/qore/issues/10343">issue 10343</a>)
 
     @section openapi1_15_1 OpenApi3 v1.15.1
     - fixed generating a schema with contact information
@@ -4055,13 +4059,18 @@ public class PathItemObject inherits ObjectBase, ParameterGroup, RestSchemaValid
 
         @return the OperationObject corresponding to the arguments
 
-        @throws INVALID-METHOD the given path does not have any operation defined for the given method
+        @throws INVALID-METHOD the given path does not have any operation defined for the given method; the \c arg
+        argument is the list of the methods that have one, in upper case, as a server names them in the \c Allow header
     */
     OperationObject getOperation(string method, string path) {
         *OperationObject op = operations{method};
-        if (!op)
+        if (!op) {
+            # HTTP methods are case-sensitive (RFC 9110 section 9.1); the keys of the document are in lower case
+            # there are no operations if the path only has other fields, such as its parameters
+            list<string> methods = (map $1.upr(), keys operations) ?? ();
             throw "INVALID-METHOD", sprintf("%s %s: no operation defined for this path; known methods: %y",
-                method.upr(), path, keys operations), keys operations;
+                method.upr(), path, methods), methods;
+        }
         return op;
     }
 

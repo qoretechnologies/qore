@@ -163,6 +163,11 @@ RestHandler handler(NOTHING, swagger);
       are refused instead of being replaced by the nearest one
     - the elements of an array in a path are separated according to its \c collectionFormat, and converted to their
       type; the array was taken as one string
+    - the error for a method without an operation (\c INVALID-METHOD) names the methods that have one in upper case,
+      also in its argument, from which a server makes the \c Allow header of its 405 response: it was
+      \c "get,post"; HTTP methods are case-sensitive.  Code that compares the argument with lower-case names must
+      be changed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10343">issue 10343</a>)
 
     @section swagger_2_23 Swagger v2.23
     - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -3730,13 +3735,18 @@ public class PathItemObject inherits ParameterGroup, RestSchemaValidator::Abstra
 
         @return the OperationObject corresponding to the arguments
 
-        @throws INVALID-METHOD the given path does not have any operation defined for the given method
+        @throws INVALID-METHOD the given path does not have any operation defined for the given method; the \c arg
+        argument is the list of the methods that have one, in upper case, as a server names them in the \c Allow header
     */
     OperationObject getOperation(string method, string path) {
         *OperationObject op = operations{method};
-        if (!op)
+        if (!op) {
+            # HTTP methods are case-sensitive (RFC 9110 section 9.1); the keys of the document are in lower case
+            # there are no operations if the path only has other fields, such as its parameters
+            list<string> methods = (map $1.upr(), keys operations) ?? ();
             throw "INVALID-METHOD", sprintf("%s %s: no operation defined for this path; known methods: %y",
-                method.upr(), path, keys operations), keys operations;
+                method.upr(), path, methods), methods;
+        }
         return op;
     }
 
