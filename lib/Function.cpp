@@ -2623,7 +2623,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     }
 
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(td, xsink)) {
+    if (!(call_flags & QCEF_BUILTIN_DESTRUCTOR) && check_stack(td, xsink)) {
         return;
     }
 #endif

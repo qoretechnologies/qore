@@ -20141,10 +20141,11 @@ namespace {
 /** Makes what CodeEvaluationHelper makes for the call of a builtin variant whose variant is known, without arguments,
     in a class without a Program context, in the same order, and restores it in the same order when it is destroyed:
     the call site is taken (or hidden, for a destructor) and the pending call of a call reference is taken, the
-    object's creation context (sandbox provenance) is applied and checked for isolation, the stack is checked, the
-    pending caller parse options are taken, the receiver type, the return type and the runtime flags of the variant are
-    set, and the variant's frame is pushed on the call stack, with the same name, call type, location, statement and
-    Program.  The checks of the variant search are made by the callers (see qore_eval_direct_builtin_constructor()).
+    object's creation context (sandbox provenance) is applied and checked for isolation, the stack is checked (not for
+    a destructor, see QCEF_BUILTIN_DESTRUCTOR), the pending caller parse options are taken, the receiver type,
+    the return type and the runtime flags of the variant are set, and the variant's frame is pushed on the call stack,
+    with the same name, call type, location, statement and Program.  The checks of the variant search are made by the
+    callers (see qore_eval_direct_builtin_constructor()).
 
     Keep this in sync with CodeEvaluationHelper::CodeEvaluationHelper(), CodeEvaluationHelper::initImpl() and
     CodeEvaluationHelper::~CodeEvaluationHelper() (lib/Function.cpp); see design/object-construction-cost.md
@@ -20167,6 +20168,9 @@ public:
     }
 
     //! sets up the call of \a variant on \a self; returns -1 with an exception raised if the call cannot be made
+    /** @tparam DESTRUCTOR the call of a destructor, which does not check the stack (see QCEF_BUILTIN_DESTRUCTOR)
+    */
+    template <bool DESTRUCTOR>
     int enter(QoreObject* self, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
         assert(&rc == &rc_get_tls_ref());
         assert(!self->getInstantiatedTypeInfo());
@@ -20189,8 +20193,10 @@ public:
             return -1;
         }
 #ifdef QORE_MANAGE_STACK
-        if (check_stack(td, xsink)) {
-            return -1;
+        if constexpr (!DESTRUCTOR) {
+            if (check_stack(td, xsink)) {
+                return -1;
+            }
         }
 #endif
         // the pending caller options are taken by the call, as by any call
@@ -20649,7 +20655,7 @@ static bool qore_eval_direct_builtin_constructor(const ConstructorMethodFunction
     }
     QoreDirectBuiltinCall call(rc, qore_class_private::get(thisclass), f, false);
     // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
-    if (*xsink || call.enter(self, v, xsink)) {
+    if (*xsink || call.enter<false>(self, v, xsink)) {
         completed = false;
         return true;
     }
@@ -20768,7 +20774,7 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
         // a destructor is called by no call expression: the call site is hidden (see below)
         QoreDirectBuiltinCall call(rc, qore_class_private::get(thisclass), this, true);
         // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
-        if (*xsink || call.enter(self, variant, xsink)) {
+        if (*xsink || call.enter<true>(self, variant, xsink)) {
             return;
         }
         DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);
@@ -20777,7 +20783,8 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
     // a destructor is called by no call expression: its frame is located where the code that runs it is, and it can
     // run between a call site and the frame that takes it, as when a temporary value is released
     CodeEvaluationHelper ceh(xsink, rc, this, variant, "destructor", (QoreListNode*)nullptr, self,
-        qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr, 0, true);
+        qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr,
+        ct == CT_BUILTIN ? QCEF_BUILTIN_DESTRUCTOR : 0, true);
     if (*xsink) return;
 
     DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);

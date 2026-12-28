@@ -6163,8 +6163,10 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
 
     @note The slice of the stack that the destructor of an object released at the thread's stack limit can use (see
     @ref destructors_at_stack_limit) never extends a sandbox's limit: in a call into a sandbox with a stack size limit, a
-    destructor that cannot start within the limit does not run, also that of an object of trusted code that the
-    sandboxed code releases.
+    destructor written in %Qore that cannot start within the limit does not run, also that of an object of trusted
+    code that the sandboxed code releases.  The destructors of builtin classes, such as
+    @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see @ref destructors_at_stack_limit for the
+    one case in which they do not).
 
     @subsection sandbox_limit_caps Limits of Sandboxes That Sandboxed Code Creates
 
