@@ -15,6 +15,8 @@
 #     files that is satisfied in the single wrapper is satisfied inside a chunk
 #  5. files listed in QORE_SCU_ISOLATED_FILES are not part of any chunk: they are returned to be compiled as their
 #     own translation units (see below)
+#  6. every chunk begins with QORE_SCU_CHUNK_START, which includes the configuration header: a conditional group can be
+#     the first unit of a chunk, and its condition (HAVE_SIGNAL_HANDLING, HAVE_GLOB, ...) is a macro of that header
 # Costs are keyed by file base name, which is unique among the sources of the wrapper (a test checks it).
 # The assignment is stable while the table and the file set do not change; adding, removing or re-costing a file
 # can move many units to other chunks (the greedy rule is not sticky), which recompiles those chunks once.
@@ -36,6 +38,15 @@ set(QORE_SCU_DEFAULT_COST 2000)
 # lib/qore-main.cpp, for the same reason, in the single-wrapper build).  examples/test/cmake/test_scu_chunks.py
 # fails if any other source of the wrapper (or a header) includes <termios.h>.
 set(QORE_SCU_ISOLATED_FILES QC_TermIOS.cpp QoreTermIOS.cpp)
+
+# The first lines of every chunk.  The header defines only the macros of the configuration and includes no system
+# header, so it changes nothing for the files after it.  Without it, a group at the start of a chunk is decided without
+# the configuration: its file is left out or compiled by mistake, without an error before the link.
+set(QORE_SCU_CHUNK_START "#include <qore/intern/config.h>
+#ifndef QORE_CONFIG_H
+#error the conditional groups of this chunk need the configuration
+#endif
+")
 
 # qore_scu_split_chunks(<wrapper text> <chunk count> <cost file> <output file prefix> <output list variable>
 #                       <isolated files variable>)
@@ -176,6 +187,7 @@ function(qore_scu_split_chunks CONTENT CHUNKS COST_FILE OUT_PREFIX OUT_FILES_VAR
     set(_out_in "")
     foreach (_c RANGE ${_cend})
         set(_ctext "// Auto-generated libqore unity chunk ${_c} of ${CHUNKS} (see cmake/QoreScuChunks.cmake)\n")
+        string(APPEND _ctext "${QORE_SCU_CHUNK_START}")
         set(_count 0)
         foreach (_i RANGE ${_end})
             if (_chunk_of_${_i} EQUAL _c)
