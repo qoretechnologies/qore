@@ -13,10 +13,22 @@
 
 #! Inspect the request and its strict output context without making an HTTP request
 class ResponsesOptionsProbe inherits OpenAiRestClient::OpenAiLlmProvider {
-    constructor(string api) : OpenAiLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
-        "url": "https://example.invalid",
+    constructor(string api, string url = "https://example.invalid") : OpenAiLlmProvider(
+            <QoreLlmUtils::LlmBackendConfig>{
+        "url": url,
+        "max_tokens": 500,
+        "temperature": 0.2,
         "provider_options": {"openai_api": api},
     }) {
+    }
+
+    #! Returns the request that a chat call makes
+    hash<auto> chatRequest(*hash<QoreLlmUtils::LlmRequestOptions> opts,
+            *list<hash<QoreLlmUtils::ToolDefinition>> tools) {
+        return prepareOpenAiWireRequest(buildOpenAiChatBody((<QoreLlmUtils::ChatMessage>{
+            "role": "user",
+            "content": "Hello",
+        },), tools, opts));
     }
 
     static hash<auto> convert(hash<auto> body) {
@@ -37,6 +49,7 @@ class OpenAiResponsesOptionsTest inherits QUnit::Test {
         addTestCase("structured output and reasoning together", \combinedTest());
         addTestCase("only the selected format controls strict projection", \strictTest());
         addTestCase("validate the selected reasoning effort", \effortTest());
+        addTestCase("a request without a model has the default model's options", \defaultModelTest());
         set_return_value(main());
     }
 
@@ -114,5 +127,50 @@ class OpenAiResponsesOptionsTest inherits QUnit::Test {
         assertEq("high", ctx.wire.body.reasoning.effort);
         assertThrows("LLM-CONFIG-ERROR", \responses.prepare(), ({"messages": (), "model": "gpt-5-pro",
             "reasoning_effort": "high", "reasoning": {"effort": "none"}},));
+    }
+
+    defaultModelTest() {
+        # OpenAI's own server: the default model reasons, so the request uses the Responses API, also with a function
+        list<hash<QoreLlmUtils::ToolDefinition>> tools = (<QoreLlmUtils::ToolDefinition>{
+            "name": "get_time",
+            "description": "Returns the time",
+            "parameters": {"type": "object", "properties": {}},
+        },);
+        ResponsesOptionsProbe openai("auto", "https://api.openai.com");
+        foreach *list<hash<QoreLlmUtils::ToolDefinition>> t in ((NOTHING, tools)) {
+            hash<auto> wire = openai.chatRequest(NOTHING, t);
+            assertTrue(wire.responses);
+            assertEq("/v1/responses", wire.target.path);
+            assertEq("gpt-6-luna", wire.body.model);
+            assertEq(500, wire.body.max_output_tokens);
+            assertFalse(wire.body.hasKey("temperature"), "the model accepts no temperature while it reasons");
+            assertFalse(wire.body.hasKey("reasoning"), "the model's own reasoning effort");
+            assertEq(t ? 1 : 0, wire.body.tools.lsize());
+
+            # without reasoning: Chat Completions, which accepts a function and a temperature then
+            wire = openai.chatRequest(<QoreLlmUtils::LlmRequestOptions>{"disable_reasoning": True}, t);
+            assertFalse(wire.responses);
+            assertEq("/v1/chat/completions", wire.target.path);
+            assertEq("gpt-6-luna", wire.body.model);
+            assertEq("none", wire.body.reasoning_effort);
+            assertEq(500, wire.body.max_completion_tokens);
+            assertFalse(wire.body.hasKey("max_tokens"));
+            assertEq(0.2, wire.body.temperature);
+            assertEq(t ? 1 : 0, wire.body.tools.lsize());
+        }
+
+        # another server: Chat Completions with the fields of the model; a model of its own has the former fields
+        ResponsesOptionsProbe other("auto");
+        hash<auto> wire = other.chatRequest(NOTHING, tools);
+        assertFalse(wire.responses);
+        assertEq("gpt-6-luna", wire.body.model);
+        assertEq(500, wire.body.max_completion_tokens);
+        assertFalse(wire.body.hasKey("max_tokens"));
+        assertFalse(wire.body.hasKey("temperature"));
+        wire = other.chatRequest(<QoreLlmUtils::LlmRequestOptions>{"model": "local-model"}, tools);
+        assertEq("local-model", wire.body.model);
+        assertEq(500, wire.body.max_tokens);
+        assertFalse(wire.body.hasKey("max_completion_tokens"));
+        assertEq(0.2, wire.body.temperature);
     }
 }

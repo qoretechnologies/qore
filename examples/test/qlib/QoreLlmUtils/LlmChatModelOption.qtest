@@ -43,7 +43,7 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             the provider has no vendor-stable default model
         */
         const ExpectedDefaults = {
-            "openai": "gpt-4o-mini",
+            "openai": "gpt-6-luna",
             "anthropic": "claude-opus-5",
             "gemini": "gemini-2.5-flash",
             "vertex-ai": "gemini-2.0-flash",
@@ -60,7 +60,7 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
 
         #! provider class -> expected getRequestModel() with nothing configured
         const ExpectedProviderDefaults = {
-            "OpenAiRestClient::OpenAiLlmProvider": "gpt-4o-mini",
+            "OpenAiRestClient::OpenAiLlmProvider": "gpt-6-luna",
             "AnthropicRestClient::AnthropicLlmProvider": "claude-opus-5",
             "GrokRestClient::GrokLlmProvider": "grok-3",
             "PerplexityRestClient::PerplexityLlmProvider": "sonar",
@@ -75,6 +75,66 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             "GroqRestClient::GroqLlmProvider": NOTHING,
             "OllamaRestClient::OllamaLlmProvider": NOTHING,
         };
+
+        #! connection scheme -> patterns of models that the provider has shut down or has announced to shut down
+        /** From the public pages of the providers, read on 2026-12-28.  The list is kept by hand: a default is found
+            only if its model is in it, so add a model when its provider announces its end:
+            - OpenAI: https://developers.openai.com/api/docs/deprecations
+            - Gemini API: https://aistudio.google.com/docs/deprecations
+            - Vertex AI: https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions
+            - Together AI: https://docs.together.ai/docs/deprecations
+            - xAI: https://docs.grok.com/developers/migration/may-15-retirement; it goes on answering \c grok-3 with
+              another model
+        */
+        const EndedModels = {
+            "openai": (
+                "^gpt-3\\.5", "^gpt-4($|-|o|\\.1)", "^gpt-5($|-)", "^gpt-5\\.1($|-)", "^gpt-5\\.3-codex",
+                "^gpt-5\\.4-nano", "^o[134]($|-)", "^(babbage|davinci)-",
+            ),
+            "gemini": ("^gemini-2\\.5-flash$",),
+            "vertex-ai": ("^gemini-2\\.0-flash$",),
+            "together": ("^meta-llama/Llama-3\\.3-70B-Instruct-Turbo$",),
+            "grok": ("^grok-3$",),
+        };
+
+        #! connections as they are saved: the models that are replaced, with the replacements that the provider names,
+        #! and ones that are kept; the addresses of the provider's own servers and of others
+        /** The ended models are written out and compared with the ones of the module, so that a wrong or missing one is
+            found
+        */
+        const SavedConnections = {
+            "openai": {
+                "ended": {
+                    "gpt-4o-mini": "gpt-6-luna",
+                    "gpt-4o-mini-2024-07-18": "gpt-6-luna",
+                    "gpt-4o": "gpt-6-luna",
+                    "gpt-4o-2024-08-06": "gpt-6-luna",
+                    "gpt-4o-2024-11-20": "gpt-6-luna",
+                    "gpt-4.1": "gpt-6-luna",
+                    "gpt-4.1-2025-04-14": "gpt-6-luna",
+                    "gpt-4.1-mini": "gpt-6-luna",
+                    "gpt-4.1-mini-2025-04-14": "gpt-6-luna",
+                    "gpt-4o-2024-05-13": "gpt-5.6-sol",
+                    "gpt-4.1-nano": "gpt-5.6-luna",
+                    "gpt-4.1-nano-2025-04-14": "gpt-5.6-luna",
+                },
+                "code": OpenAiRestClient::OpenAiRestClientBase::EndedChatModels,
+                "opts": {"token": "k"},
+                "own": ("openai://api.openai.com", "openai://api.openai.com/v1", "openai://EU.api.openai.com",
+                    "openai://us.api.openai.com:443", "openai://localhost", "openai://x"),
+                "other": ("openai://gateway.example.com/v1", "openai://localhost:8080",
+                    "openai://api.openai.com.example.com"),
+                "kept": ("gpt-6.1-terra", "gpt-5.5", "ft:gpt-4o-mini:example::1"),
+            },
+        };
+
+        #! defaults that name an ended model and are not repaired yet; a repaired one has to be removed here
+        const OpenEndedDefaults = {
+            "gemini": "gemini-2.5-flash",
+            "vertex-ai": "gemini-2.0-flash",
+            "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            "grok": "grok-3",
+        };
     }
 
     constructor() : Test("LlmChatModelOption Test", "1.0") {
@@ -82,6 +142,10 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             \chatModelOptionTest());
         addTestCase("providers resolve their own default model",
             \providerDefaultModelTest());
+        addTestCase("no default is a model that its provider has shut down or is about to",
+            \endedModelsTest());
+        addTestCase("a saved connection moves from an ended model to its replacement",
+            \savedModelsTest());
         addTestCase("explicit configuration always wins over the default",
             \explicitModelWinsTest());
         addTestCase("chat-model is stripped from REST client options",
@@ -118,6 +182,93 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             assertEq(ExpectedProviderDefaults{cname}, p.getRequestModel(),
                 sprintf("%s resolves its own default model", cname));
         }
+    }
+
+    private endedModelsTest() {
+        # the patterns find what they are for, and nothing else
+        foreach string model in (("gpt-4o-mini", "gpt-4o", "gpt-4o-2024-08-06", "gpt-4.1-mini", "gpt-4", "gpt-4-turbo",
+                "gpt-3.5-turbo", "gpt-5", "gpt-5-mini", "gpt-5.1", "o1", "o3-mini", "o4-mini")) {
+            assertTrue(isEnded("openai", model), model + " has an end");
+        }
+        foreach string model in (("gpt-6-luna", "gpt-6-sol", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini",
+                "text-embedding-3-small")) {
+            assertFalse(isEnded("openai", model), model + " has no end");
+        }
+        assertFalse(isEnded("anthropic", "gpt-4o-mini"), "a provider without a list");
+
+        hash<string, string> found = {};
+        foreach string scheme in (sort(keys ExpectedDefaults)) {
+            hash<string, ConnectionOptionInfo> options = ConnectionProvider::ConnectionSchemeCache::getScheme(scheme)
+                .options;
+            foreach hash<auto> i in (options.pairIterator()) {
+                if (i.key =~ /model$/ && i.value.default_value.typeCode() == NT_STRING
+                        && isEnded(scheme, i.value.default_value)) {
+                    found{scheme} = i.value.default_value;
+                }
+                # neither are the examples in the texts of the form
+                if (i.key =~ /model$/ && !exists OpenEndedDefaults{scheme}) {
+                    string examples = join("\n", (i.value.desc =~ x/(Example values?: [^\n]+)/g) ?? ());
+                    foreach string name in ((examples =~ x/`([^`\n]+)`/g) ?? ()) {
+                        assertFalse(isEnded(scheme, name), sprintf("%s: %s is an example in the help text of %y",
+                            scheme, name, i.key));
+                    }
+                }
+            }
+        }
+        assertEq(OpenEndedDefaults, found, "only the defaults that are known to be open");
+    }
+
+    #! A connection is saved with the options that it was made with, and is made from the saved options again
+    private savedModelsTest() {
+        foreach hash<auto> i in (SavedConnections.pairIterator()) {
+            string scheme = i.key;
+            string model = ExpectedDefaults{scheme};
+            hash<auto> ended = i.value.ended;
+            assertEq(ended, i.value.code, scheme + ": the ended models and their replacements");
+            code make = AbstractConnection sub (string url, *string model) {
+                hash<auto> opts = i.value.opts + (model ? {"chat-model": model} : {});
+                return cast<AbstractConnection>(ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).cls
+                    .newObject({"name": "test", "desc": "test", "url": url, "opts": opts}));
+            };
+
+            # the default is saved as well
+            hash<auto> saved = make(i.value.own[0]).getRealOptions();
+            assertEq(model, saved."chat-model", scheme + ": the default is saved");
+            foreach hash<auto> old in (ended.pairIterator()) {
+                assertTrue(isEnded(scheme, old.key), sprintf("%s: %s has an end", scheme, old.key));
+                assertFalse(isEnded(scheme, old.value), sprintf("%s: %s has no end", scheme, old.value));
+                foreach string url in (i.value.own) {
+                    AbstractConnection conn = make(url, old.key);
+                    assertEq(old.value, conn.opts."chat-model", sprintf("%s with %s: used", url, old.key));
+                    assertEq(saved + {"chat-model": old.value}, conn.getRealOptions(),
+                        sprintf("%s with %s: saved", url, old.key));
+                }
+                # another server can have a model with this name
+                foreach string url in (i.value.other) {
+                    AbstractConnection conn = make(url, old.key);
+                    assertEq(old.key, conn.opts."chat-model", sprintf("%s with %s", url, old.key));
+                    assertEq(old.key, conn.getRealOptions()."chat-model", sprintf("%s with %s", url, old.key));
+                }
+            }
+            foreach string kept in (i.value.kept) {
+                AbstractConnection conn = make(i.value.own[0], kept);
+                assertEq(kept, conn.opts."chat-model", sprintf("%s: %s", scheme, kept));
+                assertEq(kept, conn.getRealOptions()."chat-model", sprintf("%s: %s", scheme, kept));
+            }
+        }
+        # no default is replaced
+        foreach hash<auto> i in (SavedConnections.pairIterator()) {
+            assertFalse(i.value.ended.hasKey(ExpectedDefaults{i.key}), i.key);
+        }
+
+        # the names that the form of an OpenAI connection gives are the ones that end with the former default
+        string desc = ConnectionProvider::ConnectionSchemeCache::getScheme("openai").options."chat-model".desc;
+        string ending = (desc =~ x/OpenAI shuts down (.+) on 14 January 2027/)[0];
+        assertEq(("gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"), sort(ending =~ x/`([^`]+)`/g));
+    }
+
+    private static bool isEnded(string scheme, string model) {
+        return (select EndedModels{scheme} ?? (), regex(model, $1)).val();
     }
 
     private explicitModelWinsTest() {

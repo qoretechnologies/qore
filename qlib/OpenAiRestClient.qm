@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -98,7 +98,7 @@ printf("%Y\n", ans.body);
     @code{.py}
 OpenAiRestClient rest = get_connection("my-openai-connection");
 OpenAiResponseSseStream stream = rest.openResponsesStream({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "stream": True,
     "input": (
         {
@@ -143,6 +143,27 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_11 OpenAiRestClient v1.11
+    - the default chat model is \c "gpt-6-luna", also of the \c chat-model connection option; OpenAI shuts down the
+      former default, \c "gpt-4o-mini", on 14 January 2027:
+      - <b>existing connections use the new model from this version on</b>, not only from the day on which OpenAI
+        shuts down theirs: a connection to OpenAI's own servers with the chat model \c "gpt-4o-mini", \c "gpt-4o",
+        \c "gpt-4.1", or \c "gpt-4.1-mini", or with a dated name of one of them that ends on the same day, uses
+        \c "gpt-6-luna" instead.  This is also done if the model was chosen on purpose, as a saved connection does not
+        tell this apart from the former default, and the connection cannot be set back to such a model
+      - to go on using one of these models until OpenAI shuts it down, name it in the step or the request: a model
+        that is named there is used as before
+      - a connection with a model that OpenAI has shut down already uses the replacement that OpenAI names:
+        \c "gpt-5.6-luna" for \c "gpt-4.1-nano", and \c "gpt-5.6-sol" for \c "gpt-4o-2024-05-13".  Any other model
+        of a connection is used as before
+      - the new default model answers in its own way and has another price.  It reasons by default, and reasoning
+        counts as output: a request with a low output limit can turn it off with the reasoning effort \c "none" or a
+        reasoning token budget of zero.  While it reasons, it takes no temperature, and none is sent
+      - requests to OpenAI's own servers use the Responses API unless reasoning is off
+      - for another server with an OpenAI-compatible API, name the model that it has: without one, requests name the
+        new default model, have \c max_completion_tokens instead of \c max_tokens, and have no temperature; function
+        calls need the reasoning effort \c "none", or the \c openai_api provider option \c "responses"
 
     @subsection OpenAiRestClientv1_10 OpenAiRestClient v1.10
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -279,7 +300,29 @@ public class OpenAiRestClientBase {
         const DefaultApiVersion = "v1";
 
         #! Default OpenAI chat model
-        const DefaultChatModel = "gpt-4o-mini";
+        const DefaultChatModel = "gpt-6-luna";
+
+        #! Chat models that a saved connection can name and that OpenAI shuts down, with their replacements
+        /** From https://developers.openai.com/api/docs/deprecations, read on 2026-12-28
+
+            @since OpenAiRestClient 1.11
+        */
+        const EndedChatModels = {
+            # these end on 14 January 2027
+            "gpt-4o-mini": DefaultChatModel,
+            "gpt-4o-mini-2024-07-18": DefaultChatModel,
+            "gpt-4o": DefaultChatModel,
+            "gpt-4o-2024-08-06": DefaultChatModel,
+            "gpt-4o-2024-11-20": DefaultChatModel,
+            "gpt-4.1": DefaultChatModel,
+            "gpt-4.1-2025-04-14": DefaultChatModel,
+            "gpt-4.1-mini": DefaultChatModel,
+            "gpt-4.1-mini-2025-04-14": DefaultChatModel,
+            # these have ended on 23 October 2026
+            "gpt-4o-2024-05-13": "gpt-5.6-sol",
+            "gpt-4.1-nano": "gpt-5.6-luna",
+            "gpt-4.1-nano-2025-04-14": "gpt-5.6-luna",
+        };
 
         #! Default embedding model
         const DefaultEmbeddingModel = "text-embedding-3-small";
@@ -423,7 +466,12 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
                         "selected for chat.\n\n"
                         "Chat models are a separate family from embedding models and cannot "
                         "be used interchangeably."
-                        "\n\nExample values: `gpt-4o-mini` (the default), `gpt-4o`, `o3-mini`",
+                        "\n\nExample values: `gpt-6-luna` (the default), `gpt-6.2-sol`\n\n"
+                        "OpenAI shuts down `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` on 14 January 2027. "
+                        "A connection to OpenAI's own servers with one of these uses `gpt-6-luna` already now, even if "
+                        "the model was chosen on purpose. This model reasons before it answers, takes no temperature "
+                        "while it does, and has another price. A model that is named in a step is not changed; it "
+                        "works until OpenAI shuts it down.",
                     "type": "string",
                     "default_value": OpenAiRestClientBase::DefaultChatModel,
                 },
@@ -577,6 +625,29 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
         children_can_support_apis = True;
     }
 
+    #! Checks the options and replaces a chat model that OpenAI shuts down
+    /** Connections are saved with the default values of their options, so a saved connection names a model also if
+        nobody chose it.  See @ref OpenAiRestClientBase::EndedChatModels for the models and their replacements.
+
+        Only connections to OpenAI's own servers are changed, also with a placeholder address that a connection replaces
+        by OpenAI's own (see @ref isGeneratedUrl()); another server can have a model with such a name.
+
+        @param options the options of the connection
+        @param check_required whether options that are required must be there
+
+        @return the options to use, which are also the ones to save
+
+        @since OpenAiRestClient 1.11
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        hash<auto> rv = RestConnection::validateOptions(options, check_required);
+        *string model = OpenAiRestClientBase::EndedChatModels{rv."chat-model" ?? ""};
+        if (model && (isGeneratedUrl(url) || urlh.host =~ /^((us|eu)\.)?api\.openai\.com$/i)) {
+            rv."chat-model" = model;
+        }
+        return rv;
+    }
+
     #! returns a @ref OpenAiRestClient object
     /** @param connect if @ref True "True", then the connection is returned already connected
         @param rtopts this connection type does not accept any runtime options, so this parameter is ignored
@@ -626,7 +697,7 @@ public class OpenAiRestClientIo inherits RestClientIo::RestClientIo, OpenAiRestC
         @code{.py}
 OpenAiRestClientIo rest({"url": "https://api.openai.com", "token": api_key, "data": "json"});
 OpenAiResponseSseStreamIo stream = rest.openResponsesStream({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "stream": True,
     "input": ({"role": "user", "content": "Hello!"},),
 });

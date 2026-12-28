@@ -46,7 +46,7 @@ module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.13.1";
+    version = "1.13.2";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -186,7 +186,7 @@ module OpenAiDataProvider {
                     "display_name": "Model",
                     "short_desc": "The OpenAI model to use",
                     "desc": "The OpenAI model to use",
-                    "example_value": "gpt-4o",
+                    "example_value": "gpt-6-luna",
                 },
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -213,7 +213,7 @@ module OpenAiDataProvider {
                     "display_name": "Model",
                     "short_desc": "The OpenAI model to use",
                     "desc": "The OpenAI model to use",
-                    "example_value": "gpt-4o",
+                    "example_value": "gpt-6-luna",
                 },
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -482,6 +482,9 @@ module OpenAiDataProvider {
 */
 /** @page openaidataprovider_relnotes Release Notes
 
+    @section openaidataprovider_v1_13_2 OpenAiDataProvider v1.13.2
+    - the examples name the model \c gpt-6-luna; OpenAI shuts down \c gpt-4o and \c gpt-4o-mini on 14 January 2027
+
     @section openaidataprovider_v1_13_1 OpenAiDataProvider v1.13.1
     - the conversation of a streamed response with metadata is saved again
       (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
@@ -593,7 +596,7 @@ OpenAiDataProvider::OpenAiDataProvider prov(rc.get());
 
 AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
 hash<auto> result = resp.doRequest({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "input": (
         {
             "input_item": {
@@ -648,7 +651,7 @@ if (result.tool_calls) {
     # Tool results are returned as "function_call_output" input items on a follow-up request; this replaces
     # the retired Assistants API "submit_tool_outputs" endpoint
     hash<auto> follow_up = resp.doRequest({
-        "model": "gpt-4o-mini",
+        "model": "gpt-6-luna",
         "previous_response_id": result.id,
         "input": (
             {
@@ -681,7 +684,7 @@ prov.setConversationContextStore(new MyContextStore());
 
 AbstractDataProvider resp = prov.getChildProvider("responses").getChildProvider("create");
 hash<auto> result = resp.doRequest({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "input": (
         {
             "input_item": {
@@ -724,7 +727,7 @@ AbstractDataProvider stream = prov.getChildProvider("responses").getChildProvide
 stream.registerObserver(myObserver);
 stream.observersReady();
 stream.doRequest({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "input": (
         {
             "input_item": {
@@ -780,12 +783,12 @@ hash<auto> conv = conversations.getChildProvider("create").doRequest({
 # run a response bound to the conversation; no previous_response_id bookkeeping is needed
 AbstractDataProvider create = prov.getChildProvider("responses").getChildProvider("create");
 hash<auto> first = create.doRequest({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "conversation": conv.id,
     "input": "What is the capital of France?",
 });
 hash<auto> second = create.doRequest({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "conversation": conv.id,
     "input": "And its population?",
 });
