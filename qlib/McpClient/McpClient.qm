@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.9";
+    version = "1.10";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_10 McpClient v1.10
+    - @ref McpClient::McpClient::close() "McpClient::close()" makes the new connection manager first: if this fails, the
+      client keeps the session, the open requests and the connections
 
     @subsection McpClient_1_9 McpClient v1.9
     - sandboxed code registers callbacks only with a client that its sandbox created

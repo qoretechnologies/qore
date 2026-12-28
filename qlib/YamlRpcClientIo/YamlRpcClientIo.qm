@@ -27,13 +27,13 @@
 %requires yaml
 %requires Util >= 3.13
 %requires Logger
-%requires HttpClientIo
+%requires HttpClientIo >= 1.8
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
 module YamlRpcClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "Pure-Qore YAML-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,10 @@ client.close();
     @endcode
 
     @section yamlrpcclientio_relnotes Release History
+
+    @subsection yamlrpcclientio_v1_6 YamlRpcClientIo v1.6
+    - @ref YamlRpcClientIo::YamlRpcClientIo::close() "YamlRpcClientIo::close()" leaves the client as it is if the
+      calling code may not close its connections or may not make new ones
 
     @subsection yamlrpcclientio_v1_5 YamlRpcClientIo v1.5
     - URLs in HTTP error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

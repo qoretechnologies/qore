@@ -739,7 +739,7 @@ public class A2aClient {
                 rethrow;
             }
         }
-        closeIntern(shared ? NOTHING : closer, False);
+        closeIntern(shared ? NOTHING : closer);
     }
 
     #! Returns the server URL
@@ -1149,7 +1149,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
     /** The client can be used again after this call; a new connection is made for the next request
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
-        manager, such as code that the client is lent to; the client is not changed then
+        manager, such as code that the client is lent to, or may not make a new one; the client is not changed then
     */
     close() {
         # first, so that a refusal changes nothing: the session is that of the code that owns the client (qore#9899)
@@ -1158,15 +1158,15 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         bool shared = shared_mgr;
         HttpClientIo::HttpClientConnectionManager current = mgr;
         code<nothing()> closer = current.getCloser();
-        closeIntern(shared ? NOTHING : closer, True);
+        closeIntern(shared ? NOTHING : closer, createConnectionManager());
     }
 
     #! Ends the session, closes the connections, and makes the client ready to be used again
     /** @param closer closes the connections of the manager; nothing if the calling code may not close them, or if they
         are those of the original of a copy
-        @param reopen True if the client can be used again, False if it is destroyed
+        @param new_mgr the manager for the next requests; nothing if the client is destroyed
     */
-    private:internal closeIntern(*code<nothing()> closer, bool reopen) {
+    private:internal closeIntern(*code<nothing()> closer, *HttpClientIo::HttpClientConnectionManager new_mgr) {
         closing.inc();
         # a close() that ends with an exception does not stop later streams, nor resume those that another one stops
         on_exit closing.dec();
@@ -1176,13 +1176,12 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         on_exit lck.unlock();
         remove agent_card;
         remove callbacks;
+        if (new_mgr) {
+            mgr = new_mgr;
+            shared_mgr = False;
+        }
         if (closer) {
             closer();
-        }
-        if (reopen) {
-            # Recreate the manager so the client can be reused after close
-            mgr = createConnectionManager();
-            shared_mgr = False;
         }
     }
 

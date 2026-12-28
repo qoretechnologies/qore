@@ -1,0 +1,286 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a close() that fails leaves the JSON-RPC, YAML-RPC, A2A and MCP clients as they are
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires json
+%requires yaml
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpClientIo
+%requires A2aServerHandler
+%requires McpServerHandler
+%requires JsonRpcClientIo
+%requires YamlRpcClientIo
+%requires A2aClient
+%requires McpClient
+
+%exec-class RpcClientsRefusedCloseTest
+
+#! milliseconds; a hang guard only, never a timing assertion
+const HangGuard = 60000;
+
+#! Answers every call with "ok"
+class RpcHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/yaml") {
+            return makeResponse(200, make_yaml({"result": "ok"}), {"Content-Type": MimeTypeYaml});
+        }
+        return makeResponse(200, make_json({"jsonrpc": "2.0", "id": parse_json(body).id, "result": "ok"}),
+            {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The clients with a connection manager that cannot be made when it is wanted
+class TestJsonClient inherits JsonRpcClientIo::JsonRpcClientIo {
+    public { bool fail = False; }
+    constructor(string url, hash<auto> opts) : JsonRpcClientIo(url, opts) {}
+    private HttpClientIo::HttpClientConnectionManager createConnectionManager() {
+        if (fail) {
+            throw "TEST-REFUSED", "no new connection manager";
+        }
+        return JsonRpcClientIo::createConnectionManager();
+    }
+}
+
+class TestYamlClient inherits YamlRpcClientIo::YamlRpcClientIo {
+    public { bool fail = False; }
+    constructor(string url, hash<auto> opts) : YamlRpcClientIo(url, opts) {}
+    private HttpClientIo::HttpClientConnectionManager createConnectionManager() {
+        if (fail) {
+            throw "TEST-REFUSED", "no new connection manager";
+        }
+        return YamlRpcClientIo::createConnectionManager();
+    }
+}
+
+class TestA2aClient inherits A2aClient::A2aClient {
+    public { bool fail = False; }
+    constructor(string url, hash<auto> opts) : A2aClient(url, opts) {}
+    private HttpClientIo::HttpClientConnectionManager createConnectionManager() {
+        if (fail) {
+            throw "TEST-REFUSED", "no new connection manager";
+        }
+        return A2aClient::createConnectionManager();
+    }
+    #! what a close() ends
+    hash<auto> getState() {
+        return {"card": agent_card.name, "callbacks": keys callbacks};
+    }
+}
+
+class TestMcpClient inherits McpClient::McpClient {
+    public { bool fail = False; }
+    constructor(string url, hash<auto> opts) : McpClient(url, opts) {}
+    private HttpClientIo::HttpClientConnectionManager createConnectionManager() {
+        if (fail) {
+            throw "TEST-REFUSED", "no new connection manager";
+        }
+        return McpClient::createConnectionManager();
+    }
+    hash<auto> getState() {
+        return {"initialized": initialized, "session": session_id, "version": protocol_version,
+            "server": server_info.name};
+    }
+}
+
+class RpcClientsRefusedCloseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        HttpServer a2a_server;
+        HttpServer mcp_server;
+        string url;
+        string a2a_url;
+        string mcp_url;
+
+        const Source = "sub do_close(object c) { c.close(); }";
+    }
+
+    constructor() : Test("RpcClientsRefusedCloseTest", "1.0", \ARGV) {
+        addTestCase("a borrower in a sandbox, with and without network access", \sandboxTest());
+        addTestCase("a borrower that only parse options restrict", \parseOptionsTest());
+        addTestCase("no new connection manager can be made", \noManagerTest());
+        addTestCase("the copy of an A2A client", \copyTest());
+        addTestCase("the owner closes the client and uses it again", \ownerTest());
+        set_return_value(main());
+    }
+
+    private string listen(HttpServer http, AbstractHttpRequestHandler handler) {
+        http.setHandler("test", "", MimeTypeJson, handler);
+        http.setDefaultHandler("test", handler);
+        return "http://127.0.0.1:"
+            + http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        url = listen(server, new RpcHandler());
+
+        Logger logger("test", LoggerLevel::getLevelError());
+        A2aServerHandler a2a(logger, {
+            "name": "TestAgent",
+            "description": "an agent",
+            "url": "http://127.0.0.1",
+            "version": "1.0",
+            "capabilities": <A2aAgentCapabilities>{},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (<A2aAgentSkill>{"id": "echo", "name": "Echo", "description": "Echoes messages"},),
+        });
+        a2a.setMessageHandler(auto sub (hash<auto> task_info, hash<auto> msg) {
+            return {"role": "agent", "parts": ({"type": "text", "text": "ok"},)};
+        });
+        a2a_server = new HttpServer(<HttpServerOptionInfo>{});
+        a2a_url = listen(a2a_server, a2a);
+
+        # a server with sessions
+        McpServerHandler mcp(logger, new PermissiveAuthenticator());
+        mcp.setModernEnabled(False);
+        mcp_server = new HttpServer(<HttpServerOptionInfo>{});
+        mcp_url = listen(mcp_server, mcp);
+    }
+
+    globalTearDown() {
+        delete server;
+        delete a2a_server;
+        delete mcp_server;
+    }
+
+    #! new clients, each used once, with a call and what a close() ends
+    private list<hash<auto>> getClients() {
+        hash<auto> opts = {"timeout": HangGuard, "connect_timeout": HangGuard};
+        TestJsonClient json(url + "/json", opts);
+        TestYamlClient yaml(url + "/yaml", opts);
+        TestA2aClient a2a(a2a_url, opts);
+        a2a.getAgentCard();
+        a2a.setCallback("onTaskStatusUpdate", sub (string kind, hash<auto> data) {});
+        TestMcpClient mcp(mcp_url, opts);
+        mcp.initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+
+        list<hash<auto>> rv = (
+            {"name": "JsonRpcClientIo", "client": json, "call": auto sub () { return json.call("test").result; }},
+            {"name": "YamlRpcClientIo", "client": yaml, "call": auto sub () { return yaml.call("test").result; }},
+            {"name": "A2aClient", "client": a2a, "call": auto sub () { return callA2a(a2a); },
+                "state": hash<auto> sub () { return a2a.getState(); }},
+            {"name": "McpClient", "client": mcp, "call": auto sub () { return mcp.ping() ? "ok" : "no"; },
+                "state": hash<auto> sub () { return mcp.getState(); }},
+        );
+        foreach hash<auto> i in (rv) {
+            assertEq("ok", i.call(), i.name + ": before");
+        }
+        assertEq({"card": "TestAgent", "callbacks": ("onTaskStatusUpdate",)}, a2a.getState());
+        assertTrue(mcp.getState().initialized);
+        assertTrue(mcp.getState().session.val());
+        return rv;
+    }
+
+    #! sends a message to the agent
+    static string callA2a(A2aClient::A2aClient client) {
+        hash<auto> task = client.sendMessage({"role": "user", "parts": ({"type": "text", "text": "hi"},)});
+        return task.id.val() ? "ok" : "no";
+    }
+
+    #! close() fails with the given error, each time, and the client is as before
+    private check(hash<auto> i, string err, code close) {
+        *hash<auto> state = i.state ? i.state() : NOTHING;
+        foreach int n in (xrange(2)) {
+            string label = sprintf("%s: %d", i.name, n);
+            assertThrows(err, close, NOTHING, label);
+            assertEq(state, i.state ? i.state() : NOTHING, label);
+            assertEq("ok", i.call(), label);
+        }
+    }
+
+    #! the owner's close() ends what it has to
+    private closeByOwner(hash<auto> i) {
+        i.client.close();
+        switch (i.name) {
+            case "A2aClient":
+                assertEq({"card": NOTHING, "callbacks": NOTHING}, i.state(), i.name);
+                break;
+            case "McpClient":
+                assertEq({"initialized": False, "session": NOTHING, "version": NOTHING, "server": NOTHING}, i.state(),
+                    i.name);
+                i.client.initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+                break;
+        }
+        assertEq("ok", i.call(), i.name + ": closed by its owner");
+        i.client.close();
+    }
+
+    #! code that only parse options restrict may use the client that it was given, also to close it
+    parseOptionsTest() {
+        Program restricted(PO_NEW_STYLE | PO_NO_NETWORK);
+        restricted.parse(Source, "restricted");
+        foreach hash<auto> i in (getClients()) {
+            restricted.callFunction("do_close", i.client);
+            if (i.name == "McpClient") {
+                assertFalse(i.client.isInitialized());
+                i.client.initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+            }
+            assertEq("ok", i.call(), i.name);
+            closeByOwner(i);
+        }
+    }
+
+    sandboxTest() {
+        foreach bool network in (True, False) {
+            foreach hash<auto> i in (getClients()) {
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(network);
+                Program borrower(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (network ? 0 : PO_NO_NETWORK));
+                borrower.setSandboxManager(sm);
+                borrower.parse(Source, "borrower");
+                check(i, "PERMISSION-DENIED", sub () { borrower.callFunction("do_close", i.client); });
+                # the rules of the borrower are not those of the owner's calls
+                sm.setNetworkDefaultPolicy(False);
+                assertEq("ok", i.call(), i.name + ": after a rule for the borrower");
+                delete borrower;
+                assertEq("ok", i.call(), i.name + ": without the borrower");
+                closeByOwner(i);
+            }
+        }
+    }
+
+    noManagerTest() {
+        foreach hash<auto> i in (getClients()) {
+            i.client.fail = True;
+            check(i, "TEST-REFUSED", sub () { i.client.close(); });
+            i.client.fail = False;
+            closeByOwner(i);
+            # the destructor needs no new manager
+            i.client.fail = True;
+            delete i.client;
+        }
+    }
+
+    #! the copy has the connections of the original until it is closed
+    copyTest() {
+        hash<auto> i = getClients()[2];
+        A2aClient::A2aClient copy = i.client.copy();
+        i.client.fail = True;
+        copy.close();
+        assertEq("ok", callA2a(copy));
+        assertEq("ok", i.call());
+        i.client.fail = False;
+        i.client.close();
+        assertEq("ok", callA2a(copy));
+        copy.close();
+    }
+
+    ownerTest() {
+        foreach hash<auto> i in (getClients()) {
+            closeByOwner(i);
+            if (i.name != "McpClient") {
+                assertEq("ok", i.call(), i.name);
+                i.client.close();
+            }
+        }
+    }
+}
