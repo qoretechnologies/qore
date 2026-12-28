@@ -199,6 +199,8 @@ module KlaviyoDataProvider {
 
 
     @section klaviyodataproviderv1_5 KlaviyoDataProvider v1.5
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - the event actions declare the options of their events, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The metric, the list or the
       segment to watch is required where the event has one: the event could not read anything without it before either,

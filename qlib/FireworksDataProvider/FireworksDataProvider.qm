@@ -182,6 +182,8 @@ auto models = provider.getChildProvider("list-models").doRequest({
     @section FireworksDataProviderRelnotes Release Notes
 
     @subsection FireworksDataProviderv1_5 FireworksDataProvider v1.5
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @subsection FireworksDataProviderv1_4 FireworksDataProvider v1.4

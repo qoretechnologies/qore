@@ -251,6 +251,8 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     @section LlamaParseDataProviderRelnotes Release Notes
 
     @subsection LlamaParseDataProviderv1_4 LlamaParseDataProvider v1.4
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @subsection LlamaParseDataProviderv1_3_1 LlamaParseDataProvider v1.3.1

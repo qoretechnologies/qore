@@ -506,6 +506,8 @@ module RestSchemaActions {
 /** @page restschemaactionsrelnotes Release Notes
 
     @section restschemaactionsv1_14 RestSchemaActions v1.14
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - conditions of REST record tables refuse a list as an operand of \c "and", \c "or" or \c "not", also an empty
       one, which an update or a delete could leave out before; an update or a delete with such an operator without
       operands is refused as well

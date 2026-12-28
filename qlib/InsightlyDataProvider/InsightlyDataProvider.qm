@@ -35,7 +35,7 @@
 module InsightlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Insightly CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1066,6 +1066,10 @@ module InsightlyDataProvider {
     All the public symbols in the module are defined in the InsightlyDataProvider namespace.
 
     @section insightlydataproviderrelnotes Release Notes
+
+    @subsection insightlydataproviderv1_2 InsightlyDataProvider v1.2
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection insightlydataproviderv1_1 InsightlyDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

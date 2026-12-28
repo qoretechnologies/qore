@@ -163,6 +163,8 @@ printf("Image URL: %s\n", result.data[0].url);
     @section TogetherDataProviderRelnotes Release Notes
 
     @subsection togetherdataproviderv1_5 TogetherDataProvider v1.5
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @subsection togetherdataproviderv1_4_1 TogetherDataProvider v1.4.1

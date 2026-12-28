@@ -170,6 +170,8 @@ module GitLabDataProvider {
 
 
     @section gitlabdataproviderv1_7 GitLabDataProvider v1.7
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @section gitlabdataproviderv1_6 GitLabDataProvider v1.6

@@ -290,6 +290,8 @@ printf("%d merged pull requests\n", all.size());
     @section bitbucketdataproviderrelnotes Release Notes
 
     @subsection bitbucketdataproviderv1_4 BitbucketDataProvider v1.4
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - the three event actions declare the options of their events, and the values that are set on an action reach its
       event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The workspace
       and the repository are required: an event without them could not be started before either, but the action did not

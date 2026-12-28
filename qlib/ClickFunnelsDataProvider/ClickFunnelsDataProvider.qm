@@ -1480,6 +1480,8 @@ module ClickFunnelsDataProvider {
     @section clickfunnelsdataproviderrelnotes Release Notes
 
     @subsection clickfunnelsdataproviderv1_3 ClickFunnelsDataProvider v1.3
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - the eight event actions declare the options of their events, and the values that are set on an action reach its
       event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The workspace is
       required for the events that read a collection of the workspace, the form for form submissions and the course for

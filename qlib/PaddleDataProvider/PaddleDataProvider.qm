@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -172,6 +172,10 @@ module PaddleDataProvider {
 */
 /** @page paddledataproviderrelnotes Release Notes
 
+
+    @section paddledataproviderv1_6 PaddleDataProvider v1.6
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @section paddledataproviderv1_5 PaddleDataProvider v1.5
     - the triggers ask for the signature and the body as Paddle sent it, so that they can verify a delivery; before, a

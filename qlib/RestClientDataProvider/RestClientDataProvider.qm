@@ -319,6 +319,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     @section restclientdataprovider_relnotes Release Notes
 
     @subsection restclientdataprovider_v2_15 RestClientDataProvider v2.15
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
     - the headers in the request types of the actions declare which of them are sensitive (see
       @ref dataprovider_sensitive_entries)
 
