@@ -12,6 +12,7 @@
 %requires JotformRestClient
 %requires JotformDataProvider
 %requires Logger
+%requires Mime
 %requires RestHandler
 %requires json
 
@@ -153,7 +154,10 @@ class JotformWebhooksTest inherits QUnit::Test {
         foreach string name in ((EVENT_NEW_SUBMISSION, EVENT_NEW_PAYMENT)) {
             addTestCase(name + ": the registration of the webhook", \registrationTest(), (name,));
             addTestCase(name + ": the webhook that is deleted is the trigger's own", \deletionTest(), (name,));
+            addTestCase(name + ": the event has the submission of the API", \eventTest(), (name,));
+            addTestCase(name + ": a delivery without a submission of the form is refused", \refusedTest(), (name,));
         }
+        addTestCase("the payment of a submission", \paymentTest());
         set_return_value(main());
     }
 
@@ -213,6 +217,155 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertRegex("no longer has the webhook", log.text);
     }
 
+    eventTest(string name) {
+        makeTrigger(name);
+        # all other fields of a delivery are ignored
+        deliver({
+            "formID": "1",
+            "submissionID": Submission,
+            "formTitle": "false title",
+            "ip": "203.0.113.9",
+            "answers": "false answer",
+            "paymentStatus": "false status",
+            "total": "1000000",
+            "rawRequest": "{\"q3_name\":\"false answer\"}",
+        });
+        assertEq(1, observer.events.size());
+        hash<auto> event = observer.events[0];
+        assertEq(Submission, event.submissionID);
+        assertEq(Form, event.formID);
+        assertEq("Contact form", event.formTitle);
+        assertEq("192.0.2.7", event.ip);
+        assertEq("2026-12-28 21:00:00", event.createdAt);
+        assertEq(api.submissions{Submission}.answers, event.answers);
+        assertEq(api.submissions{Submission}, event.rawRequest);
+        assertEq(-1, sprintf("%y", event).find("false"));
+        assertEq(-1, log.text.find("false"));
+        if (name == EVENT_NEW_PAYMENT) {
+            assertEq({
+                "paymentType": "paypal",
+                "paymentAmount": "12.50",
+                "paymentCurrency": "EUR",
+                "paymentStatus": "COMPLETED",
+                "transactionID": "TX-1",
+            }, event{"paymentType", "paymentAmount", "paymentCurrency", "paymentStatus", "transactionID"});
+        }
+        # the event has the type that the action declares
+        AbstractDataProviderType type = provider.getEventTypes(){name}.type;
+        assertEq(event.submissionID, type.acceptsValue(event).submissionID);
+
+        # the other name of the field
+        deliver({"submission_id": Submission});
+        assertEq(2, observer.events.size());
+        assertEq(event, observer.events[1]);
+    }
+
+    refusedTest(string name) {
+        makeTrigger(name);
+        list<auto> forged = (
+            {},
+            {"submissionID": ""},
+            {"submissionID": Submission + "/webhooks"},
+            {"submissionID": "../form/" + Form},
+            {"submissionID": Submission + "?a=b"},
+            {"submissionID": Submission + "\n"},
+            {"submissionID": "forged-number"},
+        );
+        foreach hash<auto> fields in (forged) {
+            int size = api.requests.size();
+            log.text = "";
+            deliver(fields + {"note": "forged"});
+            assertEq(0, observer.events.size(), sprintf("%y", fields));
+            assertEq(size, api.requests.size(), sprintf("no request for %y", fields));
+            assertRegex("does not have the number of a submission", log.text);
+            assertEq(-1, log.text.find("forged"));
+        }
+        # bodies that are no form
+        deliver("[1, 2]", MimeTypeJson);
+        deliver(make_json({"submissionID": (Submission, "2")}), MimeTypeJson);
+        deliver(make_json({"submissionID": {"a": Submission}}), MimeTypeJson);
+        assertEq(0, observer.events.size());
+
+        # a submission of another form of the account
+        log.text = "";
+        deliver({"submissionID": "2", "formID": Form});
+        assertEq(0, observer.events.size());
+        assertRegex("is not one of form " + Form, log.text);
+        assertEq(-1, log.text.find("secret answer"));
+
+        # a submission that does not exist
+        log.text = "";
+        deliver({"submissionID": "3"});
+        assertEq(0, observer.events.size());
+        assertRegex("error reading submission 3", log.text);
+
+        # an answer of the API for another submission
+        log.text = "";
+        deliver({"submissionID": "4"});
+        assertEq(0, observer.events.size());
+        assertRegex("is not one of form", log.text);
+
+        # the trigger goes on
+        deliver({"submissionID": Submission});
+        assertEq(1, observer.events.size());
+    }
+
+    paymentTest() {
+        makeTrigger(EVENT_NEW_PAYMENT);
+        foreach hash<auto> i in ((
+            # no payment
+            {"answers": {"1": {"type": "control_textbox", "answer": "transactionid"}}},
+            {"answers": {"1": {"type": "control_fullname", "answer": {"first": "a", "total": "1"}}}},
+            {"answers": {"1": {"type": "control_paypal"}}},
+            {"answers": {"1": "x"}},
+            {"answers": ()},
+            {},
+        )) {
+            api.submissions."5" = {"id": "5", "form_id": Form} + i;
+            deliver({"submissionID": "5", "total": "10", "transactionID": "TX-2"});
+            assertEq(0, observer.events.size(), sprintf("%y", i));
+        }
+        # what JotForm does not say about a payment is not in the event
+        list<auto> payments = (
+            ({"paymentArray": "{\"total\":\"3.00\",\"currency\":\"USD\"}"}, "3.00", "USD", NOTHING, NOTHING),
+            ({"paymentArray": {"total": 3}}, "3", NOTHING, NOTHING, NOTHING),
+            ({"paymentArray": "no JSON", "total": "4.00"}, "4.00", NOTHING, NOTHING, NOTHING),
+            ({"transactionid": "TX-3"}, NOTHING, NOTHING, "COMPLETED", "TX-3"),
+        );
+        foreach list<auto> i in (payments) {
+            observer.events = ();
+            api.submissions."5" = {
+                "id": "5",
+                "form_id": Form,
+                "answers": {"1": {"type": "control_textbox", "answer": "x"}, "7": {"type": "control_square",
+                    "answer": i[0]}},
+            };
+            deliver({"submissionID": "5"});
+            assertEq(1, observer.events.size(), sprintf("%y", i[0]));
+            hash<auto> event = observer.events[0];
+            assertEq("square", event.paymentType);
+            assertEq(i[1], event.paymentAmount);
+            assertEq(i[2], event.paymentCurrency);
+            assertEq(i[3], event.paymentStatus);
+            assertEq(i[4], event.transactionID);
+        }
+    }
+
+    #! Sends a delivery in the form that JotForm uses
+    private deliver(hash<auto> fields) {
+        MultiPartFormDataMessage msg();
+        foreach hash<auto> i in (fields.pairIterator()) {
+            msg.addPart(i.value, i.key);
+        }
+        hash<auto> h = msg.getMsgAndHeaders();
+        deliver(h.body, h.hdr."Content-Type");
+    }
+
+    #! Sends any body
+    private deliver(data body, string content_type) {
+        hash<auto> info;
+        sender.send(body, "POST", "/hook", {"Content-Type": content_type, "Accept": "*/*"}, False, \info);
+    }
 
     private makeTrigger(string name) {
         api.hooks = (OtherAddress,);

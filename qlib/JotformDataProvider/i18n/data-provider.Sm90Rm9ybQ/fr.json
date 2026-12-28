@@ -612,8 +612,8 @@
           "message": "Se déclenche lorsqu'un formulaire reçoit une nouvelle soumission"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.desc": {
-          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation.",
-          "message": "Se déclenche lorsqu'une nouvelle soumission est reçue sur un formulaire via l'interface utilisateur de JotForm.\n\n**Remarque :** ce déclencheur fonctionne uniquement pour les soumissions effectuées via l'interface utilisateur du formulaire, et non pour les soumissions créées par API. Il s'agit d'une limitation de la plateforme JotForm."
+          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Se déclenche lorsqu'une nouvelle soumission est reçue sur un formulaire via l'interface utilisateur de JotForm.\n\n**Remarque :** ce déclencheur fonctionne uniquement pour les soumissions effectuées via l'interface utilisateur du formulaire, et non pour les soumissions créées par API. Il s'agit d'une limitation de la plateforme JotForm. Le service ne signe pas ses livraisons ; l'adresse qui les reçoit est aléatoire et nouvelle à chaque démarrage."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.option.Zm9ybUlE.display_name": {
           "source": "Form",
@@ -636,8 +636,8 @@
           "message": "Déclencher lorsqu'un paiement est reçu"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
-          "source": "Fires when a payment is completed on a form with payment integration.\n\n**Note:** This trigger only works for payments made through the form UI.",
-          "message": "Se déclenche lorsqu'un paiement est effectué sur un formulaire avec intégration de paiement.\n\n**Remarque :** ce déclencheur fonctionne uniquement pour les paiements effectués via l'interface utilisateur du formulaire."
+          "source": "Fires when a payment is completed on a form with payment integration.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Se déclenche lorsqu'un paiement est effectué sur un formulaire avec intégration de paiement.\n\n**Remarque :** ce déclencheur fonctionne uniquement pour les paiements effectués via l'interface utilisateur du formulaire. Le service ne signe pas ses livraisons ; l'adresse qui les reçoit est aléatoire et nouvelle à chaque démarrage."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.option.Zm9ybUlE.display_name": {
           "source": "Form",

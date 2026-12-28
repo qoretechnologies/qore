@@ -120,42 +120,45 @@ public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataPro
         return ProviderInfo;
     }
 
-    #! Handle incoming webhook events from JotForm
-    private handleWebhookEvent(hash<auto> payload) {
-        # Check if this is a payment event (has payment-related fields)
-        if (!hasPaymentData(payload)) {
-            # Not a payment event, skip it
-            return;
+    #! Returns the data of the payment of a submission
+    /** @param submission the submission as the API has it
+
+        @return the data of the first payment, or @ref nothing if the submission has none.  A value that JotForm does
+        not give is not set; the status is \c COMPLETED if there is a transaction ID, because JotForm has one only for
+        completed payments
+    */
+    private *hash<auto> getEventFields(hash<auto> submission) {
+        foreach auto answer in (getHash(submission.answers).values()) {
+            *hash<auto> value = getHash(getHash(answer).answer);
+            if (!value) {
+                continue;
+            }
+            *hash<auto> details;
+            if (value.paymentArray.typeCode() == NT_STRING) {
+                try {
+                    details = getHash(parse_json(value.paymentArray));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the text is in the event, in the answers; it is not logged
+                    log(LoggerLevel::WARN, "%s: cannot read the details of a payment of form %s", self.className(),
+                        formID);
+                }
+            } else {
+                details = getHash(value.paymentArray);
+            }
+            *hash<auto> payment = value + details;
+            *string id = getText(payment.transactionid ?? payment.transactionID ?? payment.transactionId);
+            if (!exists value.paymentArray && !id.val()) {
+                continue;
+            }
+            *string type = getText(answer.type);
+            return {
+                "paymentType": type ? regex_subst(type, "^control_", "") : NOTHING,
+                "paymentAmount": getText(payment.total),
+                "paymentCurrency": getText(payment.currency),
+                "paymentStatus": getText(payment.status) ?? (id.val() ? "COMPLETED" : NOTHING),
+                "transactionID": id,
+            };
         }
-
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: received payment for form %s", formID);
-
-        # Transform the JotForm webhook payload to our event format
-        hash<auto> event_data = {
-            "submissionID": payload.submissionID ?? payload.submission_id ?? "",
-            "formID": payload.formID ?? payload.form_id ?? formID,
-            "formTitle": payload.formTitle ?? payload.form_title,
-            "ip": payload.ip ?? payload.IP,
-            "createdAt": payload.createdAt ?? payload.created_at,
-            "paymentType": payload.paymentType ?? payload.payment_type,
-            "paymentAmount": payload.paymentAmount ?? payload.payment_amount ?? payload.total,
-            "paymentCurrency": payload.paymentCurrency ?? payload.payment_currency ?? "USD",
-            "paymentStatus": payload.paymentStatus ?? payload.payment_status ?? "COMPLETED",
-            "transactionID": payload.transactionID ?? payload.transaction_id,
-            "answers": payload.answers ?? {},
-            "rawRequest": payload,
-        };
-
-        notifyObservers(EVENT_NEW_PAYMENT, event_data);
-    }
-
-    #! Checks if the webhook payload contains payment data
-    private bool hasPaymentData(hash<auto> payload) {
-        # Check for common payment-related fields
-        return (payload.paymentType.val() || payload.payment_type.val() ||
-            payload.paymentAmount.val() || payload.payment_amount.val() ||
-            payload.total.val() || payload.transactionID.val() ||
-            payload.transaction_id.val());
     }
 }
 

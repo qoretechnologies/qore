@@ -116,22 +116,10 @@ public class JotformSubmissionEventDataProvider inherits JotformWebhookEventData
         return ProviderInfo;
     }
 
-    #! Handle incoming webhook events from JotForm
-    private handleWebhookEvent(hash<auto> payload) {
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: received submission for form %s", formID);
-
-        # Transform the JotForm webhook payload to our event format
-        hash<auto> event_data = {
-            "submissionID": payload.submissionID ?? payload.submission_id ?? "",
-            "formID": payload.formID ?? payload.form_id ?? formID,
-            "formTitle": payload.formTitle ?? payload.form_title,
-            "ip": payload.ip ?? payload.IP,
-            "createdAt": payload.createdAt ?? payload.created_at,
-            "answers": payload.answers ?? payload,
-            "rawRequest": payload,
-        };
-
-        notifyObservers(EVENT_NEW_SUBMISSION, event_data);
+    #! Returns the fields of the event that only this trigger has
+    private *hash<auto> getEventFields(hash<auto> submission) {
+        # every submission is an event
+        return {"answers": getHash(submission.answers)};
     }
 }
 

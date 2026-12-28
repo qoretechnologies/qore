@@ -29,6 +29,9 @@ public namespace JotformDataProvider {
 /** Note: JotForm webhooks only fire for submissions made through the form UI, not for
     API-created submissions. This is a platform limitation.
 
+    JotForm does not sign its deliveries.  Only the number of the submission is taken from a delivery; the submission is
+    then read with the API and must belong to the form that the trigger watches.
+
     @since JotformDataProvider 1.7
 */
 public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, DataProvider::DelayedObservable {
@@ -38,6 +41,9 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         #! Webhook info returned from DataProviderWebhook::createWebhook()
         *hash<auto> webhook_info;
+
+        #! The title of the form when the trigger was started
+        *string form_title;
 
         #! True if JotForm has the webhook
         bool registered;
@@ -77,6 +83,8 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         # Register webhook with JotForm
         try {
+            form_title = getText(doGet("/form/" + formID).content.title);
+
             # the API takes the address as a form field
             doPostFormEncoded(sprintf("/form/%s/webhooks", formID), {
                 "webhookURL": webhook_info.url,
@@ -103,8 +111,78 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     #! Returns data provider static info
     private abstract hash<DataProviderInfo> getStaticInfoImpl();
 
-    #! Handles a delivery of the webhook
-    private abstract handleWebhookEvent(hash<auto> payload);
+    #! Returns the fields of the event that only this trigger has
+    /** @param submission the submission as the API has it
+
+        @return the fields, or @ref nothing if there is no event for the submission
+    */
+    private abstract *hash<auto> getEventFields(hash<auto> submission);
+
+    #! Handles a delivery of the webhook, which can come from anybody who knows its address
+    private handleWebhookEvent(auto payload) {
+        *string id;
+        if (payload.typeCode() == NT_HASH) {
+            auto number = payload.submissionID ?? payload.submission_id;
+            if (number.typeCode() == NT_STRING && regex(number, "^[0-9]{1,32}\\z")) {
+                id = number;
+            }
+        }
+        if (!exists id) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for form %s: it does not have the number of a submission",
+                self.className(), formID);
+            return;
+        }
+
+        *hash<auto> submission;
+        try {
+            submission = getHash(doGet("/submission/" + id).content);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "%s: error reading submission %s of a delivery for form %s: %s", self.className(),
+                id, formID, http_get_masked_exception_string(ex));
+            return;
+        }
+        if (getText(submission.id) !== id || getText(submission.form_id) !== formID) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for form %s: submission %s is not one of form %s",
+                self.className(), formID, id, formID);
+            return;
+        }
+
+        *hash<auto> fields = getEventFields(submission);
+        if (!fields) {
+            log(LoggerLevel::DEBUG, "%s: there is no event for submission %s of form %s", self.className(), id,
+                formID);
+            return;
+        }
+
+        notifyObservers(getName(), {
+            "submissionID": id,
+            "formID": formID,
+            "formTitle": form_title,
+            "ip": getText(submission.ip),
+            "createdAt": getText(submission.created_at),
+        } + fields + {
+            "answers": getHash(submission.answers),
+            "rawRequest": submission,
+        });
+    }
+
+    #! Returns a hash as it is, and @ref nothing for any other value
+    private static *hash<auto> getHash(auto value) {
+        if (value.typeCode() == NT_HASH) {
+            return value;
+        }
+    }
+
+    #! Returns a string or a number as a string, and @ref nothing for any other value
+    private static *string getText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+            case NT_INT:
+            case NT_NUMBER:
+            case NT_FLOAT:
+                return value.toString();
+        }
+    }
 
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
