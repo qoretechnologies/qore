@@ -1346,7 +1346,7 @@ public class TelnetConnection inherits ConnectionProvider::AbstractConnectionWit
             },
             "options": {
                 "max_response_size": <ConnectionOptionInfo>{
-                    "display_name": "Maximum Response Size",
+                    "display_name": "Maximum response size",
                     "short_desc": "Maximum response size in bytes (0 = no limit)",
                     "type": "int",
                     "desc": "Maximum size in bytes read by getAvailableData() or option subnegotiation; 0 disables "
