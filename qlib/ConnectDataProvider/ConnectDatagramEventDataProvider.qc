@@ -324,7 +324,7 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
                     }
                     rethrow;
                 }
-                if (exists msg) {
+                if (exists msg && msg !== NULL) {
                     if (msg.typeCode() != NT_HASH) {
                         local_stream.close();
                         throw "CONNECT-EVENT-ERROR",

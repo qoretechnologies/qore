@@ -197,6 +197,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         });
 
         Connect::ConnectHandler handler();
+        handler.addCodec(new Connect::CborConnectCodec());
         handler.setDebug(m_options.verbose > 2);
 
         # --- Unary: echo ---
@@ -1414,6 +1415,36 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertTrue(msgs[4].is_null, "JSON null delivered as NULL");
             assertEq((), msgs[5].value, "empty list [] delivered");
             assertEq({}, msgs[6].value, "empty hash {} delivered");
+        }
+
+        # 4. CBOR codec: [1], null, [2] in client-streaming
+        {
+            Connect::CborConnectCodec cbor();
+            binary body = Connect::ConnectHelper::frameMessage(cbor.serialize((1,)))
+                + Connect::ConnectHelper::frameMessage(cbor.serialize(NOTHING))
+                + Connect::ConnectHelper::frameMessage(cbor.serialize((2,)))
+                + Connect::ConnectHelper::frameEndStream();
+            hash<auto> cbor_hdr = {
+                "content-type": "application/connect+cbor",
+                "connect-protocol-version": "1",
+            };
+            hash<auto> resp = mgr.request(url(), "POST", "/Test/CollectAll", cbor_hdr, body);
+            assertEq(200, resp.status_code, "CBOR CollectAll [1], null, [2] status");
+            list<hash<Connect::ConnectFrameInfo>> frames = Connect::ConnectHelper::unframeMessages(respBody(resp));
+            list<auto> res_msgs = ();
+            foreach hash<Connect::ConnectFrameInfo> f in (frames) {
+                if (!(f.flags & Connect::CONNECT_FLAG_END_STREAM)) {
+                    push res_msgs, cbor.deserialize(f.data);
+                }
+            }
+            assertEq(1, res_msgs.size(), "CBOR CollectAll single response message");
+            hash<auto> res = res_msgs[0];
+            assertEq(3, res.count, "CBOR: all 3 messages delivered (including null and [2] after it)");
+            assertEq((1,), res.items[0].value, "CBOR: first message [1]");
+            assertEq("NULL", res.items[1].type, "CBOR: second message (CBOR null) has type NULL");
+            assertTrue(res.items[1].is_null, "CBOR: second message is Qore NULL");
+            assertEq((2,), res.items[2].value, "CBOR: third message [2] delivered after null");
+            assertTrue(res.eof_is_nothing, "CBOR: read() after last message returns NOTHING");
         }
     }
 }

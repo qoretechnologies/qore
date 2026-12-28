@@ -122,10 +122,12 @@ public class ConnectDatagramStream {
 
     #! Read the next incoming datagram
     /** @param timeout_ms read timeout (default 30s)
-        @return the deserialized message, or NOTHING on timeout or channel
-        close.  Note that a valid message can be a falsy value in Qore (such as
-        an empty hash `{}`, `0`, `""`, `False`, or `()`); callers must
-        test the return value with `exists` rather than truthiness
+        @return the deserialized message (@ref NULL for an empty message whose deserialized value is @ref nothing,
+        such as JSON \c null), or @ref nothing on timeout or channel close.  Note that a valid message can be a falsy
+        value in Qore (such as @ref NULL, an empty hash `{}`, `0`, `""`, `False`, or `()`); callers must read into an
+        \c auto (or \c *auto) variable and test with `exists` rather than testing truthiness or assigning to a typed
+        nullable variable such as `*hash<auto> msg = stream.read(30s)` (which converts @ref NULL to @ref nothing and
+        stops at an empty message)
 
         @throw CONNECT-DATAGRAM-ERROR if the remote side sent an error datagram
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the received payload exceeds the
@@ -179,7 +181,8 @@ public class ConnectDatagramStream {
                     payload.size(), m_max_message_size);
         }
 
-        return m_codec.deserialize(payload);
+        auto msg = m_codec.deserialize(payload);
+        return exists msg ? msg : NULL;
     }
 
     #! Get the maximum payload size for a single datagram

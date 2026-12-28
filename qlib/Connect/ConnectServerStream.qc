@@ -222,8 +222,10 @@ public class ConnectServerStream {
         @return the next deserialized message (@ref NULL for an empty message whose deserialized value is
         @ref nothing, such as JSON \c null), or @ref nothing when all messages have been read.  Note that a valid
         message can be a falsy value in Qore (such as @ref NULL, an empty hash `{}`, `0`, `""`, `False`, or `()`);
-        callers must test the return value with `exists` (e.g.
-        `while (exists (*auto msg = stream.read()))`) rather than truthiness
+        callers must read into an \c auto (or \c *auto) variable and test with \c exists (e.g.
+        `while (exists (*auto msg = stream.read()))`), or use @ref readsDone(), rather than testing truthiness or
+        assigning to a typed nullable variable such as `*hash<auto> msg = stream.read()` (which converts @ref NULL
+        to @ref nothing and stops at an empty message)
     */
     *auto read(*timeout timeout_ms) {
         # a method's response after restricted code read the messages is bounded (checkRestrictedSend())
