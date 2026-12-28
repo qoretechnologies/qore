@@ -15128,6 +15128,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         //! too, and its slot can be dropped after code of the AST interpreter that assigned it (#10160), or a store of
         //! a value with a node, which leaves the slot empty
         bool emptyRuntimeSlot(uint32_t i) const {
+            // raw slot: only whether it holds a value matters
             return i < slot_to_lvar.size() && slot_to_lvar[i] && i < locals_slot_cache.size()
                 && !locals_slot_cache.isTakenSlot(i) && locals_slot_cache.storage(i).isNothing();
         }
