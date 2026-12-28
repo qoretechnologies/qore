@@ -559,8 +559,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_by_type_path) },
     { "qore_rt_list_set_scanned_type_from_source",
         reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_from_source) },
-    { "qore_rt_list_set_scanned_type_from_iterated",
-        reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_from_iterated) },
+    { "qore_rt_list_set_scanned_type_from_source_flags",
+        reinterpret_cast<void*>(&qore_rt_list_set_scanned_type_from_source_flags) },
     { "qore_rt_hash_set_common_type", reinterpret_cast<void*>(&qore_rt_hash_set_common_type) },
     { "qore_rt_list_get_int", reinterpret_cast<void*>(&qore_rt_list_get_int) },
     { "qore_rt_list_get_float", reinterpret_cast<void*>(&qore_rt_list_get_float) },
@@ -5574,7 +5574,8 @@ public:
 
     virtual const QoreTypeInfo* getValueTypeImpl() const override {
         switch (seq->getType()) {
-            case NT_LIST: return seq->get<const QoreListNode>()->getValueTypeInfo();
+            // an index outside the list gives NOTHING
+            case NT_LIST: return get_or_nothing_type_check(seq->get<const QoreListNode>()->getValueTypeInfo());
             case NT_STRING: return string_index_char ? charTypeInfo : stringTypeInfo;
             case NT_BINARY: return iterate_result ? bigIntTypeInfo : binaryTypeInfo;
         }
@@ -12551,10 +12552,11 @@ extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_by_type_path(uint64_t li
     qore_rt_list_set_scanned_type(list_val, element_type, xsink);
 }
 
-// sets the type of a result list from its values or else the value type of the source; iterated = the source is that of
-// a take, drop, takewhile or takeuntil operator, which iterates also a hash, a binary value, a string and an int
-static void qore_list_set_type_from_source(uint64_t list_val, uint64_t source_val, bool iterated,
+// sets the type of a result list from its values or else the value type of the source; flags = the
+// QoreIRListSourceFlag flags of the source
+static void qore_list_set_type_from_source(uint64_t list_val, uint64_t source_val, int64_t flags,
         ExceptionSink* xsink) {
+    const bool iterated = flags & static_cast<int64_t>(QoreIRListSourceFlag::Iterated);
     QoreValue v = fromBits(list_val);
     if (v.getType() != NT_LIST) {
         return;
@@ -12570,6 +12572,10 @@ static void qore_list_set_type_from_source(uint64_t list_val, uint64_t source_va
         case NT_LIST:
             stored_unchanged = true;
             element_type = source.get<const QoreListNode>()->getValueTypeInfo();
+            // an index outside the list gives NOTHING (QoreFunctionalSquareBracketsComplexOperator::getValueTypeImpl())
+            if (flags & static_cast<int64_t>(QoreIRListSourceFlag::Selectors)) {
+                element_type = get_or_nothing_type_check(element_type);
+            }
             break;
         case NT_BUFFER:
             stored_unchanged = true;
@@ -12604,10 +12610,17 @@ static void qore_list_set_type_from_source(uint64_t list_val, uint64_t source_va
     }
     QoreListNode* list = v.get<QoreListNode>();
     const QoreTypeInfo* common_type = qore_list_get_common_value_type(list);
-    // a select operator stores elements of exactly this list or buffer as they are, so the type of the result says no
-    // more than that of the source, which the code that made the source checked; the element type of a buffer is that
-    // of its storage
+    // a select operator stores the values that it reads from a list or buffer as they are.  The result gets their common
+    // type, or else the element type of the source, for which each value is then checked, as by the push of the AST
+    // interpreter, so that the type of the result says no more than its values have
     if (stored_unchanged && QoreTypeInfo::hasType(element_type)) {
+        if (!QoreTypeInfo::hasType(common_type)) {
+            if (qore_list_check_values(list, element_type, xsink)) {
+                return;
+            }
+            // the check can have converted a value
+            common_type = qore_list_get_common_value_type(list);
+        }
         qore_list_private::get(*list)->complexTypeInfo = qore_get_complex_list_type(
             QoreTypeInfo::hasType(common_type) ? common_type : element_type);
         return;
@@ -12623,12 +12636,12 @@ static void qore_list_set_type_from_source(uint64_t list_val, uint64_t source_va
 
 extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val,
         ExceptionSink* xsink) {
-    qore_list_set_type_from_source(list_val, source_val, false, xsink);
+    qore_list_set_type_from_source(list_val, source_val, 0, xsink);
 }
 
-extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_iterated(uint64_t list_val, uint64_t source_val,
-        ExceptionSink* xsink) {
-    qore_list_set_type_from_source(list_val, source_val, true, xsink);
+extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source_flags(uint64_t list_val, uint64_t source_val,
+        int64_t flags, ExceptionSink* xsink) {
+    qore_list_set_type_from_source(list_val, source_val, flags, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t index, ExceptionSink* xsink) {

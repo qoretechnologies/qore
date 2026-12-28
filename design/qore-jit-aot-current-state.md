@@ -527,11 +527,12 @@ The type of a list or hash must not say more than its values have, as an assignm
 compares the types of containers and not their values.  So code that makes a container gives it a value type only from
 values that it has checked, or lets the type follow the values, as `qore_rt_list_append_exact()` does for the values
 that `select` adds to a `list<string>`.  `qore_rt_list_set_common_type()` and `qore_rt_list_set_scanned_type()` check
-and convert the values, as a push does, before they give a list the element type of a `map` or `select` expression,
-and `qore_rt_list_set_scanned_type_from_source()` gives the result of `select` the element type of its source without
-a check only if the source is a list or a buffer, whose elements are stored as they are; it checks the values of an
-iterator, whose declared element type proves nothing.  An initializer of a hashdecl or a typed hash leaves its checks
-out only for the values that a store does not check.
+and convert the values, as a push does, before they give a list the element type of a `map` or `select` expression, as
+`qore_rt_list_set_scanned_type_from_source()` does with the values of an iterator, whose declared element type proves
+nothing.  The elements that `select` takes from a list or a buffer are stored as they are: the result gets their common
+type, or else the element type of the source, for which each of them is then checked in the same way (with "or nothing"
+for a list of selectors such as `l[0..5, 1]`, as an index outside the list gives no value).  An initializer of a
+hashdecl or a typed hash leaves its checks out only for the values that a store does not check.
 
 A read of a hash key or of a hashdecl member leaves the test that its base is a hash out only for such a value too: that
 a value is known to be assigned says nothing about its type.  The stores of a variable declared `hash<auto>` prove that

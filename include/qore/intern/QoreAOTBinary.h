@@ -916,8 +916,8 @@ constexpr uint16_t QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION = 61;
 //! v62 (the checks of declared types in compiled code; the reader refuses v61 and older images, also those that a qcc
 //! executable embeds):
 //!      - the ListSetScannedType instruction (opcode 416) can have up to 3 operands (up to 2 before): the third, a
-//!        constant, marks the source of a take, drop, takewhile or takeuntil operator, for which native code calls
-//!        qore_rt_list_set_scanned_type_from_iterated()
+//!        constant, has the QoreIRListSourceFlag flags of the source, for which native code calls
+//!        qore_rt_list_set_scanned_type_from_source_flags()
 //!      - the MapHashKeyValue instruction (opcode 215) can have a second operand: an empty list with the declared type
 //!        of the values, for which native code calls qore_rt_map_hash_key_value_checked()
 //!      - native code calls qore_rt_check_typed_foreach_element(), which checks each element of a typed foreach loop,

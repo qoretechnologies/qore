@@ -982,8 +982,7 @@ enum class QoreIROpcode : uint16_t {
     //! source of foldr, the element type of an iterator object before any value is stored: the values are then checked
     //! for this type (see ListAppendElement).
     //!
-    //! operands[2], a constant, is present if a take, drop, takewhile or takeuntil operator reads the source: these
-    //! operators iterate also a hash, a string, a binary value and an int, which are single values for the others.
+    //! operands[2], a constant (native int), is present if the source has QoreIRListSourceFlag flags.
     ListSetScannedType = 416,
 
     //! Append a value to the result list of a map or map/select operator as the AST interpreter pushes it, and fold
@@ -1421,6 +1420,17 @@ enum class QoreIRListSelectorFlag : int64_t {
     //! the source is that of a streaming operator, which processes the elements of a single value that is selected (a
     //! part of a string, for one); IteratorCreateSelectors and IteratorCreateSource only (qore#9904)
     Elements = 1 << 6,
+};
+
+//! The flags of the source of QoreIROpcode::ListSetScannedType (operands[2])
+enum class QoreIRListSourceFlag : int64_t {
+    //! a take, drop, takewhile or takeuntil operator reads the source: these operators iterate also a hash as its
+    //! pairs, a string as its characters, a binary value as its bytes and an int as a range of ints, which are single
+    //! values for the others
+    Iterated = 1 << 0,
+    //! the values are those that a list of selectors gives from the source, a sequence (see IteratorCreateSelectors):
+    //! an index outside a list gives NOTHING
+    Selectors = 1 << 1,
 };
 
 //! The operator, or the kind of source, of QoreIROpcode::IteratorCreateSource (operands[0])

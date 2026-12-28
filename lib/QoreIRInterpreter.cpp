@@ -17784,8 +17784,9 @@ dispatch_folded_step_host:
             case QoreIROpcode::ListSetScannedType: {
                 uint64_t list_bits = toBits(getIRValue(values, inst->operands[0]));
                 if (inst->operands.size() > 2) {
-                    qore_rt_list_set_scanned_type_from_iterated(list_bits,
-                        toBits(getIRValue(values, inst->operands[1])), xsink);
+                    qore_rt_list_set_scanned_type_from_source_flags(list_bits,
+                        toBits(getIRValue(values, inst->operands[1])),
+                        getIRValue(values, inst->operands[2]).getAsBigInt(), xsink);
                 } else if (inst->operands.size() > 1) {
                     qore_rt_list_set_scanned_type_from_source(list_bits,
                         toBits(getIRValue(values, inst->operands[1])), xsink);

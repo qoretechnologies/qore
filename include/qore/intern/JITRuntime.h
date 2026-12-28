@@ -2225,11 +2225,9 @@ int64_t qore_rt_list_append_element_throwing(uint64_t list_val, uint64_t value_v
 //! Set the type of the result list of a select operator from its values or else the value type of its source.
 void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t source_val, ExceptionSink* xsink);
 
-//! As qore_rt_list_set_scanned_type_from_source(), for the source of a take, drop, takewhile or takeuntil operator
-/** These operators iterate a hash as its pairs, a string as its characters, a binary value as its bytes and an int as a
-    range of ints.
-*/
-void qore_rt_list_set_scanned_type_from_iterated(uint64_t list_val, uint64_t source_val, ExceptionSink* xsink);
+//! As qore_rt_list_set_scanned_type_from_source(), for a source with \a flags, the QoreIRListSourceFlag flags
+void qore_rt_list_set_scanned_type_from_source_flags(uint64_t list_val, uint64_t source_val, int64_t flags,
+        ExceptionSink* xsink);
 
 //! Get any element at index; returns NaN-boxed QoreValue (with +1 ref).
 //! Returns NOTHING if not a list or index out of bounds.

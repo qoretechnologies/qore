@@ -54,7 +54,8 @@ static void checkScannedTypeNotCancellationPoint() {
                     qore_rt_list_set_scanned_type_from_source(bits, bits, &xsink);
                     break;
                 default:
-                    qore_rt_list_set_scanned_type_from_iterated(bits, bits, &xsink);
+                    // 1 = QoreIRListSourceFlag::Iterated (QoreIR.h does not compile as C++17)
+                    qore_rt_list_set_scanned_type_from_source_flags(bits, bits, 1, &xsink);
                     break;
             }
         };

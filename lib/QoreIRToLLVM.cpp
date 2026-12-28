@@ -44128,9 +44128,17 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 auto* source = getVal(inst->operands[1].id, error);
                 if (!source) { return false; }
                 llvm::Value* source_boxed = boxValue(source, inst->operands[1].id);
-                auto helper = module.getOrInsertFunction(inst->operands.size() > 2
-                            ? "qore_rt_list_set_scanned_type_from_iterated"
-                            : "qore_rt_list_set_scanned_type_from_source",
+                if (inst->operands.size() > 2) {
+                    auto* flags = getVal(inst->operands[2].id, error);
+                    if (!flags) { return false; }
+                    auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type_from_source_flags",
+                        llvm::FunctionType::get(void_type, {i64_type, i64_type, i64_type, ptr_type}, false));
+                    builder->CreateCall(helper, {list_boxed, source_boxed,
+                        ensureIntTypeInline(flags, inst->operands[2].id), xsink_arg});
+                    emitExceptionCheck(module, llvm_func, inst);
+                    return true;
+                }
+                auto helper = module.getOrInsertFunction("qore_rt_list_set_scanned_type_from_source",
                         llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
                 builder->CreateCall(helper, {list_boxed, source_boxed, xsink_arg});
                 emitExceptionCheck(module, llvm_func, inst);

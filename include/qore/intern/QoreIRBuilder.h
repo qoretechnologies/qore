@@ -204,10 +204,10 @@ public:
         valid
         @param source the source of the operator, or an invalid value
         @param loc the source location
-        @param iterated if valid, the source is iterated as by take, drop, takewhile and takeuntil
+        @param source_flags the QoreIRListSourceFlag flags of the source
     */
     QoreIRInstruction* createListSetScannedType(QoreIRValue list, const QoreTypeInfo* element_type,
-        QoreIRValue source, const QoreProgramLocation* loc = nullptr, QoreIRValue iterated = QoreIRValue());
+        QoreIRValue source, const QoreProgramLocation* loc = nullptr, int64_t source_flags = 0);
     QoreIRInstruction* createListSize(QoreIRValue list, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createListGetInt(QoreIRValue list, QoreIRValue index,
         const QoreProgramLocation* loc = nullptr);

@@ -28877,6 +28877,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             || stages.front().kind == LazyPipelineStage::StreamDrop
             || stages.front().kind == LazyPipelineStage::StreamTakeWhile
             || stages.front().kind == LazyPipelineStage::StreamTakeUntil);
+    // how the values of the result list are read from the source (see QoreIROpcode::ListSetScannedType)
+    const int64_t source_flags = (source_uses_iterate ? static_cast<int64_t>(QoreIRListSourceFlag::Iterated) : 0)
+        | (selector_source ? static_cast<int64_t>(QoreIRListSourceFlag::Selectors) : 0);
     const QoreTypeInfo* base_source_type = getExprTypeInfo(base_source);
     // a lazy list of selectors gives the values of its sequence, which is a collection only if it is a list
     if (selector_source) {
@@ -29231,8 +29234,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             preheader_block = start_block;
         }
         if (object_root_type) {
-            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
-                source_uses_iterate ? zero : QoreIRValue()));
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc, source_flags));
         }
         if (!selector_source && forwards_source_type && ((root_streaming && result_element_type == autoTypeInfo)
                 || (scan_root_type && !functional_stages_only))) {
@@ -30238,8 +30240,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, result_list, loc));
         } else if (scan_root_type) {
             // a select operator whose stages before it are select stages stores the values of the base source
-            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
-                source_uses_iterate ? zero : QoreIRValue()));
+            withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc, source_flags));
         } else if (build_result_list && root.set_common_type) {
             // the values have the exact element type of the nearest map stage, which is the type of the list
             withExceptionTarget(
@@ -31974,7 +31975,8 @@ QoreIRValue QoreIRLowering::lowerStreamingNative(const QoreStreamingOperatorNode
     // (QoreStreamingOperatorNode::evalImpl()), for the element type of the object (see qore_ir_iterator_value_type())
     const bool check_values = qore_ir_iterator_value_type(getExprTypeInfo(op->getSource()));
     if (check_values) {
-        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc, zero));
+        withExceptionTarget(builder.createListSetScannedType(result_list, nullptr, source, loc,
+            static_cast<int64_t>(QoreIRListSourceFlag::Iterated)));
     }
     {
         auto* br = builder.createBranch(header_block, loc);
