@@ -41,9 +41,10 @@
 %requires AsyncApi >= 1.0
 
 %requires json
+%requires reflection
 
 module ServerSentEventHandler {
-    version = "1.7";
+    version = "1.8";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -88,6 +89,10 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_8 Version 1.8
+    - an override of \c getHeartbeatMessage() runs on a thread of the server's handler pool; if no thread takes the call
+      in time, the message of the \c heartbeat_msg option is sent
 
     @subsection serversenteventhandler_v1_7 Version 1.7
     - a handler can be deleted while other threads use it, for example to deregister connections that have ended;

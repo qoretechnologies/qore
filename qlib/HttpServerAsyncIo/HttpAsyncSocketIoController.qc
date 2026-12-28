@@ -3027,6 +3027,17 @@ public class HttpAsyncSocketIoController {
         # checked here, as the closure submitted for them is code of this module (qore#7056)
         check_thread_callable(body, "HttpAsyncSocketIoController::submitStreamMessages()");
         check_thread_callable(abort, "HttpAsyncSocketIoController::submitStreamMessages()");
+        submitStreamCall(target, body, abort, sock, listener, quic_session_id, True);
+    }
+
+    #! Submits a call for a stream to the handler pool; see submitStreamMessages()
+    /** @param messages True for the messages of a WebSocket, which get a place in any case; another call needs a free
+        one
+
+        @return False if the call would need a place of the connection and none is free: neither call runs then
+    */
+    private:internal bool submitStreamCall(HttpAsyncTarget target, code<nothing()> body, code<nothing()> abort,
+            *Socket sock, *HttpServer::HttpListenerInterface listener, *int quic_session_id, bool messages) {
         *Priv::HttpRequestPlace place;
         # the place is lost otherwise if this thread is canceled or the pool takes no work
         on_error if (place) {
@@ -3037,7 +3048,11 @@ public class HttpAsyncSocketIoController {
             if (exists quic_session_id) {
                 conn += ":quic:" + quic_session_id;
             }
-            place = places.takeForMessages(conn, max, sock);
+            # not the place that one request gets if only messages have the others (see take())
+            place = messages ? places.takeForMessages(conn, max, sock) : places.take(conn, max, sock, True);
+            if (!place) {
+                return False;
+            }
         }
         # taken once: by the task or, if the submission fails, here
         Priv::HttpHandlerWorkItem item(sub () {
@@ -3058,6 +3073,7 @@ public class HttpAsyncSocketIoController {
                 rethrow;
             }
         }
+        return True;
     }
 
     #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
@@ -7359,6 +7375,8 @@ public class HttpAsyncSocketIoController {
                         });
                     h3op.registerStreamListener(session_id, stream_id, notifier);
                     watchSseServerEnd(new_cinfo.target, sse, notifier);
+                    sse.setHeartbeatRunner(getSseHeartbeatRunner(new_cinfo.target, listener,
+                        new_cinfo.listener, session_id));
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -11046,6 +11064,11 @@ public class HttpAsyncSocketIoController {
                 dispatchSseStreamEnd(target, result.stream_operation, uh);
                 return;
             }
+            if (result.stream_operation instanceof HttpSseStreamPollOperation) {
+                # before the controller polls the stream; the connection serves nothing else and has no limit of its own
+                cast<HttpSseStreamPollOperation>(result.stream_operation).setHeartbeatRunner(
+                    getSseHeartbeatRunner(target));
+            }
             # For H1 SSE/WS: send HTTP response headers via async poll operation
             # before entering streaming mode
             string stream_state = result.stream_type;
@@ -11360,6 +11383,46 @@ public class HttpAsyncSocketIoController {
     private:internal watchSseServerEnd(*HttpAsyncTarget target, AbstractSseConnection sse,
             SseStreamCloseNotifier notifier) {
         sse.setServerEndCallback(getSseServerEndCallback(target, notifier));
+    }
+
+    #! Returns the object with which an event stream has its heartbeat message callback called on the handler pool
+    /** The callback is code of the handler: it must not run on the threads that call the callbacks of the I/O
+        controller, which all connections of the process share.  The object has opaque references only, as the stream
+        can outlive the controller.
+
+        @param target the async target of the request that set up the stream
+        @param sock the socket of the connection (HTTP/2) or of the listener (HTTP/3); no value for HTTP/1.x
+        @param listener the listener of the connection
+        @param quic_session_id the connection's session ID (HTTP/3)
+    */
+    private:internal Priv::SseHeartbeatRunner getSseHeartbeatRunner(HttpAsyncTarget target, *Socket sock,
+            *HttpServer::HttpListenerInterface listener, *int quic_session_id) {
+        hash<auto> refs;
+        refs.ctrl @= self;
+        refs.target @= target;
+        refs.sock @= sock;
+        refs.listener @= listener;
+        return HttpAsyncSocketIoController::makeSseHeartbeatRunner(refs, quic_session_id);
+    }
+
+    #! Static, so that the closure has no reference to the controller
+    private:internal static Priv::SseHeartbeatRunner makeSseHeartbeatRunner(hash<auto> refs, *int quic_session_id) {
+        return new Priv::SseHeartbeatRunner(bool sub (code<nothing()> body, code<nothing()> abort) {
+            *HttpAsyncSocketIoController ctrl = refs.ctrl;
+            *HttpAsyncTarget target = refs.target;
+            if (!ctrl || !target) {
+                return False;
+            }
+            *Socket sock = refs.sock;
+            *HttpServer::HttpListenerInterface listener = refs.listener;
+            try {
+                return ctrl.submitStreamCall(target, body, abort, sock, listener, quic_session_id, False);
+            } catch (hash<ExceptionInfo> ex) {
+                ctrl.logIntern(LoggerLevel::WARN, "no handler thread for the heartbeat message callback of an event "
+                    "stream; the stream sends its fixed message: %s", log_get_masked_exception_summary(ex));
+                return False;
+            }
+        });
     }
 
     #! Returns the server-end callback of an SSE stream for watchSseServerEnd()
@@ -11839,6 +11902,8 @@ public class HttpAsyncSocketIoController {
                         });
                     dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
                     watchSseServerEnd(dispatch_target, sse, notifier);
+                    sse.setHeartbeatRunner(getSseHeartbeatRunner(dispatch_target, dispatch_sock,
+                        dispatch_listener));
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -14201,7 +14266,7 @@ class HttpConnectionPlaces {
     /** @param conn the key of the connection
         @param max the most handler threads of the connection
         @param conn_obj the object that the key was made from
-        @param connect True for an extended CONNECT request
+        @param connect True for an extended CONNECT request, and for a call that needs a free place in any case
     */
     *HttpRequestPlace take(string conn, int max, Socket conn_obj, bool connect = False) {
         HttpRequestPlace rv(self, conn, conn_obj, max);
@@ -15065,6 +15130,190 @@ class HttpHandlerWorkItem {
                 body();
             }
         };
+    }
+}
+
+#! One call of the heartbeat message callback of an event stream
+/** The task in the handler pool owns it: the stream can end, and be destroyed, before the task runs
+*/
+class SseHeartbeatCall {
+    private:internal {
+        #! The call waits for a thread
+        const Waiting = 0;
+        #! A thread runs the call
+        const Running = 1;
+        #! The call has ended
+        const Over = 2;
+        #! The call never runs, and the stream has not been told
+        const Aborted = 3;
+
+        Mutex m();
+        int state = Waiting;
+        #! The time of the submission, from the monotonic clock in microseconds
+        int submitted_us = clock_get_monotonic_us();
+        #! Set when the stream has sent its fixed message in place of the message of this call
+        bool replaced = False;
+    }
+
+    #! Called by the thread that takes the call; returns @ref False "False" if there is nothing to do any more
+    bool begin() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        bool rv = False;
+        # a cancelled thread gets no lock without the deferral, and the stream would wait for the call for good
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            rv = state == Waiting && !replaced;
+            state = rv ? Running : Over;
+        });
+        return rv;
+    }
+
+    #! Called if the call never runs
+    abort() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        # see begin()
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (state == Waiting) {
+                state = Aborted;
+            }
+        });
+    }
+
+    #! Called when the call has ended
+    end() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        # see begin()
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            state = Over;
+        });
+    }
+
+    #! Returns what the stream does when it looks at its heartbeat while this is its last call
+    /** @param interval_ms the heartbeat interval
+        @param fixed set to @ref True "True" if the stream sends its fixed message now
+
+        @return the number of milliseconds until the next heartbeat is due; no value if it is due now
+    */
+    *int check(int interval_ms, reference<bool> fixed) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        AutoLock al(m);
+        switch (state) {
+            case Waiting:
+                # no thread has taken the call: it makes no message later in addition
+                replaced = True;
+                fixed = True;
+                return;
+            case Running:
+                # its message is sent when it returns, in addition
+                fixed = True;
+                return;
+            case Aborted:
+                state = Over;
+                fixed = True;
+                return;
+        }
+        int rest = interval_ms - (clock_get_monotonic_us() - submitted_us) / 1000;
+        if (rest > 0) {
+            return rest;
+        }
+    }
+
+    #! Returns the code that makes and sends the message
+    /** Static, so that it refers only to the call and to the closures of the stream, which do not keep the stream
+    */
+    static code<nothing()> getBody(SseHeartbeatCall call, code<*code<string()>()> get_callback,
+            *code<nothing(string)> warn, binary fixed, code<nothing(string)> send) {
+        return sub () {
+            if (!call.begin()) {
+                return;
+            }
+            on_exit call.end();
+            *code<string()> cb;
+            try {
+                cb = get_callback();
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream was destroyed while the call waited for its thread, or cannot be used
+            }
+            if (!cb) {
+                return;
+            }
+            *binary msg = HttpServerAsyncIo::SseEventFormat::callHeartbeatMessageCallback(cb, warn);
+            if (exists msg && msg.empty()) {
+                # an empty message is a heartbeat that is not sent
+                return;
+            }
+            try {
+                send(binary_to_string(msg ?? fixed, "UTF-8"));
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream has ended, or was dropped for its bound, which is logged
+            }
+        };
+    }
+}
+
+#! Calls the heartbeat message callback of one event stream on the handler pool
+/** The controller gives one to each event stream that it serves.  The class is not public, so that no other code can
+    make one: the code of a handler cannot choose the thread on which its callback runs.
+*/
+class SseHeartbeatRunner {
+    private:internal {
+        #! The longest time in milliseconds that a heartbeat waits for the message of its call
+        const MaxMessageWait = 1000;
+
+        #! has the first call run on a handler thread, or the second one if it ends without running the first; returns
+        #! False, and runs neither, if there is no handler thread
+        code<bool(code<nothing()>, code<nothing()>)> submit;
+        Mutex m();
+        #! The last call
+        *SseHeartbeatCall call;
+    }
+
+    constructor(code<bool(code<nothing()>, code<nothing()>)> submit) {
+        self.submit = submit;
+    }
+
+    #! Has the message of a heartbeat that is due made and sent on a handler thread
+    /** Only one call runs at a time.  It is called by the timer (HTTP/2, HTTP/3) or by the poll operation (HTTP/1.x)
+        of the stream, again after the time that it returns, unless data is sent meanwhile: if the call has not ended
+        then, the stream sends its fixed message; a call that no thread has taken makes none then.
+
+        @param interval_ms the heartbeat interval
+        @param get_callback returns the callback; no value if the stream has ended
+        @param warn the callback that logs a warning, if any
+        @param fixed the message that is sent if the callback fails
+        @param send sends the message
+
+        @return the number of milliseconds after which the stream looks at its heartbeat again, or no value if the
+        caller must send the fixed message now: the last call has not ended, or there is no handler thread
+    */
+    *int start(int interval_ms, code<*code<string()>()> get_callback, *code<nothing(string)> warn, binary fixed,
+            code<nothing(string)> send) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        SseHeartbeatCall c();
+        {
+            AutoLock al(m);
+            if (call) {
+                bool send_fixed = False;
+                *int rest = call.check(interval_ms, \send_fixed);
+                if (rest || send_fixed) {
+                    return rest;
+                }
+            }
+            call = c;
+        }
+        on_error c.end();
+        if (submit(SseHeartbeatCall::getBody(c, get_callback, warn, fixed, send), sub () { c.abort(); })) {
+            return max(1, min(interval_ms / 2, MaxMessageWait));
+        }
+        c.end();
+        return;
     }
 }
 

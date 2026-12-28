@@ -41,6 +41,7 @@
 %requires HttpClientIo
 %requires WebSocketUtil
 %requires WebSocketHandler
+%requires WebSocketClient
 %requires ../../TestCertificates.qm
 
 %exec-class WebSocketMessageThreadsTest
@@ -62,6 +63,13 @@ class ThreadConnection inherits WebSocketConnection {
     public {
         ThreadHandler th;
         string name;
+        #! the most threads that were in @ref gotMessage() at the same time
+        int max_threads = 0;
+    }
+
+    private {
+        Mutex threads_lock();
+        int threads = 0;
     }
 
     constructor(ThreadHandler handler, string name) : WebSocketConnection(handler) {
@@ -74,17 +82,40 @@ class ThreadConnection inherits WebSocketConnection {
     }
 
     gotMessage(string msg) {
+        # also if the thread is cancelled
+        defer_thread_cancel(sub () {
+            AutoLock al(threads_lock);
+            max_threads = max(max_threads, ++threads);
+        });
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(threads_lock);
+            --threads;
+        });
         th.messages.push(name + ":" + msg);
         if (msg.startsWith("hold")) {
             th.getGate(name).get(HangGuard);
+            if (msg.endsWith("echo")) {
+                send("ECHO:" + msg);
+            }
         } else if (msg == "stop-server") {
             th.server.stop();
         } else if (msg == "stop-listener") {
             th.server.stopListenerID(th.listener_id);
         } else if (msg != "quiet") {
+            if (msg.startsWith("slow")) {
+                # longer than the turn of a thread
+                usleep(150ms);
+            }
             send("ECHO:" + msg);
         }
         th.returned.push(name + ":" + msg);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        if (msg.op == WSOP_Ping) {
+            th.pings.push(name);
+        }
+        return WebSocketConnection::gotRawMessage(msg);
     }
 
     connectionClosed() {
@@ -98,6 +129,7 @@ class ThreadHandler inherits WebSocketHandler {
         Queue messages();
         Queue returned();
         Queue closed();
+        Queue pings();
         #! the debug messages of the handler and the threads in which it was called
         Queue debug_log();
         HttpServer server;
@@ -109,7 +141,7 @@ class ThreadHandler inherits WebSocketHandler {
         hash<string, Queue> gates;
     }
 
-    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts + {"heartbeat": 3600}) {
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts + {"heartbeat": 3600}) {
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
@@ -126,14 +158,34 @@ class ThreadHandler inherits WebSocketHandler {
     }
 }
 
+#! gives the errors that are logged to the test
+class ErrorHandler inherits ThreadHandler {
+    private {
+        Queue errors;
+    }
+
+    constructor(Queue errors) : ThreadHandler() {
+        self.errors = errors;
+    }
+
+    logError(string fmt) {
+        errors.push(vsprintf(fmt, argv));
+    }
+}
+
 #! holds requests for a path that ends with "hold"
 class PlainHandler inherits AbstractHttpRequestHandler {
     public {
         Queue held();
         Queue gate();
+        #! gets an entry for each request if it is set
+        *Queue calls;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (calls) {
+            calls.push("request");
+        }
         if (hdr.path.endsWith("hold")) {
             held.push(True);
             gate.get(HangGuard);
@@ -168,14 +220,22 @@ class NoContextTarget inherits HttpAsyncTarget {
 class ThreadController inherits HttpAsyncSocketIoController {
     public {
         bool fail_before = False;
+        #! gets an entry for each submission that failed as the pool took none; no submission fails without it
+        *Queue refused;
         #! the task of the next submission cannot save the context of its target
         bool fail_context = False;
+        #! called after the next submission
+        *code<nothing()> after_submission;
         #! called after the next submission, which fails then
         *code<nothing()> fail_after;
+        #! gets an entry after each submission
+        Queue submitted();
         #! the submissions that have begun and have not returned
         Counter submitting();
         #! the tasks that have not ended, also those that wait for a thread, which the pool does not count as active
         Counter tasks();
+        #! gets an entry when a stop of the controller begins
+        Queue stop_begun();
     }
 
     private {
@@ -194,16 +254,25 @@ class ThreadController inherits HttpAsyncSocketIoController {
             HttpAsyncSocketIoController::submitToHandlerPool(no_context, remove body);
             return;
         }
+        if (refused) {
+            refused.push(True);
+            throw "TEST-ERROR", "the pool takes no task";
+        }
         if (fail_before) {
             fail_before = False;
             throw "TEST-ERROR", "the task cannot be submitted";
         }
         # taken first: the task can run, and the test can go on, before this submission returns
+        *code<nothing()> after = remove after_submission;
         *code<nothing()> fail = remove fail_after;
         {
             submitting.inc();
             on_exit submitting.dec();
             submitTask(target, remove body);
+            submitted.push(True);
+        }
+        if (after) {
+            after();
         }
         if (fail) {
             fail();
@@ -232,6 +301,11 @@ class ThreadController inherits HttpAsyncSocketIoController {
         handler_pool.active.waitForZero();
     }
 
+    stop() {
+        stop_begun.push(True);
+        HttpAsyncSocketIoController::stop();
+    }
+
     Counter getActive() {
         return handler_pool.active;
     }
@@ -257,16 +331,132 @@ class ThreadServer inherits HttpServer {
     }
 }
 
+#! A stream on which a send waits for the client; the wait cannot be ended
+class FailingContext inherits AbstractStreamContext {
+    public {
+        int sent = 0;
+        bool aborted = False;
+    }
+
+    constructor() {
+        beginSendWait();
+    }
+    string getProtocol() {
+        return "http2";
+    }
+    int getStreamId() {
+        return 1;
+    }
+    Socket getSocket() {
+        return new Socket();
+    }
+    bool isOpen() {
+        return True;
+    }
+    sendData(binary data, bool end_stream = False) {
+        ++sent;
+    }
+    sendDataWithTimeout(binary data, timeout timeout_ms, bool end_stream = False) {
+        ++sent;
+    }
+    *binary readData(int max_bytes = 0) {
+        return NOTHING;
+    }
+    abort() {
+        aborted = True;
+    }
+    private wakeSendWaits() {
+        throw "TEST-ERROR", "the wait cannot be ended";
+    }
+}
+
+#! The client of a WebSocket, with the same calls for all protocols
+class AbstractTurnClient {
+    abstract send(string msg);
+    abstract string read();
+    #! Starts the close of the WebSocket
+    abstract close();
+    #! Ends the connection of the WebSocket
+    abstract cancel();
+}
+
+class StreamTurnClient inherits AbstractTurnClient {
+    private {
+        StreamHandle s;
+        code<hash<auto>(StreamHandle)> read_frame;
+    }
+
+    constructor(StreamHandle s, code<hash<auto>(StreamHandle)> read_frame) {
+        self.s = s;
+        self.read_frame = read_frame;
+    }
+
+    send(string msg) {
+        s.sendData(ws_encode_message(msg, WSOP_Text, True));
+    }
+
+    string read() {
+        hash<auto> f = read_frame(s);
+        return f.op == WSOP_Close ? "CLOSE" : f.msg;
+    }
+
+    close() {
+        s.sendData(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
+    }
+
+    cancel() {
+        s.cancel();
+    }
+}
+
+#! over HTTP/1.1
+class Http1TurnClient inherits AbstractTurnClient {
+    private {
+        WebSocketClient ws;
+        Queue received();
+    }
+
+    constructor(int port, string path) {
+        Queue q = received;
+        ws = new WebSocketClient(sub (*data msg) { q.push(msg.typeCode() == NT_STRING ? msg : "CLOSE"); }, {
+            "url": sprintf("wss://127.0.0.1:%d/%s", port, path),
+            "http_version": "1.1",
+            "ssl_verify_cert": False,
+        });
+        ws.connect();
+    }
+
+    send(string msg) {
+        ws.send(msg);
+    }
+
+    string read() {
+        return received.get(HangGuard);
+    }
+
+    close() {
+        ws.disconnect();
+    }
+
+    cancel() {
+        ws.disconnect();
+    }
+}
+
 class WebSocketMessageThreadsTest inherits QUnit::Test {
     private {
         Logger logger;
         *ThreadServer server;
         ThreadController ctrl;
         ThreadHandler handler;
+        #! The Program of the handler of restrictedTurnTest()
+        *Program restricted;
         PlainHandler plain;
         int port;
         string protocol;
         HttpClientIo::HttpClientConnectionManager mgr;
+        #! what a stream has given after the last frame that was read, by the unique hash of the stream
+        hash<string, binary> unread;
         #! the requests that wait, in debug builds
         Queue events;
         #! the threads that no longer count for the connection, in debug builds
@@ -300,6 +490,8 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
                 (p, \serverCloseTest(), NOTHING, {"max_handler_threads": 1}, {"close_timeout": 3s}));
             addTestCase(p + ": the answer to the close frame of the server waits for a slow message", \run(),
                 (p, \busyCloseTest(), NOTHING, NOTHING, {"close_timeout": 3s}));
+            addTestCase(p + ": the frames that wait when the close timeout ends the stream are not processed",
+                \run(), (p, \timeoutCloseTest(), NOTHING, NOTHING, {"close_timeout": 10ms}));
             addTestCase(p + ": a part of a frame is no data that waits for a thread", \run(),
                 (p, \partIdleTest(), NOTHING, {"max_handler_threads": 1},
                 {"idle_timeout": 1, "close_timeout": 1s}));
@@ -314,6 +506,39 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
                 (p, \deletedProgramAtEndTest()));
             addTestCase(p + ": the task of a message cannot run normally", \run(), (p, \contextTest()));
         }
+        foreach string p in ("h1", "h2", "h3") {
+            addTestCase(p + ": a request gets the thread of a WebSocket after its turn", \run(),
+                (p, \turnTest(), {"max_handler_threads": 1}));
+            if (p != "h1") {
+                # over HTTP/1.1, the time is counted from the last data on the socket, which no thread is needed for
+                addTestCase(p + ": messages that wait for the next turn are no idle time", \run(),
+                    (p, \turnIdleTest(), {"max_handler_threads": 1}, NOTHING, {"idle_timeout": IdleTimeout}));
+            }
+            addTestCase(p + ": the pool takes no next turn", \run(),
+                (p, \turnRefusedTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": the pool takes no task anymore during a turn", \run(),
+                (p, \turnAllRefusedTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": a thread tries again to give up its turn", \run(),
+                (p, \turnRetryTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": the submission of the next turn fails after it was taken", \run(),
+                (p, \turnFailedLateTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": the submission of the next turn fails after another thread took it", \run(),
+                (p, \turnFailedLateThreadsTest()));
+            addTestCase(p + ": a thread is cancelled when it has given up its turn", \run(),
+                (p, \turnCancelledTest()));
+            addTestCase(p + ": the answers of a turn are sent before the next one", \run(),
+                (p, \turnAnswersTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": the client closes the WebSocket while the next turn waits", \run(),
+                (p, \turnClosedTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": the server stops while the next turn waits", \run(),
+                (p, \turnStopTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": a WebSocket has many turns", \run(), (p, \manyTurnsTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": a turn that ends without other messages takes no thread again", \run(),
+                (p, \singleTurnTest(), {"max_handler_threads": 1}));
+            addTestCase(p + ": a restricted handler has more than one turn", \run(),
+                (p, \restrictedTurnTest(), {"max_handler_threads": 1}));
+        }
+        addTestCase("the end of a connection in a shared thread runs no code of the handler", \sharedCloseTest());
         set_return_value(main());
     }
 
@@ -337,6 +562,8 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
                 server.stop();
                 delete server;
             }
+            # the server has the connections of the handler until it is deleted
+            remove restricted;
         }
         ctrl = server.getController();
         handler = new ThreadHandler({"logger": logger} + handler_opts);
@@ -372,7 +599,8 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
             HttpAsyncSocketIoController::dbgSetRequestPlaceHook();
         }
         mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "protocol": protocol,
+            # with "h1", the WebSocket has a client of its own
+            "protocol": protocol == "h1" ? "h2" : protocol,
             "accept_all_certs": True,
             "request_timeout": HangGuard,
             "connect_timeout": HangGuard,
@@ -418,15 +646,22 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
 
     #! Reads the next WebSocket frame of the stream
     private hash<auto> readFrame(StreamHandle s) {
-        binary b = binary();
-        while (!b.size()) {
+        string key = get_object_unique_hash(s);
+        # one read can give several frames, or a part of one; the frames of these tests are shorter than 126 bytes
+        binary b = remove unread{key} ?? binary();
+        while (b.size() < 2 || b.size() < 2 + (b[1] & 0x7f)) {
             auto d = s.readData(HangGuard);
             if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.err))) {
                 throw "TEST-ERROR", sprintf("the stream has ended: %y", d);
             }
-            b = d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
+            b += d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
         }
-        return ws_parse_frame(b);
+        assertGt(b[1] & 0x7f, 126, "the length of the frame is in its second byte");
+        int len = 2 + (b[1] & 0x7f);
+        if (b.size() > len) {
+            unread{key} = b.substr(len);
+        }
+        return ws_parse_frame(b.substr(0, len));
     }
 
     #! Opens WebSockets and sends a message on each that is held
@@ -563,6 +798,313 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
         assertEq((WSOP_Close, WSCC_GoingAway), (f.op, f.close), "it is closed when it is idle");
         s.cancel();
         assertEq("ws", handler.closed.get(HangGuard));
+    }
+
+    private sharedCloseTest() {
+        foreach bool shared in (False, True) {
+            Queue errors();
+            ErrorHandler h(errors);
+            on_exit h.stop();
+            ThreadConnection conn(h, "ws");
+            FailingContext ctx();
+            conn.setStreamContext(ctx);
+            # buffered, as the connection is not ready
+            conn.send("early");
+            assertEq(0, ctx.sent);
+            if (shared) {
+                conn.startStreamCloseShared(WSCC_InternalServerError);
+            } else {
+                conn.startStreamCloseNow(WSCC_InternalServerError, "");
+            }
+            assertTrue(ctx.aborted, "the stream is reset");
+            assertEq(shared ? (0, 0) : (1, 1), (errors.size(), ctx.sent), "the log and the buffered message");
+        }
+    }
+
+    private AbstractTurnClient openTurnClient(string path) {
+        if (protocol == "h1") {
+            return new Http1TurnClient(port, path);
+        }
+        StreamHandle s = startOpen(path);
+        assertEq(200, s.readData(HangGuard).status_code, "status of the handshake");
+        return new StreamTurnClient(s, \readFrame());
+    }
+
+    #! Holds the only thread with a message until its turn is over, while others wait
+    private AbstractTurnClient holdTurn(string msg = "hold") {
+        AbstractTurnClient s = openTurnClient("ws");
+        assertEq("ws", handler.registered_queue.get(HangGuard).name);
+        s.send("setup");
+        assertEq("ECHO:setup", s.read());
+        assertEq("ws:setup", handler.messages.get(HangGuard));
+        assertEq("ws:setup", handler.returned.get(HangGuard));
+        ctrl.waitIdle();
+        s.send(msg);
+        assertEq("ws:" + msg, handler.messages.get(HangGuard));
+        map s.send("m" + $1), xrange(3);
+        # the submission of the task that processes the message can still be about to return
+        assertEq(0, ctrl.submitting.waitForZero(HangGuard));
+        ctrl.submitted.clear();
+        # longer than the turn of a thread; the messages arrive meanwhile
+        usleep(300ms);
+        return s;
+    }
+
+    private checkTurnMessages(AbstractTurnClient s) {
+        assertEq(("ECHO:m0", "ECHO:m1", "ECHO:m2"), (map s.read(), xrange(3)), "the messages keep their order");
+    }
+
+    private endTurnTest(AbstractTurnClient s) {
+        s.cancel();
+        assertEq("ws", handler.closed.get(HangGuard));
+        ctrl.waitIdle();
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+    }
+
+    private turnTest() {
+        AbstractTurnClient s = holdTurn();
+        plain.calls = handler.messages;
+        Queue answer = request();
+        assertTrue(ctrl.submitted.get(HangGuard), "the request waits for the only thread");
+        release("ws");
+        assertEq(200, answer.get(HangGuard));
+        checkTurnMessages(s);
+        assertEq(("request", "ws:m0", "ws:m1", "ws:m2"), (map handler.messages.get(HangGuard), xrange(4)),
+            "the request gets the thread first");
+        endTurnTest(s);
+    }
+
+    private turnIdleTest() {
+        AbstractTurnClient s = holdTurn();
+        Queue answer = request("/plain/hold");
+        assertTrue(ctrl.submitted.get(HangGuard));
+        release("ws");
+        assertTrue(plain.held.get(HangGuard));
+        # the time is what is tested: the messages wait for longer than the idle timeout
+        usleep(IdleTimeout * 2500ms);
+        assertEq((0, 0), (handler.messages.size(), handler.closed.size()), "the messages wait");
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        checkTurnMessages(s);
+        endTurnTest(s);
+    }
+
+    private turnRefusedTest() {
+        AbstractTurnClient s = holdTurn();
+        ctrl.fail_before = True;
+        release("ws");
+        checkTurnMessages(s);
+        assertFalse(ctrl.fail_before, "the next turn was submitted");
+        assertEq(0, handler.closed.size(), "the WebSocket goes on");
+        endTurnTest(s);
+    }
+
+    private turnAllRefusedTest() {
+        AbstractTurnClient s = holdTurn();
+        Queue refused();
+        ctrl.refused = refused;
+        release("ws");
+        checkTurnMessages(s);
+        ctrl.waitIdle();
+        # more than one if the messages take longer than the time after which the thread tries again
+        assertGe(1, refused.size(), "the next turn was submitted");
+        assertEq(0, handler.closed.size(), "the WebSocket goes on");
+        remove ctrl.refused;
+        endTurnTest(s);
+    }
+
+    private turnRetryTest() {
+        AbstractTurnClient s = holdTurn();
+        # longer than the time after which the thread tries again
+        list<string> l = map "slow" + $1, xrange(10);
+        map s.send($1), l;
+        ctrl.fail_before = True;
+        release("ws");
+        checkTurnMessages(s);
+        assertEq((map "ECHO:" + $1, l), (map s.read(), l), "the messages keep their order");
+        assertFalse(ctrl.fail_before, "the next turn was submitted");
+        assertGe(1, ctrl.submitted.size(), "a later turn was taken");
+        endTurnTest(s);
+    }
+
+    private turnFailedLateTest() {
+        AbstractTurnClient s = holdTurn();
+        Queue failed();
+        ctrl.fail_after = sub () {
+            failed.push(True);
+        };
+        release("ws");
+        assertTrue(failed.get(HangGuard));
+        checkTurnMessages(s);
+        assertEq(("ws:m0", "ws:m1", "ws:m2"), (map handler.messages.get(HangGuard), xrange(3)));
+        assertEq((0, 0), (handler.messages.size(), handler.closed.size()), "each message is processed once");
+        endTurnTest(s);
+    }
+
+    #! Holds a thread until its turn is over while a long message and then short ones wait; there are other threads
+    private AbstractTurnClient holdLongTurn(reference<ThreadConnection> conn) {
+        AbstractTurnClient s = openTurnClient("ws");
+        conn = handler.registered_queue.get(HangGuard);
+        s.send("setup");
+        assertEq("ECHO:setup", s.read());
+        ctrl.waitIdle();
+        handler.messages.clear();
+        s.send("hold");
+        assertEq("ws:hold", handler.messages.get(HangGuard));
+        map s.send($1), ("slow0", "m0", "m1", "m2");
+        # longer than the turn of a thread; the messages arrive meanwhile
+        usleep(300ms);
+        return s;
+    }
+
+    private checkLongTurn(AbstractTurnClient s, ThreadConnection conn) {
+        assertEq(("ECHO:slow0", "ECHO:m0", "ECHO:m1", "ECHO:m2"), (map s.read(), xrange(4)),
+            "the messages keep their order");
+        assertEq(1, conn.max_threads, "one thread at a time processes the messages");
+        endTurnTest(s);
+    }
+
+    private turnFailedLateThreadsTest() {
+        ThreadConnection conn;
+        AbstractTurnClient s = holdLongTurn(\conn);
+        Queue taken();
+        ctrl.fail_after = sub () {
+            taken.push(handler.messages.get(HangGuard));
+        };
+        release("ws");
+        assertEq("ws:slow0", taken.get(HangGuard), "another thread has the next message when the submission fails");
+        checkLongTurn(s, conn);
+    }
+
+    private turnCancelledTest() {
+        ThreadConnection conn;
+        AbstractTurnClient s = holdLongTurn(\conn);
+        Queue cancelled();
+        ctrl.after_submission = sub () {
+            int tid = gettid();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid);
+            }();
+            defer_thread_cancel(sub () { done.waitForZero(HangGuard); });
+            cancelled.push(thread_cancelled());
+        };
+        release("ws");
+        assertTrue(cancelled.get(HangGuard), "the thread is cancelled");
+        checkLongTurn(s, conn);
+    }
+
+    private turnAnswersTest() {
+        AbstractTurnClient s = holdTurn("hold-echo");
+        Queue answer = request("/plain/hold");
+        assertTrue(ctrl.submitted.get(HangGuard), "the request waits for the only thread");
+        release("ws");
+        assertTrue(plain.held.get(HangGuard), "the request has the only thread");
+        assertEq("ECHO:hold-echo", s.read(), "the answer does not wait for the next turn");
+        assertEq((0, 0), (handler.messages.size(), handler.closed.size()), "the messages wait");
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        checkTurnMessages(s);
+        endTurnTest(s);
+    }
+
+    private turnClosedTest() {
+        AbstractTurnClient s = holdTurn();
+        Queue answer = request("/plain/hold");
+        assertTrue(ctrl.submitted.get(HangGuard));
+        release("ws");
+        assertTrue(plain.held.get(HangGuard));
+        assertEq(0, handler.messages.size(), "the messages wait");
+        Counter closed(1);
+        background sub () {
+            on_exit closed.dec();
+            s.close();
+        }();
+        # the close frame arrives while the messages wait; if it takes longer, the result is the same
+        usleep(300ms);
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket has ended");
+        assertEq(("ws:m0", "ws:m1", "ws:m2"), (map handler.messages.get(HangGuard), xrange(3)),
+            "the messages before the close frame are processed");
+        assertEq(0, closed.waitForZero(HangGuard));
+        s.cancel();
+        ctrl.waitIdle();
+        assertEq((0, 0), (handler.closed.size(), handler.messages.size()), "the WebSocket has ended once");
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+    }
+
+    private turnStopTest() {
+        AbstractTurnClient s = holdTurn();
+        Queue answer = request("/plain/hold");
+        assertTrue(ctrl.submitted.get(HangGuard));
+        release("ws");
+        assertTrue(plain.held.get(HangGuard));
+        assertEq(0, handler.messages.size(), "the messages wait");
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        assertTrue(ctrl.stop_begun.get(HangGuard), "the stop has begun");
+        plain.gate.push(True);
+        assertEq(0, stopped.waitForZero(HangGuard), "the server stops");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket has ended");
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+        s.cancel();
+    }
+
+    private manyTurnsTest() {
+        AbstractTurnClient s = holdTurn();
+        release("ws");
+        checkTurnMessages(s);
+        ctrl.submitted.clear();
+        list<string> l = map "slow" + $1, xrange(5);
+        map s.send($1), l;
+        assertEq((map "ECHO:" + $1, l), (map s.read(), l), "the messages keep their order");
+        assertGe(4, ctrl.submitted.size(), "each slow message has a turn of its own");
+        endTurnTest(s);
+    }
+
+    private singleTurnTest() {
+        AbstractTurnClient s = holdTurn();
+        release("ws");
+        checkTurnMessages(s);
+        ctrl.waitIdle();
+        ctrl.submitted.clear();
+        s.send("slow");
+        assertEq("ECHO:slow", s.read());
+        ctrl.waitIdle();
+        assertEq(1, ctrl.submitted.size(), "only the message has taken a thread");
+        endTurnTest(s);
+    }
+
+    private restrictedTurnTest() {
+        Queue held();
+        Queue gate();
+        restricted = getRestrictedProgram();
+        AbstractHttpRequestHandler h = restricted.callFunction("get", held, gate);
+        server.setHandler("restricted", "/restricted", NOTHING, h);
+        AbstractTurnClient s = openTurnClient("restricted");
+        s.send("first");
+        assertEq("ECHO:first", s.read());
+        ctrl.waitIdle();
+        s.send("hold");
+        assertTrue(held.get(HangGuard));
+        map s.send("m" + $1), xrange(3);
+        # the submission of the task that processes the message can still be about to return
+        assertEq(0, ctrl.submitting.waitForZero(HangGuard));
+        ctrl.submitted.clear();
+        usleep(300ms);
+        Queue answer = request("/plain/hold");
+        assertTrue(ctrl.submitted.get(HangGuard));
+        gate.push(True);
+        assertTrue(plain.held.get(HangGuard), "the request gets the thread");
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        checkTurnMessages(s);
+        s.cancel();
     }
 
     private closeTest() {
@@ -776,6 +1318,32 @@ object sub get(Queue held, Queue gate) {
         checkCloseLog();
         s.cancel();
         checkNext();
+    }
+
+    private timeoutCloseTest() {
+        StreamHandle s = startOpen("ws");
+        assertEq(200, s.readData(HangGuard).status_code);
+        ThreadConnection conn = handler.registered_queue.get(HangGuard);
+        echo(s, "ws", "setup");
+        s.sendData(ws_encode_message("p", WSOP_Ping, True));
+        assertEq("ws", handler.pings.get(HangGuard), "a ping is passed on");
+        StreamHandle other = open("other");
+        sendText(s, "hold");
+        assertEq("ws:hold", handler.messages.get(HangGuard));
+        s.sendData(ws_encode_message("p", WSOP_Ping, True));
+        sendText(s, "late");
+        # the server has read what the client sent before this echo on another stream of the connection; the turn of the
+        # thread is not over yet, unless the host is very slow
+        echo(other, "other", "sync");
+        conn.stop(4001, "test");
+        assertEq("ws", handler.closed.get(HangGuard), "the close timeout ends the stream");
+        release("ws");
+        assertEq("ws:hold", handler.returned.get(HangGuard));
+        ctrl.waitIdle();
+        assertEq((0, 0), (handler.pings.size(), handler.messages.size()), "nothing is passed on after the end");
+        s.cancel();
+        other.cancel();
+        assertEq("other", handler.closed.get(HangGuard));
     }
 
     #! a client that sends only a part of a frame is idle, also while the task of the WebSocket waits for a thread
