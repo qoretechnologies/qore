@@ -16,20 +16,30 @@
        EasyPost lazy init) confirming that batching sequential registerAction() calls bounds publication walks to a
        small constant per app.
     2. Full normalized action-record parity diff against base-captured snapshots (action-batch-snapshots.json,
-       excluding framework-injected "make-api-call") verifying that every converted module registers the exact same
+       excluding framework-injected "make-api-call") verifying that every module registers the exact same
        action registration order and full normalized DataProviderActionInfo records (display_name, short_desc, desc,
        groups, mutates_state, read_only_options, billing, data_provider_info, path, path_vars, output_type, and every
        option attribute such as type, required, preselected, default_value, allowed_values, ref_data, loc, sensitive,
-       has_dependents, on_change, depends_on, desc) as before conversion.
+       has_dependents, on_change, depends_on, desc) as before.  ActionRequestFields-1.qtest checks that each module
+       that registers actions has a snapshot.
     3. Augmented option metadata regression checks on nested-opts actions.
     4. Lazy-callback duplicate action behaviour check: sequential registerAction() inside registerLazyAppActions()
        replaced a same-name action, whereas batched registerActions() rejects duplicates with ACTION-ERROR
        (all-or-nothing, registering neither earlier distinct actions nor the duplicate).
 
     To refresh action-batch-snapshots.json after an intentional action/option change in a covered provider module, run
-    this test with QORE_UPDATE_ACTION_SNAPSHOTS=1.
+    this test with QORE_UPDATE_ACTION_SNAPSHOTS=1.  A new module is added to the file with its application and no
+    actions first, ex: "MyDataProvider": {"MyApp": {}}.
 */
 class ActionBatchRegistrationTest inherits QUnit::Test {
+    public {
+        #! The actions of modules that add them to the application of another module, which can be loaded as well
+        const OwnActions = {
+            "FilePoller": ("file-received",),
+            "FtpPoller": ("ftp-file-event",),
+        };
+    }
+
     private {
         string snap_path;
         hash<string, auto> snapshots;
@@ -201,7 +211,8 @@ class ActionBatchRegistrationTest inherits QUnit::Test {
         hash<auto> actual_actions = {};
         foreach hash<DataProviderActionInfo> a in (actual_list) {
             # Exclude framework-injected generic API call action and optional external sibling actions
-            if (a.action == "make-api-call" || exclude_actions{a.action}) {
+            if (a.action == "make-api-call" || exclude_actions{a.action}
+                || (OwnActions{mod} && !inlist(a.action, OwnActions{mod}))) {
                 continue;
             }
             push order, a.action;

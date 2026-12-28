@@ -457,6 +457,15 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             "RestClientDataProvider": True,
         };
 
+        #! The modules without a snapshot of their actions in action-batch-snapshots.json, with the reason
+        /** ActionBatchRegistration.qtest compares the actions and options of all other modules with their snapshots, so
+            that none is lost without notice
+        */
+        const NoSnapshot = {
+            "ConnectDataProvider": "it needs a module of another package",
+            "RestSchemaActions": "it makes the actions from the schema of a service",
+        };
+
         #! The modules that register actions, by part: ActionRequestFields-<n>.qtest checks part n
         /** The parts take about the same time; a module that registers actions and is in no part fails the case
             "every module that registers actions is in one part" of part 1
@@ -720,6 +729,46 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         assertEq((), keys ((map {$1: True}, modules) - in_parts),
             "modules that register actions and are in no part: add them to Parts in ActionRequestFields.qc");
         assertEq((), keys ((map {$1: True}, in_parts) - modules), "modules of Parts that register no actions");
+        # the actions of each module have a snapshot
+        hash<auto> snapshots = parse_json(ReadOnlyFile::readTextFile(get_script_dir()
+            + "/action-batch-snapshots.json"));
+        assertEq(sort(keys NoSnapshot), (select in_parts, !snapshots{$1}),
+            "modules without a snapshot: see ActionBatchRegistration.qtest");
+        # no snapshot is empty
+        foreach hash<auto> i in (snapshots.pairIterator()) {
+            assertEq((), (map $1.key, i.value.pairIterator(), !$1.value.actions), i.key);
+        }
+    }
+
+    #! An entry for an application that does not exist would never be used, and never be found by the check of a batch
+    listsTest() {
+        foreach hash<auto> i in ({
+            "ModuleActions": ModuleActions,
+            "OpenActions": OpenActions,
+            "OpenTriggerOptions": OpenTriggerOptions,
+            "OwnServers": OwnServers,
+            "UnprovenActions": UnprovenActions,
+            "Unchecked": Unchecked,
+        }.pairIterator()) {
+            assertEq((), findUnknownApps(keys i.value), i.key);
+        }
+        assertEq(("NoSuchApp",), findUnknownApps(("Lemlist", "NoSuchApp")));
+        # each reason has its errors
+        foreach hash<auto> app in (Unchecked.pairIterator()) {
+            assertEq((), (select app.value.values(), !ExceptionErrors{$1}), app.key);
+        }
+    }
+
+    #! Returns the names that no module with actions, also none that is not checked itself, has in its source
+    private list<string> findUnknownApps(list<string> names) {
+        hash<string, bool> mods = (map {$1: True}, modules) + SkipModules;
+        hash<string, bool> unknown = map {$1: True}, names;
+        foreach hash<auto> i in (sources.pairIterator()) {
+            if (mods{(i.key =~ x/^([^\/.]+)/)[0]}) {
+                map remove unknown{$1}, keys unknown, i.value.find("\"" + $1 + "\"") >= 0;
+            }
+        }
+        return sort(keys unknown);
     }
 
     actionsTest(list<string> batch) {
