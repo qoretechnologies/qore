@@ -1994,7 +1994,6 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         hash<auto> options = getOptions(app, action, expected[0]);
         AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
         foreach string option in (keys expected[3]) {
-            hash<auto> element;
             if (option =~ /(^|_)date$/) {
                 assertRegex("YYYY-MM-DD", (action.options{option}.desc + action.options{option}.example_value).upr(),
                     option + ": the form names the format");

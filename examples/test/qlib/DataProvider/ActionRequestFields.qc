@@ -176,49 +176,36 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         */
         const OpenActions = {
             "A2A": {
-                "task-artifact-update": "the trigger cannot receive events yet and says so (qorus#3258)",
-                "task-message-update": "the trigger cannot receive events yet and says so (qorus#3258)",
-                "task-status-update": "the trigger cannot receive events yet and says so (qorus#3258)",
+                "task-artifact-update": {
+                    "fault": "A2A-TRIGGER-ERROR",
+                    "reason": "the trigger cannot receive events yet and says so",
+                },
+                "task-message-update": {
+                    "fault": "A2A-TRIGGER-ERROR",
+                    "reason": "the trigger cannot receive events yet and says so",
+                },
+                "task-status-update": {
+                    "fault": "A2A-TRIGGER-ERROR",
+                    "reason": "the trigger cannot receive events yet and says so",
+                },
             },
             "ClickFunnels": {
-                "enrollment-created": "the path of the action has no data provider (qorus#3258)",
+                "enrollment-created": {
+                    "fault": "INVALID-CHILD-PROVIDER",
+                    "reason": "the path of the action has no data provider",
+                },
             },
             "ConstantContact": {
-                "update-custom-field": "the form does not have the type that the request requires (qore#10353)",
-            },
-            "Grok": {
-                "delete-response": "the path of the action has no data provider (qorus#3258)",
-                "get-response": "the path of the action has no data provider (qorus#3258)",
-            },
-            "JotForm": {
-                "get-submission": "the form does not have the form ID that the search requires (qorus#3258)",
+                "update-custom-field": {
+                    "fault": "requires type",
+                    "reason": "the form does not have the type that the request requires (qore#10353)",
+                },
             },
             "LinkedInOrganizations": {
-                "new-post": "the trigger does not get the organization of the form (qorus#3258)",
-            },
-            "Mailgun": {
-                "permanent_fail": "the path of the action has no data provider (qorus#3258)",
-                "temporary_fail": "the path of the action has no data provider (qorus#3258)",
-            },
-            "Mews": {
-                "get-customers": "the search does not accept the options of the form (qorus#3258)",
-                "get-order-items": "the search does not accept the options of the form (qorus#3258)",
-                "get-payments": "the search does not accept the options of the form (qorus#3258)",
-            },
-            "SystemeIo": {
-                "create-contact-field": "the path of the action has no data provider (qorus#3258)",
-                "delete-contact-field": "the path of the action has no data provider (qorus#3258)",
-                "update-contact-field": "the path of the action has no data provider (qorus#3258)",
-            },
-            "Wave": {
-                "create-income-expense": "the form does not have the account that the request requires (qorus#3258)",
-                "create-transaction": "the form does not have the account that the request requires (qorus#3258)",
-            },
-            "WooCommerce": {
-                "get-coupon": "the search does not accept the ID of the form (qorus#3258)",
-                "get-customer": "the search does not accept the ID of the form (qorus#3258)",
-                "get-order": "the search does not accept the ID of the form (qorus#3258)",
-                "get-product": "the search does not accept the ID of the form (qorus#3258)",
+                "new-post": {
+                    "fault": "CONSTRUCTOR-ERROR",
+                    "reason": "the trigger does not get the organization of the form",
+                },
             },
         };
 
@@ -421,12 +408,17 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             "no_exception": "exceptions in Unchecked and OwnServers that are none",
         };
 
-        #! The errors of an action whose path, connection, or data provider is wrong: these are never an exception
-        const WrongActionErrors = {
-            "INVALID-CHILD-PROVIDER": True,
-            "NO-DATA-PROVIDER": True,
-            "RUNTIME-OVERLOAD-ERROR": True,
-            "WRONG-CONNECTION-TYPE": True,
+        #! The errors that each reason in Unchecked explains; any other error is a failure
+        const ExceptionErrors = {
+            # the data provider reads a file
+            "file": ("FILE-OPEN2-ERROR",),
+            # the data provider signs in
+            "login": ("CDSRESTCLIENT-ERROR", "GCP-AUTH-ERROR"),
+            # the data provider needs options with values that fit each other
+            "options": ("CONSTRUCTOR-ERROR", "DATASOURCE-PARSE-ERROR", "EDIFACT-CACHE-ERROR", "HL7V2-PARSE-ERROR",
+                "HL7V2-SCHEMA-ERROR", "OPTION-VALUE-ERROR"),
+            # the data provider connects to the server
+            "server": ("NETWORK-ACCESS-DENIED", "REDIS-CONNECT-ERROR"),
         };
 
         #! Applications whose users run the server themselves, so that their connections can use HTTP
@@ -447,6 +439,14 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             "Qdrant": True,
             "SGLang": True,
             "Weaviate": True,
+        };
+
+        #! The modules of other packages that can be missing; a module that needs one of them is not checked then
+        const OptionalModules = {
+            "ml": True,
+            "mongodb": True,
+            "protobuf": True,
+            "tokenizer": True,
         };
 
         #! The number of modules that are checked in one process
@@ -549,6 +549,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         addPartCase(1, "no type is made with its fields as options", \typesTest());
         addPartCase(1, "every module that registers actions is in one part", \partsTest());
         addPartCase(1, "the check fails for every fault that is not listed, and for a wrong list", \judgeTest());
+        addPartCase(1, "the lists have only applications of the modules", \listsTest());
         addPartCase(1, "a module that cannot be loaded is a failure unless a binary module is missing",
             \missingModulesTest());
         # the modules of each part are checked in batches, one process each; the name of a case names its modules
@@ -653,6 +654,11 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         return !rc;
     }
 
+    #! Returns True if all these modules can be missing
+    private static bool canBeMissing(list<string> missing) {
+        return missing && !(select missing, !OptionalModules{$1});
+    }
+
     missingModulesTest() {
         # a module of Qore needs binary modules of other packages; they are found through the modules that it requires
         list<string> external = getExternalModules("LemlistDataProvider");
@@ -662,6 +668,16 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         assertEq(("no-such-module",), getExternalModules("no-such-module"));
         assertFalse(canLoad("no-such-module"));
         assertTrue(canLoad("json"));
+        # a wrong name is no missing module
+        assertTrue(canBeMissing(("ml", "tokenizer")));
+        assertFalse(canBeMissing(("ml", "no-such-module")));
+        assertFalse(canBeMissing(()));
+        # each module that can be missing is needed by a module of a part
+        hash<string, bool> needed = {};
+        foreach list<string> mods in (Parts) {
+            map needed += (map {$1: True}, getExternalModules($1)), mods;
+        }
+        assertEq((), (select keys OptionalModules, !needed{$1}));
     }
 
     #! Returns the sources of the modules in the directory
@@ -807,6 +823,11 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         return entries;
     }
 
+    #! Returns True if the fault of an action is the one of its entry in the list of open actions
+    private static bool isSameFault(softlist<auto> listed, softlist<auto> found) {
+        return sort(listed) == sort(found);
+    }
+
     #! Judges the results of the check
     /** @param apps the results of the applications (see ActionRequestFieldsCheck.q)
         @param open_actions see OpenActions
@@ -851,7 +872,8 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 lines += sprintf("%s: not checked: %s: %s", app, i.key, sort(i.value).join(", "));
                 foreach string action in (i.value) {
                     errors{action} = i.key;
-                    if (WrongActionErrors{i.key} || (!exceptions{app}{action} && !exceptions{app}."*")) {
+                    *string why = exceptions{app}{action} ?? exceptions{app}."*";
+                    if (!why || !inlist(i.key, ExceptionErrors{why})) {
                         faults{action} = {"failure": "unchecked", "value": i.key};
                     }
                 }
@@ -865,9 +887,10 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                     lines += sprintf("%s: open: %s: %s", app, i.key, known.join(", "));
                     continue;
                 }
-                if (*string reason = open_actions{app}{i.key}) {
+                *hash<auto> open = open_actions{app}{i.key};
+                if (open && isSameFault(open.fault, i.value.value)) {
                     ++count.open;
-                    lines += sprintf("%s: open: %s: %s", app, i.key, reason);
+                    lines += sprintf("%s: open: %s: %s", app, i.key, open.reason);
                     continue;
                 }
                 failures{i.value.failure}{app}{i.key} = i.value.value;
@@ -917,7 +940,12 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             "errors": {"INVALID-CHILD-PROVIDER": ("d",)},
             "protocol": "https",
         };
-        hash<auto> open_actions = {"Test": {"b": "reason 1", "d": "reason 2"}, "Other": {"x": "reason 3"}};
+        hash<auto> open_b = {"fault": "refuses id", "reason": "reason 1"};
+        hash<auto> open_d = {"fault": "INVALID-CHILD-PROVIDER", "reason": "reason 2"};
+        hash<auto> open_actions = {
+            "Test": {"b": open_b, "d": open_d},
+            "Other": {"x": {"fault": "error", "reason": "reason 3"}},
+        };
         hash<auto> open_options = {"Test": {"c": ("mailbox", "poll")}};
         code run = hash<auto> sub (hash<auto> changes, hash<auto> oa, hash<auto> oo, hash<auto> ex = {}) {
             return ActionRequestFieldsBase::judge((app + changes,), oa, oo, ex, {});
@@ -942,22 +970,39 @@ class ActionRequestFieldsBase inherits QUnit::Test {
 
         # a broken step that is not listed
         assertEq({"differences": {"b": ("refuses id",)}},
-            failures(run({}, {"Test": {"d": "reason 2"}}, open_options)));
+            failures(run({}, {"Test": {"d": open_d}}, open_options)));
         assertEq({"unchecked": {"d": "INVALID-CHILD-PROVIDER"}},
-            failures(run({}, {"Test": {"b": "reason 1"}}, open_options)));
+            failures(run({}, {"Test": {"b": open_b}}, open_options)));
         assertEq({"without": {"a": True}}, failures(run({"without": ("a",)}, open_actions, open_options)));
         assertEq({"differences": {"c": ("ignores poll", "ignores mailbox")}}, failures(run({}, open_actions, {})));
         # an exception for an error is none for a wrong path
         assertEq({"unchecked": {"d": "INVALID-CHILD-PROVIDER"}},
-            failures(run({}, {"Test": {"b": "reason 1"}}, open_options, {"Test": {"d": "server"}})));
+            failures(run({}, {"Test": {"b": open_b}}, open_options, {"Test": {"d": "server"}})));
+        # an exception is only for the errors of its reason
+        foreach string error in (("NETWORK-ACCESS-DENIED", "REDIS-CONNECT-ERROR")) {
+            assertEq({}, failures(run({"errors": {error: ("d",)}}, {"Test": {"b": open_b}}, open_options,
+                {"Test": {"d": "server"}})) ?? {}, error);
+            assertEq({"unchecked": {"d": error}}, failures(run({"errors": {error: ("d",)}}, {"Test": {"b": open_b}},
+                open_options, {"Test": {"d": "file"}})), error);
+        }
+        assertEq({"unchecked": {"d": "HASHDECL-ERROR"}}, failures(run({"errors": {"HASHDECL-ERROR": ("d",)}},
+            {"Test": {"b": open_b}}, open_options, {"Test": {"*": "server"}})));
+
+        # a listed step with another fault than the listed one
+        assertEq({"unchecked": {"d": "HASHDECL-ERROR"}},
+            failures(run({"errors": {"HASHDECL-ERROR": ("d",)}}, open_actions, open_options)));
+        assertEq({"differences": {"b": ("refuses id", "requires name")}}, failures(run(
+            {"differences": app.differences + {"b": ("refuses id", "requires name")}}, open_actions, open_options)));
+        assertEq({}, failures(run({"differences": app.differences + {"b": ("refuses id", "requires name")}},
+            {"Test": {"b": open_b + {"fault": ("requires name", "refuses id")}, "d": open_d}}, open_options)) ?? {});
 
         # a listed step that can be used, and one that does not exist
         assertEq({"not_open": {"a": "can be used"}},
-            failures(run({}, {"Test": open_actions.Test + {"a": "reason"}}, open_options)));
+            failures(run({}, {"Test": open_actions.Test + {"a": open_b}}, open_options)));
         assertEq({"not_open": {"b": "can be used"}},
             failures(run({"differences": app.differences - "b"}, open_actions, open_options)));
         assertEq({"not_open": {"z": "does not exist"}},
-            failures(run({}, {"Test": open_actions.Test + {"z": "reason"}}, open_options)));
+            failures(run({}, {"Test": open_actions.Test + {"z": open_b}}, open_options)));
         # a trigger that ignores fewer or more options than listed
         assertEq({"differences": {"c": ("ignores poll",)}},
             failures(run({"differences": app.differences + {"c": ("ignores poll",)}}, open_actions, open_options)));
@@ -1003,8 +1048,8 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             foreach string mod in (batch) {
                 (rc, out) = runCheck((mod,));
                 if (rc && out =~ /LOAD-MODULE-ERROR/) {
-                    *list<string> missing = getMissingModules(mod);
-                    if (missing) {
+                    list<string> missing = getMissingModules(mod) ?? ();
+                    if (canBeMissing(missing)) {
                         printf("%s: not checked, as it needs modules that are not installed here: %s\n", mod,
                             missing.join(", "));
                         continue;
