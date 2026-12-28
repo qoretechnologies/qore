@@ -66,7 +66,7 @@ public namespace CsvUtil {
             not a collision even with \c "tolwr") (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
-        |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column or field count than other lines, a \c CSVFILEITERATOR-DATA-ERROR exception is thrown
+        |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then a line that does not have the number of columns of the header or of a record type raises \c ABSTRACTCSVITERATOR-ERROR; an empty field after a separator at the end of a line counts as a column, with or without quotes, so that a header line that ends with a separator has a last column without a name, which each line must have
 
         <b>AbstractCsvIterator Single-type-only Options </b>
         |!Option|!Data Type|!Description
@@ -189,7 +189,7 @@ public namespace CsvUtil {
             # the @ref Qore::TimeZone to use when parsing dates (default: current time zone)
             *TimeZone timezone;
 
-            # verify the column count for every row; if a row does not match, then throw a \c CSVFILEITERATOR-DATA-ERROR exception
+            # verify the column count for every row; a row that does not match raises \c ABSTRACTCSVITERATOR-ERROR
             bool checkElementCounts = False;
 
             # getRecord/getValue returns extended hash
@@ -227,6 +227,14 @@ public namespace CsvUtil {
 
             # fake specs based on the first non-header row
             bool fakeHeaderNames;
+
+            #! The number of columns if the header line ends with a separator, so that the last one has no name, or 0
+            /** set only if the column counts are verified (qore#10409)
+            */
+            int unnamed_column = 0;
+
+            #! The offset of the last characters of a line, as many as the separator has
+            int separator_offset = -1;
 
             #! the eol marker, if any
             *string eol;
@@ -327,6 +335,8 @@ public namespace CsvUtil {
                             throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         if (key == "number_format") {
                             checkNumberFormat(i.value, "option \"number_format\"");
+                        } else if (key == "separator") {
+                            separator_offset = -i.value.length();
                         }
                         self{key} = i.value;
                         break;
@@ -452,14 +462,18 @@ public namespace CsvUtil {
             # add missing m_specs from headers
             string k = m_specs.firstKey();
             if (m_specs{k}) {
-                m_resolve_by_count{m_specs{k}.size()} = select m_resolve_by_count{m_specs{k}.size()}, $1 != k;
+                # the count is that of the fields, or one more for the last column of a header read before
+                foreach string cnt in (keys m_resolve_by_count) {
+                    m_resolve_by_count{cnt} = select m_resolve_by_count{cnt}, $1 != k;
+                }
             }
             m_resolve_by_idx{k} = adjustFieldsFromHeaders(k, headers, True);
 
-            if (!m_resolve_by_count{headers.size()}) {
-                m_resolve_by_count{headers.size()} = ();
+            int cnt = unnamed_column ? unnamed_column : headers.size();
+            if (!m_resolve_by_count{cnt}) {
+                m_resolve_by_count{cnt} = ();
             }
-            push m_resolve_by_count{headers.size()}, k;
+            push m_resolve_by_count{cnt}, k;
             checkSourceRowCollision();
         }
 
@@ -485,9 +499,17 @@ public namespace CsvUtil {
                         if (!lineIterator.next())
                             return False;
 
+                        record_start_line = lineIterator.index();
+                        unnamed_column = 0;
                         list<*string> l = getLineAndSplit();
                         if (!l)
                             return False;
+                        # the column after a separator at the end of the header line is counted, but it has no name
+                        # and is no field
+                        if (checkElementCounts && endsWithSeparator()) {
+                            unnamed_column = l.size();
+                            pop l;
+                        }
                         prepareFieldsFromHeaders(l);
                     }
                     # skip the rest of the header rows
@@ -950,8 +972,39 @@ while (i.next()) {
         }
 
         #! Read line split by separator/quote into list
+        /** An empty field after a separator at the end of the line is in the list only if the column counts are
+            verified: the split drops it, and a line without it has the wrong count (qore#10409)
+        */
         private list<*string> getLineAndSplit() {
-            return lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+            list<*string> l = lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+            if (checkElementCounts) {
+                if (lineIterator.getValue().substr(separator_offset) == separator && endsWithSeparator()) {
+                    push l, "";
+                }
+                if (unnamed_column && l.size() == unnamed_column && !l.last().empty()) {
+                    throw errname, sprintf("The last column on line %d has a value, but no name in the header (record: "
+                        "%s)", lineNumber(), DataProvider::AbstractDataProvider::getErrorValue(l));
+                }
+            }
+            return l;
+        }
+
+        #! Returns True if the current record ends with a separator, so that an empty field without quotes follows it
+        private bool endsWithSeparator() {
+            string line = lineIterator.getValue();
+            if (line.substr(separator_offset) != separator) {
+                return False;
+            }
+            if (separator_offset == -1) {
+                return True;
+            }
+            # the end of the line can be the end of a field and a part of a separator: with ";;", the line "1;;;" has
+            # the fields "1" and ";"; the last line of a record with several lines starts in a quoted field
+            if (lineIterator.index() != record_start_line) {
+                line = quote + line;
+            }
+            return line.split(separator, quote, ignoreWhitespace, True, quote_escape).size()
+                > line.split(separator, quote, ignoreWhitespace, False, quote_escape).size();
         }
 
         #! Returns cached split fields for the current record, splitting once on demand

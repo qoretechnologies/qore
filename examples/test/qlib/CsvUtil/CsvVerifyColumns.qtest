@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The option "verify_columns" of the CSV readers counts an empty field after a separator at the end of a line, with and
+# without quotes (qore#10409); a line with too few or too many fields is refused, and nothing changes without the
+# option.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires CsvUtil
+
+%exec-class CsvVerifyColumnsTest
+
+public class CsvVerifyColumnsTest inherits QUnit::Test {
+    public {
+        const Err = "ABSTRACTCSVITERATOR-ERROR";
+
+        #! the ways to read CSV data
+        const Readers = ("data", "stream", "file", "provider");
+
+        const Verify = {"header_names": True, "verify_columns": True};
+    }
+
+    private {
+        TmpDir dir("csv-verify-columns-");
+    }
+
+    constructor() : Test("CsvVerifyColumnsTest", "1.0", \ARGV) {
+        addTestCase("an empty last field", \emptyLastFieldTest());
+        addTestCase("too few and too many fields", \wrongCountTest());
+        addTestCase("without the option", \withoutOptionTest());
+        addTestCase("quoted fields and lines", \quotedTest());
+        addTestCase("separators and white space", \separatorTest());
+        addTestCase("text that is not ASCII-compatible", \encodingTest());
+        addTestCase("a header that ends with a separator", \headerTest());
+        addTestCase("names that are not in the data", \otherNamesTest());
+        addTestCase("record types", \recordTypesTest());
+        addTestCase("typed fields", \typedFieldsTest());
+        addTestCase("repeated reads of a line", \repeatedReadTest());
+        set_return_value(main());
+    }
+
+    #! Returns the records read in the given way
+    private list<hash<auto>> read(string reader, string data, hash<auto> opts) {
+        list<hash<auto>> rv = ();
+        if (reader == "provider") {
+            CsvReadDataProvider p({"data": data} + opts);
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            while (i.next()) {
+                push rv, i.getValue();
+            }
+            return rv;
+        }
+        AbstractCsvIterator i;
+        switch (reader) {
+            case "data":
+                i = new CsvDataIterator(data, opts);
+                break;
+            case "stream":
+                i = new CsvIterator(new StringInputStream(data), "UTF-8", opts);
+                break;
+            case "file": {
+                string path = dir.path + "/data.csv";
+                File f();
+                f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(data);
+                f.close();
+                i = new CsvFileIterator(path, opts);
+                break;
+            }
+        }
+        while (i.next()) {
+            push rv, i.getValue();
+        }
+        return rv;
+    }
+
+    emptyLastFieldTest() {
+        list<hash<auto>> exp = ({"A": "1", "B": "2"}, {"A": "1", "B": NOTHING});
+        foreach string reader in (Readers) {
+            foreach string line in (("1,", "1,\"\"", "1, ")) {
+                foreach string eol in (("\n", "\r\n")) {
+                    # with and without a line end after the last line
+                    foreach string end in ((eol, "")) {
+                        string data = "A,B" + eol + "1,2" + eol + line + end;
+                        assertEq(exp, read(reader, data, Verify), sprintf("%s: %y", reader, data));
+                    }
+                }
+            }
+            # an empty last field on a line that is not the last one
+            assertEq(({"A": "1", "B": NOTHING}, {"A": "1", "B": "2"}), read(reader, "A,B\n1,\n1,2\n", Verify), reader);
+            assertEq(({"A": "1", "B": NOTHING, "C": NOTHING},), read(reader, "A,B,C\n1,,\n", Verify), reader);
+            assertEq(({"A": NOTHING, "B": NOTHING},), read(reader, "A,B\n,\n", Verify), reader);
+        }
+    }
+
+    wrongCountTest() {
+        foreach string reader in (Readers) {
+            hash<string, int> lines = {
+                "1": 1,
+                "1,2,3": 3,
+                # an empty last field is a field too many as well
+                "1,2,": 3,
+                "1,,": 3,
+                "1,2,\"\"": 3,
+                "1,,,": 4,
+            };
+            foreach hash<auto> i in (lines.pairIterator()) {
+                foreach string end in (("\n", "\r\n", "")) {
+                    assertThrows(Err, sprintf("field count %d found", i.value),
+                        sub () { read(reader, "A,B\n" + i.key + end, Verify); }, NOTHING,
+                        sprintf("%s: %y", reader, i.key + end));
+                }
+            }
+        }
+    }
+
+    withoutOptionTest() {
+        hash<auto> opts = {"header_names": True};
+        foreach string reader in (Readers) {
+            foreach string line in (("1,", "1", "1,\"\"")) {
+                assertEq(({"A": "1", "B": NOTHING},), read(reader, "A,B\n" + line + "\n", opts), reader + ": " + line);
+            }
+            foreach string line in (("1,2,", "1,2", "1,2,3")) {
+                assertEq(({"A": "1", "B": "2"},), read(reader, "A,B\n" + line + "\n", opts), reader + ": " + line);
+            }
+            assertEq(({"A": "1", "B": "2"},), read(reader, "A,B,\n1,2,3\n", opts), reader);
+        }
+        # without names, the fields are named by their positions
+        CsvDataIterator i("1,\n2,3\n");
+        assertEq(({"0": "1"}, {"0": "2", "1": "3"}), (map $1, i));
+    }
+
+    quotedTest() {
+        foreach string reader in (Readers) {
+            # a separator at the end of a quoted field, and at the end of its first line
+            assertEq(({"A": "1", "B": "c,"},), read(reader, "A,B\n1,\"c,\"\n", Verify), reader);
+            assertEq(({"A": "x,\ny", "B": NOTHING},), read(reader, "A,B\n\"x,\ny\",\n", Verify), reader);
+            assertEq(({"A": "x\n,", "B": NOTHING},), read(reader, "A,B\n\"x\n,\",\n", Verify), reader);
+            assertThrows(Err, "field count 1 found", sub () { read(reader, "A,B\n\"x,\ny,\"\n", Verify); }, NOTHING,
+                reader);
+        }
+    }
+
+    separatorTest() {
+        foreach hash<auto> opts in (({"ignore_whitespace": True}, {"ignore_whitespace": False})) {
+            opts += Verify;
+            assertEq(({"A": "1", "B": NOTHING},), read("data", "A\tB\n1\t\n", opts + {"separator": "\t"}));
+            assertEq(({"A": "1", "B": NOTHING},), read("data", "A;;B\n1;;\n", opts + {"separator": ";;"}));
+            # the last field is ";", and the line ends with the text of a separator that is none
+            assertEq(({"A": "1", "B": ";"},), read("data", "A;;B\n1;;;\n", opts + {"separator": ";;"}));
+            assertEq(({"A": "x\ny", "B": ";"},), read("data", "A;;B\n\"x\ny\";;;\n", opts + {"separator": ";;"}));
+            assertEq(({"A": "x\n\"y", "B": NOTHING},),
+                read("data", "A;;B\n\"x\n\"\"y\";;\n", opts + {"separator": ";;"}));
+            assertThrows(Err, "field count 3 found",
+                sub () { read("data", "A;;B\n1;;2;;\n", opts + {"separator": ";;"}); });
+        }
+        # white space is a value if it is not ignored
+        assertEq(({"A": "1", "B": " "},), read("data", "A,B\n1, \n", Verify + {"ignore_whitespace": False}));
+    }
+
+    encodingTest() {
+        foreach string enc in (("UTF-16LE", "UTF-16BE", "ISO-8859-2")) {
+            binary data = convert_encoding("A,B\n1,\n1,2\n", enc).toBinary();
+            CsvIterator i(new BinaryInputStream(data), enc, Verify);
+            assertEq(({"A": "1", "B": NOTHING}, {"A": "1", "B": "2"}), (map $1, i), enc);
+            i = new CsvIterator(new BinaryInputStream(convert_encoding("A,B\n1\n", enc).toBinary()), enc, Verify);
+            assertTrue(i.next(), enc);
+            assertThrows(Err, "field count 1 found", \i.getValue(), NOTHING, enc);
+        }
+    }
+
+    headerTest() {
+        foreach string reader in (Readers) {
+            # the last column has no name and is no field of the records
+            assertEq(({"A": "1", "B": "2"}, {"A": "3", "B": NOTHING}), read(reader, "A,B,\n1,2,\n3,,\n", Verify),
+                reader);
+            assertThrows(Err, "last column on line 3 has a value",
+                sub () { read(reader, "A,B,\n1,2,\n1,2,0\n", Verify); }, NOTHING, reader);
+            assertThrows(Err, "field count 2 found", sub () { read(reader, "A,B,\n1,2\n", Verify); }, NOTHING, reader);
+            assertThrows(Err, "field count 4 found", sub () { read(reader, "A,B,\n1,2,,\n", Verify); }, NOTHING,
+                reader);
+        }
+        CsvDataIterator i("A,B,\n1,2,\n", Verify + {"fields": {"A": "int", "B": "int"}});
+        assertTrue(i.next());
+        assertEq({"A": 1, "B": 2}, i.getValue());
+        assertEq(("A", "B"), i.getHeaders());
+    }
+
+    otherNamesTest() {
+        # names given with the option "headers"
+        hash<auto> opts = {"headers": ("A", "B"), "verify_columns": True};
+        foreach string reader in (Readers) {
+            assertEq(({"A": "1", "B": NOTHING},), read(reader, "1,\n", opts), reader);
+            assertThrows(Err, "field count 3 found", sub () { read(reader, "1,2,\n", opts); }, NOTHING, reader);
+        }
+        # names given with the fields
+        opts = {"fields": {"A": "int", "B": "*int"}, "verify_columns": True};
+        assertEq(({"A": 1, "B": NOTHING},), read("data", "1,\n", opts));
+        # without names, the first line gives the number of columns
+        CsvDataIterator i("1,\n2,3\n", {"verify_columns": True});
+        assertEq(({"0": "1", "1": NOTHING}, {"0": "2", "1": "3"}), (map $1, i));
+        i = new CsvDataIterator("1,2\n3\n", {"verify_columns": True});
+        assertTrue(i.next());
+        assertEq({"0": "1", "1": "2"}, i.getValue());
+        assertTrue(i.next());
+        assertThrows(Err, "field count 1 found", \i.getValue());
+    }
+
+    recordTypesTest() {
+        hash<auto> spec = {
+            "two": {"a": "string", "b": "*string"},
+            "three": {"x": "string", "y": "*string", "z": "*string"},
+        };
+        # the number of fields gives the type of the record
+        CsvDataIterator i("1,\n1,2,\n1,,\n", spec, {"verify_columns": True, "extended_record": True});
+        assertEq((
+            {"type": "two", "record": {"a": "1", "b": NOTHING}},
+            {"type": "three", "record": {"x": "1", "y": "2", "z": NOTHING}},
+            {"type": "three", "record": {"x": "1", "y": NOTHING, "z": NOTHING}},
+        ), (map $1, i));
+        i = new CsvDataIterator("1,2,3,\n", spec, {"verify_columns": True});
+        assertTrue(i.next());
+        assertThrows(Err, "field count 4 found", \i.getValue());
+    }
+
+    typedFieldsTest() {
+        # an empty last field has the value that it has with quotes
+        foreach string type in (("string", "*string", "*int", "*date", "*bool")) {
+            hash<auto> opts = Verify + {"fields": {"A": "int", "B": type}};
+            assertEq(read("data", "A,B\n1,\"\"\n", opts), read("data", "A,B\n1,\n", opts), type);
+        }
+        assertThrows("FIELD-VALUE-ERROR", "field \"B\" of type \"int\" on line 2: no int value",
+            sub () { read("data", "A,B\n1,\n", Verify + {"fields": {"A": "int", "B": "int"}}); });
+    }
+
+    repeatedReadTest() {
+        CsvDataIterator i("A,B\n\"x\ny\",\n1,\n", Verify);
+        assertTrue(i.next());
+        assertEq({"A": "x\ny", "B": NOTHING}, i.getValue());
+        assertEq({"A": "x\ny", "B": NOTHING}, i.getValue());
+        assertEq(("x\ny", NOTHING), i.getRecordList());
+        assertTrue(i.next());
+        assertEq(NOTHING, i.B);
+        assertEq({"A": "1", "B": NOTHING}, i.getValue());
+        assertFalse(i.next());
+        # a second iteration of the data
+        assertTrue(i.next());
+        assertEq({"A": "x\ny", "B": NOTHING}, i.getValue());
+        # also with a header that ends with a separator
+        i = new CsvDataIterator("A,B,\n1,2,\n", Verify);
+        for (int j = 0; j < 3; ++j) {
+            assertEq(({"A": "1", "B": "2"},), (map $1, i), sprintf("iteration %d", j + 1));
+        }
+    }
+}

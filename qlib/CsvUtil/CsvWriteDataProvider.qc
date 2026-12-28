@@ -254,7 +254,8 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "short_desc": "Verifies input data to ensure it has the expected structure",
                 "type": AbstractDataProviderType::get(SoftBoolType),
                 "desc": "If `true` (the default is `false`) then if a line is parsed with a different column count "
-                    "than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\n"
+                    "than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is "
+                    "thrown.\n\n"
                     "Note that enabling this option will incurr a performance penalty",
                 "default_value": False,
             },

@@ -463,8 +463,9 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "short_desc": "Verifies input data to ensure it has the expected structure",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "if `true` (default `false`), if a line is parsed with a different column or field count "
-                    "than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\n"
-                    "Note that enabling this option will incurr a performance penalty",
+                    "than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends "
+                    "with a separator has a last column without a name, which each line must have\n\n"
+                    "Note that enabling this option will incur a performance penalty",
                 "default_value": False,
             },
         };
