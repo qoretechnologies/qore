@@ -38,6 +38,8 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreBufferNodePrivate.h"
 
 static std::string qore_new_complex_aot_deferred_hashdecl_type_path(const QoreTypeInfo* typeInfo) {
     if (!qore_type_info_is_aot_deferred(typeInfo)
@@ -307,8 +309,10 @@ static const QoreListNode* qore_get_buffer_factory_args(QoreValue val, const cha
     return args_list;
 }
 
-QoreBufferNode* qore_new_complex_buffer_from_value(const QoreTypeInfo* typeInfo, QoreValue val,
+//! Makes the buffer; \a val is released in any case; throws std::bad_alloc if memory cannot be allocated
+static QoreBufferNode* qore_new_complex_buffer_from_value_intern(const QoreTypeInfo* typeInfo, QoreValue val,
         ExceptionSink* xsink, QoreComplexBufferInitKind initKind) {
+    ValueHolder holder(val, xsink);
     const QoreComplexBufferTypeInfo* bti = QoreTypeInfo::getComplexBufferType(typeInfo);
     if (!bti) {
         xsink->raiseException("BUFFER-TYPE-ERROR", "cannot construct invalid buffer type '%s'",
@@ -316,7 +320,6 @@ QoreBufferNode* qore_new_complex_buffer_from_value(const QoreTypeInfo* typeInfo,
         return nullptr;
     }
 
-    ValueHolder holder(val, xsink);
     if (initKind == QoreComplexBufferInitKind::Sized || initKind == QoreComplexBufferInitKind::Filled) {
         const char* factory = initKind == QoreComplexBufferInitKind::Sized ? "sized" : "filled";
         const QoreListNode* args_list = qore_get_buffer_factory_args(val, factory,
@@ -330,6 +333,10 @@ QoreBufferNode* qore_new_complex_buffer_from_value(const QoreTypeInfo* typeInfo,
             return nullptr;
         }
 
+        if (qore_buffer_node_private::checkSize(bti->getBufferElementType(), bti->hasNullableElements(), size,
+                xsink)) {
+            return nullptr;
+        }
         ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(bti->getBufferElementType(), bti->hasNullableElements(),
             size), xsink);
         if (initKind == QoreComplexBufferInitKind::Filled) {
@@ -363,6 +370,17 @@ QoreBufferNode* qore_new_complex_buffer_from_value(const QoreTypeInfo* typeInfo,
 
     return new QoreBufferNode(bti->getBufferElementType(), bti->hasNullableElements(),
         args_list->retrieveEntry(0).get<const QoreListNode>(), xsink);
+}
+
+QoreBufferNode* qore_new_complex_buffer_from_value(const QoreTypeInfo* typeInfo, QoreValue val,
+        ExceptionSink* xsink, QoreComplexBufferInitKind initKind) {
+    try {
+        return qore_new_complex_buffer_from_value_intern(typeInfo, val, xsink, initKind);
+    } catch (const std::bad_alloc&) {
+        // compiled code calls this function, which no C++ exception may leave
+        qore_raise_allocation_failure(xsink, "a buffer");
+        return nullptr;
+    }
 }
 
 static QoreBufferNode* qore_new_complex_buffer(const QoreTypeInfo* typeInfo, const QoreValue args,

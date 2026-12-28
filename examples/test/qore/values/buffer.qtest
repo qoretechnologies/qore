@@ -24,6 +24,7 @@ class BufferTest inherits QUnit::Test {
         addTestCase("reductions", \reductions());
         addTestCase("operators", \operators());
         addTestCase("factories", \factories());
+        addTestCase("sizes that cannot be addressed or allocated", \sizeChecks());
         addTestCase("writable elements", \writableElements());
         addTestCase("construction errors", \constructionErrors());
         set_return_value(main());
@@ -438,6 +439,52 @@ class BufferTest inherits QUnit::Test {
             int zero = 0;
             auto result = a / zero;
         });
+    }
+
+    sizeChecks() {
+        # a size in bytes that cannot be addressed is refused, also if the product wraps around to a small number; no
+        # element of the result is used here
+        foreach int n in ((1 << 61) - 1, 1 << 61, (1 << 61) + 1, (1 << 60) + 1, MAXINT) {
+            string desc = sprintf("%d elements is too large", n);
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<int64>::sized(n); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<*int64>::sized(n); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<float64>::sized(n); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<string>::sized(n); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<*string>::sized(n); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<decimal128>::sized(n); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<int64>::filled(n, 1); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<*int64>::filled(n, NOTHING); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<string>::filled(n, "a"); });
+            assertThrows("BUFFER-SIZE-ERROR", desc, sub () { auto result = buffer<decimal128>::filled(n, 1n); });
+        }
+        # one element more than can be addressed
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int64>::sized(1 << 60); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<string>::sized((1 << 60) - 1); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<decimal128>::sized(1 << 59); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int32>::sized(1 << 61); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int32>::sized(1 << 62); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<float32>::sized(1 << 62); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int16>::sized(MAXINT); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<*int8>::sized(MAXINT); });
+        # the largest numbers of elements whose size can be addressed: there is no memory for them
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<int8>::sized(MAXINT); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<int16>::sized((1 << 62) - 1); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<float32>::sized((1 << 61) - 1); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<int64>::sized((1 << 60) - 1); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<*int64>::sized(1 << 58); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<bool>::sized(MAXINT); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<*bool>::sized(MAXINT); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<string>::sized((1 << 60) - 2); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<decimal128>::sized((1 << 59) - 1); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<int64>::filled((1 << 60) - 1, 1); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<string>::filled((1 << 60) - 2, "a"); });
+        {
+            # the same in code whose types are only known at runtime
+            Program p(PO_NEW_STYLE);
+            p.parse("auto sub t(int n) { return buffer<int64>::sized(n); }", "");
+            assertThrows("BUFFER-SIZE-ERROR", \p.callFunction(), ("t", 1 << 61));
+            assertEq((0, 0), p.callFunction("t", 2).toList());
+        }
     }
 
     factories() {
