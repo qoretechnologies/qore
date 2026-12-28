@@ -301,6 +301,9 @@ hash<auto> sub many(It i) { return (map {"k" + $1: (4,)}, xrange(600)) + {"a": i
 sub s_many(Target t, It i) { t.h = many(i); }
 sub s_many_plus(Target t, It i) { t.h += many(i); }
 sub s_many_elements(Target t, It i) { t.ll = (map (4,), xrange(600)) + (i,); }
+# a list with more entries than a quick look reads, in another container
+sub s_many_nested(Target t, It i) { t.hl = {"a": (map (4,), xrange(600)) + (i,)}; }
+sub s_many_nested_plus(Target t, It i) { t.hl += {"a": (map (4,), xrange(600)) + (i,)}; }
 sub s_softlist(Target t, It i) { t.sl = (4, i); }
 sub s_softlist_push(Target t, It i) { push t.sl, i; }
 sub s_decl_in_hash(Target t, It i) { t.dh = {"a": {"l": i}}; }
@@ -400,6 +403,10 @@ const Forms = {
     "many keys": (\s_many(), auto sub (Target t) { return (t.h.a, t.h.size()); }, (L, 601)),
     "many keys +=": (\s_many_plus(), auto sub (Target t) { return (t.h.a, t.h.size()); }, (L, 601)),
     "many elements": (\s_many_elements(), auto sub (Target t) { return (t.ll.last(), t.ll.size()); }, (L, 601)),
+    "many elements of a nested list": (\s_many_nested(),
+        auto sub (Target t) { return (t.hl.a[600], t.hl.a.lsize()); }, (L, 601)),
+    "many elements of a nested list +=": (\s_many_nested_plus(),
+        auto sub (Target t) { return (t.hl.a[600], t.hl.a.lsize()); }, (L, 601)),
     "hash of a hashdecl": (\s_decl_in_hash(), auto sub (Target t) { return t.dh.a.l; }, L),
     "splice of a hash": (\s_splice_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
     "extract of a hash": (\s_extract_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
