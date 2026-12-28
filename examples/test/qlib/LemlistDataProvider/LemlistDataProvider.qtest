@@ -468,6 +468,11 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         assertTrue(conn.hasDataProvider());
         assertEq("Lemlist", conn.getAppName());
         assertEq("lemlist", conn.getType());
+        # Qorus offers a connection only where its data provider can support what a user looks for
+        hash<auto> info = conn.getInfo();
+        assertTrue(info.children_can_support_apis);
+        assertTrue(info.children_can_support_records);
+        assertTrue(info.children_can_support_observers);
 
         # every action of the application starts at the data provider of the connection
         AbstractDataProvider prov = conn.getDataProvider();

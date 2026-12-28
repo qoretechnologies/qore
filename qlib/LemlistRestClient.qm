@@ -394,6 +394,13 @@ public class LemlistRestConnection inherits RestClient::RestConnection {
         return create_object("LemlistDataProvider::LemlistDataProvider", getAsync());
     }
 
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_records = True;
+        children_can_support_observers = True;
+    }
+
     #! Returns connection options with apikey translated to username/password for HTTP Basic Auth
     /** This ensures the polling ping mechanism gets proper Basic Auth credentials.
     */

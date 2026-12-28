@@ -98,6 +98,12 @@ public class ElasticSearchRestConnection inherits RestClient::RestConnection {
         return new ElasticSearchDataProvider({"restclient": getAsync()});
     }
 
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_records = True;
+    }
+
     #! returns a @ref RestClient::RestClient "RestClient" object
     /** @param connect if @ref True "True", then the connection is returned already connected
         @param rtopts this connection type does not accept any runtime options, so this parameter is ignored
