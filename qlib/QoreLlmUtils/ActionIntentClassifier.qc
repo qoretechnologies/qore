@@ -75,7 +75,7 @@ if (intent == ActionIntentClassifier::IntentActionRequested) {
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
-    "model": "gpt-4o-mini"});
+    "model": "gpt-6-luna"});
 ActionIntentClassifier classifier(llm);
 *string intent = classifier.classify("please delete the broken workflow");
 # intent == "action-requested"

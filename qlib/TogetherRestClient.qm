@@ -34,7 +34,7 @@
 %requires QoreRagTypes
 
 module TogetherRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Together AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -84,7 +84,7 @@ module TogetherRestClient {
 
 TogetherRestClient rest({"apikey": api_key});
 hash<auto> ans = rest.post("/v1/chat/completions", {
-    "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    "model": "MiniMaxAI/MiniMax-M3.1-Flash",
     "messages": ({"role": "user", "content": "Hello!"},),
 });
 printf("%Y\n", ans.body);
@@ -115,6 +115,15 @@ printf("%Y\n", ans.body);
     variables.
 
     @section TogetherRestClientRelnotes Release Notes
+
+    @subsection togetherrestclientv1_5 TogetherRestClient v1.5
+    - the default chat model is \c "MiniMaxAI/MiniMax-M3.1-Flash", also of the \c chat-model connection option; Together
+      removed the former default, \c "meta-llama/Llama-3.3-70B-Instruct-Turbo", on 22 October 2026:
+      - existing connections move to the new model by themselves: a connection to Together's own server that was saved
+        with the former default as its chat model uses the new one instead.  Any other model of a connection is used as
+        before, and so is a model that a request names
+      - the new default model reasons by default, and reasoning counts as output: a request with a low output limit can
+        turn it off with a reasoning token budget of zero
 
     @subsection togetherrestclientv1_4 TogetherRestClient v1.4
     - what \c TogetherEmbedder makes for the first request belongs to the code that created the object, so that an
@@ -149,7 +158,16 @@ public class TogetherRestClientBase {
         const DefaultApiVersion = "v1";
 
         #! Default Together chat model
-        const DefaultChatModel = "meta-llama/Llama-3.3-70B-Instruct-Turbo";
+        const DefaultChatModel = "MiniMaxAI/MiniMax-M3.1-Flash";
+
+        #! Chat models that a saved connection can name and that Together has removed, with their replacements
+        /** From https://docs.together.ai/docs/deprecations, read on 2026-12-28
+
+            @since TogetherRestClient 1.5
+        */
+        const EndedChatModels = {
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo": DefaultChatModel,
+        };
 
         #! Default constructor options
         const DefaultOptions = {
@@ -248,7 +266,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                         "selected for chat.\n\n"
                         "Chat models are a separate family from embedding models and cannot "
                         "be used interchangeably."
-                        "\n\nExample values: `meta-llama/Llama-3.3-70B-Instruct-Turbo` (the default)",
+                        "\n\nExample values: `MiniMaxAI/MiniMax-M3.1-Flash` (the default)",
                     "type": "string",
                     "default_value": TogetherRestClientBase::DefaultChatModel,
                 },
@@ -328,6 +346,28 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
         return TogetherRestClientBase::getOptions(rv);
     }
 
+    #! Checks the options and replaces a chat model that Together has removed
+    /** Connections are saved with the default values of their options, so a saved connection names a model also if
+        nobody chose it.  See @ref TogetherRestClientBase::EndedChatModels for the models and their replacements.
+
+        Only connections to Together's own servers are changed; another server can have a model with such a name.
+
+        @param options the options of the connection
+        @param check_required whether options that are required must be there
+
+        @return the options to use, which are also the ones to save
+
+        @since TogetherRestClient 1.5
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        hash<auto> rv = RestConnection::validateOptions(options, check_required);
+        *string model = TogetherRestClientBase::EndedChatModels{rv."chat-model" ?? ""};
+        if (model && urlh.host =~ /^api\.together\.(xyz|ai)$/i) {
+            rv."chat-model" = model;
+        }
+        return rv;
+    }
+
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
@@ -360,7 +400,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
     - \c url (optional): override the default \c https://api.together.xyz
     - \c api_key (required): Together API key
     - \c model (required): Together model identifier, e.g.
-      \c "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+      \c "MiniMaxAI/MiniMax-M3.1-Flash"
 */
 public class TogetherLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     public {
@@ -383,9 +423,9 @@ public class TogetherLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     #! Turns reasoning off for the model of a request, or selects its lowest reasoning setting
     /** Evidence, https://docs.together.ai/docs/inference/chat/reasoning: the hybrid models &ldquo;support both
         reasoning and non-reasoning modes via <tt>reasoning={&quot;enabled&quot;: True/False}</tt>&rdquo;: \c MiniMaxAI/MiniMax-M3,
-        \c deepseek-ai/DeepSeek-V4-Pro-0813, \c zai-org/GLM-5.2, \c moonshotai/Kimi-K3, \c Qwen/Qwen3.6-Plus and
-        \c Qwen/Qwen3.5-9B; GPT-OSS has the reasoning efforts \c low, \c medium and \c high.  The models that are
-        available only for dedicated inference have not been verified.
+        \c MiniMaxAI/MiniMax-M3.1-Flash, \c deepseek-ai/DeepSeek-V4-Pro-0813, \c zai-org/GLM-5.2,
+        \c moonshotai/Kimi-K3, \c Qwen/Qwen3.6-Plus and \c Qwen/Qwen3.5-9B; GPT-OSS has the reasoning efforts \c low,
+        \c medium and \c high.  The models that are available only for dedicated inference have not been verified.
 
         @param body the request body, which has a \c model
 
@@ -394,8 +434,8 @@ public class TogetherLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     */
     private hash<auto> applyReasoningOff(hash<auto> body) {
         string model = body.model;
-        if (inlist(model, ("MiniMaxAI/MiniMax-M3", "deepseek-ai/DeepSeek-V4-Pro-0813", "zai-org/GLM-5.2",
-                "moonshotai/Kimi-K3", "Qwen/Qwen3.6-Plus", "Qwen/Qwen3.5-9B"))) {
+        if (inlist(model, ("MiniMaxAI/MiniMax-M3", "MiniMaxAI/MiniMax-M3.1-Flash", "deepseek-ai/DeepSeek-V4-Pro-0813",
+                "zai-org/GLM-5.2", "moonshotai/Kimi-K3", "Qwen/Qwen3.6-Plus", "Qwen/Qwen3.5-9B"))) {
             remove body.reasoning_effort;
             body.reasoning = {"enabled": False};
         } else if (model =~ /^openai\/gpt-oss-(20b|120b)$/) {

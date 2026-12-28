@@ -182,7 +182,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync({"messages": messages}, <Llm
 %modern
 %requires QoreLlmUtils
 
-LlmBackend llm({"mode": "http", "url": "http://localhost:8080", "model": "gpt-4o"});
+LlmBackend llm({"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
 hash<LlmCompletionResult> result = llm.complete(
     "You are a helpful assistant.",
     "Summarize this document: ...",
@@ -255,7 +255,7 @@ hash<LlmCompletionResult> sub complete_with_failover(list<LlmBackend> backends, 
 hash<LlmCompletionResult> res = complete_with_failover((
     new LlmBackend(<LlmBackendConfig>{"mode": "anthropic", "url": "https://api.anthropic.com",
         "model": "claude-sonnet-4-20250514", "api_key": ENV.ANTHROPIC_API_KEY}),
-    new LlmBackend(<LlmBackendConfig>{"mode": "http", "url": "https://api.openai.com", "model": "gpt-4o",
+    new LlmBackend(<LlmBackendConfig>{"mode": "http", "url": "https://api.openai.com", "model": "gpt-6-luna",
         "api_key": ENV.OPENAI_API_KEY}),
 ), "You are a helpful assistant.", "Summarize this document: ...");
     @endcode

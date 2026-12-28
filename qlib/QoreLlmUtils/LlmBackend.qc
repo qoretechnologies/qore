@@ -705,7 +705,7 @@ public class LlmStructuredRepair {
 LlmBackend llm(<LlmBackendConfig>{
     "mode": "http",
     "url": "http://localhost:8080",
-    "model": "gpt-4o",
+    "model": "my-model",
 });
 hash<LlmCompletionResult> result = llm.complete(
     "You are a helpful assistant.",
@@ -1079,7 +1079,7 @@ try {
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
-    "model": "gpt-4o"});
+    "model": "my-model"});
 llm.chatStream(
     (<ChatMessage>{"role": "user", "content": "Tell me a story"},),
     sub (hash<ChatStreamEvent> event) {

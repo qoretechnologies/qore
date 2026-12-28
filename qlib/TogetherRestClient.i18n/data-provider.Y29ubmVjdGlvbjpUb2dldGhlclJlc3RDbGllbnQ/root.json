@@ -52,8 +52,8 @@
           "message": "Together chat model name"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The Together chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `meta-llama/Llama-3.3-70B-Instruct-Turbo` (the default)",
-          "message": "The Together chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `meta-llama/Llama-3.3-70B-Instruct-Turbo` (the default)"
+          "source": "The Together chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `MiniMaxAI/MiniMax-M3.1-Flash` (the default)",
+          "message": "The Together chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `MiniMaxAI/MiniMax-M3.1-Flash` (the default)"
         }
       }
     }

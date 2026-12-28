@@ -12,8 +12,8 @@
           "message": "OpenAI REST 連接"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The OpenAI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gpt-4o-mini` (the default), `gpt-4o`, `o3-mini`",
-          "message": "當此連接被選取用於對話時，LLM 客戶端所使用的 OpenAI 對話模型。\n\n對話模型與嵌入模型屬於不同系列，無法互相替代使用。\n\n範例值：`gpt-4o-mini`（預設值）、`gpt-4o`、`o3-mini`"
+          "source": "The OpenAI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gpt-6-luna` (the default), `gpt-6.2-sol`\n\nOpenAI shuts down `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` on 14 January 2027. A connection to OpenAI's own servers with one of these uses `gpt-6-luna` already now, even if the model was chosen on purpose. This model reasons before it answers, takes no temperature while it does, and has another price. A model that is named in a step is not changed; it works until OpenAI shuts it down. On the server for the United Arab Emirates (`ae.api.openai.com`), the replacement is `gpt-5.6-luna`.",
+          "message": "當此連接被選取用於對話時，LLM 客戶端所使用的 OpenAI 對話模型。\n\n對話模型與嵌入模型屬於不同系列，無法互相替代使用。\n\n範例值：`gpt-6-luna`（預設值）、`gpt-6.2-sol`\n\nOpenAI 將於 2027 年 1 月 14 日停用 `gpt-4o`、`gpt-4o-mini`、`gpt-4.1` 和 `gpt-4.1-mini`。使用其中任一模型連線至 OpenAI 自有伺服器時，即使該模型是刻意選擇的，現在也已改用 `gpt-6-luna`。此模型會在回答前進行推理，推理期間不接受溫度設定，且價格不同。步驟中指定的模型不會變更，在 OpenAI 停用之前都可使用。在阿拉伯聯合大公國的伺服器（`ae.api.openai.com`）上，替代模型為 `gpt-5.6-luna`。"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",
