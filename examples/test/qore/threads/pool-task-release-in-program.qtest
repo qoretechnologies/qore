@@ -105,29 +105,40 @@ code sub mixed(string key) {
     }
 
     private list<string> getEvents() {
-        list<string> rv;
+        list<string> rv = ();
         while (!State::events.empty()) {
             rv += State::events.get();
         }
         return rv;
     }
 
-    #! Submits a task whose Program holds an object of this Program
-    private submitHolder(ThreadPool pool, string kind) {
-        code task = getTask(kind);
-        State::programs{kind}.setGlobalVarValue("held", new StoresLate());
-        pool.submit(task);
-    }
+    #! Submits the task to a pool with one thread, which runs it only when no other thread has a reference to it
+    /** The thread that releases the last reference runs the destructors: if the submitting thread did, they would not
+        run in the pool's thread, which is what this test is about, and the second one would raise an exception
 
-    #! Submits the task without keeping a reference to it
-    private submit(ThreadPool pool, string kind, *code handler) {
+        @param holder True if the Program of the task holds an object of this Program
+    */
+    private submit(ThreadPool pool, string kind, *code handler, bool holder = False) {
         if (handler) {
             pool.setTaskErrorCallback(handler);
         }
-        pool.submit(getTask(kind));
+        Counter released(1);
+        on_exit released.dec();
+        pool.submit(sub () { released.waitForZero(); });
+        submitTask(pool, kind, holder);
+    }
+
+    #! Submits the task; it is not referenced here any more when the method has returned
+    private submitTask(ThreadPool pool, string kind, bool holder) {
+        code task = getTask(kind);
+        if (holder) {
+            State::programs{kind}.setGlobalVarValue("held", new StoresLate());
+        }
+        pool.submit(task);
     }
 
     releaseTest() {
+        getEvents();
         foreach string kind in ("local", "result", "closure", "thread_data", "mixed") {
             ThreadPool pool(1);
             submit(pool, kind);
@@ -151,6 +162,7 @@ code sub mixed(string key) {
     }
 
     nextTaskTest() {
+        getEvents();
         ThreadPool pool(1, 1, 1);
         list<string> expected;
         foreach string kind in ("result", "closure", "thread_data") {
@@ -163,11 +175,12 @@ code sub mixed(string key) {
     }
 
     lateDataTest() {
+        getEvents();
         # one worker runs all tasks
         ThreadPool pool(1, 1, 1);
         list<string> expected;
         foreach string kind in ("result", "closure", "thread_data") {
-            submitHolder(pool, kind);
+            submit(pool, kind, NOTHING, True);
             pool.submit(sub () {
                 note(exists get_thread_data("pool-task-late") ? "found" : "clean");
                 remove_thread_data("pool-task-late");
@@ -179,10 +192,15 @@ code sub mixed(string key) {
     }
 
     otherThreadTest() {
+        getEvents();
         # the destructor of the task's result is held while another thread deletes its Program
         Program p(PO_NEW_STYLE);
         Counter started(1);
         Counter proceed(1);
+        # the pool's thread does not wait for good if the test fails
+        on_exit if (proceed.getCount()) {
+            proceed.dec();
+        }
         p.importFunction("note");
         p.parse("%modern
 class Held {
