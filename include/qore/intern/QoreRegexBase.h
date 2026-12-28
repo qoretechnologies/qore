@@ -453,16 +453,32 @@ public:
         return has_pattern_cache ? pattern_cache.c_str() : nullptr;
     }
 
+    //! Returns true if the original pattern bytes were saved
+    DLLLOCAL bool hasPatternCache() const {
+        return has_pattern_cache;
+    }
+
+    //! Returns the exact saved pattern bytes (including any embedded NUL bytes)
+    DLLLOCAL const std::string& getPatternString() const {
+        return pattern_cache;
+    }
+
     //! Saves the pattern string before it's deleted during compilation
     DLLLOCAL void savePattern() {
         if (str && !has_pattern_cache) {
-            setPatternCache(str->c_str());
+            setPatternCache(str->c_str(), str->size());
         }
     }
 
     //! Saves the given pattern string for AOT serialization
     DLLLOCAL void setPatternCache(const char* pattern) {
         pattern_cache = pattern;
+        has_pattern_cache = true;
+    }
+
+    //! Saves the given pattern bytes (including any embedded NUL bytes) for serialization
+    DLLLOCAL void setPatternCache(const char* pattern, size_t len) {
+        pattern_cache.assign(pattern, len);
         has_pattern_cache = true;
     }
 

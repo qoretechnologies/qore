@@ -114,10 +114,14 @@ void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink, JitPoli
         return;
     }
 
-    parseRT(t->c_str(), xsink, jit_policy);
+    parseRT(t->c_str(), t->size(), xsink, jit_policy);
 }
 
 void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit_policy) {
+    parseRT(pattern, pattern ? std::strlen(pattern) : 0, xsink, jit_policy);
+}
+
+void QoreRegex::parseRT(const char* pattern, size_t pat_len, ExceptionSink* xsink, JitPolicy jit_policy) {
     int errorcode;
     PCRE2_SIZE eo;
 
@@ -125,7 +129,6 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
 
     // \C matches one byte, which can be part of a character, and so gives a string that is not valid UTF-8: it is
     // refused when the pattern is compiled (qore#6554)
-    size_t pat_len = pattern ? std::strlen(pattern) : 0;
     bool can_jit = jit_policy != JitPolicy::Disabled && canJitCompile(pattern, pat_len);
     uint32_t compile_opts = options | PCRE2_NEVER_BACKSLASH_C | qore_pcre2_compile_options();
     if (!can_jit) {
@@ -134,7 +137,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, JitPolicy jit
         // (qore#8508, qore#9660).
         compile_opts |= PCRE2_USE_OFFSET_LIMIT;
     }
-    p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), PCRE2_ZERO_TERMINATED,
+    p = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(pattern), pat_len,
         compile_opts, &errorcode, &eo, nullptr);
     if (!p) {
         PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];

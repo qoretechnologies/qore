@@ -79,6 +79,9 @@ public:
     // pattern must be in UTF-8 encoding
     DLLLOCAL void parseRT(const char* pattern, ExceptionSink* xsink,
             JitPolicy jit_policy = JitPolicy::Upfront);
+    // pattern must be in UTF-8 encoding; compiles all pat_len bytes including embedded NULs
+    DLLLOCAL void parseRT(const char* pattern, size_t pat_len, ExceptionSink* xsink,
+            JitPolicy jit_policy = JitPolicy::Upfront);
     DLLLOCAL bool exec(const QoreString* target, ExceptionSink* xsink) const;
     //! Matches without an exception sink; PCRE2 resource-limit failures are reported as "no match"
     DLLLOCAL bool exec(const char* str, size_t len) const;

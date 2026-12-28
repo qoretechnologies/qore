@@ -18,6 +18,7 @@ class RegexRuntimeCacheTest inherits QUnit::Test {
         addTestCase("bounded LRU eviction (>32 patterns) and re-entrant callback safety", \testEvictionAndReentrancy());
         addTestCase("compiled size cap (32 KiB code + JIT) and named capture hits", \testCompiledSizeCap());
         addTestCase("two Programs (one in a sandbox) sharing a pattern on one thread", \testTwoProgramsSandbox());
+        addTestCase("embedded NUL byte in pattern compiles full length everywhere", \testEmbeddedNulInPattern());
         addTestCase("error handling (invalid pattern, invalid options, lazy limit fallback)", \testErrorHandling());
         addTestCase("multithreaded independent caches and clean thread exit", \testMultithreaded());
         addTestCase("compile-time regex literals unchanged", \testCompileTimeLiterals());
@@ -231,6 +232,57 @@ string sub sub_it(string s, string p) { return regex_subst(s, p, \"$2:$1\"); }
             assertEq(sprintf("%d:item", i), p_plain.callFunction("sub_it", subj, pat));
             assertEq(sprintf("%d:item", i), p_sandbox.callFunction("sub_it", subj, pat));
         }
+    }
+
+    testEmbeddedNulInPattern() {
+        # Pattern "a\0x" must compile its full 3-byte length (not stop at NUL) everywhere:
+        # regex(), regex_extract(), regex_subst(), Regex class, =~ operator, and regex literals.
+        string pat = "a" + chr(0) + "x";
+        string cap_pat = "(a" + chr(0) + "x)";
+        string match_subj = "a" + chr(0) + "x";
+        string nomatch_subj = "abc";
+
+        # regex()
+        assertFalse(regex(nomatch_subj, pat), "regex() does not truncate pattern at embedded NUL");
+        assertTrue(regex(match_subj, pat), "regex() matches full pattern with embedded NUL");
+
+        # regex_extract()
+        assertEq(NOTHING, regex_extract(nomatch_subj, cap_pat), "regex_extract() does not truncate at embedded NUL");
+        assertEq((match_subj,), regex_extract(match_subj, cap_pat), "regex_extract() matches embedded NUL");
+
+        # regex_subst()
+        assertEq(nomatch_subj, regex_subst(nomatch_subj, pat, "Z"), "regex_subst() does not truncate at embedded NUL");
+        assertEq("Z", regex_subst(match_subj, pat, "Z"), "regex_subst() replaces embedded NUL pattern");
+
+        # Regex class
+        Regex rx(pat);
+        assertFalse(rx.match(nomatch_subj), "Regex::match() does not truncate pattern at embedded NUL");
+        assertTrue(rx.match(match_subj), "Regex::match() matches full pattern with embedded NUL");
+        Regex rx_cap(cap_pat);
+        assertEq(NOTHING, rx_cap.extractGroups(nomatch_subj), "Regex::extractGroups() does not truncate at embedded NUL");
+        assertEq((match_subj,), rx_cap.extractGroups(match_subj), "Regex::extractGroups() matches embedded NUL");
+
+        # =~ and regex literals (\0 escape in regex match, extract, subst, and switch case literals)
+        assertFalse(nomatch_subj =~ /a\0x/, "=~ /a\\0x/ does not match 'abc'");
+        assertTrue(match_subj =~ /a\0x/, "=~ /a\\0x/ matches 'a\\0x'");
+        assertEq(NOTHING, (nomatch_subj =~ x/(a\0x)/), "=~ x/(a\\0x)/ does not match 'abc'");
+        assertEq((match_subj,), (match_subj =~ x/(a\0x)/), "=~ x/(a\\0x)/ extracts 'a\\0x'");
+        string s1 = nomatch_subj;
+        s1 =~ s/a\0x/Z/;
+        assertEq(nomatch_subj, s1, "=~ s/a\\0x/Z/ does not match 'abc'");
+        string s2 = match_subj;
+        s2 =~ s/a\0x/Z/;
+        assertEq("Z", s2, "=~ s/a\\0x/Z/ replaces 'a\\0x'");
+        bool sw_nomatch = False;
+        switch (nomatch_subj) {
+            case /a\0x/: sw_nomatch = True; break;
+        }
+        assertFalse(sw_nomatch, "switch case /a\\0x/ does not match 'abc'");
+        bool sw_match = False;
+        switch (match_subj) {
+            case /a\0x/: sw_match = True; break;
+        }
+        assertTrue(sw_match, "switch case /a\\0x/ matches 'a\\0x'");
     }
 
     testErrorHandling() {
