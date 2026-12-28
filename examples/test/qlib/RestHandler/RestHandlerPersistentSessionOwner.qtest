@@ -449,7 +449,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
 
     private checkSession(HTTPClient c, Api api, string path, string next, bool same, *string answer,
             *string method) {
-        list<auto> r = get(c, path + "?action=begin");
+        auto r = get(c, path + "?action=begin");
         int tid = r[1];
         assertEq((path.split("/").last(), True), (r[0], r[2]), "the class makes the connection persistent");
         r = get(c, next, method ?? "GET");
