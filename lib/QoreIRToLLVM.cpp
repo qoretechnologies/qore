@@ -51391,7 +51391,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // be embedded as LLVM constants. Use expression slot indirection
                 // for node values; immediate values (int, bool, short strings) are
                 // safe to embed directly.
-                QoreValue case_val = case_inst->case_node->val;
+                QoreValue case_val = case_inst->case_node->getValue();
                 // Unwrap enum values at compile time (matches CaseNode::matches semantics)
                 if (case_val.isEnum()) {
                     case_val = case_val.getEnumMember()->getValue();

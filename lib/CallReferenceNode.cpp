@@ -1524,6 +1524,9 @@ int ParseSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext
         parse_error(*loc, "reference to object member '%s' when not in an object context", method.c_str());
         return -1;
     }
+    if (qore_parse_check_self_method_use(loc, parse_context, "take a reference to", method.c_str())) {
+        return -1;
+    }
     // a reference to a method of the object needs an object (qore#8987)
     QoreParseObjectUseRecorder::parseUse();
 
@@ -1550,6 +1553,28 @@ ParseScopedSelfMethodReferenceNode::~ParseScopedSelfMethodReferenceNode() {
     delete nscope;
 }
 
+//! returns the current object for a reference to its method \a m, or nullptr if an exception was raised
+/** The object must be of the class of the method: the reference calls the method without looking it up in the class of
+    the object
+*/
+static QoreObject* get_method_reference_object(const QoreMethod& m, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
+    if (!o) {
+        xsink->raiseException("OBJECT-ERROR", "cannot evaluate method reference '\\%s::%s()' when not in an object "
+            "context; if using 'background', evaluate the method reference before the 'background' statement",
+            m.getClassName(), m.getName());
+        return nullptr;
+    }
+    if (!qore_class_private::runtimeCheckSelfClassMembership(*m.getClass(),
+            qore_class_private::get(*o->getClass()))) {
+        xsink->raiseException("OBJECT-ERROR", "cannot evaluate method reference '\\%s::%s()' with an object of class "
+            "'%s', which is not derived from '%s'", m.getClassName(), m.getName(), o->getClassName(),
+            m.getClassName());
+        return nullptr;
+    }
+    return o;
+}
+
 // returns a RunTimeObjectMethodReference or nullptr if there's an exception
 QoreValue ParseScopedSelfMethodReferenceNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     RuntimeConfig& rc = rc_get_current_ref();
@@ -1558,7 +1583,10 @@ QoreValue ParseScopedSelfMethodReferenceNode::evalImpl(bool& needs_deref, Except
 
 QoreValue ParseScopedSelfMethodReferenceNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     assert(needs_deref);
-    QoreObject* o = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
+    QoreObject* o = get_method_reference_object(*method, rc, xsink);
+    if (!o) {
+        return QoreValue();
+    }
     return new RunTimeResolvedMethodReferenceNode(loc, o, method,
         rc.getClass() ? rc.getClass() : runtime_get_class());
 }
@@ -1568,7 +1596,10 @@ int ParseScopedSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseC
     parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     if (!parse_context.oflag) {
-        parse_error(*loc, "reference to object member '%s' when not in an object context", method->getName());
+        parse_error(*loc, "reference to object member '%s' when not in an object context", nscope->getIdentifier());
+        return -1;
+    }
+    if (qore_parse_check_self_method_use(loc, parse_context, "take a reference to", nscope->getIdentifier())) {
         return -1;
     }
 
@@ -3148,6 +3179,16 @@ int UnresolvedProgramCallReferenceNode::parseInit(QoreValue& val, QoreParseConte
     return val.getInternalNode() == this ? -1 : 0;
 }
 
+int qore_parse_check_self_method_use(const QoreProgramLocation* loc, const QoreParseContext& parse_context,
+        const char* what, const char* name) {
+    if (!(parse_context.pflag & PF_CONST_EXPRESSION)) {
+        return 0;
+    }
+    parse_error(*loc, "cannot %s non-static method '%s' in an expression that is evaluated without an object, such as "
+        "the value of a switch case", what, name);
+    return -1;
+}
+
 int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
     // a call reference in an expression that may not use user code is recorded (qore#9207)
     parse_context.recordUserCode("creates a call reference");
@@ -3166,6 +3207,9 @@ int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& par
             const QoreMethod* m = qore_class_private::parseFindSelfMethod(qc, str);
             // as for a call of the method (qore#6843)
             if (m && qore_class_private::parseCheckSandboxMethodAccess(loc, m, qore_class_private::get(*qc), false)) {
+                return -1;
+            }
+            if (m && qore_parse_check_self_method_use(loc, parse_context, "take a reference to", str)) {
                 return -1;
             }
             if (m) {
@@ -3391,7 +3435,10 @@ QoreValue LocalMethodCallReferenceNode::evalImpl(bool& needs_deref, ExceptionSin
 
 QoreValue LocalMethodCallReferenceNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     assert(needs_deref);
-    QoreObject* o = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
+    QoreObject* o = get_method_reference_object(*method, rc, xsink);
+    if (!o) {
+        return QoreValue();
+    }
     return new RunTimeResolvedMethodReferenceNode(loc, o, method,
         rc.getClass() ? rc.getClass() : runtime_get_class());
 }
@@ -3848,6 +3895,10 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         // the object as when the class is not deferred; a method that is not found yet counts as one (qore#8987)
         if (parse_context.oflag && (!import_method || !import_method->isStatic())) {
             QoreParseObjectUseRecorder::parseUse();
+            if (import_method && qore_parse_check_self_method_use(loc, parse_context, "take a reference to",
+                    scope->getIdentifier())) {
+                return -1;
+            }
         }
         std::string method_path = deferred_source_receiver_path;
         method_path += "::";
@@ -4074,6 +4125,9 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         }
         val = new LocalStaticMethodCallReferenceNode(loc, qm, ref_cls);
     } else {
+        if (qore_parse_check_self_method_use(loc, parse_context, "take a reference to", scope->getIdentifier())) {
+            return -1;
+        }
         // a reference to a normal method is bound to the object (qore#8987)
         QoreParseObjectUseRecorder::parseUse();
         LocalMethodCallReferenceNode* mref = new LocalMethodCallReferenceNode(loc, qm);

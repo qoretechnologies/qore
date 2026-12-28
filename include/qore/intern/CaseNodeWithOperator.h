@@ -35,6 +35,8 @@
 #include "qore/intern/SwitchStatement.h"
 #include "qore/intern/QoreOperatorNode.h"
 
+#include <atomic>
+
 //! the operator of a switch case with an operator
 enum class QoreSwitchCaseOperator : uint8_t {
     GreaterThanOrEquals,  //!< case >= x:
@@ -96,6 +98,94 @@ protected:
     //! returns the value of the switch statement being matched, without a reference of its own
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+        parse_context.typeInfo = typeInfo;
+        return 0;
+    }
+};
+
+//! The expression of a switch case whose value is computed when the parse is committed
+/** A case expression that is not a value after its parse initialization can use a constant of the same parse, whose
+    initializer runs when the parse is committed; the commit computes the value of the case after the constants
+    (SwitchStatement::commitCaseValues()).  Code that the commit runs can match the case earlier, also in more than one
+    thread: the first value that is computed is published and is the value of the case from then on.  A thread that
+    computes another one releases it; no thread waits for another.  The node stays in the case and in the case's
+    comparison, and owns the expression and the value.  An error is not kept: the next evaluation raises it again.
+*/
+class QoreDeferredCaseValueNode : public QoreSingleExpressionOperatorNode<> {
+public:
+    //! \a exp is owned by the node
+    DLLLOCAL QoreDeferredCaseValueNode(const QoreProgramLocation* loc, QoreValue exp)
+            : QoreSingleExpressionOperatorNode<>(loc, exp) {
+    }
+
+    //! Sets the type and the analysis that the parse initialization of the expression gave
+    DLLLOCAL void setParseInfo(const QoreParseContext& parse_context) {
+        typeInfo = parse_context.typeInfo;
+        setParseAnalysis(parse_context.analysis);
+    }
+
+    //! Returns true if the value has been computed
+    DLLLOCAL bool hasValue() const {
+        return value.load(std::memory_order_acquire) != nullptr;
+    }
+
+    //! Returns the value if it has been computed, otherwise the expression
+    DLLLOCAL const QoreValue& getValueOrExp() const {
+        const QoreValue* v = value.load(std::memory_order_acquire);
+        return v ? *v : exp;
+    }
+
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+        str.concat(op_str.c_str());
+        return 0;
+    }
+
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+        del = false;
+        return &op_str;
+    }
+
+    DLLLOCAL virtual const char* getTypeName() const {
+        return op_str.c_str();
+    }
+
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+        return typeInfo;
+    }
+
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+        return copyBackgroundExplicit<QoreDeferredCaseValueNode>(xsink);
+    }
+
+protected:
+    //! the type of the expression; nullptr if unknown
+    const QoreTypeInfo* typeInfo = nullptr;
+    //! the value, owned by the node; nullptr until it has been computed, never changed afterwards
+    mutable std::atomic<QoreValue*> value{nullptr};
+
+    DLLLOCAL static QoreString& op_str;
+
+    DLLLOCAL ~QoreDeferredCaseValueNode() {
+        discardValue(nullptr);
+    }
+
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) {
+        discardValue(xsink);
+        return QoreSingleExpressionOperatorNode<>::derefImpl(xsink);
+    }
+
+    DLLLOCAL void discardValue(ExceptionSink* xsink) {
+        if (QoreValue* v = value.exchange(nullptr, std::memory_order_acq_rel)) {
+            v->discard(xsink);
+            delete v;
+        }
+    }
+
+    //! returns the value, which the node holds, without a reference of its own
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+
+    //! the node is made after the parse initialization of the expression
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         parse_context.typeInfo = typeInfo;
         return 0;

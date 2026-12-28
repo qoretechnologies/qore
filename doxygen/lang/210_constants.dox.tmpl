@@ -41,8 +41,8 @@ const *string LABEL = NOTHING;
     the type of a member has an initialization expression that is not a value, the value is converted when the parse is
     committed, like the evaluation of an initializer that is an expression: an error in the conversion is reported by
     the parse, but the code that was parsed is committed. The value of a member of an @ref enums "enum" of the same
-    parse cannot use such a constant. A case expression of a @ref switch "switch statement" is evaluated when it is
-    parsed: if it uses such a constant of the same parse, the value is converted then.
+    parse cannot use such a constant. A case expression of a @ref switch "switch statement" can: it is evaluated
+    @ref switch_case_values "when the parse is committed".
 
     The names in a @ref closure "closure" in the value of a constant are resolved in the
     @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
@@ -102,4 +102,7 @@ const *string LABEL = NOTHING;
     - The first parse of a @ref Qore::Program "Program" computes the initial values of all constants that it declares, also of those that are never used. A constant whose initial value depends on something that is set after the code is loaded, for example because it calls a function that reads a global variable, a @ref static_class_variables "static class variable", a registry or an environment variable, can make this parse fail, or can get a different value or no value without an exception. Use a function or a static method that returns the value when it is needed, or a variable that is set later, instead of a constant.
     - An expression whose result depends on the time when it is evaluated, such as the current time, the contents of a file or an environment variable, gives the constant the value at the time when its initializer runs, not at the time of each use.
     - Classes can also declare constants; see @ref class_constants "Class Constants" for more information.
+    - The code of a @ref closure "closure" in the value of a constant is initialized when the code of the parse has been
+      committed. If it has a parse error, the parse reports it, and every call of the closure raises
+      \c CLOSURE-INITIALIZATION-ERROR.
 */

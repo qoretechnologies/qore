@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Qore module definition
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# classes and values for the switch cases of switch-case-object.q
+
+%modern
+
+module SwitchCaseObject {
+    version = "1.0";
+    desc = "values for switch cases";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public const ScoTwo = 2;
+
+public class ScoBase {
+    static int one() {
+        return 1;
+    }
+
+    static int add(int i) {
+        return i + 2;
+    }
+
+    int own() {
+        return 7;
+    }
+
+    # a method of the module with a case value of the module
+    string in_module(auto v) {
+        switch (v) {
+            case ScoTwo: return "two";
+        }
+        return "none";
+    }
+}
