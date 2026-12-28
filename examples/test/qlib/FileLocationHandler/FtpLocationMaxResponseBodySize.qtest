@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-timeout: 120
+
+/** The max_response_body_size option of ftp://, ftps:// and conn:// locations, and of sftp:// locations with an ssh2
+    module that does not support it (qore#10295)
+*/
+
+%modern
+%no-child-restrictions
+%allow-injection
+
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FileLocationHandler
+%requires ConnectionProvider
+%requires FileLocationTestConnectionProvider
+# an ssh2 module whose client has no limit
+%requires ./fake-sftp/ssh2.qm
+
+%exec-class FtpLocationMaxResponseBodySizeTest
+
+class FtpLocationMaxResponseBodySizeTest inherits QUnit::Test {
+    private {
+        FtpServer serv;
+        int port;
+        TmpDir tmp();
+
+        const Size = 1000;
+        const Ways = ("text", "binary", "poller");
+    }
+
+    constructor() : QUnit::Test("FtpLocationMaxResponseBodySize", "1.0") {
+        serv = new FtpServer(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setFs();
+        port = serv.getPort();
+        File f();
+        f.open2(serv.getLocalDir() + DirSep + "file.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(strmul("x", Size));
+        f.close();
+
+        # the connections of the "conn://" locations
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+
+        addTestCase("ftp:// and ftps:// locations", \ftpTest());
+        addTestCase("streams are not limited", \streamTest());
+        addTestCase("invalid values", \invalidTest());
+        addTestCase("the limit of a connection", \connectionTest());
+        addTestCase("sftp:// locations with an ssh2 module without a limit", \oldSsh2Test());
+        set_return_value(main());
+    }
+
+    #! Returns the size of the location's data, read in the given way
+    private static int read(string how, string location) {
+        switch (how) {
+            case "text": return FileLocationHandler::getTextFileFromLocation(location).size();
+            case "binary": return FileLocationHandler::getBinaryFileFromLocation(location).size();
+        }
+        AbstractPollOperation op = FileLocationHandler::getIoPollerForLocation(location);
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            list<hash<SocketPollInfo>> l = (info,);
+            if (!Socket::poll(l, 20s)) {
+                throw "TIMEOUT", "no data";
+            }
+        }
+        return op.getOutput().size();
+    }
+
+    ftpTest() {
+        foreach string scheme in ("ftp", "ftps") {
+            string url = sprintf("%s://user:pass@127.0.0.1:%d/file.txt", scheme, port);
+            string verify = scheme == "ftps" ? "ssl_verify_cert=false," : "";
+            foreach string how in (Ways) {
+                foreach int size in (0, Size, Size + 1) {
+                    assertEq(Size, FtpLocationMaxResponseBodySizeTest::read(how,
+                        sprintf("%s{%smax_response_body_size=%d}", url, verify, size)),
+                        sprintf("%s %s %d", scheme, how, size));
+                }
+                foreach int size in (1, Size - 1) {
+                    assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", sprintf("size of %d bytes", size),
+                        \FtpLocationMaxResponseBodySizeTest::read(),
+                        (how, sprintf("%s{%smax_response_body_size=%d}", url, verify, size)),
+                        sprintf("%s %s %d", scheme, how, size));
+                }
+            }
+        }
+        # the option as a value of a call
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("ftp");
+        string location = sprintf("user:pass@127.0.0.1:%d/file.txt", port);
+        foreach auto value in ((999, "999")) {
+            foreach code get in ((\h.getTextFile(), \h.getBinaryFile())) {
+                assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", get,
+                    ("ftp", location, {"max_response_body_size": value}), sprintf("%y", value));
+            }
+        }
+    }
+
+    streamTest() {
+        string location = sprintf("ftp://user:pass@127.0.0.1:%d/file.txt{max_response_body_size=1}", port);
+        InputStream is = FileLocationHandler::getBinaryStreamFromLocation(location);
+        int size = 0;
+        while (*binary b = is.read(4096)) {
+            size += b.size();
+        }
+        assertEq(Size, size, "binary stream");
+        StreamReader reader = FileLocationHandler::getStreamReaderFromLocation(location);
+        assertEq(Size, reader.readString(-1).size(), "stream reader");
+    }
+
+    invalidTest() {
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d/file.txt", port);
+        foreach string how in (Ways) {
+            foreach string value in ("x", "010", "1.5") {
+                assertThrows("LOCATION-ERROR", "max_response_body_size", \FtpLocationMaxResponseBodySizeTest::read(),
+                    (how, url + sprintf("{max_response_body_size=%s}", value)), how + " " + value);
+            }
+            assertThrows("FTP-OPTION-ERROR", "-1", \FtpLocationMaxResponseBodySizeTest::read(),
+                (how, url + "{max_response_body_size=-1}"), how);
+        }
+        assertThrows("LOCATION-ERROR", "max_response_body_size", \FileLocationHandler::writeFileToLocation(),
+            (url + "{max_response_body_size=1}", "data"), "a write has no limit");
+    }
+
+    connectionTest() {
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d/", port);
+        FileLocationTestDataProvider::TestStore::conns.limited = new FtpConnection("limited", "", url, {},
+            {"max_response_body_size": Size - 1});
+        FileLocationTestDataProvider::TestStore::conns.enough = new FtpConnection("enough", "", url, {},
+            {"max_response_body_size": Size});
+        FileLocationTestDataProvider::TestStore::conns.unlimited = new FtpConnection("unlimited", "", url);
+        on_exit {
+            remove FileLocationTestDataProvider::TestStore::conns{"limited", "enough", "unlimited"};
+        }
+
+        foreach string how in (Ways) {
+            assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", \FtpLocationMaxResponseBodySizeTest::read(),
+                (how, "conn://limited/file.txt"), how);
+            # the connection's value can be repeated
+            assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", \FtpLocationMaxResponseBodySizeTest::read(),
+                (how, "conn://limited/file.txt{max_response_body_size=999}"), how);
+            foreach string location in ("enough/file.txt", "enough/file.txt{max_response_body_size=1000}",
+                    "unlimited/file.txt") {
+                assertEq(Size, FtpLocationMaxResponseBodySizeTest::read(how, "conn://" + location),
+                    how + " " + location);
+            }
+            # ... but not changed, also not where the connection has none
+            foreach list<auto> i in (("limited", 0), ("limited", 1), ("limited", 1000), ("unlimited", 0),
+                    ("unlimited", 1)) {
+                string location = sprintf("conn://%s/file.txt{max_response_body_size=%d}", i[0], i[1]);
+                assertThrows("LOCATION-ERROR", "max_response_body_size", \FtpLocationMaxResponseBodySizeTest::read(),
+                    (how, location), how + " " + location);
+            }
+            # no value would be no limit
+            assertThrows("LOCATION-ERROR", "max_response_body_size", \FtpLocationMaxResponseBodySizeTest::read(),
+                (how, "conn://limited/file.txt{max_response_body_size=}"), how + " without a value");
+        }
+
+        # writes and streams of a connection with a limit
+        FileLocationHandler::writeFileToLocation("conn://limited/new.txt", strmul("y", Size));
+        assertEq(Size, hstat(serv.getLocalDir() + DirSep + "new.txt").size);
+        assertEq(Size, FileLocationHandler::getStreamReaderFromLocation("conn://limited/file.txt").readString(-1)
+            .size());
+    }
+
+    oldSsh2Test() {
+        string url = "sftp://user@127.0.0.1/dir/file.txt";
+        foreach string how in (Ways) {
+            foreach int size in (0, 1) {
+                assertThrows("UNIMPLEMENTED", "setMaxResponseBodySize.*99.0",
+                    \FtpLocationMaxResponseBodySizeTest::read(),
+                    (how, sprintf("%s{max_response_body_size=%d}", url, size)), sprintf("%s %d", how, size));
+            }
+        }
+    }
+}

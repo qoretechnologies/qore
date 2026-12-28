@@ -59,9 +59,9 @@ public namespace ConnectionProvider {
 
     The \c max_response_body_size connection option sets the maximum size in bytes of a file or a directory listing
     that the clients of get() and getAsync() receive into memory; larger data raise \c FTP-RESPONSE-BODY-TOO-LARGE.
-    0 or no value means no limit.  It also applies to the connection's \c "ftppoller" data provider, whose option of
-    the same name cannot set another limit.  Files that are written to a stream or to a local file are not limited
-    (<a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
+    0 or no value means no limit.  It also applies to the connection's \c "ftppoller" data provider and to its
+    \c conn:// file locations, whose options of the same name cannot set another limit.  Files that are written to a
+    stream or to a local file are not limited (<a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
 
     The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
     handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
@@ -146,6 +146,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         #! The connection options that its file locations take, and that a location cannot change (qore#10227)
         const list<string> FileLocationOptions = (
+            "max_response_body_size",
             "ssl_ca_cert_data",
             "ssl_ca_file",
             "ssl_verify_cert",
@@ -586,9 +587,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @param write @ref True if the location will be written to
 
         @return a @ref FileLocationRedirect hash for the connection's FTP scheme; its \c fixed_opts names
-        \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data, so that the options of a \c conn:// location cannot
-        set another TLS verification or other CA certificates than the connection's, and its \c secret_opts names
-        \c ssl_ca_file, which a location cannot give at all
+        \c max_response_body_size, \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data, so that the options of a
+        \c conn:// location cannot set another limit, another TLS verification or other CA certificates than the
+        connection's, and its \c secret_opts names \c ssl_ca_file, which a location cannot give at all
 
         @throw LOCATION-ERROR empty path; path resolves outside the connection's base path; the path contains a
         \c "\@", which could be taken for the end of user information and change the target of the location (an FTP
@@ -626,13 +627,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             authority += sprintf(":%d", urlh.port);
         }
 
-        # the connection's TLS verification setting and CA certificates, only when set: without them, the process-wide
-        # TLS verification mode and CA certificates apply (qore#8744, qore#10227); a location option cannot set other
-        # ones, as for the ftppoller data provider
+        # the connection's TLS verification setting, CA certificates and limit of the data received, only when set:
+        # without them, the process-wide TLS verification mode and CA certificates apply (qore#8744, qore#10227), and
+        # there is no limit; a location option cannot set other ones, as for the ftppoller data provider; only a read
+        # has the limit (qore#10295)
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
-            "opts": (map {$1: opts{$1}}, FileLocationOptions, exists opts{$1}) ?* NOTHING,
+            "opts": (map {$1: opts{$1}}, FileLocationOptions,
+                exists opts{$1} && !(write && $1 == "max_response_body_size")) ?* NOTHING,
             "fixed_opts": FileLocationOptions,
             "secret_opts": FileLocationSecretOptions,
         };
