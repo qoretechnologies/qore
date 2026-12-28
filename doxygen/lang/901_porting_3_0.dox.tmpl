@@ -367,6 +367,12 @@
     case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
     \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
+    @par A Non-Static Method in a switch case Value Is a Parse Error
+    The value of a @ref switch "switch" case is evaluated without an object, so a call of a non-static method of the
+    class or a call reference to one is now a parse error there, also as an element of a list; use an
+    @ref if "if statement" to compare with the result of a method.  The initializer of a constant that such a value uses
+    runs when the parse is committed (see @ref switch_case_values "case values").
+
     @par Overload Ties at Run Time Are Broken by Exact Matches
     A call resolved at run time (an untyped argument, a call reference or @ref Qore::call_function() "call_function()")
     now prefers, among variants with the same score, the one with more arguments that match their parameters exactly,
