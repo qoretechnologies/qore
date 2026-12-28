@@ -1644,7 +1644,13 @@ public class FileLocationHandler {
     }
 
     #! Register a new location handler
-    /** @param scheme the scheme for the location
+    /** A registered handler serves all code in the process that uses locations of its scheme.  If it uses a client of
+        its own, code that is restricted from the network can use that client through the handler too, unless the
+        handler refuses such callers (see
+        @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains()
+        "AbstractFileLocationHandler::getCallerDomains()").
+
+        @param scheme the scheme for the location
         @param handler the handler for the location, must have the signature:
         @code{.py} data sub (string scheme, bool text, string location) {} @endcode
 
@@ -1670,7 +1676,13 @@ public class FileLocationHandler {
     }
 
     #! Tries to register a new location handler; if the scheme is already registered, the method returns @ref False
-    /** @param scheme the scheme for the location
+    /** A registered handler serves all code in the process that uses locations of its scheme.  If it uses a client of
+        its own, code that is restricted from the network can use that client through the handler too, unless the
+        handler refuses such callers (see
+        @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains()
+        "AbstractFileLocationHandler::getCallerDomains()").
+
+        @param scheme the scheme for the location
         @param handler the handler for the location, must have the signature:
 
         @return @ref True if the handler was registered, @ref False if not (scheme already has a handler)
