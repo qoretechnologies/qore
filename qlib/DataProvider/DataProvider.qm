@@ -2570,8 +2570,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
     - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers
       that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
-      the body as it was sent. With a server that supports this, the 3 triggers of Linear and the 11 triggers of
-      WooCommerce run as well
+      the body as it was sent. The triggers of Stripe, Paddle, GitHub and EasyPost need a server that supports this
     - the internal cleanup that takes a lock also completes in a thread that is canceled
       (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
     - the types of a data provider are described also if one of them is above the limit of
