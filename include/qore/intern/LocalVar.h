@@ -46,6 +46,7 @@
 #include <atomic>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 // defined inline in "qore/intern/QoreTypeInfo.h"
@@ -425,6 +426,10 @@ public:
         registration, and a writer reads it again with the lock held, so a write that the walk did not see is checked.
     */
     std::atomic_bool registered{false};
+#ifdef DEBUG
+    //! the variable's own copy of its name, for the debug hooks that select a variable by name; see getName()
+    std::string dbg_name;
+#endif
 
     DLLLOCAL ClosureVarValue(const char* n_id, const QoreTypeInfo* varTypeInfo, QoreValue& nval, bool assign,
             bool n_read_only = false) : ClosureVarValue(n_id, varTypeInfo,
@@ -434,7 +439,12 @@ public:
     //! The LocalVar already records the reference target; do not look it up again for every invocation.
     DLLLOCAL ClosureVarValue(const char* n_id, const QoreTypeInfo* varTypeInfo, const QoreTypeInfo* refTypeInfo,
             QoreValue& nval, bool assign, bool n_read_only) : VarValueBase(n_id, varTypeInfo), RObject(references),
-            typeInfo(varTypeInfo), refTypeInfo(refTypeInfo), references(1), read_only(n_read_only) {
+            typeInfo(varTypeInfo), refTypeInfo(refTypeInfo), references(1), read_only(n_read_only)
+#ifdef DEBUG
+            // copied before the value is taken: if the copy fails, the value stays the caller's
+            , dbg_name(n_id ? n_id : "")
+#endif
+            {
         //printd(5, "ClosureVarValue::ClosureVarValue() this: %p refs: 0 -> 1 val: %s\n", this, val.getTypeName());
         val.setClosure();
 
@@ -814,9 +824,12 @@ public:
         value_collected.store(true, std::memory_order_release);
     }
 
-    // returns the name of the object
+    //! returns the one name under which the collector reports all closure-bound variables
+    /** The collector does not keep the names of variables.  The text has no space, as the columns of the scan
+        statistics file are separated by spaces, and cannot be the name of a class.
+    */
     DLLLOCAL virtual const char* getName() const override {
-        return id;
+        return "<closure-variable>";
     }
 };
 

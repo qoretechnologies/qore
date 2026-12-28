@@ -219,7 +219,7 @@ public:
         }
         on = true;
         acct = true;
-        // the name of an object's class or of a closure-bound variable outlives the scan
+        // the name of an object's class outlives the scan; closure-bound variables have one fixed name
         name = obj.getName();
         start = scan_acct_now_ns();
     }

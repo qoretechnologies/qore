@@ -57790,7 +57790,7 @@ static QoreValue f_dbg_closure_var_handle(const QoreListNode* params, RuntimeCon
     }
     const cvar_map_t& cmap = f.get<const QoreClosureBase>()->getMap();
     for (const auto& i : cmap) {
-        if (!strcmp(i.first->getName(), name->c_str())) {
+        if (i.second->dbg_name == name->c_str()) {
             ClosureVarValue* cvv = i.second;
             uintptr_t h = reinterpret_cast<uintptr_t>(cvv);
             assert(!(h & DBG_CLOSURE_VAR_HANDLE));

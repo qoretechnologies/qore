@@ -11880,7 +11880,7 @@ void ClosureVarValue::revokeFrameReference(ExceptionSink* xsink) {
 #ifdef DEBUG
         // tests hold the thread here; see qore_dbg_closure_var_release_hook
         if (qore_dbg_closure_var_release_hook_t hook = qore_dbg_closure_var_release_hook.load()) {
-            hook(getName());
+            hook(dbg_name.c_str());
         }
 #endif
         obj->deref(xsink);
@@ -12055,7 +12055,7 @@ void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
             // this dereference has taken its count and has a decision to make; tests hold it here, so that another
             // thread decides first
             if (qore_dbg_closure_var_decide_hook_t hook = qore_dbg_closure_var_decide_hook.load()) {
-                hook(getName());
+                hook(dbg_name.c_str());
             }
 #endif
             // set once this dereference has rescanned; see RSet::keepNeedsRescan()
@@ -12149,7 +12149,7 @@ void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
                 // the collection is decided and claimed; tests hold this thread here, so that another thread takes a
                 // reference to the variable meanwhile
                 if (qore_dbg_closure_var_collect_hook_t hook = qore_dbg_closure_var_collect_decided_hook.load()) {
-                    hook(getName());
+                    hook(dbg_name.c_str());
                 }
 #endif
                 // a reference taken since the decision (a call of a closure that captured the variable, made through
@@ -12173,12 +12173,12 @@ void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
 #ifdef DEBUG
                 if (!abandoned) {
                     if (qore_dbg_closure_var_collect_hook_t hook = qore_dbg_closure_var_collect_hook.load()) {
-                        hook(getName());
+                        hook(dbg_name.c_str());
                     }
                     // the value has been taken and is not released yet; tests hold this thread here, so that another
                     // thread reads a closure that captured the variable meanwhile
                     if (qore_dbg_closure_var_collect_hook_t hook = qore_dbg_closure_var_collected_hook.load()) {
-                        hook(getName());
+                        hook(dbg_name.c_str());
                     }
                 }
 #endif

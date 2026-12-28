@@ -864,7 +864,7 @@ public:
     DLLLOCAL virtual void activateReleaseBudget(class QoreObjectReleaseBudgetGuard& guard) const {
     }
 
-    // returns the name of the object
+    // returns the name for the scan statistics: the class name of an object, one fixed name for all variables
     DLLLOCAL virtual const char* getName() const = 0;
 
     //! Intrusive link for the allocation-free DGC OOM retry list (protected by node_watch_lock in RSet.cpp; qore#9057)
@@ -1951,7 +1951,7 @@ DLLLOCAL bool qore_scan_accounting_enabled();
 
 //! scan accounting for one scan root, as returned by qore_scan_accounting_snapshot()
 struct QoreScanAccountingRecord {
-    //! the name of the scan root: an object's class name or a closure-bound variable's name
+    //! the name of the scan root: an object's class name, or "<closure-variable>" for all closure-bound variables
     std::string root;
     //! scans started at the root that ran
     uint64_t scans = 0;
@@ -1988,9 +1988,9 @@ DLLLOCAL std::vector<QoreScanAccountingRecord> qore_scan_accounting_snapshot();
 struct QoreScanWaitRecord {
     //! the waiting thread
     int tid;
-    //! the name of the waiting scan's root
+    //! the name of the waiting scan's root; see QoreScanAccountingRecord::root
     std::string root;
-    //! the name of the object whose rsection the scan waits for
+    //! the name of the object or variable whose rsection the scan waits for; see QoreScanAccountingRecord::root
     std::string wait_on;
     //! the thread holding it, or -1 if it is held by scans in shared mode
     int owner_tid;
