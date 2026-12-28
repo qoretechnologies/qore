@@ -93,8 +93,10 @@ background race keeps its count across each watch it submits again).
   `AsyncIoController::callbacksDiscarded()` is true.  That is so while the module's Program is deleted, and already
   from the time that the module cleanup has closed the Programs of all modules to other threads: a watch that
   completes by itself then has no step, as its callback worker cannot enter the module's Program, and the manager is
-  deleted with the data of the module that holds it, before the HttpClientIo module's own Program is.  A user's thread
-  waits for the step otherwise.
+  deleted with the data of the module that holds it, before the HttpClientIo module's own Program is.  Every other
+  thread waits for the step.  This includes a thread of a user's ThreadPool that is already in `closeAll()` when the
+  Programs of the modules are closed: its step can be refused then, and it waits until the time limit, the connect
+  timeout plus 5 seconds.
 
 ## The outcome of a candidate
 
