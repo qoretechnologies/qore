@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 
 module BulkSqlUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module performing bulk DML operations with SqlUtil";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -122,11 +122,13 @@ module BulkSqlUtil {
 
     @section bulksqlutil_relnotes Release Notes
 
-    @subsection bulksqlutil_v1_9 BulkSqlUtil v1.9
+    @subsection bulksqlutil_v1_10 BulkSqlUtil v1.10
     - @ref BulkSqlUtil::BulkUpsertOperation "BulkUpsertOperation" now groups neighbouring records with the same field
       set in order and flushes the current buffer when the field set changes instead of raising
       \c BULK-SQL-OPERATION-ERROR, so omitted fields are never written as \c NULL
       (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
+
+    @subsection bulksqlutil_v1_9 BulkSqlUtil v1.9
     - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
       restricted from database access (\c PO_NO_DATABASE): lending an object lends everything that it holds
       (see @ref sandbox_lent_ownership)
