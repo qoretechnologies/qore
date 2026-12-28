@@ -557,6 +557,9 @@ public namespace RestSchemaValidator {
     #! as dates, and not as the text that is sent
     thread_local *bool unsent_result;
 
+    #! The value before it is checked, for the next method that the thread calls (see NotSchemaValue::give())
+    thread_local *hash<auto> given_not_value;
+
     #! Thread-local staging cache for deferred type builds in an active catalog publication batch
     /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
         cleared deterministically via @ref DataProvider::DataProvider::registerPublicationBatchCleanup()
@@ -1882,6 +1885,7 @@ public namespace RestSchemaValidator {
         #! Validates the value against the schema definition
         private checkArrayParam(bool serialize, bool request, *AbstractSchemaObject items, string path, string method,
                 string name, reference<list<auto>> value) {
+            *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
             string pl = getPathLabel();
             string ml = getMethodLabel();
             if (exists maxItems && value.size() > maxItems) {
@@ -1903,7 +1907,12 @@ public namespace RestSchemaValidator {
 
             hash<string, bool> seen;
             foreach auto val in (\value) {
-                if (items) { items.check(serialize, request, path, method, name, \val); }
+                if (items) {
+                    if (not_value) {
+                        NotSchemaValue::give(items, not_value.getPart($#));
+                    }
+                    items.check(serialize, request, path, method, name, \val);
+                }
                 if (uniqueItems) {
                     string key = AbstractSchemaBaseValidator::uniqueValueKey(val);
                     if (seen{key}) {
@@ -2203,6 +2212,86 @@ public namespace RestSchemaValidator {
                 }
             }
             return False;
+        }
+
+        #! Returns if a value for the format \c "byte" is sent as it is, as it is base64 text already
+        /** Each schema of a composition can declare the format, but the value is converted only once.
+
+            @param value the value
+            @param before the value before any schema converted it
+
+            @return @ref True if a schema has converted the value
+        */
+        static bool isEncoded(auto value, auto before) {
+            # base64 text is always different from its source
+            return value.typeCode() == NT_STRING && value !== before;
+        }
+
+        #! Returns a part of a value as it was before any schema converted the value
+        /** @param before the value before any conversion
+            @param part the name of a property or the index of an element; a single value is an array with one element
+
+            @return the part, or no value if there is none
+        */
+        static auto getPartBefore(auto before, auto part) {
+            if (part.typeCode() == NT_INT) {
+                return before.typeCode() == NT_LIST ? before[part] : before;
+            }
+            return before.typeCode() == NT_HASH ? before{part} : NOTHING;
+        }
+    }
+
+    #! A value as it is before it is checked, while more than one schema checks it
+    /** Each schema of a composition can convert the value for the next one.
+
+        @since RestSchemaValidator 2.20
+    */
+    public class NotSchemaValue {
+        private:internal {
+            auto before;
+            *NotSchemaValue parent;
+            auto part;
+        }
+
+        #! Creates the object for a value
+        constructor(auto value) {
+            before = value;
+        }
+
+        private:internal constructor(NotSchemaValue parent, auto part) {
+            self.parent = parent;
+            self.part = part;
+        }
+
+        #! Gives a schema the object for the next check(), checkArrayParam() or check of an object, which takes it
+        /** The object is no parameter of these methods, so that a class that derives from a schema class overrides them
+            in any case.  The schema that creates an object calls this method without one at the end.
+
+            @param schema the schema whose method is called next
+            @param not_value the object
+        */
+        static give(object schema, *NotSchemaValue not_value) {
+            if (not_value) {
+                given_not_value = {"schema": schema, "not_value": not_value};
+            } else {
+                remove given_not_value;
+            }
+        }
+
+        #! Returns the object given to a schema in the key \c not_value for one call
+        static hash<auto> take(object schema) {
+            *hash<auto> given = remove given_not_value;
+            return given && given.schema == schema ? given : {};
+        }
+
+        #! Returns the object for a property or an element of the value
+        NotSchemaValue getPart(auto part) {
+            return new NotSchemaValue(self, part);
+        }
+
+        #! Returns the value as it was before any schema converted it
+        auto getValueBefore() {
+            return parent ? NotSchemaCheck::getPartBefore(parent.getValueBefore(), part) : before;
         }
     }
 

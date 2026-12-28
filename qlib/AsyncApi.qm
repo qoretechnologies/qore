@@ -1521,6 +1521,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     private {
         #! Reference to parent schema
         AsyncApi3Schema asyncapi;
+
+        #! If this schema or one that checks the same value or a part of it has the format \c "byte"
+        /** Not set if that is not known: in a schema that refers back to itself through another one, and in a restored
+            schema whose data does not have it
+        */
+        *bool uses_byte;
     }
 
     private:internal {
@@ -1660,11 +1666,31 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # half-read referenced schema
         if (in_component_load) {
             push load_ctx.finalizers, sub () {
-                checks_parts_again = checksPartsAgain();
+                readParts();
             };
         } else {
-            checks_parts_again = checksPartsAgain();
+            readParts();
         }
+    }
+
+    #! Finds what the checks need to know about the parts of the schema, when they have been read
+    private:internal readParts() {
+        checks_parts_again = checksPartsAgain();
+        uses_byte = format == "byte";
+        foreach auto part in ((allOf ?? ()) + (oneOf ?? ()) + (anyOf ?? ()) + (properties ?? {}).values() + (items,
+            additionalProperties)) {
+            if (part.typeCode() == NT_OBJECT) {
+                uses_byte = combineUse(uses_byte, part.uses_byte);
+            }
+        }
+    }
+
+    #! Returns if the schema or its part uses something, or no value if that is not known
+    private:internal static *bool combineUse(*bool schema, *bool part) {
+        if (schema || part) {
+            return True;
+        }
+        return exists schema && exists part ? False : NOTHING;
     }
 
     #! Runs check() for a value that is not a part of another value and returns the normalized value
@@ -1726,6 +1752,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         compositions; see @ref asyncapi_check_limit
     */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
+        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
         # the check of a single value has no other checks in it, if there is no composition
         if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
             && (allOf || oneOf || anyOf || notSchema || value.typeCode() == NT_HASH
@@ -1758,12 +1785,22 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             budget.leave(mode);
         }
 
+        # each schema of a composition can convert the value, and only this one converts it after its alternatives
+        if (!not_value && serialize && (uses_byte ?? True) && (allOf || oneOf || anyOf)) {
+            not_value = new NotSchemaValue(value);
+        }
+        # nothing that a derived class did not take is left
+        on_exit if (not_value) {
+            NotSchemaValue::give(self);
+        }
+
         # Handle allOf - must match all schemas
         if (allOf) {
             foreach SchemaObject schema in (allOf) {
                 if (mode == ValueCheckAccess::Counted) {
                     budget.useAlternative(mode, start, value);
                 }
+                NotSchemaValue::give(schema, not_value);
                 schema.check(serialize, request, channel, operation, pname, \value);
             }
         }
@@ -1780,6 +1817,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 try {
                     auto testVal = value;
+                    NotSchemaValue::give(schema, not_value);
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     ++matches;
                 } catch (hash<ExceptionInfo> ex) {
@@ -1810,6 +1848,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 try {
                     auto testVal = value;
+                    NotSchemaValue::give(schema, not_value);
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     matched = True;
                     break;
@@ -1849,9 +1888,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
             delete Priv::wrapping_arrays;
             on_exit Priv::wrapping_arrays = prev_wrap;
+            NotSchemaValue::give(self, not_value);
             checkObjectValue(serialize, request, channel, operation, pname, \value);
             return;
         }
+
+        # another schema of the composition can have converted the value to base64 text
+        *string wire_format = serialize && format == "byte" && not_value
+            && NotSchemaCheck::isEncoded(value, not_value.getValueBefore()) ? NOTHING : format;
 
         # Handle array type: allow single-value-to-list promotion as in RestSchemaValidator, but refuse if this
         # same array schema wraps again without an intervening real list or hash value
@@ -1860,7 +1904,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
                 delete Priv::wrapping_arrays;
                 on_exit Priv::wrapping_arrays = prev_wrap;
-                SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+                NotSchemaValue::give(self, not_value);
+                SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
                 return;
             }
             if (exists value) {
@@ -1872,18 +1917,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
                 Priv::wrapping_arrays{self_key} = True;
                 on_exit Priv::wrapping_arrays = prev_wrap;
-                SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+                NotSchemaValue::give(self, not_value);
+                SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
                 return;
             }
         }
 
         # Delegate to base class for type checking
-        SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
+        NotSchemaValue::give(self);
+        SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
     }
 
     #! Validates an object value
     private checkObjectValue(bool serialize, bool request, string channel, string operation, string pname,
             reference<hash<auto>> value) {
+        *NotSchemaValue not_value = NotSchemaValue::take(self).not_value;
         # Check required properties
         foreach string reqProp in (keys required) {
             if (!value.hasKey(reqProp)) {
@@ -1898,14 +1946,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Check each property
         foreach hash<auto> prop in (obj.pairIterator()) {
             if (properties{prop.key}) {
+                if (not_value) {
+                    NotSchemaValue::give(properties{prop.key}, not_value.getPart(prop.key));
+                }
                 properties{prop.key}.check(serialize, request, channel, operation, pname + "." + prop.key,
                     \obj{prop.key});
             } else if (additionalProperties.typeCode() == NT_BOOLEAN && !additionalProperties) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has unexpected property %y",
                     pname, prop.key);
             } else if (additionalProperties.typeCode() == NT_OBJECT) {
-                cast<SchemaObject>(additionalProperties).check(serialize, request, channel, operation,
-                    pname + "." + prop.key, \obj{prop.key});
+                SchemaObject schema = additionalProperties;
+                if (not_value) {
+                    NotSchemaValue::give(schema, not_value.getPart(prop.key));
+                }
+                schema.check(serialize, request, channel, operation, pname + "." + prop.key, \obj{prop.key});
             }
         }
         value = obj;

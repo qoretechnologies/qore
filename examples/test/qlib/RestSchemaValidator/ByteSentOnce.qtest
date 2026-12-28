@@ -1,0 +1,206 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires AsyncApi
+
+%requires json
+
+%exec-class ByteSentOnceTest
+
+#! A value is converted to base64 text once, also if more than one schema has the format "byte" (qore#10255)
+class ByteSentOnceTest inherits QUnit::Test {
+    private {
+        const Byte = {"type": "string", "format": "byte"};
+        const Bytes = {"type": "array", "items": Byte};
+        const Holder = {"type": "object", "properties": {"b": Byte}};
+        const Text = {"type": "string"};
+
+        #! Schemas for a single value
+        const Single = {
+            "direct": Byte,
+            "member": {"allOf": (Byte,)},
+            "schema and member": Byte + {"allOf": (Byte,)},
+            "two members": {"allOf": (Byte, Byte)},
+            "text after": {"allOf": (Byte, Text)},
+            "member of a member": {"allOf": ({"allOf": (Byte, Byte)}, Byte)},
+            "member with other keywords": {"allOf": (Byte, Byte + {"minLength": 0})},
+            "schema and alternative": Byte + {"oneOf": (Byte,)},
+            "refused alternative": Byte + {"anyOf": (Byte + {"minLength": 1000}, Byte)},
+            "member and alternative": {"allOf": (Byte,), "anyOf": (Byte, {"type": "integer"})},
+        };
+
+        #! Schemas for a list
+        const List = {
+            "elements": Bytes,
+            "elements with a member": {"type": "array", "items": {"allOf": (Byte, Byte)}},
+            "lists": {"allOf": (Bytes, Bytes)},
+            "list and member": Bytes + {"allOf": (Bytes,)},
+        };
+
+        #! Schemas for an object
+        const Object = {
+            "property": Holder,
+            "property with a member": {"type": "object", "properties": {"b": {"allOf": (Byte, Byte)}}},
+            "objects": {"type": "object", "allOf": (Holder, Holder)},
+        };
+
+        #! The values and the texts that are sent for them
+        const Values = (
+            (<616263>, "YWJj"),
+            ("abc", "YWJj"),
+            # base64 text is converted like every other text
+            ("YWJj", "WVdKag=="),
+            ("", ""),
+        );
+
+        #! The documents that are still in use
+        list<object> documents = ();
+
+        #! If a document is kept while its schemas are used; without it, a schema can ask its document nothing
+        bool keep = True;
+    }
+
+    constructor() : Test("ByteSentOnce", "1.0", \ARGV) {
+        addTestCase("values that are sent", sub () { bothTest(\sentTest()); });
+        addTestCase("keywords for the base64 text", sub () { bothTest(\keywordTest()); });
+        addTestCase("values that are received", sub () { bothTest(\receivedTest()); });
+        addTestCase("lists of objects", sub () { bothTest(\objectListTest()); });
+        addTestCase("schemas without components", \inlineTest());
+        set_return_value(main());
+    }
+
+    #! Runs a test with the document in use and released
+    private bothTest(code test) {
+        foreach bool k in (True, False) {
+            keep = k;
+            test();
+            documents = ();
+        }
+    }
+
+    private hash<auto> load(string api, hash<auto> schemas) {
+        object doc = api == "AsyncApi"
+            ? AsyncApi3Loader::fromString(make_json({"asyncapi": "3.0.0", "info": {"title": "t", "version": "1"},
+                "channels": {}, "operations": {}, "components": {"schemas": schemas}}), True)
+            : OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+                "paths": {}, "components": {"schemas": schemas}}), True);
+        if (keep) {
+            push documents, doc;
+        }
+        return doc.components.schemas;
+    }
+
+    private static auto check(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return value;
+    }
+
+    private sentTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = load(api, Single + List + Object);
+            foreach list<auto> row in (Values) {
+                foreach string key in (keys Single) {
+                    assertEq(row[1], check(schemas{key}, True, row[0]), sprintf("%s, %s: %y", api, key, row[0]));
+                }
+                foreach string key in (keys List) {
+                    assertEq((row[1], row[1]), check(schemas{key}, True, (row[0], row[0])),
+                        sprintf("%s, %s: %y", api, key, row[0]));
+                    # a single value is a list with one element
+                    assertEq((row[1],), check(schemas{key}, True, row[0]), sprintf("%s, %s: %y", api, key, row[0]));
+                }
+                foreach string key in (keys Object) {
+                    assertEq({"b": row[1]}, check(schemas{key}, True, {"b": row[0]}),
+                        sprintf("%s, %s: %y", api, key, row[0]));
+                }
+            }
+        }
+    }
+
+    private keywordTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = load(api, {
+                "enum": {"allOf": (Byte, Byte + {"enum": ("YWJj",)})},
+                "length": {"allOf": (Byte, Byte + {"maxLength": 4})},
+            });
+            foreach string key in (keys schemas) {
+                assertEq("YWJj", check(schemas{key}, True, "abc"), api + ", " + key);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schemas{key}, True, "abcd"), api + ", " + key);
+            }
+        }
+    }
+
+    private receivedTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = load(api, {"a": {"allOf": (Byte,)}, "b": Byte});
+            assertEq(<616263>, check(schemas.a, False, "YWJj"), api);
+            assertEq(<616263>, check(schemas.b, False, "YWJj"), api);
+        }
+    }
+
+    #! Schemas for a list of objects with the format, where more than one schema checks each object
+    private static hash<auto> objectLists(string api, hash<auto> first, hash<auto> second) {
+        hash<auto> a = {"type": "array", "items": first};
+        hash<auto> b = {"type": "array", "items": second};
+        return {
+            "member": {"allOf": (b,)},
+            "own elements and member": a + {"allOf": (b,)},
+            "member and own elements": b + {"allOf": (a,)},
+            "two members": {"allOf": (a, b)},
+            "three members": {"allOf": (a, a, b)},
+            "elements with members": {"type": "array", "items": {"allOf": (first, second)}},
+            "member and anyOf": {"allOf": (a,), "anyOf": (b,)},
+            "member and oneOf": {"allOf": (a,), "oneOf": (b,)},
+        } + (api == "AsyncApi" ? {} : {
+            "positions": {"allOf": ({"type": "array", "prefixItems": (first, first)},
+                {"type": "array", "prefixItems": (second, second)})},
+        });
+    }
+
+    private objectListTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> any = {"type": "object", "additionalProperties": Byte};
+            hash<auto> nested = {"type": "object", "properties": {"l": {"type": "array", "items": Holder}}};
+            hash<auto> schemas = load(api, objectLists(api, Holder, Holder));
+            hash<auto> any_schemas = load(api, objectLists(api, any, any));
+            hash<auto> nested_schemas = load(api, objectLists(api, nested, nested));
+            foreach list<auto> row in (Values) {
+                foreach string key in (keys schemas) {
+                    string info = sprintf("%s, %s: %y", api, key, row[0]);
+                    assertEq(({"b": row[1]}, {"b": row[1]}),
+                        check(schemas{key}, True, ({"b": row[0]}, {"b": row[0]})), info);
+                    # OpenApi3 does not use the "additionalProperties" of the members of an "allOf" for an object
+                    if (api == "AsyncApi" || key != "elements with members") {
+                        assertEq(({"b": row[1]},), check(any_schemas{key}, True, ({"b": row[0]},)), info);
+                    }
+                    assertEq(({"l": ({"b": row[1]},)},),
+                        check(nested_schemas{key}, True, ({"l": ({"b": row[0]},)},)), info);
+                }
+            }
+        }
+    }
+
+    #! The schemas of a document without named schemas
+    private inlineTest() {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.1.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/a": {"post": {
+                "requestBody": {"content": {"application/json": {"schema": {"allOf": (Byte, Byte)}}}},
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        }), True);
+        SchemaObject schema = doc.paths.match("/a").getOperation("post", "/a").body.schema;
+        assertEq("YWJj", check(schema, True, "abc"));
+    }
+}
