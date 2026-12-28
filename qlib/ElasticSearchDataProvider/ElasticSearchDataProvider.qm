@@ -84,7 +84,7 @@ module ElasticSearchDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-            "output_type": ElasticSearchAcknowledgedDataType,
+            "output_type": ElasticSearchIndexSearchDataProvider::ResponseType,
         };
 
         push actions, <DataProviderActionInfo>{
@@ -255,6 +255,8 @@ module ElasticSearchDataProvider {
       @ref ElasticSearchDataProvider::ElasticSearchRestConnection "ElasticSearchRestConnection", which returns the
       data provider for ElasticSearch
     - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
+    - the action \c search-index sends the fields with the suffix \c "_query" as arguments of the address, all others
+      as the API documents them, and describes its result with the hits
 
     @subsection elasticsearchdataprovider_v1_7 ElasticSearchDataProvider v1.7
     - names of indexes and pipelines, IDs of documents and the values of query arguments are encoded in the URI, so that

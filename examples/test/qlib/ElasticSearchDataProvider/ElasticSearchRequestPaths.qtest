@@ -18,6 +18,8 @@
 class PathCaptureClient inherits RestClientIo::RestClientIo {
     public {
         list<string> paths = ();
+        #! The body of the last request
+        auto last_body;
     }
 
     constructor() : RestClientIo({"url": "http://127.0.0.1:9200", "data": "json"}) {
@@ -28,6 +30,7 @@ class PathCaptureClient inherits RestClientIo::RestClientIo {
     }
 
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        last_body = body;
         return add("POST", path);
     }
 
@@ -57,6 +60,7 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
     constructor() : Test("ElasticSearchRequestPathsTest", "1.0") {
         addTestCase("documents", \documentsTest());
         addTestCase("indexes", \indexesTest());
+        addTestCase("the arguments and the body of a search", \searchFieldsTest());
         addTestCase("pipelines", \pipelinesTest());
         addTestCase("table", \tableTest());
         addTestCase("names that are no path segment", \refusedTest());
@@ -117,6 +121,57 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
         assertEq("POST a,b%2Fc/_search?scroll=1m%26x&size=5&routing=a%26b",
             request(new ElasticSearchScrollSearchDataProvider(rest),
                 {"index": "a,b/c", "scroll": "1m&x", "size": 5, "routing": "a&b"}));
+    }
+
+    #! A field with the suffix "_query" is an argument of the address, the field without it is a part of the body
+    searchFieldsTest() {
+        ElasticSearchIndexSearchDataProvider search(rest);
+        assertEq("POST idx/_search?from=20&size=10&timeout=2s", request(search, {
+            "index": "idx", "from_query": 20, "size_query": 10, "timeout_query": "2s",
+        }));
+        assertEq({}, rest.last_body);
+        hash<auto> body = {
+            "query": {"match": {"title": "notes"}},
+            "docvalue_fields": ("a", {"field": "b", "format": "epoch_millis"}),
+            "explain": True,
+            "from": 20,
+            "seq_no_primary_term": True,
+            "size": 10,
+            "_source": ("title", "author.*"),
+            "stats": ("g1", "g2"),
+            "stored_fields": "c",
+            "terminate_after": 5,
+            "timeout": "2s",
+            "version": True,
+        };
+        assertEq("POST idx/_search", request(search, {"index": "idx"} + body));
+        assertEq(body, rest.last_body);
+        # a saved text gives the boolean value that the API documents
+        request(search, {"index": "idx", "version": "true", "seq_no_primary_term": "false"});
+        assertEq({"version": True, "seq_no_primary_term": False}, rest.last_body);
+        # each of these fields exists for the address, too
+        hash<auto> fields = search.getRequestType().getFields();
+        foreach string name in (keys body - "query") {
+            assertTrue(fields.hasKey(name + "_query"), name);
+        }
+        # both at once
+        assertEq("POST idx/_search?size=3", request(search, {"index": "idx", "size": 10, "size_query": 3}));
+        assertEq({"size": 10}, rest.last_body);
+        # every argument of the address is a field of the form
+        foreach string name in (ElasticSearchIndexSearchDataProvider::QueryArgs) {
+            assertTrue(fields.hasKey(name), name);
+        }
+
+        # the result is described as the API documents it
+        hash<auto> answer = {
+            "took": 3, "timed_out": False,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+            "hits": {"total": {"value": 1, "relation": "eq"}, "hits": ({"_id": "1", "_source": {"a": "x"}},)},
+            "aggregations": {"by_author": {"buckets": ()}},
+        };
+        assertEq(answer, search.getResponseType().acceptsValue(answer));
+        assertEq(search.getResponseType().getName(),
+            DataProviderActionCatalog::getAppActionEx("ElasticSearch", "search-index").output_type.getName());
     }
 
     pipelinesTest() {

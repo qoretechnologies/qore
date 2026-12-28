@@ -1085,7 +1085,7 @@
         "bulk-operations": {"action_code":2,"display_name":"Bulk operations","groups":[],"mutates_state":false,"options":{},"output_type":"ElasticSearchBulkResponseDataType:hash<auto>","path":"/document/bulk","path_vars":[],"sha256":"8bb1e53d1c89e355f1ad5a56292a59b90715257fbba98b7fd5ad6342d65ff9d5"},
         "create-document": {"action_code":2,"display_name":"Add document","groups":[],"mutates_state":false,"options":{},"output_type":"ElasticSearchDocumentCreateResponseDataType:hash<auto>","path":"/document/create","path_vars":[],"sha256":"15e685adb96845ce33a4750a6c1a6f476efe55576c14e1243c451a0995388094"},
         "scroll-search": {"action_code":2,"display_name":"Scroll search","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/index/scroll-search","path_vars":[],"sha256":"00b6de301fd75389279259a14cec1cee4f714e593ea5c7ed24a8cb83114b7404"},
-        "search-index": {"action_code":2,"display_name":"Search index","groups":[],"mutates_state":false,"options":{},"output_type":"ElasticSearchAcknowledgedDataType:hash<auto>","path":"/index/search","path_vars":[],"sha256":"4043a8463ff5ff30a051cd768d1ec22bd8ee5336917c7bd38d7984e1cc58d41e"}
+        "search-index": {"action_code":2,"display_name":"Search index","groups":[],"mutates_state":false,"options":{},"output_type":"ElasticSearchIndexSearchResponseDataType:hash<auto>","path":"/index/search","path_vars":[],"sha256":"58f8bdf48b24ae130a225e70a80d92724fbf740b23e65df799ec55754c96f192"}
       }
     }
   },
