@@ -96,13 +96,14 @@ class ForkDebugCallbackTest inherits QUnit::Test {
         release.push(True);
         assertEq(0, running.waitForZero(Timeout));
         string child_result;
-        # a child that hangs is ended: the test reports the missing deletions
-        if (result.read.isDataAvailable(Timeout)) {
-            while (*binary data = result.read.readBinary(4096)) {
+        try {
+            while (*binary data = result.read.readBinary(4096, Timeout)) {
                 child_result += data.toString();
             }
-        } else {
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
             kill(pid, SIGKILL);
+            rethrow;
         }
         assertEq("program deleted,debugger deleted", child_result);
         d.removeProgram(pgm.getProgram());

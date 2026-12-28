@@ -352,12 +352,14 @@ class DebuggerDetachDeleteRaceTest inherits QUnit::Test {
         assertEq(0, worker_done.waitForZero(Timeout));
 
         string child_result;
-        if (result.read.isDataAvailable(Timeout)) {
-            while (*binary data = result.read.readBinary(4096)) {
+        try {
+            while (*binary data = result.read.readBinary(4096, Timeout)) {
                 child_result += data.toString();
             }
-        } else {
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
             kill(pid, SIGKILL);
+            rethrow;
         }
         assertEq("debugger deleted,program deleted", child_result);
         dbg.removeProgram(pgm.getProgram());
