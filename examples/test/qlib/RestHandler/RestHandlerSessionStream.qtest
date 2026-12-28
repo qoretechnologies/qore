@@ -360,7 +360,7 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
                     \dispatchedTest(), (whose == "own", from));
             }
         }
-        foreach string from in ("validator", "access", "handler", "class") {
+        foreach string from in ("validator", "access", "dispatch", "handler", "class") {
             addTestCase("another owner's code dispatches an object of its host before one is chosen: " + from,
                 \unchosenTest(), from);
         }
@@ -910,7 +910,15 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
                 checkAnswer(400, "the message body is refused", post(s, "tx"));
                 break;
             case "access":
+            case "dispatch":
                 env.handler.access = sub () {
+                    if (from == "dispatch") {
+                        # the other owner's own handler makes a choice before
+                        hash<auto> r = owner("a").callFunction("dispatch_with_handler", handler.request);
+                        if (r.code != 200) {
+                            throw "TEST-ERROR", "the other handler has not dispatched";
+                        }
+                    }
                     run();
                     throw "TEST-ERROR", "the request is refused";
                 };

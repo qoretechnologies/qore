@@ -132,6 +132,27 @@ AbstractHttpRequestHandler sub make_stream_handler(Queue closed, code give) {
     return new StreamRestHandler(closed, give);
 }
 
+#! A handler that no server has; it answers each request itself, without calling a method
+class DispatchingHandler inherits RestHandler {
+    constructor() : RestHandler(NOTHING, new OwnerValidator()) {
+    }
+
+    hash<auto> run(hash<auto> request) {
+        return dispatchRequest(request.listener, request.socket, NOTHING, "get", "", request.cx);
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return RestHandler::makeResponse(200, "answering");
+    }
+}
+
+#! dispatches a request with a handler of the owner, which chooses itself for it
+hash<auto> sub dispatch_with_handler(hash<auto> request) {
+    DispatchingHandler handler();
+    return handler.run(request);
+}
+
 #! dispatches a request for a stream on an object, as a REST handler does
 hash<auto> sub dispatch_stream(AbstractRestClass cls, hash<auto> request, hash<auto> cx, hash<auto> args) {
     return cls.handleRequest(request.listener, request.handler, request.socket, NOTHING, "postStream", cx, args);

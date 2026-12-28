@@ -913,6 +913,8 @@ class RestSessionCall {
         #! how many choices of an object have not been made: one for the request, and one for each lookup of a class
         #! below another class; a request that ends without its choice, or a lookup without a result, leaves its own
         int open_choices = 1;
+        #! True from right before the handler dispatches the request until its dispatchRequest() has started
+        bool dispatching = False;
     }
 
     constructor(RestHandler handler, *AbstractRestSchemaValidator validator) {
@@ -927,6 +929,20 @@ thread_local *RestSessionCall rest_session_call;
 nothing sub rest_note_session_choice(bool chosen) {
     if (rest_request_depth == 1 && rest_session_call) {
         rest_session_call.open_choices += chosen ? -1 : 1;
+    }
+}
+
+#! Notes that a handler dispatches a request; only the dispatch of the outermost request on the thread makes its choice
+/** A class can inherit the handler class and dispatch with an object of its own: this is a choice more
+*/
+nothing sub rest_note_session_dispatch(RestHandler handler) {
+    if (rest_request_depth != 1 || !rest_session_call) {
+        return;
+    }
+    if (rest_session_call.dispatching && handler === rest_session_call.handler) {
+        rest_session_call.dispatching = False;
+    } else {
+        rest_note_session_choice(False);
     }
 }
 
@@ -3338,6 +3354,9 @@ public namespace RestHandler {
                 }
                 push rest_stream_body_info, stream_body_info;
                 on_exit pop rest_stream_body_info;
+                if (outermost) {
+                    rest_session_call.dispatching = True;
+                }
                 rv = dispatchRequest(listener, s, cl, mn, path, rcx, args);
             } catch (hash<ExceptionInfo> ex) {
                 string desc = !cx.debug
@@ -3623,8 +3642,15 @@ public namespace RestHandler {
         }
 
         #! Dispatches the request and returns the response
+        /** @note a class that overrides this method and dispatches a request without calling this one chooses the
+            object that serves the request itself: a stream handler of another owner that this object returns is
+            served, but the persistence that it sets is not granted (see
+            @ref HttpServer::AbstractHttpRequestHandler::setPersistent()
+            "AbstractHttpRequestHandler::setPersistent()")
+        */
         private hash<HttpHandlerResponseInfo> dispatchRequest(HttpListenerInterface listener, Socket s,
                 *list<string> class_list, string method_name, string path, hash<auto> cx, *hash<auto> args) {
+            rest_note_session_dispatch(self);
             AbstractRestClass rcls;
 
             # get initial class
