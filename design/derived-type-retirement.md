@@ -418,9 +418,11 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
     before library cleanup.  Only allocations fail there: the hand-off catches `std::bad_alloc` only.
   - Debug hooks: `dbg_type_retirement_hold_arm()`, `dbg_type_retirement_hold_wait()` and
     `dbg_type_retirement_hold_release()` hold a thread at a point of the retirement or free of declarations
-    (`QoreTypeRetirementHoldPoint`); `dbg_type_delete_quiescent()` deletes an object with the calling thread
-    quiescent; `dbg_type_retirement_fail_alloc_at()` makes an allocation of the retirement or free of declarations
-    fail at a point (`qore_retirement_alloc_point_e`), in the calling thread;
+    (`QoreTypeRetirementHoldPoint`); `dbg_type_retirement_decided_twice()` tells how often a declaration was decided by
+    another thread while a thread was held in the release of its reference to it (always 0);
+    `dbg_type_delete_quiescent()` deletes an object with the calling thread quiescent;
+    `dbg_type_retirement_fail_alloc_at()` makes an allocation of the retirement or free of declarations fail at a
+    point (`qore_retirement_alloc_point_e`), in the calling thread;
     `dbg_program_set_deletable_decls()` makes a Program's declarations keep their derived types until
     library cleanup, as those of a Program that an embedder creates; `dbg_type_decl_spec_tombstones()` tells whether
     the specs of a type name tombstones (`examples/test/qore/classes/type-retirement-concurrent-naming.qtest`,

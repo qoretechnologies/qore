@@ -2700,7 +2700,7 @@ bool qore_type_dbg_retirement_hold_release(int point, int64_t done_timeout_ms) {
 //! Holds the calling thread at \a point if it is armed for it, until it is released; returns true if it was held
 /** The caller holds no type lock
 */
-bool qore_type_dbg_retirement_hold(int point) {
+bool qore_type_dbg_retirement_hold(int point, void (*start)()) {
     QoreTypeRetirementHold& h = type_retirement_hold();
     if (!h.any_armed.load(std::memory_order_acquire)) {
         return false;
@@ -2713,6 +2713,12 @@ bool qore_type_dbg_retirement_hold(int point) {
     // once only
     p.armed = false;
     h.updateArmed();
+    if (start) {
+        // it takes the type lock, which is never taken with this one held
+        lock.unlock();
+        start();
+        lock.lock();
+    }
     p.held = true;
     h.cond.notify_all();
     // a test releases it in every case; the limit is reached only if one does not
@@ -2726,6 +2732,52 @@ static void qore_type_dbg_retirement_hold_done(int point) {
     std::lock_guard<std::mutex> lock(h.m);
     h.points[point].done = true;
     h.cond.notify_all();
+}
+
+//! What the declarations' lifetimes decide while a thread is held at QTRH_RELEASE_LAST; guarded by the type lock
+/** The held thread has a reference to its declaration, so no other thread may decide it.  Declarations are entered by
+    address, and the held thread compares only the address of its own.
+*/
+struct QoreTypeDecisionRecord {
+    bool on = false;
+    std::vector<const QoreTypeOwner*> decided;
+    int64_t twice = 0;
+
+    //! Enters a declaration that the caller decided to free or to retire; the type lock is held
+    void add(const QoreTypeOwner* owner) {
+        if (on) {
+            decided.push_back(owner);
+        }
+    }
+
+    //! Ends the record for the thread that was held; returns true if another thread decided \a owner
+    /** The type lock is held; nothing is read from \a owner
+    */
+    bool end(const QoreTypeOwner* owner) {
+        on = false;
+        if (std::find(decided.begin(), decided.end(), owner) == decided.end()) {
+            return false;
+        }
+        ++twice;
+        return true;
+    }
+};
+// not destroyed: declarations are released at static destruction too
+static QoreNeverDestroyed<QoreTypeDecisionRecord> dbg_type_decisions_storage;
+static QoreTypeDecisionRecord& dbg_type_decisions = dbg_type_decisions_storage.value;
+
+//! Starts an empty record of decisions, when a thread is held
+static void dbg_type_decisions_start() {
+    AutoLocker al(ctl);
+    dbg_type_decisions.decided.clear();
+    dbg_type_decisions.on = true;
+}
+
+int64_t qore_type_dbg_decided_twice() {
+    AutoLocker al(ctl);
+    int64_t rv = dbg_type_decisions.twice;
+    dbg_type_decisions.twice = 0;
+    return rv;
 }
 
 //! One-shot ABA simulation state for qore_type_retirement_free() (qore#9622): >= 0 armed for that tid (0: any), -1 disarmed
@@ -3101,11 +3153,21 @@ QoreTypeOwnerRelease qore_type_owner_release_last(QoreTypeOwner* owner, const Qo
     // the mortal derived types retired with it, whose entries the generic caches drop (below)
     std::set<const QoreTypeInfo*> retired_mortal;
     bool rv;
+#ifdef DEBUG
+    // a test can hold the release here, while the caller still has its reference
+    bool held = qore_type_dbg_retirement_hold(QTRH_RELEASE_LAST, dbg_type_decisions_start);
+#endif
     {
         // the lock is held from before the release until the declaration is decided: the code that references a
         // declaration again without having a reference to it holds the lock, so it finds the declaration either
         // referenced or decided
         AutoLocker al(ctl);
+#ifdef DEBUG
+        if (held && dbg_type_decisions.end(owner)) {
+            // decided by another thread, which never happens: counted for the test, and nothing of it is read
+            return QoreTypeOwnerRelease::Kept;
+        }
+#endif
         if (!refs.ROdereference()) {
             return QoreTypeOwnerRelease::Referenced;
         }
@@ -3158,17 +3220,28 @@ QoreTypeOwnerRelease qore_type_owner_release_last(QoreTypeOwner* owner, const Qo
                     derived = true;
                 }
                 if (!derived) {
+#ifdef DEBUG
+                    if (!rv) {
+                        dbg_type_decisions.add(owner);
+                    }
+#endif
                     goto release;
                 }
             }
         } else if (!derived) {
             // a declaration that other declarations name directly is referenced by them; only a derived type, which
             // is never freed before library cleanup, can name the types of a declaration without a reference
+#ifdef DEBUG
+            dbg_type_decisions.add(owner);
+#endif
             return QoreTypeOwnerRelease::Free;
         }
         // no member that is not retired holds it without a reference
         assert(!owner->type_owner_group_held_by);
         owner->type_owner_retired = true;
+#ifdef DEBUG
+        dbg_type_decisions.add(owner);
+#endif
         // a retired declaration keeps what it holds until it is freed, without references: its type checks read its
         // base classes, for example (qore#8817)
         type_owner_retire_held(owner, release_list);

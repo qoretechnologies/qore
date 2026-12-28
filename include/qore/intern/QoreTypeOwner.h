@@ -854,11 +854,20 @@ enum QoreTypeRetirementHoldPoint : int {
     QTRH_INSTANCE_KEPT = 8,
     //! the making of a concrete declaration, once the cache holds it, before it is returned
     QTRH_INSTANCE_ADDED = 9,
-    QTRH_COUNT = 10,
+    //! the release of a reference to a declaration that can be the last one, before it takes the lock
+    //! (qore_type_owner_release_last())
+    QTRH_RELEASE_LAST = 10,
+    QTRH_COUNT = 11,
 };
 
 //! Holds the calling thread at \a point if the hold is armed for it; returns true if it was held
-DLLLOCAL bool qore_type_dbg_retirement_hold(int point);
+/** \param point the point (QoreTypeRetirementHoldPoint)
+    \param start called once if the thread is held, before any other thread is told so
+*/
+DLLLOCAL bool qore_type_dbg_retirement_hold(int point, void (*start)() = nullptr);
+//! Returns how often a thread held at QTRH_RELEASE_LAST found its declaration decided by another thread, and sets the
+//! number to 0
+DLLLOCAL int64_t qore_type_dbg_decided_twice();
 //! Arms the hold at \a point for the thread \a tid (0: any thread), once; returns false for an unknown point
 DLLLOCAL bool qore_type_dbg_retirement_hold_arm(int point, int tid);
 //! Waits until a thread is held at \a point; returns false on timeout
