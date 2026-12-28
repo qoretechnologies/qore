@@ -9122,17 +9122,24 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** Extracts connection-manager-relevant options from the client options hash
             and creates a new manager, which several clients can share.
 
-            Without a proof, the manager is not bound to a target.  With the proof of its creator, restricted code that
-            uses the manager reaches only the origin (or UNIX domain socket) of the proof, through the proxy of the
-            proof and with its CA certificate locations, as with the manager that a client creates for itself; code
-            that is not restricted is not bound (see @ref sandbox_lent_connections).  A manager that code creates with a
-            proof because it could not create one itself is bound for every caller.
+            Without a proof, the manager is not bound to a target.  With the proof of its creator, code that is bound
+            reaches only the origin (or UNIX domain socket) of the proof, through the proxy of the proof and with its
+            CA certificate locations, as with the manager that a client creates for itself (see
+            @ref sandbox_lent_connections).  The proof binds:
+            - code restricted from the \c NETWORK functional domain
+            - code that a sandbox restricts (see
+              @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also if the sandbox allows it
+              to use the network, unless it is code of the Program that took the proof
+            - a request that code that a sandbox restricts made for other code to start or continue (see
+              @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()")
+
+            Other code is not bound, also if parse options restrict it from other functional domains only, such as
+            \c FILESYSTEM.  A manager that code creates with a proof because it could not create one itself is bound for
+            every caller.
 
             The manager belongs to the Program that took the proof, not to the one that calls this method or that makes
-            a request: code of another Program that a sandbox restricts (see
-            @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") is bound, also if the sandbox
-            allows it to use the network.  If a sandbox restricts the Program that took the proof, an I/O thread does
-            not act for it: a request to another origin that an I/O thread continues, such as one of
+            a request.  If a sandbox restricts the Program that took the proof, an I/O thread does not act for it: a
+            request to another origin that an I/O thread continues, such as one of
             @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" or one that follows a
             redirect, can be refused, also after it was sent.
 
@@ -9150,14 +9157,18 @@ RestClientIo client(opts, mgr);
             @ref HttpClientIo::HttpClientCreatorProof::get() "HttpClientCreatorProof::get()" for the URL and the options
             of the manager's clients; the manager does not take them from \a opts.  The proof and \a opts must name the
             same proxy and the same CA certificate locations: the origin is checked for every request, but the proxy and
-            the CA certificate locations only when a connection is created, so restricted code can use a connection that
-            other code opened with the manager before
+            the CA certificate locations only when a connection is created, so bound code can use a connection that
+            other code opened with the manager before.  A proof must not be given to code that is not trusted: the
+            managers of the same owner accept it as the owner's (see
+            @ref HttpClientIo::HttpClientCreatorProof::get() "HttpClientCreatorProof::get()")
 
             @return a new HttpClientConnectionManager configured from the options
 
             @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and gives no
             proof, or it cannot create a manager with the CA certificate locations in \a opts and the proof does not
             allow them
+            @throw HTTPCLIENT-OPTION-ERROR an option of the manager is not valid, such as an unknown \c protocol or a
+            \c proxy that is not a string, cannot be parsed, has no host or has another scheme than \c http or \c https
 
             @since %RestClientIo 1.31 the \a proof argument
         */

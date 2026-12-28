@@ -1386,8 +1386,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             is created) is the creator's: trusted code that uses it is not bound.  Restricted code that the client is
             lent to uses it with the exemption of its creator (see checkConnectionCreation()), and is bound to what
             the proof is bound to, as the borrower of a manager that is created for it (bound_proof): the client's
-            target, its proxy and its CA locations. A client that is given a shared manager takes no proof, so the
-            manager is not bound for its borrower
+            target, its proxy and its CA locations. A client that is given a shared manager takes no proof: the
+            manager is bound for its borrower only if it was created with a proof itself (qore#10332)
         */
         *HttpClientCreatorProof lent_proof;
 

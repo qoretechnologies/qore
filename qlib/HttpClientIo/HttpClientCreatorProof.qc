@@ -575,8 +575,8 @@ class HttpClientCreatorProofRegistry {
     for a manager that trusted code creates with the proof of its client, as a
     @ref RestClientIo::RestClientIo "RestClientIo" client does when it is created: code that the client is lent to is
     bound to the proof's origin, proxy and CA locations, also through a copy of the client with another URL, its
-    manager and the redirects of its requests, while a client that is given a shared connection manager takes no proof,
-    so that manager is not bound (qore#7295).
+    manager and the redirects of its requests (qore#7295).  A client that is given a shared connection manager takes no
+    proof: that manager is bound only if it was created with a proof itself (qore#10332).
 
     An origin is whether the connection uses TLS, the host and the port: the same host and port with plain HTTP instead
     of TLS, or the other way round, is another origin.  The scheme decides TLS: \c https, \c wss and the secure schemes
