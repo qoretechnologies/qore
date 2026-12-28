@@ -132,12 +132,13 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url,);
             # Clean up local webhook on failure
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 
@@ -194,8 +195,13 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     }
 
     #! Handle incoming webhook events from ShipStation
-    private handleWebhookEvent(hash<auto> payload) {
+    private handleWebhookEvent(auto payload) {
         string event_type = getEventType();
+        if (payload.typeCode() != NT_HASH) {
+            log(LoggerLevel::ERROR, "handleWebhookEvent: dropping a delivery for %s events: it is not a JSON object",
+                event_type);
+            return;
+        }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # ShipStation webhook payload structure:
@@ -231,6 +237,13 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         if (!event_data) {
             log(LoggerLevel::WARN, "handleWebhookEvent: dropping a delivery for %s events: ShipStation has no %s for "
                 "it", event_type, getResourceName());
+            return;
+        }
+
+        # the store in the address of a delivery can be any store of the account
+        if (store_id && exists event_data.advancedOptions.storeId && event_data.advancedOptions.storeId != store_id) {
+            log(LoggerLevel::ERROR, "handleWebhookEvent: dropping a delivery for %s events: its %s are not of the "
+                "store of the trigger", event_type, getResourceName());
             return;
         }
 
@@ -286,21 +299,28 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     #! Returns the first order or shipment of the resource, or @ref nothing if there is none
     /** @param path the path and the query, from getResourcePath()
 
-        @throw SHIPSTATION-WEBHOOK-ERROR the server of the connection sent the request on to another one
+        @throw SHIPSTATION-WEBHOOK-ERROR the server of the connection sent the request on to another address
     */
     private *hash<auto> fetchResourceData(string path) {
         log(LoggerLevel::DEBUG, "fetchResourceData: fetching the %s of a delivery", getResourceName());
         hash<auto> response = rest.restGet(path);
         checkResponse(response);
-        # the client sends the login only to the server of the connection; no other one can give the data of an event
-        if (response.effective_url.val()
-            && parse_url(response.effective_url).host != parse_url(rest.getUrl()).host) {
-            throw "SHIPSTATION-WEBHOOK-ERROR", "the request was redirected to another server; its answer is ignored";
+        # the client sends the login only to the server of the connection; no other place can give the data of an event
+        if (response.effective_url.val() && ShipStationBaseEventDataProvider::getPlace(response.effective_url)
+            != ShipStationBaseEventDataProvider::getPlace(regex_subst(rest.getUrl(), "/+\\z", "") + path)) {
+            throw "SHIPSTATION-WEBHOOK-ERROR", "the request was redirected to another address; its answer is ignored";
         }
         auto records = ShipStationDateType::convertReply(response.body){getResourceName()};
         if (records.typeCode() == NT_LIST && records[0].typeCode() == NT_HASH) {
             return records[0];
         }
+    }
+
+    #! Returns the scheme, the server, the port and the path of a URL, without the query
+    private static list<auto> getPlace(string url) {
+        hash<UrlInfo> info = parse_url(url);
+        return (info.protocol, info.host.lwr(), info.port ?? (info.protocol == "https" ? 443 : 80),
+            regex_subst(info.path ?? "", "\\?.*\\z", "", RE_MultiLine));
     }
 
     #! Returns event-specific fields from the fetched data

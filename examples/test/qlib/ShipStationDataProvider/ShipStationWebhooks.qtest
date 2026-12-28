@@ -29,6 +29,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         bool any_login;
         #! where each GET request is sent on to
         *string location;
+        #! the store of the orders and shipments; 0 for none
+        int store = 0;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -42,15 +44,17 @@ class ApiHandler inherits AbstractHttpRequestHandler {
                 return makeReply({"success": True});
         }
         read += hdr.path;
-        if (location) {
-            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": location}};
+        if (*string address = remove location) {
+            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": address}};
         }
         if (hdr.path =~ /unknown/) {
             return makeReply({"orders": (), "shipments": (), "total": 0, "page": 1, "pages": 0});
         }
-        return hdr.path =~ /^shipments/
-            ? makeReply({"shipments": ({"shipmentId": 9, "trackingNumber": "T-9"},), "total": 1, "page": 1, "pages": 1})
-            : makeReply({"orders": ({"orderId": 7, "orderNumber": "N-7"},), "total": 1, "page": 1, "pages": 1});
+        hash<auto> more = store ? {"advancedOptions": {"storeId": store}} : {};
+        return hdr.path =~ /shipments/
+            ? makeReply({"shipments": ({"shipmentId": 9, "trackingNumber": "T-9"} + more,), "total": 1, "page": 1,
+                "pages": 1})
+            : makeReply({"orders": ({"orderId": 7, "orderNumber": "N-7"} + more,), "total": 1, "page": 1, "pages": 1});
     }
 
     private hash<HttpResponseInfo> makeReply(hash<auto> body) {
@@ -139,6 +143,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             addTestCase(key + ": the resource of a delivery is read", \readTest(), (key,));
             addTestCase(key + ": any other address is refused", \refusedTest(), (key,));
             addTestCase(key + ": redirects", \redirectTest(), (key,));
+            addTestCase(key + ": the events of one store", \storeTest(), (key,));
             addTestCase(key + ": deliveries without an event", \noEventTest(), (key,));
         }
         set_return_value(main());
@@ -156,14 +161,14 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         webhook_server.stop();
     }
 
-    private startTrigger(string type) {
+    private startTrigger(string type, *int store) {
         self.type = type;
         resource = type =~ /SHIP/ ? "shipments" : "orders";
         provider = Triggers{type}.newObject(new ShipStationRestClient::ShipStationRestClientIo({
             "api_key": "invented-key",
             "api_secret": "invented-secret",
             "url": url,
-        }));
+        }), store ? {"store_id": store} : NOTHING);
         log = new MemoryAppender();
         Logger logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
@@ -172,6 +177,7 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         provider.registerObserver(observer);
         provider.observersReady();
         api.read = other.read = ();
+        api.store = 0;
         remove api.location;
     }
 
@@ -299,8 +305,43 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         assertEq(1, other.read.size());
         assertFalse(other.any_login, "the login is sent only to the server of the connection");
         assertEq((), observer.events, "the answer of the other server is not used");
-        assertRegex("redirected to another server", log.text);
+        assertRegex("redirected to another address", log.text);
         assertEq(-1, log.text.find("invented"), log.text);
+
+        # another path of the same server, or another port of the same host
+        HttpServer third(<HttpServerOptionInfo>{});
+        on_exit third.stop();
+        foreach string address in ((url + "/moved/" + resource, start(third, other) + "/" + resource)) {
+            api.location = address;
+            deliver("https://ssapi.shipstation.com/" + resource);
+        }
+        assertEq((), observer.events);
+        assertEq(3, (log.text =~ x/(redirected to another address)/g).size(), log.text);
+
+        # the same address with another query is right
+        api.location = url + "/" + resource + "?page=1";
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(1, observer.events.size(), log.text);
+    }
+
+    #! A trigger for one store has only events of this store
+    storeTest(string type) {
+        startTrigger(type, 12);
+        on_exit provider.stopEvents();
+
+        api.store = 99;
+        deliver("https://ssapi.shipstation.com/" + resource + "?storeID=99");
+        assertEq((), observer.events);
+        assertRegex("not of the store of the trigger", log.text);
+
+        api.store = 12;
+        deliver("https://ssapi.shipstation.com/" + resource + "?storeID=12");
+        assertEq(1, observer.events.size(), log.text);
+
+        # an answer without the store
+        api.store = 0;
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(2, observer.events.size(), log.text);
     }
 
     noEventTest(string type) {
@@ -321,6 +362,14 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         }
         assertEq(1, api.read.size());
         assertEq((), observer.events);
+        assertEq(-1, log.text.find("4711"), log.text);
+
+        # a callback gets whatever a body has
+        foreach auto value in ((NOTHING, NULL, (1, "4711"), "4711", 7, True)) {
+            webhook.config.callback(value);
+        }
+        assertEq(6, (log.text =~ x/(it is not a JSON object)/g).size(), log.text);
+        assertEq(1, api.read.size());
         assertEq(-1, log.text.find("4711"), log.text);
 
         # the type can be missing
