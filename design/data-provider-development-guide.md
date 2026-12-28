@@ -1183,7 +1183,8 @@ webhook_info = DataProvider::DataProviderWebhook::createWebhook({
 
 The callback then gets `{"hdr": {<the named headers, in lower case>}, "body": <the bytes>}` once for each request:
 
-- verify the signature with `WebhookSignature::verify()` before the body is parsed, and drop a delivery that has no signature, no raw body, or a wrong signature
+- verify the signature before the body is parsed, and drop a delivery that has no signature, no raw body, or a wrong signature: `WebhookDelivery::getSignedJson()` does this for a service that signs the body with a shared secret, and returns the parsed object or the reason for the log; use `WebhookSignature::verify()` directly only for another form (ex: a signature that covers a time too)
+- make a new secret for each webhook with `WebhookDelivery::makeSecret()` if the service takes one
 - drop a delivery if there is no secret yet; a delivery that cannot be verified is not an event
 - log why a delivery is dropped, without the signature and the body
 - an infrastructure that does not know the key delivers the parsed body as before; the callback finds no raw body and drops it
@@ -1192,7 +1193,7 @@ The infrastructure decides which headers it hands over: it can have a fixed list
 
 A field `action` in the message of a service is the service's own data. An infrastructure that serves webhooks with a `RestHandler` must return `False` in `RestHandler::usesActionArgument()`; the handler takes the field as the name of a REST method otherwise.
 
-**Reference implementation:** `GitHubBaseEventDataProvider.qc`; the test `examples/test/qlib/DataProvider/SignedWebhooks.qtest` covers all modules with such a trigger.
+**Reference implementations:** `LinearBaseEventDataProvider.qc` (with `WebhookDelivery`) and `GitHubBaseEventDataProvider.qc`. Add a trigger that uses `WebhookDelivery` to the table of `examples/test/qlib/DataProvider/WebhookDelivery.qtest`; `SignedWebhooks.qtest` there covers the triggers that verify in their own code.
 
 ---
 

@@ -1,0 +1,451 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires LinearRestClient
+%requires LinearDataProvider
+%requires Logger
+%requires json
+
+%exec-class WebhookDeliveryTest
+
+#! The address of the webhook, which knows who may deliver
+const Address = "https://hooks.example.invalid/7f3a9c-random-part";
+
+class FakeLinearClient inherits LinearRestClient::LinearRestClientIo {
+    public {
+        #! the input of each webhook that was registered
+        list<hash<auto>> registered = ();
+        #! raised instead of an answer
+        bool fail;
+        #! what Linear says about the new webhook
+        bool success = True;
+    }
+
+    constructor() : LinearRestClientIo({"token": "fake"}) {
+    }
+
+    hash<auto> graphql(string query, *hash<auto> variables, *hash<auto> hdr) {
+        if (query =~ /mutation CreateWebhook/) {
+            registered += variables.input;
+            if (fail) {
+                throw "TEST-ERROR", "no";
+            }
+            return {"body": {"data": {"webhookCreate": {"success": success, "webhook": {"id": "wh-1"}}}}};
+        }
+        return {"body": {"data": {"webhookDelete": {"success": True}}}};
+    }
+}
+
+#! Counts the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! One trigger, and what its service sends
+class Trigger {
+    public {
+        DelayedObservable provider;
+        EventCounter observer();
+        MemoryAppender log();
+        #! the name of the signature header as the service writes it
+        string header;
+        string encoding = "hex";
+        #! the client, which has what was registered
+        object client;
+    }
+
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+        switch (name) {
+            case "Linear issue created":
+            case "Linear issue updated":
+                client = new FakeLinearClient();
+                header = "Linear-Signature";
+                provider = new LinearDataProvider::LinearIssueEventDataProvider(client,
+                    {"event_type": name =~ /created/ ? "issue-created" : "issue-updated"});
+                break;
+            case "Linear comment created":
+                client = new FakeLinearClient();
+                header = "Linear-Signature";
+                provider = new LinearDataProvider::LinearCommentEventDataProvider(client);
+                break;
+        }
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(provider).setLogger(logger);
+        provider.registerObserver(observer);
+    }
+
+    #! Returns the body of a delivery; its bytes are not those that make_json() writes
+    string getBody(int offset_ms = 0) {
+        int now = clock_getmillis() + offset_ms;
+        switch (name) {
+            case "Linear issue created":
+                return sprintf("{ \"action\": \"create\",\n  \"type\": \"Issue\", \"webhookTimestamp\": %d, "
+                    "\"data\": {\"id\": \"i-\\u00e4\", \"identifier\": \"ENG-1\", "
+                    "\"title\": \"Note-4711\"} }", now);
+            case "Linear issue updated":
+                return sprintf("{ \"action\": \"update\",\n  \"type\": \"Issue\", \"webhookTimestamp\": %d, "
+                    "\"data\": {\"id\": \"i-\\u00e4\", \"identifier\": \"ENG-1\", "
+                    "\"title\": \"Note-4711\"} }", now);
+            case "Linear comment created":
+                return sprintf("{ \"action\": \"create\",\n  \"type\": \"Comment\", \"webhookTimestamp\": %d, "
+                    "\"data\": {\"id\": \"c-\\u00e4\", \"issue\": {\"identifier\": \"ENG-1\"}, "
+                    "\"body\": \"Note-4711\"} }", now);
+        }
+        throw "TEST-ERROR", name;
+    }
+
+    #! Returns the secret that the service has for the current webhook
+    string getSecret() {
+        return client.registered.last().secret;
+    }
+
+    #! Returns the headers of a delivery as the service writes them
+    hash<string, string> sign(string body, *string secret) {
+        return {header: WebhookSignature::sign(secret ?? getSecret(), body, "sha256", encoding)};
+    }
+}
+
+#! Hands each request to the callback of the webhook, with the headers that were asked for and the body as it arrived
+class WebhookHandler inherits AbstractHttpRequestHandler {
+    private {
+        code deliver;
+    }
+
+    constructor(code deliver) {
+        self.deliver = deliver;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        deliver(hdr, body ?? "");
+        return makeResponse(200, "");
+    }
+}
+
+#! The triggers use a delivery only if their service has signed it
+class WebhookDeliveryTest inherits QUnit::Test {
+    private {
+        const Triggers = (
+            "Linear issue created",
+            "Linear issue updated",
+            "Linear comment created",
+        );
+
+        #! What the module asked the infrastructure for
+        *hash<auto> config;
+
+        #! Called when a webhook exists and the module has not registered it with the service yet
+        *code created;
+    }
+
+    constructor() : Test("WebhookDelivery test", "1.0") {
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            config = asked;
+            if (created) {
+                created();
+            }
+            return {"url": Address, "ctx": 1};
+        }, sub (hash<auto> info) {
+            remove config;
+        });
+        foreach string name in (Triggers) {
+            addTestCase(name + ": a signed delivery is an event", \signedTest(), (name,));
+            addTestCase(name + ": a delivery that is not signed by the service is refused", \refusedTest(), (name,));
+            addTestCase(name + ": the parsed body alone is refused", \parsedTest(), (name,));
+            addTestCase(name + ": each webhook has a secret of its own", \secretTest(), (name,));
+            addTestCase(name + ": nothing is accepted while no webhook is registered", \unregisteredTest(), (name,));
+            addTestCase(name + ": deliveries while the trigger restarts", \restartTest(), (name,));
+            addTestCase(name + ": requests of the service's form over HTTP", \wireTest(), (name,));
+        }
+        foreach string name in (Triggers[0..2]) {
+            addTestCase(name + ": a delivery of another time is refused", \timeTest(), (name,));
+            addTestCase(name + ": Linear does not make the webhook", \noSuccessTest(), (name,));
+        }
+        set_return_value(main());
+    }
+
+    #! Delivers a request as an infrastructure does that knows the key, or as one that does not
+    private deliver(data body, hash<string, string> request_headers, bool knows_key = True) {
+        *hash<string, bool> asked = map {$1.lwr(): True}, config.signature_headers;
+        if (!knows_key || !asked) {
+            config.callback(parse_json(body.toString()));
+            return;
+        }
+        hash<string, string> hdr = map {$1.key.lwr(): $1.value}, request_headers.pairIterator(), asked{$1.key.lwr()};
+        config.callback({"hdr": hdr, "body": body});
+    }
+
+    signedTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body) + {"Authorization": "Bearer other"});
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+        deliver(binary(body), trigger.sign(body));
+        assertEq(2, trigger.observer.events.size(), trigger.log.text);
+        # the spelling of the header does not matter, also if the infrastructure keeps it
+        config.callback({"hdr": {trigger.header.upr(): trigger.sign(body).firstValue()}, "body": body});
+        assertEq(3, trigger.observer.events.size(), trigger.log.text);
+        assertEq(trigger.observer.events[0], trigger.observer.events[1]);
+        assertEq(parse_json(body), trigger.observer.events[0]);
+        # neither the address nor the secret is logged
+        assertEq(-1, trigger.log.text.find("7f3a9c"), trigger.log.text);
+        assertEq(-1, trigger.log.text.find(trigger.getSecret()));
+    }
+
+    refusedTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = trigger.getBody();
+        hash<string, string> hdr = trigger.sign(body);
+        string header = trigger.header;
+        # the same content in other bytes
+        deliver(make_json(parse_json(body)), hdr);
+        # no signature, an empty one, and some that are none
+        deliver(body, {});
+        deliver(body, {header: ""});
+        deliver(body, {header: "no-signature-9417"});
+        deliver(body, {header: hdr{header} + "0"});
+        deliver(body, {header: "sha256=" + hdr{header}});
+        # one of another body, and one with another secret
+        deliver(body, trigger.sign(body + " "));
+        deliver(body, trigger.sign(body, "other"));
+        # one in another header
+        deliver(body, {"X-Hub-Signature-256": hdr{header}});
+        assertEq((), trigger.observer.events);
+        assertEq(9, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        assertEq(-1, trigger.log.text.find("no-signature-9417"));
+        assertEq(-1, trigger.log.text.find(hdr{header}));
+        assertEq(-1, trigger.log.text.find("ENG-1"));
+        assertEq(-1, trigger.log.text.find("Note-4711"));
+        assertRegex("restart the trigger", trigger.log.text, "the log says what to do");
+
+        # signed bodies that are no JSON object
+        foreach string bad in (("{", "[1]", "null", "7", "")) {
+            deliver(bad, trigger.sign(bad));
+        }
+        assertEq((), trigger.observer.events);
+
+        # the right one is taken after that
+        deliver(body, hdr);
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    parsedTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body), False);
+        # a parsed body beside the right header
+        config.callback({"hdr": trigger.sign(body), "body": parse_json(body)});
+        assertEq((), trigger.observer.events);
+        assertEq(2, (trigger.log.text =~ x/(raw body is not available)/g).size(), trigger.log.text);
+    }
+
+    secretTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        string first = trigger.getSecret();
+        assertRegex("^[0-9a-f]{64}$", first);
+        assertEq((trigger.header.lwr(),), config.signature_headers);
+        trigger.provider.stopEvents();
+
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+        assertNeq(first, trigger.getSecret());
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body, first));
+        assertEq((), trigger.observer.events, "the secret of the last webhook is not accepted any more");
+        deliver(body, trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    unregisteredTest(string name) {
+        Trigger trigger(name);
+        string body = trigger.getBody();
+        int deliveries = 0;
+        created = sub () {
+            # nobody has a secret yet: a signature with an empty one is not right either
+            deliver(body, trigger.sign(body, ""));
+            deliver(body, {});
+            deliveries += 2;
+        };
+        on_exit remove created;
+        trigger.provider.observersReady();
+        assertEq(2, deliveries);
+        *hash<auto> old = config;
+        trigger.provider.stopEvents();
+        old.callback({"hdr": trigger.sign(body), "body": body});
+        assertEq((), trigger.observer.events);
+
+        # a registration that fails leaves no webhook and no secret behind
+        remove created;
+        trigger.client.fail = True;
+        created = sub () { old = config; };
+        assertThrows("TEST-ERROR", \trigger.provider.observersReady());
+        assertNothing(config);
+        old.callback({"hdr": trigger.sign(body), "body": body});
+        assertEq((), trigger.observer.events);
+        assertRegex("while the webhook was not registered", trigger.log.text);
+    }
+
+    #! sends what the service sends to a server on this host
+    wireTest(string name) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("webhook", new WebhookHandler(sub (hash<auto> hdr, data body) {
+            hash<string, bool> asked = map {$1.lwr(): True}, config.signature_headers;
+            config.callback({"hdr": (map {$1.key: $1.value}, hdr.pairIterator(), asked{$1.key}), "body": body});
+        }));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": 30s, "connect_timeout": 30s});
+
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+        string body = trigger.getBody();
+        # the other headers that the services send
+        hash<auto> hdr = name =~ /Linear/ ? {
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "Linear-Webhook",
+            "Linear-Delivery": "234d1a4e-b617-4388-90fe-adc3633d6b72",
+            "Linear-Event": name =~ /comment/ ? "Comment" : "Issue",
+        } : {
+            "Content-Type": "application/json",
+            "User-Agent": "WooCommerce/9.4.2 Hookshot (WordPress/6.7)",
+            "X-WC-Webhook-Source": "https://shop.example.invalid/",
+            "X-WC-Webhook-Topic": name =~ /payment/ ? "action.woocommerce_payment_complete" : "order.created",
+            "X-WC-Webhook-Resource": name =~ /payment/ ? "action" : "order",
+            "X-WC-Webhook-Event": name =~ /payment/ ? "woocommerce_payment_complete" : "created",
+            "X-WC-Webhook-ID": "42",
+            "X-WC-Webhook-Delivery-ID": "9d2c0b5e4da9e57ffd5ca78f9655dd96",
+        };
+        # with another secret, and without a signature
+        string forged = trigger.sign(body, "other").firstValue();
+        client.post("/7f3a9c", body, hdr + {trigger.header: forged});
+        client.post("/7f3a9c", body, hdr);
+        assertEq((), trigger.observer.events);
+        assertEq(2, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        foreach string text in ((forged, "Note-4711", "ENG-1", "7f3a9c", trigger.getSecret())) {
+            assertEq(-1, trigger.log.text.find(text), text);
+        }
+        client.post("/7f3a9c", body, hdr + trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    restartTest(string name) {
+        Trigger trigger(name);
+        string body = trigger.getBody();
+        hash<string, string> forged = trigger.sign(body, "other");
+        # the callbacks of all webhooks of the trigger, as a delivery can be on its way when its webhook is deleted
+        list<code> callbacks = ();
+        Counter started(2);
+        Counter done(2);
+        bool stop;
+        list<string> errors = ();
+        code sender = sub () {
+            on_exit done.dec();
+            started.dec();
+            while (!stop) {
+                try {
+                    map $1({"hdr": forged, "body": body}), callbacks;
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex.err;
+                    break;
+                }
+            }
+        };
+        background sender();
+        background sender();
+        started.waitForZero();
+        for (int i = 0; i < 20; ++i) {
+            trigger.provider.observersReady();
+            callbacks += config.callback;
+            trigger.provider.stopEvents();
+        }
+        stop = True;
+        done.waitForZero();
+        assertEq((), errors);
+        assertEq((), trigger.observer.events);
+        assertEq(20, (map {$1.secret: True}, trigger.client.registered).size(), "each webhook had its own secret");
+    }
+
+    noSuccessTest(string name) {
+        Trigger trigger(name);
+        trigger.client.success = False;
+        *hash<auto> old;
+        created = sub () { old = config; };
+        on_exit remove created;
+        assertThrows("LINEAR-WEBHOOK-ERROR", \trigger.provider.observersReady());
+        assertNothing(config);
+        string body = trigger.getBody();
+        old.callback({"hdr": trigger.sign(body), "body": body});
+        assertEq((), trigger.observer.events);
+    }
+
+    timeTest(string name) {
+        Trigger trigger(name);
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        foreach int offset in ((-301000, 360000)) {
+            string body = trigger.getBody(offset);
+            deliver(body, trigger.sign(body));
+        }
+        # without a time, and with one that is none
+        string no_time = replace(trigger.getBody(), "webhookTimestamp", "other");
+        deliver(no_time, trigger.sign(no_time));
+        string text_time = regex_subst(trigger.getBody(), "\"webhookTimestamp\": ([0-9]+)",
+            "\"webhookTimestamp\": \"$1\"");
+        deliver(text_time, trigger.sign(text_time));
+        assertEq((), trigger.observer.events);
+        assertEq(4, (trigger.log.text =~ x/(check the clock of this server)/g).size(), trigger.log.text);
+
+        # within the time
+        string body = trigger.getBody(-200000);
+        deliver(body, trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+}

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.70
+%requires(reexport) DataProvider >= 3.71
 %requires Logger >= 1.7
 %requires(reexport) LinearRestClient
 # masks the request and response data in debug output
@@ -39,7 +39,7 @@
 module LinearDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Linear issue tracking services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -852,6 +852,11 @@ printf("Created issue: %s\n", issue.identifier);
     @endcode
 
     @section lineardataproviderrelnotes Release Notes
+
+    @subsection lineardataproviderv1_7 LinearDataProvider v1.7
+    - the triggers check the signature and the time of each delivery: a delivery that Linear did not sign with the
+      secret of the webhook, which is new each time a trigger starts, or that was not sent within five minutes, is
+      refused and logged
 
     @subsection lineardataproviderv1_6 LinearDataProvider v1.6
     - the triggers for issues watch the team of their form; before, they always watched all public teams

@@ -32,7 +32,7 @@ public const EVENT_ISSUE_CREATED = "issue-created";
 public const EVENT_ISSUE_UPDATED = "issue-updated";
 
 #! Linear issue event data provider - watches for new and updated issues via webhooks
-public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataProvider::DelayedObservable {
+public class LinearIssueEventDataProvider inherits LinearBaseEventDataProvider {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -72,18 +72,12 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
         #! Event type to watch for
         string event_type = EVENT_ISSUE_CREATED;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! Linear webhook ID for cleanup
-        *string linear_webhook_id;
-
         #! Issue data type
         static LinearIssueWebhookEventDataType issueEventDataType();
     }
 
     #! Creates the object from constructor options
-    constructor(*hash<auto> options) : LinearDataProviderBase(options) {
+    constructor(*hash<auto> options) : LinearBaseEventDataProvider(options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions,
             DataProviderDataContextHelper::getOptions(ConstructorOptions, options));
         if (copts.teamId) {
@@ -95,7 +89,7 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
     }
 
     #! Creates the object with a REST client
-    constructor(LinearRestClient::LinearRestClientIo rest, *hash<auto> options) : LinearDataProviderBase(rest) {
+    constructor(LinearRestClient::LinearRestClientIo rest, *hash<auto> options) : LinearBaseEventDataProvider(rest) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions,
             DataProviderDataContextHelper::getOptions(ConstructorOptions, options));
         if (copts.teamId) {
@@ -104,11 +98,6 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
         if (copts.event_type) {
             event_type = copts.event_type;
         }
-    }
-
-    #! Stops observing and deletes the object
-    destructor() {
-        stopEventsIntern();
     }
 
     #! Returns the data provider name
@@ -122,57 +111,12 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
             "issue updated");
     }
 
-    #! Called when all observers have been added to the object
-    observersReady() {
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
-
-        # Determine resource types based on event type
-        list<string> resource_types;
-        if (event_type == EVENT_ISSUE_CREATED) {
-            resource_types = ("Issue",);
-        } else {
-            # EVENT_ISSUE_UPDATED
-            resource_types = ("Issue",);
-        }
-
-        # Register webhook with Linear
-        hash<auto> input = {
-            "url": webhook_info.url,
-            "resourceTypes": resource_types,
-            "label": sprintf("Qorus %s webhook", event_type),
-        };
-        if (teamId) {
-            input.teamId = teamId;
-        } else {
-            # Linear requires either teamId or allPublicTeams
-            input.allPublicTeams = True;
-        }
-
-        try {
-            hash<auto> result = doGraphQL(CreateWebhookMutation, {"input": input});
-            if (!result.webhookCreate.success) {
-                throw "LINEAR-WEBHOOK-ERROR", "Failed to create webhook with Linear";
-            }
-            linear_webhook_id = result.webhookCreate.webhook.id;
-            log(LoggerLevel::INFO, "LinearIssueEventDataProvider: registered webhook %y with Linear (ID: %s)",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
-        } catch (hash<ExceptionInfo> ex) {
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stopEventsIntern();
+    #! Returns what the webhook is registered for
+    private hash<auto> getWebhookScope() {
+        # Linear requires either teamId or allPublicTeams
+        return {
+            "resourceTypes": ("Issue",),
+        } + (teamId ? {"teamId": teamId} : {"allPublicTeams": True});
     }
 
     #! Returns a hash of all supported event types
@@ -222,29 +166,8 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
         return ProviderInfo;
     }
 
-    #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from Linear first
-        if (linear_webhook_id) {
-            try {
-                doGraphQL(DeleteWebhookMutation, {"id": linear_webhook_id});
-                log(LoggerLevel::INFO, "LinearIssueEventDataProvider: deleted Linear webhook %s", linear_webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "LinearIssueEventDataProvider: error deleting Linear webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove linear_webhook_id;
-        }
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
-    }
-
-    #! Handle incoming webhook events from Linear
-    private handleWebhookEvent(hash<auto> payload) {
+    #! Handles the content of a delivery whose signature is right
+    private handleVerifiedEvent(hash<auto> payload) {
         # Check if this is the event type we're watching for
         string action = payload.action;
         string type = payload.type;
@@ -267,7 +190,7 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
             return;
         }
 
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: %s for issue %s", action,
+        log(LoggerLevel::DEBUG, "handleVerifiedEvent: %s for issue %s", action,
             payload.data.identifier ?? "<unknown>");
         notifyObservers(event_type, payload);
     }
