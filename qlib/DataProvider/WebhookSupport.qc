@@ -110,6 +110,10 @@ public class DataProviderWebhook {
         - \c hdr (hash): the named headers that the request has, with their names in lower case
         - \c body (data): the body of the request, not parsed; if the request is compressed, the decompressed body
 
+        If the callback raises an exception, the service should not get a success for the delivery; a service can send
+        such a delivery again, and all of its events are then raised again, so a callback should raise an exception
+        for data that it could not read before it raises the first event.
+
         The callback should return quickly: the infrastructure can answer the service only after the callback has
         returned, and a service that waits too long for the answer can send the same delivery again.
 
@@ -481,6 +485,60 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
             arg.status_message = WebhookDelivery::maskValues(arg.status_message, values);
         }
         throw ex.err, desc, arg ? arg : NOTHING;
+    }
+
+    #! Returns @ref True if a request that failed can succeed when it is made again later
+    /** Some services send only the number of a record, which the callback then reads.  If this fails for a moment, the
+        callback raises an error, so that the service gets no success for the delivery and can send it again; an error
+        that stays the same would only be repeated.
+
+        @par Example:
+        @code{.py}
+try {
+    hash<auto> response = rest.restDoRequestWithOptions("GET", "orders/" + id, NOTHING, NOTHING, {
+        "error_passthru": True,
+        "allow_any_response": True,
+    });
+    if (response.status_code >= 300) {
+        throw "ORDER-ERROR", "the order cannot be read", {"status_code": response.status_code};
+    }
+    order = response.body;
+} catch (hash<ExceptionInfo> ex) {
+    if (WebhookDelivery::isTemporaryError(ex)) {
+        throw "ORDER-WEBHOOK-ERROR", "the order of a delivery could not be read; the service can send it again";
+    }
+    return;
+}
+        @endcode
+
+        @note A REST client that raises an exception for an error answer takes the error from the body, if it has the
+        key \c err there, and such an exception does not have the status.  A callback should therefore ask for the
+        answer as it is and look at the status itself, as in the example.
+
+        @param ex the exception of the request
+        @param status the status of the answer, if it is not in the \c status_code key of the \c arg value
+
+        @return @ref True for an answer with the status 408, 429, or 500 and above, and @ref False for one with
+        another status.  Without a status: @ref True for a timeout and for an error of the HTTP client or of its
+        connection, also if a cause such as a certificate that is not accepted can last; @ref False for any other error,
+        also for a wrong option, URL or header of the request and an answer that is too large
+
+        @since %DataProvider 3.71
+    */
+    static bool isTemporaryError(hash<ExceptionInfo> ex, *int status) {
+        if (!exists status && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+            && ex.arg.status_code.typeCode() == NT_INT) {
+            status = ex.arg.status_code;
+        }
+        if (exists status) {
+            return status == 408 || status == 429 || status >= 500;
+        }
+        # these stay the same
+        if (ex.err =~ /(-OPTION-ERROR|-URL-ERROR|-TOO-LARGE|-REQUEST-HEADER-ERROR|-CREDENTIAL-ORIGIN-ERROR)$/) {
+            return False;
+        }
+        # the errors of the HTTP client, of its connections, of the I/O thread, and of the name of the server
+        return ex.err =~ /^(HTTP|READ-HTTP-|SOCKET-|SSL-|QUIC-|ASYNC-IO-|QOREADDRINFO-)/;
     }
 
     #! Returns the body of a delivery as it arrived

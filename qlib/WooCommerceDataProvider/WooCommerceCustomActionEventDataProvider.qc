@@ -74,6 +74,11 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         try {
             full_data = doGet(sprintf("%s/%d", getEnrichmentResource(), id));
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            # no error for the service: it does not send the delivery again, and it can turn off a webhook whose
+            # deliveries fail
             log(LoggerLevel::ERROR, "handleVerifiedEvent: error enriching %s/%d: %s",
                 getEnrichmentResource(), id, http_get_masked_exception_string(ex));
             return;

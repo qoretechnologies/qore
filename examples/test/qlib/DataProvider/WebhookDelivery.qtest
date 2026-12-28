@@ -31,6 +31,17 @@ sub refuse(hash<auto> body) {
     throw "REST-RESPONSE-ERROR", "HTTP 400 response received", {"status_code": 400, "request_body": make_json(body)};
 }
 
+#! Answers each request with the given status
+class StatusHandler inherits AbstractHttpRequestHandler {
+    public {
+        int code = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": code, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+    }
+}
+
 class FakeLinearClient inherits LinearRestClient::LinearRestClientIo {
     public {
         #! the input of each webhook that was registered
@@ -66,6 +77,8 @@ class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClien
         bool fail;
         #! raised instead of the answer to a GET request
         bool fail_read;
+        #! the code of the exception
+        string read_error = "REST-RESPONSE-ERROR";
     }
 
     constructor() : WooCommerceRestClientIo({
@@ -86,7 +99,7 @@ class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClien
         if (method == "GET") {
             read += path;
             if (fail_read) {
-                throw "REST-RESPONSE-ERROR", "the shop has no such order";
+                throw read_error, "the shop has no such order";
             }
             return answer({"id": 7, "number": "7"});
         }
@@ -265,6 +278,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
         }
         addTestCase("WooCommerce: the test request for a new webhook", \pingTest());
         addTestCase("argument of a custom action", \actionArgumentTest());
+        addTestCase("errors that can be gone later", \temporaryErrorTest());
         set_return_value(main());
     }
 
@@ -555,6 +569,65 @@ class WebhookDeliveryTest inherits QUnit::Test {
         assertEq(8, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
         assertEq((), trigger.observer.events);
     }
+    #! With the errors of both REST clients
+    temporaryErrorTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        StatusHandler handler();
+        server.setDefaultHandler("status", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # nothing listens on a port that a bound socket holds
+        Socket closed();
+        closed.bindINET("127.0.0.1", 0);
+        int closed_port = closed.getSocketInfo().port;
+
+        hash<auto> opts = {"max_request_retries": 0};
+        foreach code<auto(string)> get in ((
+            auto sub (string url) { return (new RestClient({"url": url})).get("status"); },
+            auto sub (string url) { return (new RestClientIo(opts + {"url": url})).restGet("status"); },
+        )) {
+            foreach hash<auto> i in ({"400": False, "401": False, "404": False, "408": True, "422": False, "500": True,
+                "503": True}.pairIterator()) {
+                handler.code = i.key.toInt();
+                try {
+                    get("http://127.0.0.1:" + port);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(i.value, WebhookDelivery::isTemporaryError(ex), i.key + ": " + ex.err);
+                    # a status of its own goes first
+                    assertTrue(WebhookDelivery::isTemporaryError(ex, 429));
+                    assertFalse(WebhookDelivery::isTemporaryError(ex, 404));
+                }
+            }
+            try {
+                get("http://127.0.0.1:" + closed_port);
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(WebhookDelivery::isTemporaryError(ex), ex.err + ": " + ex.desc);
+            }
+        }
+        foreach hash<auto> i in ({"HTTPCLIENT-TIMEOUT": True, "SOCKET-TIMEOUT": True,
+            "QOREADDRINFO-GETINFO-ERROR": True, "RUNTIME-TYPE-ERROR": False, "DESERIALIZATION-ERROR": False,
+            "ASYNC-IO-ERROR": True, "READ-HTTP-CHUNK-ERROR": True, "HTTPCLIENT-OPTION-ERROR": False,
+            "HTTPCLIENT-URL-ERROR": False, "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE": False,
+            "HTTPCLIENT-REQUEST-HEADER-ERROR": False, "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR": False,
+            "HTTPCLIENT-REQUEST-ERROR": True, "PERMISSION-DENIED": False}.pairIterator()) {
+            foreach auto arg in ((NOTHING, "x", {"status_code": "x"}, {"a": 1})) {
+                try {
+                    throw i.key, "invented", arg;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(i.value, WebhookDelivery::isTemporaryError(ex), i.key);
+                }
+            }
+        }
+        # a typed argument without a status
+        try {
+            throw "RUNTIME-TYPE-ERROR", "invented", <DateTimeInfo>{};
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(WebhookDelivery::isTemporaryError(ex));
+        }
+    }
+
     actionArgumentTest() {
         Trigger trigger("WooCommerce payment complete");
         trigger.provider.observersReady();
@@ -585,5 +658,13 @@ class WebhookDeliveryTest inherits QUnit::Test {
         deliver(body, trigger.sign(body));
         assertEq(3, trigger.observer.events.size());
         assertRegex("error enriching orders/7: ", trigger.log.text);
+
+        # the end of the thread or the Program is no error of the shop
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+            trigger.client.read_error = err;
+            assertThrows(err, \deliver(), (body, trigger.sign(body)));
+            assertEq(3, trigger.observer.events.size());
+            assertEq(1, (trigger.log.text =~ x/(error enriching)/g).size(), err);
+        }
     }
 }

@@ -48,6 +48,12 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         #! True if JotForm has the webhook
         bool registered;
+
+        #! True from the stop of the trigger, or from a start that failed, until it is started again
+        bool stopped = False;
+
+        #! The number of times that the trigger was stopped; a delivery that is being processed ends when it changes
+        int stop_count = 0;
     }
 
     private:internal {
@@ -96,6 +102,9 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             "callback": \handleWebhookEvent(),
         });
 
+        # a delivery can come before the answer to the registration
+        stopped = False;
+
         # Register webhook with JotForm
         try {
             form_title = getText(doGet("/form/" + formID).content.title);
@@ -109,6 +118,8 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             log(LoggerLevel::INFO, "%s: registered webhook %y for form %s", self.className(),
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), formID);
         } catch (hash<ExceptionInfo> ex) {
+            stopped = True;
+            ++stop_count;
             list<auto> hidden = (webhook_info.url,);
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
@@ -131,6 +142,14 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
     #! Handles a delivery of the webhook, which can come from anybody who knows its address
     private handleWebhookEvent(auto payload) {
+        # read before the flag: a stop and a new start after it are seen, too
+        int stops = stop_count;
+        if (stopped) {
+            log(LoggerLevel::INFO, "%s: dropping a delivery for form %s: the trigger was stopped", self.className(),
+                formID);
+            return;
+        }
+
         *string id;
         if (payload.typeCode() == NT_HASH) {
             auto number = payload.submissionID ?? payload.submission_id;
@@ -146,10 +165,19 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         *hash<auto> submission;
         try {
-            submission = getHash(doGet("/submission/" + id).content);
+            submission = readSubmission(id);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            # without anything of the answer
             log(LoggerLevel::ERROR, "%s: error reading submission %s of a delivery for form %s: %s", self.className(),
-                id, formID, http_get_masked_exception_string(ex));
+                id, formID, ex.err == "JOTFORM-WEBHOOK-ERROR" ? log_get_masked_exception_desc(ex)
+                : log_get_masked_exception_code(ex));
+            if (DataProvider::WebhookDelivery::isTemporaryError(ex)) {
+                # the service gets no success for the delivery, so that it can send it again
+                throw "JOTFORM-WEBHOOK-ERROR", "the submission of a delivery could not be read from the JotForm API";
+            }
             return;
         }
         if (getText(submission.id) !== id || getText(submission.form_id) !== formID) {
@@ -165,6 +193,12 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             return;
         }
 
+        if (stop_count != stops) {
+            log(LoggerLevel::INFO, "%s: dropping a delivery for form %s: the trigger was stopped while submission %s "
+                "was read", self.className(), formID, id);
+            return;
+        }
+
         notifyObservers(getName(), {
             "submissionID": id,
             "formID": formID,
@@ -175,6 +209,31 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             "answers": getHash(submission.answers),
             "rawRequest": submission,
         });
+    }
+
+    #! Returns a submission from the API
+    /** @param id the number of the submission
+
+        @return the submission, or @ref nothing if the answer has none
+
+        @throw JOTFORM-WEBHOOK-ERROR the answer is an error; the argument has the \c status_code
+    */
+    private *hash<auto> readSubmission(string id) {
+        hash<auto> response = rest.restDoRequestWithOptions("GET", "/submission/" + id, NOTHING, NOTHING, {
+            # the client would raise an error that is in the body of the answer, without the status
+            "error_passthru": True,
+            "allow_any_response": True,
+        });
+        *hash<auto> body = getHash(response.body);
+        int status = response.status_code;
+        # the API also gives the status in the body
+        if (status < 300 && (*string code = getText(body.responseCode))) {
+            status = code.toInt();
+        }
+        if (status >= 300) {
+            throw "JOTFORM-WEBHOOK-ERROR", sprintf("the answer has the status %d", status), {"status_code": status};
+        }
+        return getHash(body.content);
     }
 
     #! Returns a hash as it is, and @ref nothing for any other value
@@ -197,6 +256,10 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
+        # first of all, as deliveries can come until the webhook is deleted
+        stopped = True;
+        ++stop_count;
+
         # Delete webhook from JotForm first
         if (registered) {
             try {

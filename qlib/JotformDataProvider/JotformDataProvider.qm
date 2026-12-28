@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.71
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -444,7 +444,8 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
       more, and JotForm can then delete the next webhook of the form as well; the log has an error that names the lost
       webhooks
     - the triggers take only the number of the submission from a delivery, and read the submission with the JotForm API;
-      a delivery for a submission of another form is refused and logged
+      a delivery for a submission of another form is refused and logged; if the submission cannot be read for a moment,
+      JotForm gets an error instead of a success for the delivery
     - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the
       whole submission; an event for a payment has no currency if JotForm does not give it (before, it was \c "USD"),
       and no status without a transaction

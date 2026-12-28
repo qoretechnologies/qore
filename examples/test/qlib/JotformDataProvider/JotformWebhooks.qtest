@@ -38,12 +38,23 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         *hash<auto> content;
         #! what the server does once instead of the deletion of a webhook: the answer, or no answer
         *code<*hash<HttpResponseInfo>(string)> on_delete;
+        #! the status of the next answer for a submission, if it is an error, and the one in its body
+        *list<int> submission_error;
+        #! the body of that answer, if it is not one of the API
+        *string error_body;
+        #! called once with the next request for a submission
+        *code on_read;
+        #! called once with the next request for the form
+        *code on_form;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         *string path = (hdr.path =~ x/^\/?([^?]*)/)[0];
         requests += hdr.method + " " + path;
         if (path == "form/" + JotformWebhooksTest::Form || path == "form/2") {
+            if (*code call = remove on_form) {
+                call();
+            }
             return makeReply(200, {"id": JotformWebhooksTest::Form, "title": "Contact form"});
         }
         if (path =~ /^form\/2\/webhooks/) {
@@ -84,6 +95,17 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             return makeReply(200, {});
         }
         if (exists (*string id = (path =~ x/^submission\/([0-9]+)$/)[0])) {
+            if (*code c = remove on_read) {
+                c();
+            }
+            if (*list<int> error = remove submission_error) {
+                hash<HttpResponseInfo> reply = makeReply(error[1], "note-4711");
+                reply.code = error[0];
+                if (*string text = remove error_body) {
+                    reply.body = text;
+                }
+                return reply;
+            }
             return submissions{id} ? makeReply(200, submissions{id}) : makeReply(404, "not found");
         }
         return makeReply(404, "not found");
@@ -194,6 +216,9 @@ class JotformWebhooksTest inherits QUnit::Test {
             addTestCase(name + ": the event has the submission of the API", \eventTest(), (name,));
             addTestCase(name + ": a delivery without a submission of the form is refused", \refusedTest(), (name,));
         }
+        addTestCase("a submission that cannot be read for a moment", \temporaryErrorTest());
+        addTestCase("a thread that is cancelled", \cancelTest());
+        addTestCase("a trigger that is stopped", \stopTest());
         addTestCase("the payment of a submission", \paymentTest());
         set_return_value(main());
     }
@@ -513,6 +538,131 @@ class JotformWebhooksTest inherits QUnit::Test {
         # the trigger goes on
         deliver({"submissionID": Submission});
         assertEq(1, observer.events.size());
+    }
+
+    #! JotForm gets an error for the delivery, unless the error stays the same
+    temporaryErrorTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        foreach list<int> error in (((500, 500), (503, 503), (200, 500), (200, 429))) {
+            api.submission_error = error;
+            log.text = "";
+            try {
+                webhook.config.callback({"submissionID": Submission});
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("JOTFORM-WEBHOOK-ERROR", ex.err, ex.desc);
+                assertEq("the submission of a delivery could not be read from the JotForm API", ex.desc);
+                assertNothing(ex.arg);
+            }
+            assertEq(0, observer.events.size());
+            assertRegex("error reading submission " + Submission + " .*: the answer has the status "
+                + (error[0] == 200 ? error[1] : error[0]), log.text);
+            assertEq(-1, log.text.find("note-4711"), log.text);
+            webhook.config.callback({"submissionID": Submission});
+            assertEq(1, observer.events.size());
+            observer.events = ();
+        }
+        foreach list<int> error in (((404, 404), (401, 401), (200, 404))) {
+            api.submission_error = error;
+            webhook.config.callback({"submissionID": Submission});
+            assertEq(0, observer.events.size());
+        }
+
+        # the status decides, whatever the body is
+        foreach string body in (("{\"err\": \"secret-4711\", \"desc\": \"dd\"}", "{\"err\"", "[1]")) {
+            foreach int status in (503, 404) {
+                api.submission_error = (status, status);
+                api.error_body = body;
+                log.text = "";
+                string err = "";
+                try {
+                    webhook.config.callback({"submissionID": Submission});
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq(status == 404 ? "" : "JOTFORM-WEBHOOK-ERROR", err, body);
+                assertEq(0, observer.events.size());
+                assertRegex(": the answer has the status " + status, log.text);
+                assertEq(-1, log.text.find("4711"), log.text);
+            }
+        }
+    }
+
+    #! The caller gets the cancellation
+    stopTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        hash<auto> delivery = {"submissionID": Submission};
+        code callback = webhook.config.callback;
+
+        # while the submission is read; the new start does not take the old delivery
+        foreach bool again in ((False, True)) {
+            log.text = "";
+            api.on_read = sub () {
+                provider.stopEvents();
+                if (again) {
+                    provider.observersReady();
+                }
+            };
+            callback(delivery);
+            assertEq(0, observer.events.size());
+            assertRegex("the trigger was stopped while submission " + Submission, log.text);
+            provider.stopEvents();
+            provider.observersReady();
+        }
+
+        # while the webhook is deleted, and later: nothing is read
+        api.requests = ();
+        log.text = "";
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { callback(delivery); };
+        provider.stopEvents();
+        assertNothing(api.on_delete);
+        callback(delivery);
+        assertEq(0, observer.events.size());
+        assertEq((), (select api.requests, $1 =~ /submission/));
+        assertEq(2, (log.text =~ x/(the trigger was stopped)/g).size(), log.text);
+
+        # a start that fails while a delivery is read, and a delivery after it
+        *hash<ExceptionInfo> error;
+        api.on_read = sub () {
+            api.on_form = sub () { throw "TEST-ERROR", "invented"; };
+            try {
+                provider.observersReady();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        };
+        provider.observersReady();
+        callback = webhook.config.callback;
+        callback(delivery);
+        assertTrue(exists error);
+        assertNothing(api.on_form);
+        callback(delivery);
+        assertEq(0, observer.events.size());
+
+        provider.stopEvents();
+        provider.observersReady();
+        webhook.config.callback(delivery);
+        assertEq(1, observer.events.size());
+    }
+
+    cancelTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        Queue tids();
+        Queue results();
+        api.on_read = sub () { cancel_thread(tids.get(), "test"); };
+        code callback = webhook.config.callback;
+        background sub () {
+            tids.push(gettid());
+            try {
+                callback({"submissionID": Submission});
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                results.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", results.get());
+        assertEq(0, observer.events.size());
     }
 
     paymentTest() {
