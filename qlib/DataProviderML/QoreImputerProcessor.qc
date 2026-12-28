@@ -33,6 +33,7 @@ public namespace DataProviderML {
     NOTHING values in the input records for the selected fields are treated as
     missing values.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -135,12 +136,24 @@ public class QoreImputerProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Retained Imputer instance (fitted on first window)
         *ML::Imputer imputer;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists imputer;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove imputer;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)

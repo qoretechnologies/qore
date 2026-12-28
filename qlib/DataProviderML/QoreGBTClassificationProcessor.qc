@@ -29,6 +29,7 @@ public namespace DataProviderML {
     classification mode to predict class labels by sequentially building trees that
     correct each other's mistakes.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -163,12 +164,24 @@ public class QoreGBTClassificationProcessor inherits AbstractDataProviderMLProce
 
         #! Retained GradientBoostedTrees model instance
         *ML::GradientBoostedTrees model;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists model;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove model;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)

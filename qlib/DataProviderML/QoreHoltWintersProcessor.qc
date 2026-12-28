@@ -31,6 +31,7 @@ public namespace DataProviderML {
 
     Inherits AbstractAnalyticsProcessor with ANALYTICS_MODE_RECORD.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsProcessor {
     public {
@@ -159,10 +160,27 @@ public class QoreHoltWintersProcessor inherits DataProvider::AbstractAnalyticsPr
         hash<string, ML::HoltWinters> hw_models;
 
         #! Per-field accumulator for initial training data
-        hash<string, list<float>> hw_history;
+        hash<string, list<float>> hw_history = {};
+        hash<string, list<float>> flushed_history = {};
 
         #! Per-field fitted status
-        hash<string, bool> hw_fitted;
+        hash<string, bool> hw_fitted = {};
+        hash<string, bool> flushed_fitted = {};
+    }
+
+    private saveRunningStateImpl() {
+        flushed_fitted = hw_fitted;
+        flushed_history = hw_history;
+    }
+
+    private restoreRunningStateImpl() {
+        foreach string field in (fields) {
+            if (!flushed_fitted{field}) {
+                remove hw_models{field};
+            }
+        }
+        hw_fitted = flushed_fitted;
+        hw_history = flushed_history;
     }
 
     #! Creates the object with no options (for data provider navigation)

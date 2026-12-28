@@ -653,6 +653,34 @@ AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("order.price"
         return AbstractDataProviderMLProcessor::convertBulkOutputShape(bulk, shape);
     }
 
+    #! Remember running state only after the flush and its output callback have succeeded
+    flush(code enqueue) {
+        AbstractDataProvider::flush(enqueue);
+        saveProcessorStateImpl();
+    }
+
+    #! The direct record API has the same completion boundary as a pipeline flush
+    *list<auto> flushRecords() {
+        *list<auto> rows = AbstractDataProvider::flushRecords();
+        clearPendingOutputShape();
+        saveProcessorStateImpl();
+        return rows;
+    }
+
+    #! Subclasses save running statistics or remember which models have been fitted
+    private saveProcessorStateImpl() {
+    }
+
+    #! Forget any shape negotiated by the failed run, even for processors without a record buffer
+    private discardPendingImpl() {
+        clearPendingOutputShape();
+        discardWindowImpl();
+    }
+
+    #! Subclasses release pending rows and restore their last completed state
+    private discardWindowImpl() {
+    }
+
     #! Flushes pending records in the negotiated pipeline shape
     private flushImpl(code enqueue) {
         *list<auto> results = flushRecordsImpl();

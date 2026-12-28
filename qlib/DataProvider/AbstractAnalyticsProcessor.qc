@@ -351,19 +351,23 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         hash<string, int> ring_pos;
 
         #! Per-field exact sums of the finite values of the ring buffer
-        hash<string, AnalyticsExactSum> ring_sums;
+        transient hash<string, AnalyticsExactSum> ring_sums;
 
         #! Per-field numbers of the values of the ring buffer that are not finite: keys \c pinf, \c ninf and \c nan
-        hash<string, hash<string, int>> ring_special;
+        transient hash<string, hash<string, int>> ring_special;
 
         #! Whether the ring buffers keep the exact sums of their windows: usesWindowSums(), read at the first value
         *bool ring_sums_used;
 
         #! Per-field total record counts
-        hash<string, int> counts;
+        hash<string, int> counts = {};
 
         #! Per-field window counts (number of completed windows or record events)
-        hash<string, int> window_counts;
+        hash<string, int> window_counts = {};
+
+        #! Counts as of the last completed flush
+        hash<string, int> flushed_counts = {};
+        hash<string, int> flushed_window_counts = {};
 
         #! Preferred shape for pending flush output
         DataProviderShape pending_output_shape = DataProviderShape::RowRecords;
@@ -436,6 +440,8 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
             counts{field} = 0;
             window_counts{field} = 0;
         }
+        flushed_counts = counts;
+        flushed_window_counts = window_counts;
         configured = True;
     }
 
@@ -595,9 +601,21 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
 
     #! Returns the statistics of the ring buffer of a field
     /** The same statistics as getListWindowStats() of the values of the ring buffer, at a cost that does not depend
-        on the window size
+        on the window size after the first read following deserialization
     */
     private hash<AnalyticsWindowStats> getRingStats(string field) {
+        if (!exists ring_sums_used) {
+            ring_sums_used = usesWindowSums();
+        }
+        if (ring_sums_used && !ring_sums{field}) {
+            ring_sums{field} = new AnalyticsExactSum();
+            ring_special{field} = {"pinf": 0, "ninf": 0, "nan": 0};
+            # The private accumulator and special counts are derived from the serialized ring.
+            # Rebuild them once before reading the first statistics after deserialization.
+            foreach float v in (ring_vals{field}) {
+                AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field}, v, 1);
+            }
+        }
         int n = ring_vals{field}.lsize();
         if (!n) {
             return <AnalyticsWindowStats>{};
@@ -620,13 +638,6 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         (usesWindowSums())
     */
     private addRingValue(string field, float value) {
-        if (!exists ring_sums_used) {
-            ring_sums_used = usesWindowSums();
-        }
-        if (ring_sums_used && !ring_sums{field}) {
-            ring_sums{field} = new AnalyticsExactSum();
-            ring_special{field} = {"pinf": 0, "ninf": 0, "nan": 0};
-        }
         int n = ring_vals{field}.lsize();
         if (n < window_size) {
             push ring_vals{field}, value;
@@ -731,10 +742,38 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         return events ? events : NOTHING;
     }
 
+    #! Save the state that continues across complete windows, once per flush
+    private saveWindowState() {
+        flushed_counts = counts;
+        flushed_window_counts = window_counts;
+        saveRunningStateImpl();
+    }
+
+    #! Subclasses with running statistics save them here
+    private saveRunningStateImpl() {
+    }
+
+    #! Restore the running statistics saved by saveRunningStateImpl()
+    private restoreRunningStateImpl() {
+    }
+
+    #! Drop partial windows without analyzing them or emitting events
+    private discardPendingImpl() {
+        foreach string field in (fields) {
+            buffers{field} = ();
+            clearRing(field);
+        }
+        counts = flushed_counts;
+        window_counts = flushed_window_counts;
+        clearPendingOutputShape();
+        restoreRunningStateImpl();
+    }
+
     #! Flushes any remaining buffered data as row records for direct callers
     private *list<auto> flushRecordsImpl() {
         *list<auto> events = buildFlushRows();
         clearPendingOutputShape();
+        saveWindowState();
         return events;
     }
 
@@ -744,6 +783,7 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         DataProviderShape output_shape = pending_output_shape;
         clearPendingOutputShape();
         AbstractDataProcessor::emitRecordListShape(events, output_shape, enqueue);
+        saveWindowState();
     }
 
     #! Processes records in a given bulk shape

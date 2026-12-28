@@ -29,6 +29,7 @@ public namespace DataProviderML {
     assign each record to a cluster centroid. Supports online learning:
     the first window fits the model, subsequent windows update it incrementally.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -145,6 +146,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Retained KMeans instance for online learning
         *ML::KMeans kmeans;
+        *ML::KMeans model_at_flush;
 
         #! Accumulated records
         list<hash<auto>> buffer;
@@ -163,6 +165,26 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Whether configured
         bool configured = False;
+    }
+
+    #! Keep the previous model until its replacement has successfully fitted
+    private fitOrUpdate(list<list<float>> matrix) {
+        if (kmeans && online) {
+            kmeans.updateMatrix(matrix);
+        } else {
+            auto candidate = new ML::KMeans({"k": k});
+            candidate.fitMatrix(matrix);
+            kmeans = candidate;
+        }
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = kmeans;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        kmeans = model_at_flush;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -346,16 +368,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
             push matrix, row;
         }
 
-        # fit or update the model
-        if (!kmeans) {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        } else if (online) {
-            kmeans.updateMatrix(matrix);
-        } else {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        }
+        fitOrUpdate(matrix);
 
         # predict cluster assignments
         list<hash<ML::KMeansResult>> predictions = kmeans.predictMatrix(matrix);
@@ -456,15 +469,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
     #! Processes a full DataFrame window with native dense column output
     private auto processSingleWindowDataFrameResult(auto records, DataProvider::DataProviderShape shape,
             list<list<float>> matrix, int count) {
-        if (!kmeans) {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        } else if (online) {
-            kmeans.updateMatrix(matrix);
-        } else {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        }
+        fitOrUpdate(matrix);
 
         hash<auto> predictions = kmeans.predictMatrixColumns(matrix, {
             "include_centroid_distances": include_centroid_distances,
@@ -521,15 +526,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
 
     #! Appends one matrix window to a hash-of-lists event result
     private appendMatrixWindowEventResult(reference<hash<auto>> result, list<list<float>> matrix) {
-        if (!kmeans) {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        } else if (online) {
-            kmeans.updateMatrix(matrix);
-        } else {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        }
+        fitOrUpdate(matrix);
 
         list<hash<ML::KMeansResult>> predictions = kmeans.predictMatrix(matrix);
         # the values are named as the fields are written
@@ -550,15 +547,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
     #! Appends one matrix window to a flat DataFrame result
     private appendMatrixWindowDataFrameResult(reference<hash<auto>> result, list<list<float>> matrix, int offset,
             bool copy_input_fields) {
-        if (!kmeans) {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        } else if (online) {
-            kmeans.updateMatrix(matrix);
-        } else {
-            kmeans = new ML::KMeans({"k": k});
-            kmeans.fitMatrix(matrix);
-        }
+        fitOrUpdate(matrix);
 
         list<hash<ML::KMeansResult>> predictions = kmeans.predictMatrix(matrix);
         for (int i = 0; i < matrix.lsize(); ++i) {

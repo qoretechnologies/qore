@@ -28,6 +28,7 @@ public namespace DataProviderML {
 /** Accumulates records in windows and uses the ML::DecisionTree algorithm in classification
     mode to predict class labels for each record by learning decision rules from the data.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -129,12 +130,24 @@ public class QoreDecisionTreeClassificationProcessor inherits AbstractDataProvid
 
         #! Retained DecisionTree model instance
         *ML::DecisionTree model;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists model;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove model;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)
