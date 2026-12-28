@@ -39,6 +39,28 @@ class NoLineNumbers inherits DataLineIterator {
     }
 }
 
+#! A Qore-language subclass of a line iterator that keeps the number of the last line after the end
+class KeepsLineNumber inherits DataLineIterator {
+    private {
+        int line;
+    }
+
+    constructor(string data) : DataLineIterator(data) {
+    }
+
+    bool next() {
+        bool rv = DataLineIterator::next();
+        if (rv) {
+            ++line;
+        }
+        return rv;
+    }
+
+    int index() {
+        return line;
+    }
+}
+
 #! Tests the fields of quoted text split by AbstractLineIterator::getSplitLine() and the split() APIs
 /** RFC 4180 CSV data escapes a quote in a quoted field by doubling it, and a quoted field can contain line breaks,
     which are kept as they are in the data
@@ -166,7 +188,8 @@ class QuotedFieldsTest inherits QUnit::Test {
             f.write(i[0]);
             f.close();
             foreach AbstractLineIterator it in ((new DataLineIterator(i[0]), new FileLineIterator(path),
-                    new InputStreamLineIterator(new StringInputStream(i[0])), new CountingLines(i[0]))) {
+                    new InputStreamLineIterator(new StringInputStream(i[0])), new CountingLines(i[0]),
+                    new KeepsLineNumber(i[0]))) {
                 assertEq(("SPLIT-ERROR", expected), getError(it), sprintf("%y: %s", i[0], it.className()));
             }
             assertEq(("SPLIT-ERROR", desc), getError(new NoLineNumbers(i[0])), sprintf("%y: no line numbers", i[0]));
