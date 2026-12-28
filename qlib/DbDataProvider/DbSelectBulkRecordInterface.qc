@@ -135,7 +135,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     /** @return the record type of the query results
     */
     *hash<string, AbstractDataField> getRecordType() {
-        return DbDataProvider::getRecordTypeFromDescribeHash(stmt.describe());
+        return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
     }
 
     #! Releases an implicit transaction as soon as iteration reaches the end

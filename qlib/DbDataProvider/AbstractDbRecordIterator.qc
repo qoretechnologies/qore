@@ -108,7 +108,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     /** @return the record type of the query results
     */
     *hash<string, AbstractDataField> getRecordType() {
-        return DbDataProvider::getRecordTypeFromDescribeHash(stmt.describe());
+        return DbDataProvider::getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
     }
 
     #! Returns the bulk data interface

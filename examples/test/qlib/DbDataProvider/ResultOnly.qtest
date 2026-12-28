@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DbDataProvider
+%requires PgsqlSqlUtilBase
+%requires TableMapper
+%try-module dbitest
+%define NoDbiTest
+%endtry
+%exec-class ResultOnlyTest
+
+class ResultOnlyTest inherits QUnit::Test {
+    private {
+        const Options = {"sql": "select id, val from t"};
+    }
+
+    constructor() : Test("ResultOnlyTest", "1.0", \ARGV) {
+%ifdef NoDbiTest
+        addTestCase("dbitest unavailable", sub () { testSkip("requires dbitest"); });
+%else
+        addTestCase("provider", \providerTest());
+        addTestCase("record iterator", \iteratorTest());
+        addTestCase("bulk iterator", \bulkTest());
+        addTestCase("raw mapper", \rawTest());
+        addTestCase("raw mapper reads without prepared metadata", \rawReadTest());
+        addTestCase("table mapper", \tableTest());
+%endif
+        set_return_value(main());
+    }
+
+    private Datasource database(string driver = "dbitestresultonly") {
+        Datasource ds({"type": driver, "db": "d"});
+        ds.open();
+        return ds;
+    }
+
+    private refused(Datasource ds, code call, bool iterator = True) {
+        try {
+            call();
+            fail("expected a metadata error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SQLSTATEMENT-DESCRIBE-ERROR", ex.err);
+            assertEq(iterator, ex.desc =~ /first read/);
+        }
+        assertEq(0, ds.getOption("bulk-load-stats").stmt_execs);
+    }
+
+    private providerTest() {
+        Datasource ds = database();
+        DbDataProvider provider(new PgsqlSqlUtilBase::PgsqlDatabase(ds));
+        refused(ds, sub () { provider.getRecordType(Options); });
+        assertFalse(ds.currentThreadInTransaction());
+    }
+
+    private iteratorTest() {
+        Datasource ds = database();
+        DbSelectRecordIterator iter(ds, NOTHING, Options);
+        refused(ds, \iter.getRecordType());
+        assertTrue(iter.next());
+        assertEq(("id", "val"), sort(keys iter.getRecordType()));
+        assertEq(1, ds.getOption("bulk-load-stats").stmt_execs);
+    }
+
+    private bulkTest() {
+        Datasource ds = database();
+        DbSelectBulkRecordInterface bulk(1, ds, NOTHING, Options);
+        refused(ds, \bulk.getRecordType());
+        assertTrue(exists bulk.getValue().id);
+        assertEq(("id", "val"), sort(keys bulk.getRecordType()));
+        assertEq(1, ds.getOption("bulk-load-stats").stmt_execs);
+    }
+
+    private rawTest() {
+        Datasource ds = database();
+        refused(ds, sub () { RawSqlStatementOutboundMapper::getStaticInputRecord(ds, Options.sql); }, False);
+        assertFalse(ds.currentThreadInTransaction());
+    }
+
+    private rawReadTest() {
+        assertEq(readRows("dbitest"), readRows("dbitestresultonly"));
+        Datasource ds = database();
+        try {
+            RawSqlStatementOutboundMapper mapper(ds, Options.sql, NOTHING, {"seq": "id"}, {"select_block": -1});
+            fail("expected a select_block error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MAP-ERROR", ex.err);
+            assertRegex("select_block", ex.desc);
+        }
+        assertEq(0, ds.getOption("bulk-load-stats").stmt_execs);
+    }
+
+    private int executions(Datasource ds) {
+        hash<auto> stats = ds.getOption("bulk-load-stats");
+        return stats.stmt_execs - stats.stmt_exec_describes;
+    }
+
+    private list<auto> readRows(string driver) {
+        Datasource ds = database(driver);
+        list<auto> logged;
+        RawSqlStatementOutboundMapper mapper(ds, Options.sql, NOTHING, {"seq": "id", "text": "val"},
+            {"input_log": sub (hash<auto> rec) { push logged, rec; }});
+        on_exit mapper.rollback();
+        assertEq(0, executions(ds));
+        SqlStatementMapperIterator iter = mapper.iterator();
+        list<auto> rows;
+        assertTrue(iter.next());
+        push rows, iter.getValue();
+        assertTrue(iter.next());
+        push rows, iter.getValue();
+        assertFalse(iter.next());
+        assertEq(({"seq": 1, "text": "a"}, {"seq": 2, "text": "b"}), rows);
+        assertEq(({"id": 1, "val": "a"}, {"id": 2, "val": "b"}), logged);
+        assertEq(1, executions(ds));
+        return rows;
+    }
+
+    private tableTest() {
+        checkTable("dbitest", 0);
+        checkTable("dbitestresultonly", 1);
+    }
+
+    private checkTable(string driver, int expected) {
+        Datasource ds = database(driver);
+        PgsqlSqlUtilBase::PgsqlTable table(ds, "public.result_only", NOTHING);
+        table.setupTable({"columns": {
+            "id": {"qore_type": Type::Int},
+            "val": {"qore_type": Type::String, "size": 64},
+        }});
+        ds.rollback();
+        ds.setOption("bulk-load-reset", True);
+        assertEq(("id", "val"), sort(keys SqlStatementOutboundMapper::getStaticInputRecord(table)));
+        assertEq(expected, executions(ds));
+        assertFalse(ds.currentThreadInTransaction());
+    }
+}

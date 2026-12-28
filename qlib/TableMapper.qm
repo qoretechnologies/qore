@@ -226,6 +226,8 @@ on_error table1.rollback();
     - values of an input field with the name of the column are checked and converted like all others also if the
       mapping gives the name: they were copied; see @ref mapperv1_13 "Mapper v1.13", which the module requires
       (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
+    - When a driver requires an executed result for metadata, the table mapper executes its generated select
+      and the raw SQL mapper skips input field validation without executing the supplied SQL.
 
     @section tablemapperv1_8 TableMapper v1.8
     - percent signs in the names of fields and in values are given as they are in the texts of exceptions
@@ -2205,11 +2207,22 @@ InboundTableMapperIterator i(input, mapper);
         }
 
         #! returns an input record description from an SQLStatement
-        private static *hash<string, AbstractDataField> getInputRecordFromStmt(AbstractSQLStatement stmt, *hash<auto> input) {
+        private static *hash<string, AbstractDataField> getInputRecordFromStmt(AbstractSQLStatement stmt, *hash<auto> input,
+                bool generated_select = False) {
             # a plain hash of the fields, not a scratch HashDataType: the fields of a lent table's statement are
             # described outside of a tenant build scope, where a domain tenant cannot add fields to a type (qore#9189)
             hash<string, AbstractDataField> input_data;
-            foreach hash<auto> i in (stmt.describe().pairIterator()) {
+            hash<auto> fields;
+            try {
+                fields = stmt.describe();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!generated_select || ex.err != "SQLSTATEMENT-DESCRIBE-ERROR") {
+                    rethrow;
+                }
+                stmt.exec();
+                fields = stmt.describe();
+            }
+            foreach hash<auto> i in (fields.pairIterator()) {
                 # get input column name
                 string key = i.key.lwr();
 
@@ -2367,13 +2380,12 @@ InboundTableMapperIterator i(input, mapper);
 
         #! returns a description of the input record based on @ref Qore::SQL::AbstractSQLStatement::describe()
         static *hash<string, AbstractDataField> getStaticInputRecord(AbstractTable table, *hash<auto> select_hash, *reference<string> sql, *hash<auto> input) {
-            # both AbstractTable::getStatement() and AbstractSQLStatement::describe() implicitly start a transaction,
-            # and we have to ensure that no transaction is started here if one is not already in progress
+            # Release only a transaction opened here.
             bool trans = table.getDatasource().currentThreadInTransaction();
             on_exit if (!trans) table.rollback();
 
             AbstractSQLStatement stmt = table.getStatementNoExec(select_hash, \sql);
-            return AbstractSqlStatementOutboundMapper::getInputRecordFromStmt(stmt, input);
+            return AbstractSqlStatementOutboundMapper::getInputRecordFromStmt(stmt, input, True);
         }
     } # SqlStatementOutboundMapper
 
@@ -2495,7 +2507,15 @@ printf("%Y\n", m.getDataRows());
             m_sql = opts."select";
             m_sqlargs = opts.bind;
 
-            opts.input = getStaticInputRecord(m_ds, m_sql, m_sqlargs);
+            try {
+                opts.input = getStaticInputRecord(m_ds, m_sql, m_sqlargs);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SQLSTATEMENT-DESCRIBE-ERROR") {
+                    rethrow;
+                }
+                # Input fields are optional. Never execute caller SQL for validation.
+                remove opts.input;
+            }
 
             if (opts.info_log) {
                 opts.info_log("Mapper: %s: %y", self.className(), m_sql);
@@ -2510,8 +2530,7 @@ printf("%Y\n", m.getDataRows());
                 SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds,
                     SandboxManager::getImmediateCaller(), "an SQL statement of a mapper");
             }
-            # AbstractSQLStatement::describe() implicitly starts a transaction,
-            # and we have to ensure that no transaction is started here if one is not already in progress
+            # Release only a transaction acquired here for metadata.
             bool trans = ds.currentThreadInTransaction();
             on_exit if (!trans) ds.rollback();
 

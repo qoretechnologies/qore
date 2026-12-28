@@ -300,9 +300,13 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
         if (stat == STMT_IDLE)
             return closeIntern(xsink);
 
-        // issue #2773: execute "exec define" if possible
-        if (stat == STMT_DEFINED && status < STMT_EXECED
-            && qore_dbi_private::get(*priv->ds->getDriver())->hasExecDefine() && !strcmp(action, "describe")) {
+        // Describing a prepared statement must never fall through to execIntern() (qore#10030).
+        if (stat == STMT_DEFINED && status < STMT_EXECED && !strcmp(action, "describe")) {
+            if (!qore_dbi_private::get(*priv->ds->getDriver())->hasExecDefine()) {
+                xsink->raiseException("SQLSTATEMENT-DESCRIBE-ERROR", "the driver cannot describe a prepared "
+                    "statement without executing it");
+                return -1;
+            }
             if (status == STMT_IDLE && str.strlen()) {
                 if (prepareIntern(xsink))
                     return -1;
@@ -316,7 +320,7 @@ int QoreSQLStatement::checkStatus(ExceptionSink* xsink, DBActionHelper& dba, int
                 return -1;
 
             // make sure the statement is closed to IDLE after defining
-            // as the execution above is only suitable for a define/describe
+            // so the metadata request cannot be mistaken for an execution
             dba.markClose();
 
             return defineIntern(xsink);
@@ -743,7 +747,7 @@ int QoreSQLStatement::execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsi
     //printd(5, "QoreSQLStatement::execIntern() this: %p ds: %p: %s\n", this, priv->ds, str.getBuffer());
 
     {
-        // the driver has executed the statement, although it is reported as a query
+        // Metadata requests can start an implicit transaction and are reported as reads.
         qore_ds_private::UnrecordedWork uw(*dsp, !rc && (!dsp->getAutoCommit()
             || qore_dbi_private::get(*priv->ds->getDriver())->commitsInLibrary()));
         stmt_mutation_post(dsp, SQL_STMT_CLASS_READ, rc, xsink);

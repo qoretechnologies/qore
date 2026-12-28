@@ -32,6 +32,7 @@ public class StatementAutocommitTest inherits QUnit::Test {
         }
         addTestCase("the owning thread closes its results when it ends", \threadEnd());
         addTestCase("thread exit after turning off autocommit", \threadEnd(), (True,));
+        addTestCase("a driver with result metadata only requires explicit execution", \resultOnly());
         foreach string driver in (("dbitesttx", "dbitest", "dbitestmanual")) {
             addTestCase(driver + " statement and transaction lifetimes", \lifetime(), (driver,));
             addTestCase(driver + " end after exec", \endTest(), (driver,));
@@ -237,6 +238,23 @@ public class StatementAutocommitTest inherits QUnit::Test {
         assertFalse(stmt.active());
         assertFalse(ds.inTransaction());
         assertFalse(ds.currentThreadInTransaction());
+    }
+
+    resultOnly() {
+        Datasource ds = cast<Datasource>(getDs("dbitestresultonly", "Datasource"));
+        ds.setAutoCommit(True);
+        SQLStatement stmt(ds);
+        on_exit stmt.rollback();
+        assertThrows("SQLSTATEMENT-DESCRIBE-ERROR", \stmt.describe());
+        assertEq(0, ds.getOption("bulk-load-stats").stmt_execs);
+        stmt.prepare("select id from t");
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("SQLSTATEMENT-DESCRIBE-ERROR", \stmt.describe());
+            assertEq(0, ds.getOption("bulk-load-stats").stmt_execs);
+        }
+        stmt.exec();
+        assertTrue(stmt.describe().size() > 0);
+        assertEq(1, ds.getOption("bulk-load-stats").stmt_execs);
     }
 
     describeTest(string driver) {

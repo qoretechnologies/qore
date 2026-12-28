@@ -24,6 +24,14 @@
 
 #! contains all public definitions in the DbDataProvider module
 public namespace DbDataProvider {
+# A metadata query must never run the caller's SQL.
+hash<auto> sub describeRecordColumns(AbstractSQLStatement stmt) {
+    on_error if ($1.err == "SQLSTATEMENT-DESCRIBE-ERROR") {
+        rethrow $1.err, $1.desc + ". The record type is available on the iterator after the first read", $1.arg;
+    }
+    return stmt.describe();
+}
+
 #! The database data provider class, provides tables, views and raw SQL execution as children
 /** The children are:
     - \c exec-sql: executes raw SQL (@ref DbDataProvider::DbExecSqlDataProvider "DbExecSqlDataProvider")
@@ -260,8 +268,7 @@ public class DbDataProvider inherits DbDataProviderBase {
         checkSqlOnConnection("the \"sql\" search option");
         AbstractDatasource ds = getDatabaseObject().getDatasource();
         bool in_trans = ds.currentThreadInTransaction();
-        # a driver can have to execute the statement to describe it: nothing that it changes is kept (qore#9862); a
-        # transaction that the caller already has in progress stays the caller's
+        # Release an implicit transaction acquired for metadata, keeping the caller's transaction (qore#9862).
         on_exit {
             if (!in_trans) {
                 ds.rollback();
@@ -273,7 +280,7 @@ public class DbDataProvider inherits DbDataProviderBase {
         if (search_options.args) {
             stmt.bindArgs(search_options.args);
         }
-        return getRecordTypeFromDescribeHash(stmt.describe());
+        return getRecordTypeFromDescribeHash(describeRecordColumns(stmt));
     }
 
     #! Returns an iterator for zero or more records matching the search options
