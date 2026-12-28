@@ -192,6 +192,9 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             # the elements read count, not those passed on
             "s_reject_all": <ElementCase>{"kind": "num", "label": Select,
                 "value": string sub (int i) { return "0"; }},
+            # the 20 elements that the operator skips are not counted
+            "s_drop_range": <ElementCase>{"kind": "num", "label": "drop operator expression", "stop": 120,
+                "value": string sub (int i) { return (i - 20).toString(); }},
             # the elements of the list that a terminal operator gives
             "s_terminal_list": <ElementCase>{"kind": "ints", "value": n, "label": "take operator expression"},
             # the characters selected from a string are one value
@@ -263,6 +266,8 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "t_count_hash: 200 elements, " + stopped + Map,
             "t_count_chain: 200 elements, " + stopped + Map,
             "t_count_foreach: 150 elements, " + stopped + "foreach loop",
+            # the statement gets no element, so the operator's check stops it
+            "t_count_foreach_none: 200 elements, " + stopped + Select,
             # 250 elements of the first run, and 100 of the second one
             "t_count_again: 350 elements, " + stopped + Map,
             "t_count_fold_again: 348 elements, " + stopped + Fold,
