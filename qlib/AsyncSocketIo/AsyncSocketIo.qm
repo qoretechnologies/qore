@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.6";
+    version = "3.7";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,11 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_7 AsyncSocketIo 3.7
+    - added the \a started argument to
+      @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()", with
+      which another thread can end the wait
 
     @subsection asyncsocketio_3_6 AsyncSocketIo 3.6
     - added @ref AsyncSocketIo::AbstractStreamContext::getBufferedBytes() "AbstractStreamContext::getBufferedBytes()",

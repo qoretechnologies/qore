@@ -516,9 +516,9 @@
     @endparblock
 
     @par Waiting in an Asynchronous I/O Callback
-    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
-    @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
-    functional domain and lets the callback wait while only the named thread's flushes skip it
+    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" and @ref Qore::AsyncIoController::onCallbackWorker() "onCallbackWorker()"
+    report whether the caller is in a callback that a flush waits for or occupies a callback worker, and @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback()"
+    (\c THREAD_CONTROL functional domain) lets the callback wait while only the named thread's flushes skip it
     (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
 
     @par HTTP Server Fast Routes

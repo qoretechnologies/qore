@@ -628,6 +628,62 @@ class HttpClientDeferringLogger inherits Logger::LoggerWrapper {
     }
 }
 
+#! The waits of requests for the candidates of their connection races, which a closing manager can end; module-private
+/** The end of such a wait is delivered by a callback worker of the I/O controller, so a callback worker that closes the
+    manager, and waits for its requests to leave it, ends their waits first
+*/
+class HttpClientRaceWaits {
+    private:internal {
+        Mutex m();
+        #! wait ID -> the code that ends the wait
+        hash<string, code<nothing()>> waits = {};
+        int wait_id = 0;
+        #! @ref True once endAll() was called: every later wait ends at once
+        bool ended = False;
+    }
+
+    #! Adds a wait; ends it at once after endAll()
+    /** @return the ID for end()
+    */
+    string add(code<nothing()> end_wait) {
+        return defer_thread_cancel(string sub () {
+            string id;
+            {
+                AutoLock al(m);
+                id = (++wait_id).toString();
+                if (!ended) {
+                    waits{id} = end_wait;
+                    return id;
+                }
+            }
+            end_wait();
+            return id;
+        });
+    }
+
+    #! Removes a wait that is over
+    end(string id) {
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            remove waits{id};
+        });
+    }
+
+    #! Ends all waits, and those that are added from now on
+    endAll() {
+        defer_thread_cancel(sub () {
+            hash<string, code<nothing()>> current = {};
+            {
+                AutoLock al(m);
+                ended = True;
+                current = waits;
+                waits = {};
+            }
+            map $1(), current.iterator();
+        });
+    }
+}
+
 #! The calls and other work in flight in a connection manager, which its closeAll() drains; module-private
 /** A count like a Qore::Thread::Counter's, which a thread can also wait for to fall to the number of the calls that it
     is itself inside of (waitForOthers()): those calls cannot end while it waits, and they stay counted, so that
@@ -742,6 +798,13 @@ class HttpClientInFlightCalls {
     #! Returns the count
     int getCount() {
         return defer_thread_cancel(\getCountIntern());
+    }
+
+    #! Returns the number of the threads waiting for the count to fall (for tests)
+    int countWaiting() {
+        m.lock();
+        on_exit m.unlock();
+        return waiting;
     }
 
     #! Waits for the count to reach zero
@@ -1320,6 +1383,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             with the cancellation of the thread deferred (qore#8913).
         */
         HttpClientInFlightCalls in_flight();
+
+        #! Counts the race steps on callback workers that have done their work and pass their log messages on
+        /** Such a step uses nothing of the manager anymore, but the code of the logger runs in it, which can wait for
+            anything.  closeAll() waits for it after the calls in @ref in_flight, but not on a callback worker: two
+            workers whose loggers close each other's managers would wait for each other
+        */
+        HttpClientInFlightCalls step_messages();
+
+        #! The waits of requests in connection races, which closeAll() ends on a callback worker
+        HttpClientRaceWaits race_waits();
     }
 
     private:internal {
@@ -4605,6 +4678,15 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         asynchronous request runs on a callback worker outside the call that started the request: closeAll() there
         waits for the calls of other threads as anywhere else.
 
+        A callback worker of the I/O controller that calls it, or that releases the last reference to the manager, does
+        not wait for other work that needs a callback worker: the steps of races that have not begun are dropped, as
+        the races have ended, and the messages that a step passes to the logger on another worker are not waited for.
+        Release a manager in a callback only if none of the following waits for that callback, as the callback worker
+        then waits for the full time above, and other callbacks can be delayed:
+        - a call of the manager in another thread whose first-connection callback or logger waits for a callback
+        - a call of the manager in another thread that waits for a lock that the callback holds
+        - a call of another manager, on another callback worker, that closes this one
+
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7828):
         the manager's connections serve the requests of all of its callers
     */
@@ -4848,15 +4930,28 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # operations and releases them without calling their onComplete(), and the release of one of them can delete the
         # manager here.  The steps of the watches of the races never run then, and the drain does not wait for them
         # (qore#9091); the races were ended above.
-        if (AsyncIoController::callbacksDiscarded()) {
+        #
+        # The steps of the watches need a callback worker.  A callback worker that closes the manager therefore does not
+        # wait for a step that has not begun: if it is the only worker, or if all workers close managers, the step
+        # cannot run before the wait ends.  The step has nothing left to do, as the races were ended above.  A step that
+        # has begun on another worker is waited for until its work is done; it waits for nothing itself.
+        #
+        # A request that waits for the candidates of its race is woken by a callback worker as well, so its wait is ended
+        # here; it sees the shutdown then and leaves the manager.
+        bool on_worker = AsyncIoController::onCallbackWorker();
+        if (on_worker || AsyncIoController::callbacksDiscarded()) {
             dropRaceWatches();
+            race_waits.endAll();
         }
         int drain_timeout_ms = (opts.connect_timeout > 0 ? opts.connect_timeout : 0) + 5000;
         callAsyncRaceStepHook("", "draining");
-        if (in_flight.waitForOthers(drain_timeout_ms)) {
+        # both waits share the limit; at least 1 ms is left for the second one, as zero means no limit
+        int drain_deadline = clock_get_monotonic_us() + drain_timeout_ms * 1000;
+        if (in_flight.waitForOthers(drain_timeout_ms) || (!on_worker
+                && step_messages.waitForOthers(max(1, ceilMs(drain_deadline - clock_get_monotonic_us()))))) {
             log(LoggerLevel::WARN, "closeAll: timed out after %d ms waiting for %d "
                 "in-flight caller(s) to drain; proceeding with teardown",
-                drain_timeout_ms, in_flight.getCount());
+                drain_timeout_ms, in_flight.getCount() + step_messages.getCount());
         }
 
         # Barrier: wait for every dispatcher worker running a callback tagged
@@ -4908,7 +5003,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     }
 
     #! Ends the watches of races whose step has not begun, with the races that go on in the background (qore#9091)
-    /** Called by closeAllIntern() when it has closed the candidates of the races
+    /** Called by closeAllIntern() when it has closed the candidates of the races.  A request whose time ran out can hand
+        its race over to the background after that; as the dropped step would have done, the candidates of the races are
+        closed here too
     */
     private:internal dropRaceWatches() {
         # the watches that are dropped have no step, which would remove their races; see heEndBackgroundRace()
@@ -4916,12 +5013,26 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         if (!dropped) {
             return;
         }
-        Mutex al = HttpClientDeferredLog::lock(create_mutex);
-        on_exit HttpClientDeferredLog::unlock(al);
-        foreach string claim in (keys bg_races) {
-            if (bg_races{claim}.watch && dropped{bg_races{claim}.watch}) {
-                remove bg_races{claim};
+        list<hash<auto>> races = ();
+        {
+            Mutex al = HttpClientDeferredLog::lock(create_mutex);
+            on_exit HttpClientDeferredLog::unlock(al);
+            foreach string claim in (keys bg_races) {
+                if (bg_races{claim}.watch && dropped{bg_races{claim}.watch}) {
+                    races += remove bg_races{claim};
+                }
             }
+        }
+        # outside the lock, as in closeAllIntern(); closing a closed candidate does nothing
+        foreach hash<auto> race in (races) {
+            if (race.safety_timer) {
+                try {
+                    controller.cancelTimer(race.safety_timer);
+                } catch (hash<ExceptionInfo> ex) {
+                    log(LoggerLevel::DEBUG, "closeAll: cancelTimer error: %s", log_get_masked_exception_summary(ex));
+                }
+            }
+            heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
         }
     }
 
@@ -7220,7 +7331,7 @@ printf("%d connection(s) migrated\n", migrated);
             if (deadline) {
                 remaining = min(remaining, ceilMs(deadline - now));
             }
-            controller.waitForNotifier(h2_notifier, remaining, remaining + AsyncQueueSafetyGraceMs);
+            waitForCandidates(h2_notifier, remaining, remaining + AsyncQueueSafetyGraceMs);
             h2_notifier.acknowledge();
         }
     }
@@ -7543,7 +7654,7 @@ printf("%d connection(s) migrated\n", migrated);
                 stagger_ms = min(stagger_ms, ceilMs(deadline - clock_get_monotonic_us()));
             }
             int wait_start_us = clock_get_monotonic_us();
-            bool signaled = controller.waitForNotifier(h3_notifier, stagger_ms,
+            bool signaled = waitForCandidates(h3_notifier, stagger_ms,
                 opts.connect_timeout + AsyncQueueSafetyGraceMs);
             heNoteWait(\stages, key, "h3-stagger", stagger_ms, wait_start_us, race_start_us, signaled);
             h3_notifier.acknowledge();
@@ -7552,6 +7663,11 @@ printf("%d connection(s) migrated\n", migrated);
                 heCommitWinner(w, h3conn, NOTHING, NOTHING, key);
                 return w;
             }
+        }
+
+        # closeAll() can have ended the wait: no candidate is started for a manager that is closed
+        if (shutdown) {
+            throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
         }
 
         # H3 didn't connect yet — start H2 in parallel
@@ -7601,6 +7717,25 @@ printf("%d connection(s) migrated\n", migrated);
 
         # No candidate connected: collect error details, clean up all of them, and throw
         heThrowConnectError(h3conn, h2conn, h1conn, key);
+    }
+
+    #! Internal: waits for a candidate of a race to settle, unless closeAll() on a callback worker ends the wait
+    /** @param notifier the notifier that the candidates signal
+        @param timeout_ms the most to wait in milliseconds
+        @param safety_ms see AsyncSocketIo::AsyncSocketIoController::waitForNotifier()
+
+        @return @ref True if the notifier was signaled
+    */
+    private bool waitForCandidates(EventNotifier notifier, int timeout_ms, int safety_ms) {
+        # the manager can be deleted when the wait is over
+        HttpClientRaceWaits waits = race_waits;
+        *string id;
+        on_exit if (id) {
+            waits.end(id);
+        }
+        return controller.waitForNotifier(notifier, timeout_ms, safety_ms, sub (code<nothing()> end_wait) {
+            id = waits.add(end_wait);
+        });
     }
 
     #! Internal: records the timing of one wait of a happy-eyeballs race, and logs a wait that overran (qore#7694)
@@ -7705,7 +7840,7 @@ printf("%d connection(s) migrated\n", migrated);
             # explicit Queue-level safety bound is the same belt-and-suspenders
             # guard against a lost controller completion.
             int wait_start_us = clock_get_monotonic_us();
-            bool signaled = controller.waitForNotifier(race_notifier, remaining, remaining + AsyncQueueSafetyGraceMs);
+            bool signaled = waitForCandidates(race_notifier, remaining, remaining + AsyncQueueSafetyGraceMs);
             heNoteWait(\stages, key, "race", remaining, wait_start_us, race_start_us, signaled);
             race_notifier.acknowledge();
         }
@@ -7896,56 +8031,66 @@ printf("%d connection(s) migrated\n", migrated);
         @param from_timer @ref True if the watch's safety timer calls the step
     */
     private heStepBackgroundRace(int claim, int seq, bool from_timer) {
+        # the race's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
+        # other user code) calls in the step does not wait for the step (qore#8913); adopt() raises no exception.  It is
+        # taken over before anything else, and released however the step ends: a count that stays makes a closeAll()
+        # wait for its whole time limit
+        HttpClientInFlightCalls race_call = in_flight.adopt();
+        HttpClientInFlightCalls messages = step_messages;
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         *hash<auto> race;
+        bool ended = True;
+        # the step is a deferred-log section, left (on_exit blocks run in reverse order) after the race is ended and its
+        # count released: the messages are passed on when the step uses nothing of the manager anymore, so an exception
+        # of the logger does not stop the race or close the connection that it pooled, and a closeAll() that the logger
+        # calls does not wait for the step (see HttpClientDeferredLog)
+        HttpClientDeferredLog::enter();
+        on_exit {
+            on_exit messages.leave();
+            HttpClientDeferredLog::leave();
+        }
+        on_exit {
+            # counted before the count of the step is released, so that a closeAll() misses neither
+            messages.enter();
+            if (ended) {
+                # the count is released also if the race cannot be ended (user code in the step deleted the manager)
+                on_exit race_call.leave();
+                if (race) {
+                    heEndBackgroundRace(race.key, claim);
+                }
+            }
+        }
+        # a step that watched the race again gives the race's count back before its messages are passed on: the count
+        # is the next watch's then, and a closeAll() that the logger calls on a user's thread waits for the step of that
+        # watch, which ends the race, instead of discarding it in its callback barrier
+        on_exit if (!ended) {
+            race_call.disown();
+        }
         *int safety_timer;
         {
             Mutex al = HttpClientDeferredLog::lock(create_mutex);
             on_exit HttpClientDeferredLog::unlock(al);
-            race = bg_races{claim};
+            *hash<auto> current = bg_races{claim};
             # one step per watch: the completion of the watch or its safety timer, whichever comes first
-            if (!race || race.watch_seq != seq || race.stepped_seq == seq) {
-                # the caller took the count of the watch over
-                in_flight.dec();
+            if (!current || current.watch_seq != seq || current.stepped_seq == seq) {
                 return;
             }
             bg_races{claim}.stepped_seq = seq;
             safety_timer = remove bg_races{claim}.safety_timer;
+            race = current;
         }
         string key = race.key;
-        Http3ClientConnection h3conn = race.h3conn;
-        Http2ClientConnection h2conn = race.h2conn;
+        *Http3ClientConnection h3conn = race.h3conn;
+        *Http2ClientConnection h2conn = race.h2conn;
         *Http1ClientConnection h1conn = race.h1conn;
+        if (!h3conn || !h2conn) {
+            # a candidate was deleted: the objects of the race are released together with the manager
+            heCloseLegs(h3conn, h2conn, h1conn);
+            return;
+        }
         EventNotifier race_notifier = race.race_notifier;
         int race_deadline = race.race_deadline;
-        bool ended = True;
-        # the race's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
-        # other user code) calls in the step does not wait for the step (qore#8913); adopt() raises no exception
-        HttpClientInFlightCalls race_call = in_flight.adopt();
-        on_exit {
-            if (ended) {
-                # the count is released also if the race cannot be ended (user code in the step deleted the manager)
-                try {
-                    heEndBackgroundRace(key, claim);
-                } catch () {
-                    race_call.leave();
-                    rethrow;
-                }
-                race_call.leave();
-            }
-        }
-        # the step is a deferred-log section, left (on_exit blocks run in reverse order) before the race is ended and
-        # its count released: an exception of the logger does not stop the race or close the connection that it
-        # pooled, and a closeAll() that the logger calls does not wait for the step (see HttpClientDeferredLog)
-        HttpClientDeferredLog::enter();
-        on_exit HttpClientDeferredLog::leave();
-        # a step that watched the race again gives the race's count back before its messages are passed on: the count
-        # is the next watch's then, and a closeAll() that the logger calls waits for the step of that watch, which ends
-        # the race, instead of discarding it in its callback barrier
-        on_exit if (!ended) {
-            race_call.disown();
-        }
         try {
             if (from_timer) {
                 log(LoggerLevel::WARN, "happy eyeballs: the watch of the race for %s that went on in the background "
@@ -9371,47 +9516,38 @@ printf("%d connection(s) migrated\n", migrated);
         @param from_timer @ref True if the watch's safety timer calls the step
     */
     private heStepAsyncRace(AsyncRace race, int seq, bool from_timer) {
+        # the watch's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
+        # other user code) calls in the step does not wait for the step (qore#8913); taken over before anything else,
+        # and released however the step ends: see heStepBackgroundRace()
+        HttpClientInFlightCalls step_call = in_flight.adopt();
+        HttpClientInFlightCalls messages = step_messages;
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # the step is a deferred-log section: what it logs, also under the lock of the races, is logged when it is
         # done, after it armed the next watch, so that the code of the logger does not run under the lock and does not
         # stop the race (see HttpClientDeferredLog; qore#8913)
-        *HttpClientInFlightCalls step_call;
         HttpClientDeferredLog::enter();
         on_exit {
             # the step of the watch releases the watch's count in the in-flight calls when it is done, after it armed
-            # the next watch, which is counted itself (see heWatchAsyncRaceIntern()), and after it logged what it
-            # logged, so that a closeAll() in another thread returns only after the step's messages were passed on;
-            # leave() raises no exception of the logger, and the count is released also if it raises another one
-            try {
-                HttpClientDeferredLog::leave();
-            } catch () {
-                if (step_call) {
-                    step_call.leave();
-                }
-                rethrow;
-            }
-            if (step_call) {
-                step_call.leave();
-            }
+            # the next watch, which is counted itself (see heWatchAsyncRaceIntern()).  Its messages are passed on after
+            # that, and counted before the step's count is released, so that a closeAll() in another thread misses
+            # neither and returns only after the messages were passed on, unless that thread is a callback worker
+            messages.enter();
+            on_exit messages.leave();
+            step_call.leave();
+            HttpClientDeferredLog::leave();
         }
         int begin = defer_thread_cancel(\heBeginAsyncRaceStep(), race, seq, from_timer);
         if (begin == AsyncRaceStepStale) {
-            # the caller took the count of the watch over
-            step_call = in_flight.adopt();
             return;
         }
-        # the watch's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
-        # other user code) calls in the step does not wait for the step (qore#8913)
         if (begin == AsyncRaceStepEnded) {
-            step_call = in_flight.adopt();
             callAsyncRaceStepHook(race.key, "ended");
             return;
         }
         bool watch;
         {
             on_exit async_race_lock.unlock();
-            step_call = in_flight.adopt();
             watch = heStepAsyncRaceLocked(race);
         }
         if (watch) {
