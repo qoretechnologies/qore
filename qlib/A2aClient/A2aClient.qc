@@ -980,52 +980,72 @@ public class A2aClient {
     /** @param task_id the task ID
         @param config the push notification configuration
 
-        @return the result of the operation
+        @return the result of the operation with the task ID as \c id and the ID of the configuration as
+        \c pushNotificationConfigId, if the agent gives one
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> setPushNotificationConfig(string task_id, hash<auto> config) {
-        return doRpcCall("tasks/pushNotificationConfig/set", {
+        # the protocol has the task ID as "taskId" here, unlike in the other calls; the agents of the A2aServerHandler
+        # module read "id"
+        return getPushNotificationResult(task_id, doRpcCall("tasks/pushNotificationConfig/set", {
+            "taskId": task_id,
             "id": task_id,
             "pushNotificationConfig": config,
-        });
+        }));
     }
 
     #! Gets push notification configuration for a task
     /** @param task_id the task ID
 
-        @return the push notification configuration
+        @return the push notification configuration as \c pushNotificationConfig with the task ID as \c id and the ID
+        of the configuration as \c pushNotificationConfigId, if the agent gives one
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> getPushNotificationConfig(string task_id) {
-        return doRpcCall("tasks/pushNotificationConfig/get", {"id": task_id});
+        return getPushNotificationResult(task_id,
+            doRpcCall("tasks/pushNotificationConfig/get", {"id": task_id}));
     }
 
     #! Lists push notification configurations for a task
     /** @param task_id the task ID
 
-        @return list of push notification configurations
+        @return a hash with the task ID as \c id and the list of push notification configurations as
+        \c pushNotificationConfigs
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> listPushNotificationConfigs(string task_id) {
-        return doRpcCall("tasks/pushNotificationConfig/list", {"id": task_id});
+        return getPushNotificationResult(task_id,
+            doRpcCall("tasks/pushNotificationConfig/list", {"id": task_id}));
     }
 
     #! Deletes push notification configuration for a task
     /** @param task_id the task ID
         @param push_id the push notification config ID to delete
 
-        @return the result of the operation
+        @return the result of the operation with the task ID as \c id
 
         @throw A2A-ERROR if the call fails
     */
     hash<auto> deletePushNotificationConfig(string task_id, string push_id) {
-        return doRpcCall("tasks/pushNotificationConfig/delete", {
+        return getPushNotificationResult(task_id, doRpcCall("tasks/pushNotificationConfig/delete", {
             "id": task_id,
             "pushNotificationConfigId": push_id,
-        });
+        }));
+    }
+
+    #! Returns the result of a call for push notification configurations with the same keys for every agent
+    /** An agent answers as the protocol says, ex: with \c taskId and \c null for a deleted configuration, or as the
+        agents of the A2aServerHandler module do, with \c id and \c pushNotificationConfigId
+    */
+    private:internal static hash<auto> getPushNotificationResult(string task_id, hash<auto> result) {
+        hash<auto> rv = {"id": task_id} + result;
+        if (!rv.pushNotificationConfigId && rv.pushNotificationConfig.id) {
+            rv.pushNotificationConfigId = rv.pushNotificationConfig.id;
+        }
+        return rv;
     }
 
     #! Sets a callback fired for each event received on a streaming call
@@ -1314,6 +1334,12 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             hash<auto> result = parse_json(resp.body, json_peer_parse_options());
 
             checkRpcError(result);
+
+            # the protocol has a list as the result of this call only: the configurations, each with its task
+            if (method == "tasks/pushNotificationConfig/list" && result.result.typeCode() == NT_LIST) {
+                list<auto> configs = result.result;
+                return {"pushNotificationConfigs": (map $1.pushNotificationConfig ?? $1, configs)};
+            }
 
             hash<auto> rv = result.result ?? {};
 

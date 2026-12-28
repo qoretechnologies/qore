@@ -112,15 +112,17 @@ class FixedBodyHandler inherits AbstractHttpRequestHandler {
     private {
         binary response_body;
         string mime;
+        int code;
     }
 
-    constructor(binary body, string mime_type) {
+    constructor(binary body, string mime_type, int code = 200) {
         response_body = body;
         mime = mime_type;
+        self.code = code;
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return makeResponse({"Content-Type": mime}, 200, response_body);
+        return makeResponse({"Content-Type": mime}, code, response_body);
     }
 }
 
@@ -191,6 +193,8 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("v1.0 explicit version test", \v10ExplicitVersionTest());
         addTestCase("v1.0 method name translation test", \v10MethodNameTest());
         addTestCase("the version of the agent is read before the first call", \detectVersionTest());
+        addTestCase("push notification configurations of an agent with version 0.3",
+            \pushNotificationProtocolTest());
         addTestCase("the version is read once by concurrent calls", \detectVersionOnceTest());
         addTestCase("a message and its answer as the protocol has them", \messageWireTest());
 
@@ -1016,6 +1020,50 @@ class A2aClientTest inherits QUnit::Test {
         client.sendMessage(msg);
         assertEq("SendMessage", agent.takeCalls()[0].method);
         assertEq(2, agent.getCardCount());
+    }
+
+    #! The push notification configurations of a task are set, read, and deleted as the protocol has it
+    pushNotificationProtocolTest() {
+        A2aStandInAgent agent("0.3");
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host);
+        on_exit client.close();
+
+        # the requests and the answers are the ones that the protocol defines
+        hash<auto> config = {"id": "p1", "url": "https://example.com/hook", "token": "t"};
+        hash<auto> answer = {"taskId": "t7", "pushNotificationConfig": config};
+        agent.setResult(answer);
+        hash<auto> expected = answer + {"id": "t7", "pushNotificationConfigId": "p1"};
+        assertEq(expected, client.setPushNotificationConfig("t7", config - "id"));
+        hash<auto> call = agent.takeCalls()[0];
+        assertEq("tasks/pushNotificationConfig/set", call.method);
+        assertEq("t7", call.params.taskId);
+        assertEq(config - "id", call.params.pushNotificationConfig);
+
+        assertEq(expected, client.getPushNotificationConfig("t7"));
+        call = agent.takeCalls()[0];
+        assertEq(("tasks/pushNotificationConfig/get", {"id": "t7"}), (call.method, call.params));
+
+        # an agent does not have to give a configuration an ID
+        agent.setResult({"taskId": "t7", "pushNotificationConfig": config - "id"});
+        assertEq({"id": "t7", "taskId": "t7", "pushNotificationConfig": config - "id"},
+            client.setPushNotificationConfig("t7", config - "id"));
+        agent.takeCalls();
+
+        # the list is the result itself
+        foreach list<auto> configs in ((), (config,), (config, {"id": "p2", "url": "https://example.com/2"})) {
+            agent.setResult((map ("taskId": "t7", "pushNotificationConfig": $1), configs) ?? ());
+            assertEq({"id": "t7", "pushNotificationConfigs": configs}, client.listPushNotificationConfigs("t7"));
+            call = agent.takeCalls()[0];
+            assertEq(("tasks/pushNotificationConfig/list", {"id": "t7"}), (call.method, call.params));
+        }
+
+        # the result is null
+        agent.setResult(NULL);
+        assertEq({"id": "t7"}, client.deletePushNotificationConfig("t7", "p1"));
+        call = agent.takeCalls()[0];
+        assertEq(("tasks/pushNotificationConfig/delete", {"id": "t7", "pushNotificationConfigId": "p1"}),
+            (call.method, call.params));
     }
 
     #! A message is sent as the specification of the agent's version has it, and each answer that it has is returned

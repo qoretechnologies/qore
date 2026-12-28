@@ -60,7 +60,7 @@ public class A2aStandInAgent inherits HttpServer::AbstractHttpRequestHandler {
         #! How many reads of the agent card are refused first
         int refused;
         #! The result of the next calls
-        *hash<auto> result;
+        auto result;
     }
 
     #! Starts the agent
@@ -85,8 +85,8 @@ public class A2aStandInAgent inherits HttpServer::AbstractHttpRequestHandler {
         server.stop();
     }
 
-    #! Sets the result of the next calls
-    setResult(hash<auto> result) {
+    #! Sets the result of the next calls; \c NULL gives the JSON value \c null
+    setResult(auto result) {
         lck.lock();
         on_exit lck.unlock();
         self.result = result;
@@ -133,7 +133,7 @@ public class A2aStandInAgent inherits HttpServer::AbstractHttpRequestHandler {
         return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
             "jsonrpc": "2.0",
             "id": request.id,
-            "result": result ?? getTask(request.method),
+            "result": exists result ? result : getTask(request.method),
         }));
     }
 
