@@ -601,10 +601,16 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
             hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
             assertEq(8, r.reset_code);
         }
-        # Confirm connection is still live and prior dispatches have finished cleanupStream()
-        int ping1 = c.postConnect("/ping", request());
-        assertTrue(c.readStream(ping1, ClientTimeout).ended, "(b): ping succeeded on same H2 connection");
-        hash<string, int> counts_b = call_function("dbg_socket_stream_records", real_sock, 0);
+        # Confirm connection is still live and wait for prior dispatches' cleanupStream() to finish
+        hash<string, int> counts_b;
+        for (int i = 0; i < 50; ++i) {
+            int ping1 = c.postConnect("/ping", request());
+            assertTrue(c.readStream(ping1, ClientTimeout).ended, "(b): ping succeeded on same H2 connection");
+            counts_b = call_function("dbg_socket_stream_records", real_sock, 0);
+            if (counts_b.bound_ended_streams <= 100 && counts_b.peer_reset_streams == 0) {
+                break;
+            }
+        }
         assertLe(100, counts_b.bound_ended_streams,
             sprintf("(b): bound_ended_streams bounded by MaxTunnelResets (got %d)", counts_b.bound_ended_streams));
         assertEq(0, counts_b.peer_reset_streams, "(b): peer_reset_streams stays 0");
@@ -617,9 +623,15 @@ class ConnectH2FlowControlTest inherits QUnit::Test {
             assertEq(8, r.reset_code);
             resume_write.push(True);
         }
-        int ping2 = c.postConnect("/ping", request());
-        assertTrue(c.readStream(ping2, ClientTimeout).ended, "(c): ping succeeded on same H2 connection");
-        hash<string, int> counts_c = call_function("dbg_socket_stream_records", real_sock, 0);
+        hash<string, int> counts_c;
+        for (int i = 0; i < 50; ++i) {
+            int ping2 = c.postConnect("/ping", request());
+            assertTrue(c.readStream(ping2, ClientTimeout).ended, "(c): ping succeeded on same H2 connection");
+            counts_c = call_function("dbg_socket_stream_records", real_sock, 0);
+            if (counts_c.bound_ended_streams <= 100 && counts_c.peer_reset_streams == 0) {
+                break;
+            }
+        }
         assertLe(100, counts_c.bound_ended_streams,
             sprintf("(c): bound_ended_streams bounded by MaxTunnelResets after running-handler tunnels (got %d)",
                 counts_c.bound_ended_streams));
