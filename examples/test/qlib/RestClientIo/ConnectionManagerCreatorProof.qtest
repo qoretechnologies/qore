@@ -126,8 +126,8 @@ string sub build(string url, hash<auto> opts, *HttpClientCreatorProof proof) {
         tmp = new TestSocketDir();
         server = new HttpServer(<HttpServerOptionInfo>{"enable_h3": False});
         server.setDefaultHandler("target", handler);
-        own = "http://127.0.0.1:" + addListener("127.0.0.1").port;
-        other = "http://127.0.0.1:" + addListener("127.0.0.1").port;
+        own = "http://127.0.0.1:" + startListener("127.0.0.1").port;
+        other = "http://127.0.0.1:" + startListener("127.0.0.1").port;
         own_socket = addSocket("own.sock");
         other_socket = addSocket("other.sock");
         server.waitForAsyncIo();
@@ -159,7 +159,7 @@ string sub build(string url, hash<auto> opts, *HttpClientCreatorProof proof) {
         delete tmp;
     }
 
-    private hash<auto> addListener(string node) {
+    private hash<auto> startListener(string node) {
         return server.addListener(<HttpListenerOptionInfo>{"node": node, "service": 0});
     }
 
