@@ -109,6 +109,8 @@ if (!h) {
     - closed the underlying socket when a multi-line response or line exceeds its size limit so subsequent commands
       cannot read desynchronized bytes
       (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
+    - @ref Pop3Client::Pop3RetrPollOperation "Pop3RetrPollOperation" inherits \c AbstractPollOperation
+      (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
 
     @subsection pop3client_v2_5 Pop3Client 2.5
     - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
