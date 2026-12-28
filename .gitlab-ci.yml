@@ -937,6 +937,8 @@ test-macos:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: "1"
+    # The trial inherits this profile so both jobs use the same test split.
+    QORE_TEST_DURATION_PROFILE: test-macos
   before_script:
     - . test/docker_test/tree-tested-skip.sh
     - |

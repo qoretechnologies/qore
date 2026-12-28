@@ -131,6 +131,12 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
         self.assertIn("test-macos.sh --build", build)
         self.assertIn("expire_in: 1 day", build)
         self.assertIn("macos-build.tar.*", build)
+        # No trial job may override the referenced mapping. GitLab merges extends before resolving
+        # !reference, so even one variable in a child would drop all of the control's variables.
+        self.assertIn("  variables: !reference [test-macos, variables]\n", self.blocks[".macos-trial"])
+        self.assertIn("    QORE_TEST_DURATION_PROFILE: test-macos\n", self.blocks["test-macos"])
+        for job in ("build-macos", "test-macos-trial"):
+            self.assertNotRegex(self.blocks[job], r"(?m)^  variables:")
         trial = self.blocks["test-macos-trial"]
         self.assertIn("  parallel: 2\n", trial)
         self.assertIn("test-macos.sh --test", trial)
