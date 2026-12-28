@@ -232,11 +232,12 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         try {
             registerGitHubHook(webhook_info.url);
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url, webhook_secret);
             # the local endpoint is live from the moment it is created, so it must not be left behind when
             # GitHub refuses the hook; otherwise a URL nobody verifies stays reachable
             DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
             remove webhook_info;
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
         log(LoggerLevel::INFO, "%s: webhook %d created on %s/%s at %y for GitHub event %y", self.className(),
             hook_id, owner, repo, DataProviderWebhook::getMaskedUrl(webhook_info.url), getGitHubEvent());

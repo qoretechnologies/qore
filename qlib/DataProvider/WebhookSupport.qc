@@ -123,7 +123,9 @@ hash<auto> info = DataProviderWebhook::createWebhook({
         @endcode
 
         @return a hash with:
-        - \c url (string): the public URL for the webhook
+        - \c url (string): the public URL for the webhook; the infrastructure must give each webhook an address with a
+          random part that cannot be guessed, as the address is the only protection of a webhook whose service does not
+          sign its deliveries
         - \c ctx (auto): context object needed for webhook deletion
 
         @throw WEBHOOK-API-ERROR if webhook infrastructure is not available
@@ -396,18 +398,33 @@ public class WebhookDelivery {
         return get_random_bytes(32).toHex();
     }
 
-    #! Raises the exception of a registration that failed again, without the request
-    /** The \c arg value of the exception of a REST client has the body of the request, and so the address and the secret
-        of the webhook.
+    #! Raises the exception of a registration that failed again, without the address and the secret of the webhook
+    /** The \c arg value of the exception of a REST client has the body of the request and the answer of the service,
+        which can repeat it.  The new exception has only the status of the answer there.
+
+        @par Example:
+        @code{.py}
+} catch (hash<ExceptionInfo> ex) {
+    WebhookDelivery::rethrowRegistrationError(ex, (webhook_info.url, webhook_secret));
+}
+        @endcode
 
         @param ex the exception of the request that registers the webhook
+        @param values the values that the error must not have, such as the address and the secret of the webhook;
+        each one that is a string with text is replaced with \c "<masked>" in the description, also in the form that it
+        has in a URL or in JSON text
 
-        @throw ex.err the exception with the same description and with the other information of the \c arg value
+        @throw ex.err the exception with the description and with the keys \c status, \c status_code, and
+        \c status_message of the \c arg value, if it has them
 
         @since %DataProvider 3.71
     */
-    static rethrowRegistrationError(hash<ExceptionInfo> ex) {
-        throw ex.err, ex.desc, ex.arg.typeCode() == NT_HASH ? ex.arg - "request_body" : ex.arg;
+    static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values) {
+        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ex.arg{("status", "status_code", "status_message")} : {};
+        if (exists arg.status_message) {
+            arg.status_message = WebhookDelivery::maskValues(arg.status_message, values);
+        }
+        throw ex.err, WebhookDelivery::maskValues(ex.desc, values), arg ? arg : NOTHING;
     }
 
     #! Returns the body of a delivery as it arrived
@@ -494,8 +511,7 @@ public class WebhookDelivery {
             "algorithm": algorithm,
             "encoding": encoding,
         })) {
-            refusal = sprintf("the signature in its %y header is not right; if the secret of the webhook was changed "
-                "at the service, restart the trigger, which registers a new webhook with a new secret", header);
+            refusal = sprintf("the signature in its %y header is not right", header);
             return;
         }
         return WebhookDelivery::parseObject(body, \refusal);
@@ -546,6 +562,20 @@ public class WebhookDelivery {
     */
     static bool isSecret(auto received, *string secret) {
         return secret.val() && received.typeCode() == NT_STRING && WebhookSignature::secureCompare(received, secret);
+    }
+
+    #! Replaces the given values in a text
+    private static string maskValues(auto text, list<auto> values) {
+        string rv = text.typeCode() == NT_STRING ? text : sprintf("%y", text);
+        foreach auto value in (values) {
+            if (value.typeCode() != NT_STRING || value.empty()) {
+                continue;
+            }
+            foreach string form in ((value, replace(value, "/", "\\/"), encode_url(value, True), encode_url(value))) {
+                rv = replace(rv, form, "<masked>");
+            }
+        }
+        return rv;
     }
 
     #! Parses the body of a delivery that was accepted

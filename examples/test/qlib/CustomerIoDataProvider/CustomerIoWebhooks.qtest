@@ -218,6 +218,10 @@ class CustomerIoWebhooksTest inherits QUnit::Test {
             config.callback(delivery + other);
             assertEq(0, observer.events.size(), sprintf("%y", other));
         }
+        foreach auto value in ((NOTHING, NULL, (1, "forged"), "forged", 7, True)) {
+            config.callback(value);
+        }
+        assertEq((), observer.events);
         assertEq(-1, log.text.find("forged"));
         assertEq(-1, log.text.find("7f3a9crandompart"));
 

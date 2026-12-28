@@ -117,13 +117,14 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url, webhook_secret);
             # Clean up local webhook on failure
             remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 

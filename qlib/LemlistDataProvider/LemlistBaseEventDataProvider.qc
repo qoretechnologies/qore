@@ -134,13 +134,14 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
             log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url, webhook_secret);
             # Clean up local webhook on failure
             remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 
@@ -224,11 +225,12 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
     }
 
     #! Handle incoming webhook events from Lemlist
-    private final handleWebhookEvent(hash<auto> payload) {
+    private final handleWebhookEvent(auto payload) {
         string event_type = getEventType();
-        if (!DataProvider::WebhookDelivery::isSecret(payload.secret, webhook_secret)) {
+        if (payload.typeCode() != NT_HASH
+            || !DataProvider::WebhookDelivery::isSecret(payload.secret, webhook_secret)) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: it does not have the secret of the current "
-                "webhook; if all deliveries are dropped, restart the trigger, which registers a new webhook with a new secret",
+                "webhook",
                 self.className(), event_type);
             return;
         }

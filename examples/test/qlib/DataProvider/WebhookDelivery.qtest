@@ -328,7 +328,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
         assertEq(-1, trigger.log.text.find(hdr{header}));
         assertEq(-1, trigger.log.text.find("ENG-1"));
         assertEq(-1, trigger.log.text.find("Note-4711"));
-        assertRegex("restart the trigger", trigger.log.text, "the log says what to do");
+        assertRegex("the signature in its .* is not right", trigger.log.text);
 
         # signed bodies that are no JSON object
         foreach string bad in (("{", "[1]", "null", "7", "")) {

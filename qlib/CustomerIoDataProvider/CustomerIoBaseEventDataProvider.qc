@@ -86,12 +86,13 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
             log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url,);
             # Clean up local webhook on failure
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 
@@ -237,12 +238,13 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         @endcode
         The event has all fields on one level, and \c metric is the name of the event, ex: \c "email_sent".
     */
-    private handleWebhookEvent(hash<auto> payload) {
+    private handleWebhookEvent(auto payload) {
         string event_type = getEventType();
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify metric matches
-        if (payload.object_type.typeCode() != NT_STRING || payload.metric.typeCode() != NT_STRING
+        if (payload.typeCode() != NT_HASH || payload.object_type.typeCode() != NT_STRING
+            || payload.metric.typeCode() != NT_STRING
             || payload.object_type + "_" + payload.metric != getMetricName()) {
             log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another event (expecting %s)", getMetricName());
             return;

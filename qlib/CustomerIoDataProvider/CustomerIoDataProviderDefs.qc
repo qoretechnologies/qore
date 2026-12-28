@@ -32,7 +32,7 @@ public const AppName = "CustomerIo";
 public const DefaultPageSize = 100;
 
 #! What the descriptions of the triggers say about the origin of a delivery
-/** @since CustomerIoDataProvider 1.3.3
+/** @since CustomerIoDataProvider 1.5
 */
 public const TriggerSecurityDesc = " Customer.io shows the key that it signs its deliveries with only on its own "
     "pages, so that the signature is not checked; the address that receives the deliveries is random and new at each "

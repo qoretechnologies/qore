@@ -126,12 +126,13 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
             log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 
@@ -217,14 +218,14 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
     #! Handle incoming webhook events from Instantly
     /** Uses the content of the delivery only if it has the secret of the webhook in its header
     */
-    private final handleWebhookEvent(hash<auto> request) {
+    private final handleWebhookEvent(auto request) {
         string event_type = getEventType();
         string refusal;
-        *hash<auto> payload = DataProvider::WebhookDelivery::getJsonWithSecret(request, webhook_secret, SecretHeader,
-            \refusal);
+        *hash<auto> payload = DataProvider::WebhookDelivery::getJsonWithSecret(
+            request.typeCode() == NT_HASH ? request : {}, webhook_secret, SecretHeader, \refusal);
         if (!payload) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s; if all deliveries are dropped, restart the "
-                "trigger, which registers a new webhook with a new secret", self.className(), event_type, refusal);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s", self.className(), event_type,
+                refusal);
             return;
         }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);

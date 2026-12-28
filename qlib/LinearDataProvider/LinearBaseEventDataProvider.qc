@@ -98,13 +98,14 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
             log(LoggerLevel::INFO, "%s: registered webhook %y with Linear (ID: %s)", self.className(),
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url, webhook_secret);
             # Clean up local webhook on failure
             remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 
