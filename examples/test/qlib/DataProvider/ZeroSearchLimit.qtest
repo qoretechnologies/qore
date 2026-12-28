@@ -1,0 +1,67 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%exec-class ZeroSearchLimitTest
+
+# The provider treats zero as unlimited, as some database drivers do.
+class CountingProvider inherits AbstractDataProvider {
+    public {
+        int calls = 0;
+    }
+
+    string getName() {
+        return "counting";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "CountingProvider",
+            "supports_read": True,
+            "has_record": True,
+            "search_options": AbstractDataProvider::GenericRecordSearchOptions,
+        };
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> cond, *hash<auto> opts) {
+        ++calls;
+        return new DefaultRecordIterator(new ListIterator(({"id": 1},)));
+    }
+}
+
+class ZeroSearchLimitTest inherits QUnit::Test {
+    constructor() : Test("ZeroSearchLimit", "1.0", \ARGV) {
+        addTestCase("zero never reaches a reader", \zeroTest());
+        set_return_value(main());
+    }
+
+    zeroTest() {
+        CountingProvider p();
+        hash<auto> opts = {"limit": 0, "offset": 3, "requires_result": False};
+        assertFalse(p.searchRecords(NOTHING, opts).next());
+        assertFalse(p.searchRecords({}, opts).next());
+        assertNothing(p.searchRecordsBulk(2, NOTHING, opts).getValue());
+        assertNothing(p.searchRecordsBulk(2, {}, opts).getValue());
+        assertNothing(p.searchFirstRecord({}, opts));
+        assertNothing(p.searchSingleRecord({}, opts));
+        hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression("1 == 1");
+        assertFalse(p.searchRecords(cond, opts).next());
+        assertNothing(p.searchRecordsBulk(2, cond, opts).getValue());
+        assertNothing(p.searchFirstRecord(cond, opts));
+        assertNothing(p.searchSingleRecord(cond, opts));
+        opts.requires_result = True;
+        assertThrows("NO-DATA", sub () { p.searchRecords({}, opts).next(); });
+        assertThrows("NO-DATA", sub () { p.searchRecordsBulk(2, {}, opts).getValue(); });
+        assertThrows("NO-DATA", sub () { p.searchFirstRecord({}, opts); });
+        assertThrows("NO-DATA", sub () { p.searchSingleRecord({}, opts); });
+        assertThrows("INVALID-BLOCK-SIZE", sub () { p.searchRecordsBulk(0, {}, opts); });
+        assertEq(0, p.calls);
+        assertTrue(p.searchRecords(NOTHING, {"limit": 1}).next());
+        assertTrue(p.searchRecords(NOTHING).next());
+        assertEq(2, p.calls);
+    }
+}
