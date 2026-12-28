@@ -1484,8 +1484,8 @@ module ClickFunnelsDataProvider {
       event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The workspace is
       required for the events that read a collection of the workspace, the form for form submissions and the course for
       enrollments
-    - the events for form submissions and enrollments raise an error if no form or course is set; they never delivered
-      an event before and did not say why
+    - the events for form submissions and enrollments raise an error if no form or course is set; without its ID, they
+      never delivered an event before and did not say why
     - the action for new enrollments reaches its event; the slash in the event's name was taken as two steps of the
       action's path.  The name of the event, \c courses/enrollment.created, is the same as before
 

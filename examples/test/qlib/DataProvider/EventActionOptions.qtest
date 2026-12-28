@@ -142,6 +142,7 @@ public class EventActionOptionsTest inherits QUnit::Test {
         addTestCase("an event without options", \clientOnlyTest());
         addTestCase("one event after the other", \sequenceTest());
         addTestCase("two events at the same time", \threadTest());
+        addTestCase("the declared types", \typesTest());
         addTestCase("the events of the applications", \applicationTest());
         set_return_value(main());
     }
@@ -229,6 +230,27 @@ public class EventActionOptionsTest inherits QUnit::Test {
             DataProviderActionCatalog::getEventOptionValues(Event, ConnectionOptions,
                 {"url": "https://connection.invalid", "project": "p0", "interval": 5}));
         assertEq({}, DataProviderActionCatalog::getEventOptionValues(ClientOnlyEvent) ?? {});
+    }
+
+    # a value has the declared type of its option when the event gets it
+    private typesTest() {
+        # the event decides about a value that the type does not accept
+        assertEq({"interval": "x"}, create({"interval": "x"}).options);
+
+        ClickFunnelsEventsDataProvider parent(
+            new ClickFunnelsRestClient::ClickFunnelsRestClientIo({"apikey": "x", "team": "x"}));
+        foreach hash<auto> i in ({
+            ClickFunnelsDataProvider::EVENT_FORM_SUBMISSION_CREATED: "form_id",
+            ClickFunnelsDataProvider::EnrollmentCreatedProviderName: "course_id",
+        }.pairIterator()) {
+            NormalMember m = cast<NormalMember>(Class::forName(parent.getChildProviderEx(i.key).className())
+                .getMember(i.value));
+            foreach auto id in ((123, "123")) {
+                DataProviderDataContextHelper dch({i.value: id});
+                assertEq("123", m.getValue(parent.getChildProviderEx(i.key)), i.key);
+            }
+            assertNothing(m.getValue(parent.getChildProviderEx(i.key)), i.key);
+        }
     }
 
     private clientOnlyTest() {
@@ -408,6 +430,11 @@ public class EventActionOptionsTest inherits QUnit::Test {
                     hash<auto> ctx = (map {$1: new TestClient("other")}, app.connection) ?? {};
                     DataProviderDataContextHelper dch(ctx + {"poll_interval": interval + 1234});
                     assertEq(interval + 1234, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
+                        .getPollIntervalSeconds(), label);
+                }
+                {
+                    DataProviderDataContextHelper dch({"poll_interval": (interval + 4321).toString()});
+                    assertEq(interval + 4321, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
                         .getPollIntervalSeconds(), label);
                 }
                 assertEq(interval, cast<AbstractWatchDataProviderBase>(parent.getChildProviderEx(name))
