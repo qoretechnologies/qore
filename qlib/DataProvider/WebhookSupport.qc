@@ -405,7 +405,7 @@ public class WebhookDelivery {
         @par Example:
         @code{.py}
 } catch (hash<ExceptionInfo> ex) {
-    WebhookDelivery::rethrowRegistrationError(ex, (webhook_info.url, webhook_secret));
+    WebhookDelivery::rethrowRegistrationError(ex, (webhook_info.url, webhook_secret), webhook_info);
 }
         @endcode
 
@@ -414,17 +414,30 @@ public class WebhookDelivery {
         each one that is a string with text is replaced with \c "<masked>" in the description, also in the form that it
         has in a URL or in JSON text
 
+        @param webhook_info the webhook that was made for the registration, if it must be deleted; if that fails, the
+        description says so
+
         @throw ex.err the exception with the description and with the keys \c status, \c status_code, and
         \c status_message of the \c arg value, if it has them
 
         @since %DataProvider 3.71
     */
-    static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values) {
+    static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values, *hash<auto> webhook_info) {
+        string desc = WebhookDelivery::maskValues(ex.desc, values);
+        if (webhook_info) {
+            try {
+                DataProviderWebhook::deleteWebhook(webhook_info);
+            } catch (hash<ExceptionInfo> ex0) {
+                # the error of the registration is the one to report
+                desc += sprintf("; in addition, the webhook could not be deleted: %s: %s",
+                    WebhookDelivery::maskValues(ex0.err, values), WebhookDelivery::maskValues(ex0.desc, values));
+            }
+        }
         hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ex.arg{("status", "status_code", "status_message")} : {};
         if (exists arg.status_message) {
             arg.status_message = WebhookDelivery::maskValues(arg.status_message, values);
         }
-        throw ex.err, WebhookDelivery::maskValues(ex.desc, values), arg ? arg : NOTHING;
+        throw ex.err, desc, arg ? arg : NOTHING;
     }
 
     #! Returns the body of a delivery as it arrived
@@ -483,13 +496,14 @@ public class WebhookDelivery {
 
         @return the object, which has at least one key, or @ref nothing if the delivery is refused
     */
-    static *hash<auto> getSignedJson(hash<auto> request, *string secret, string header, reference<string> refusal,
+    static *hash<auto> getSignedJson(auto request, *string secret, string header, reference<string> refusal,
             string encoding = "hex", string prefix = "", string algorithm = "sha256") {
         if (!secret.val()) {
             refusal = "it was received while the webhook was not registered, so it cannot be verified";
             return;
         }
-        *data body = WebhookDelivery::getRawBody(request);
+        # a callback gets the parsed body alone from an infrastructure without "signature_headers"
+        *data body = request.typeCode() == NT_HASH ? WebhookDelivery::getRawBody(request) : NOTHING;
         if (!exists body) {
             refusal = "its raw body is not available; the signature covers the bytes as sent and cannot be checked "
                 "against a parsed body: the webhook infrastructure must support \"signature_headers\"";
@@ -531,13 +545,14 @@ public class WebhookDelivery {
 
         @since %DataProvider 3.71
     */
-    static *hash<auto> getJsonWithSecret(hash<auto> request, *string secret, string header,
+    static *hash<auto> getJsonWithSecret(auto request, *string secret, string header,
             reference<string> refusal) {
         if (!secret.val()) {
             refusal = "it was received while the webhook was not registered, so it cannot be verified";
             return;
         }
-        if (!WebhookDelivery::isSecret(WebhookDelivery::getHeader(request, header), secret)) {
+        if (request.typeCode() != NT_HASH
+            || !WebhookDelivery::isSecret(WebhookDelivery::getHeader(request, header), secret)) {
             refusal = sprintf("it does not have the secret of the webhook in one %y header; the webhook infrastructure "
                 "must support \"signature_headers\"", header);
             return;

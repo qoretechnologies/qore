@@ -99,13 +99,8 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url, webhook_secret);
-            # Clean up local webhook on failure
             remove webhook_secret;
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }
 
@@ -139,7 +134,7 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
     #! Handles an incoming webhook delivery
     /** Checks the signature and the time of the delivery; handleVerifiedEvent() gets the content only if both are right
     */
-    private final handleWebhookEvent(hash<auto> request) {
+    private final handleWebhookEvent(auto request) {
         string refusal;
         *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, webhook_secret, SignatureHeader,
             \refusal);

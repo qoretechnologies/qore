@@ -161,7 +161,7 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
         hash<auto> response = rest.graphql(query, variables);
         @assert(response.body, "GraphQL response body cannot be null");
         if (response.body.errors) {
-            @debug(log(LoggerLevel::DEBUG, "doGraphQL: GraphQL error: %y", response.body.errors));
+            @debug(log(LoggerLevel::DEBUG, "doGraphQL: the answer has %d errors", response.body.errors.lsize()));
             string err_msg = response.body.errors[0].message ?? "Unknown GraphQL error";
             throw "GRAPHQL-ERROR", err_msg, response.body.errors;
         }

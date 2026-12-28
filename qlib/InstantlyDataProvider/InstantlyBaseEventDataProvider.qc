@@ -128,11 +128,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }
 
@@ -221,8 +217,8 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
     private final handleWebhookEvent(auto request) {
         string event_type = getEventType();
         string refusal;
-        *hash<auto> payload = DataProvider::WebhookDelivery::getJsonWithSecret(
-            request.typeCode() == NT_HASH ? request : {}, webhook_secret, SecretHeader, \refusal);
+        *hash<auto> payload = DataProvider::WebhookDelivery::getJsonWithSecret(request, webhook_secret, SecretHeader,
+            \refusal);
         if (!payload) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s", self.className(), event_type,
                 refusal);

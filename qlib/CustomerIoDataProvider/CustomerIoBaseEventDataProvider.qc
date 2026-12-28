@@ -87,12 +87,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url,);
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }
 

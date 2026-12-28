@@ -235,9 +235,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             list<auto> hidden = (webhook_info.url, webhook_secret);
             # the local endpoint is live from the moment it is created, so it must not be left behind when
             # GitHub refuses the hook; otherwise a URL nobody verifies stays reachable
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
         log(LoggerLevel::INFO, "%s: webhook %d created on %s/%s at %y for GitHub event %y", self.className(),
             hook_id, owner, repo, DataProviderWebhook::getMaskedUrl(webhook_info.url), getGitHubEvent());
@@ -322,7 +320,12 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
     }
 
     #! Handles an incoming webhook delivery
-    private handleWebhookEvent(hash<auto> request) {
+    private handleWebhookEvent(auto request) {
+        if (request.typeCode() != NT_HASH) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery without headers: the webhook infrastructure must support "
+                "\"signature_headers\"", self.className());
+            return;
+        }
         *hash<auto> event = verifyAndParse(request);
         if (!event) {
             return;
@@ -392,7 +395,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
         auto parsed;
         try {
-            parsed = parse_json(body.toString(), json_peer_parse_options());
+            parsed = parse_json(binary(body).toString("UTF-8"), json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             # only a body that is not valid is dropped: a cancelled thread, for example, stops here
             if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {

@@ -118,13 +118,8 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url, webhook_secret);
-            # Clean up local webhook on failure
             remove webhook_secret;
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }
 
@@ -175,7 +170,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
         When a webhook is registered, WooCommerce sends an unsigned test request with the body \c "webhook_id=N" to its
         address, which is ignored.
     */
-    private final handleWebhookEvent(hash<auto> request) {
+    private final handleWebhookEvent(auto request) {
         if (isPing(request)) {
             log(LoggerLevel::DEBUG, "%s: ignoring the test request of WooCommerce for a new webhook", self.className());
             return;
@@ -201,8 +196,9 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
     }
 
     #! Returns @ref True for the unsigned test request that WooCommerce sends when a webhook is registered
-    private bool isPing(hash<auto> request) {
-        if (exists DataProvider::WebhookDelivery::getHeader(request, SignatureHeader)) {
+    private bool isPing(auto request) {
+        if (request.typeCode() != NT_HASH
+            || exists DataProvider::WebhookDelivery::getHeader(request, SignatureHeader)) {
             return False;
         }
         *data body = DataProvider::WebhookDelivery::getRawBody(request);

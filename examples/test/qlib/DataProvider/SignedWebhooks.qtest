@@ -256,8 +256,26 @@ class SignedWebhooksTest inherits QUnit::Test {
         foreach string app in (("GitHub", "EasyPost")) {
             addTestCase(app + ": the error of a failed registration does not have the secret", \errorTest(), (app,));
         }
+        addTestCase("GitHub: a body is UTF-8 in every encoding of the infrastructure", \encodingTest());
         addTestCase("a digest is the one that GitHub publishes for its example", \publishedTest());
         set_return_value(main());
+    }
+
+    #! JSON is UTF-8, whatever encoding the infrastructure gave the text of the body
+    encodingTest() {
+        SignedTrigger trigger("GitHub");
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        string body = "{ \"action\": \"opened\", \"issue\": {\"number\": 7, \"title\": \"Z\u00fcrich \u20ac\"} }";
+        hash<string, string> hdr = trigger.sign(body);
+        foreach auto value in ((body, binary(body), binary(body).toString("ISO-8859-1"))) {
+            deliver(value, hdr);
+        }
+        assertEq(3, trigger.observer.events.size(), trigger.log.text);
+        foreach hash<auto> event in (trigger.observer.events) {
+            assertRegex("Z\u00fcrich \u20ac", sprintf("%y", event));
+        }
     }
 
     #! Delivers a request as an infrastructure does that knows the key, or as one that does not
@@ -346,6 +364,13 @@ class SignedWebhooksTest inherits QUnit::Test {
         on_exit trigger.provider.stopEvents();
 
         deliver(trigger.body, trigger.sign(trigger.body), False);
+        if (app == "GitHub") {
+            # a body that is not an object
+            foreach auto value in (("text", 7, (1,), True, NOTHING, NULL)) {
+                config.callback(value);
+            }
+            assertEq(6, (trigger.log.text =~ x/(dropping a delivery without headers)/g).size(), trigger.log.text);
+        }
         assertEq((), trigger.observer.events);
         assertRegex("raw body is not available", trigger.log.text);
     }

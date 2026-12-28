@@ -577,8 +577,8 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             } else {
                 err_msg = sprintf("Customer.io API error (HTTP %d)", response.status_code);
             }
-            @debug(log(LoggerLevel::DEBUG, "checkResponse: Customer.io API error: %s (status: %d)",
-                err_msg, response.status_code));
+            @debug(log(LoggerLevel::DEBUG, "checkResponse: Customer.io API error (status: %d)",
+                response.status_code));
             throw "CUSTOMERIO-API-ERROR", err_msg, response.body;
         }
     }

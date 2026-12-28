@@ -350,8 +350,12 @@ class WebhookDeliveryTest inherits QUnit::Test {
         deliver(body, trigger.sign(body), False);
         # a parsed body beside the right header
         config.callback({"hdr": trigger.sign(body), "body": parse_json(body)});
+        # a parsed body that is not an object
+        foreach auto value in (("text", 7, (1,), True, NOTHING, NULL)) {
+            config.callback(value);
+        }
         assertEq((), trigger.observer.events);
-        assertEq(2, (trigger.log.text =~ x/(raw body is not available)/g).size(), trigger.log.text);
+        assertEq(8, (trigger.log.text =~ x/(raw body is not available)/g).size(), trigger.log.text);
     }
 
     secretTest(string name) {
