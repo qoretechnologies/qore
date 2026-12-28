@@ -29,6 +29,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         list<string> requests = ();
         #! True if the webhooks are returned as a hash, as they are while there are gaps in the list
         bool as_hash = True;
+        #! called once after the answer with the list of the webhooks was made
+        *code after_list;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -48,7 +50,11 @@ class ApiHandler inherits AbstractHttpRequestHandler {
                 }
                 hooks += address;
             }
-            return makeReply(200, as_hash ? (map {$#.toString(): $1}, hooks) : hooks);
+            hash<HttpResponseInfo> reply = makeReply(200, as_hash ? (map {$#.toString(): $1}, hooks) : hooks);
+            if (hdr.method == "GET" && (*code call = remove after_list)) {
+                call();
+            }
+            return reply;
         }
         if (exists (*string id = (path =~ x/^form\/[0-9]+\/webhooks\/([0-9]+)$/)[0])) {
             splice hooks, id.toInt(), 1;
@@ -133,6 +139,8 @@ class JotformWebhooksTest inherits QUnit::Test {
         ApiHandler api();
         WebhookClass webhook();
         string api_url;
+        #! the address of the next webhook
+        string address = Address;
         HTTPClient sender;
 
         DelayedObservable provider;
@@ -147,13 +155,14 @@ class JotformWebhooksTest inherits QUnit::Test {
         sender = new HTTPClient({"url": start(webhook_server, handler), "timeout": 30s, "connect_timeout": 30s});
         DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
             webhook.config = asked;
-            return {"url": Address};
+            return {"url": address};
         }, sub (hash<auto> info) {
             remove webhook.config;
         });
         foreach string name in ((EVENT_NEW_SUBMISSION, EVENT_NEW_PAYMENT)) {
             addTestCase(name + ": the registration of the webhook", \registrationTest(), (name,));
             addTestCase(name + ": the webhook that is deleted is the trigger's own", \deletionTest(), (name,));
+            addTestCase(name + ": two triggers of a form end at the same time", \parallelDeletionTest(), (name,));
             addTestCase(name + ": the event has the submission of the API", \eventTest(), (name,));
             addTestCase(name + ": a delivery without a submission of the form is refused", \refusedTest(), (name,));
         }
@@ -215,6 +224,39 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertEq((OtherAddress,), api.hooks);
         assertNothing(webhook.config);
         assertRegex("no longer has the webhook", log.text);
+
+        # another client deletes a webhook between the two requests: the trigger notices it and deletes its own, too
+        provider.observersReady();
+        api.hooks = (OtherAddress, Address, "https://third.example.invalid/hook");
+        api.after_list = sub () { splice api.hooks, 0, 1; };
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertRegex("another client changed the webhooks", log.text);
+    }
+
+    #! Two triggers of a form that end at the same time delete only their own webhooks
+    parallelDeletionTest(string name) {
+        makeTrigger(name);
+        DelayedObservable second = getProvider(name, Form);
+        address = Address + "&second=1";
+        on_exit address = Address;
+        second.observersReady();
+        string third = "https://third.example.invalid/hook";
+        api.hooks = (Address, address, third);
+
+        # the second trigger ends when the first one knows its ID; it has a second to delete its webhook first
+        Counter done(1);
+        api.after_list = sub () {
+            background sub () {
+                on_exit done.dec();
+                second.stopEvents();
+            }();
+            done.waitForZero(1s);
+        };
+        provider.stopEvents();
+        assertEq(0, done.waitForZero(60s));
+        assertEq((third,), api.hooks);
+        assertEq(-1, log.text.find("another client"), log.text);
     }
 
     eventTest(string name) {

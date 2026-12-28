@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.71
 %requires Logger >= 1.7
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
@@ -437,10 +437,13 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @section jotformdataproviderrelnotes Release Notes
 
     @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
-    - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and the webhook that is
-      deleted when a trigger ends is always the trigger's own
+    - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and it is looked up
+      by its address when it is deleted, as its ID changes when another webhook of the form is deleted
     - the triggers take only the number of the submission from a delivery, and read the submission with the JotForm API;
       a delivery for a submission of another form is refused and logged
+    - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the
+      whole submission; an event for a payment has no currency if JotForm does not give it (before, it was \c "USD"),
+      and no status without a transaction
     - the address of a webhook is not logged when it is registered
 
     @subsection jotformdataproviderv1_6 JotformDataProvider v1.6

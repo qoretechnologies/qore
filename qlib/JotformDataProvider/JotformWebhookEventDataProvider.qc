@@ -30,7 +30,8 @@ public namespace JotformDataProvider {
     API-created submissions. This is a platform limitation.
 
     JotForm does not sign its deliveries.  Only the number of the submission is taken from a delivery; the submission is
-    then read with the API and must belong to the form that the trigger watches.
+    then read with the API and must belong to the form that the trigger watches.  A delivery that is sent again gives
+    another event.
 
     @since JotformDataProvider 1.7
 */
@@ -47,6 +48,17 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         #! True if JotForm has the webhook
         bool registered;
+    }
+
+    private:internal {
+        #! Held from the time when the ID of a webhook is looked up until it is deleted, for all triggers
+        static Mutex deletion_lock();
+
+        #! The time to wait for the lock
+        const DeletionLockTimeout = 60s;
+
+        #! How often the deletion is tried if another client changes the webhooks of the form at the same time
+        const DeletionTries = 3;
     }
 
     #! Creates the object from constructor options
@@ -94,12 +106,13 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             log(LoggerLevel::INFO, "%s: registered webhook %y for form %s", self.className(),
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), formID);
         } catch (hash<ExceptionInfo> ex) {
+            list<auto> hidden = (webhook_info.url,);
             # Clean up local webhook on failure
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
         }
     }
 
@@ -189,15 +202,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         # Delete webhook from JotForm first
         if (registered) {
             try {
-                *string id = getWebhookId();
-                # "0" is an ID
-                if (exists id) {
-                    doDelete(sprintf("/form/%s/webhooks/%s", formID, id));
-                    log(LoggerLevel::INFO, "%s: deleted JotForm webhook %s", self.className(), id);
-                } else {
-                    log(LoggerLevel::WARN, "%s: JotForm no longer has the webhook for form %s", self.className(),
-                        formID);
-                }
+                deleteJotformWebhook();
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "%s: error deleting JotForm webhook: %s", self.className(),
                     http_get_masked_exception_string(ex));
@@ -210,6 +215,37 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
             remove webhook_info;
         }
+    }
+
+    #! Deletes the webhook at JotForm
+    /** The ID of a webhook is its place in the list of the form, so it changes when an earlier webhook is deleted: the
+        triggers of this process delete their webhooks one after the other.  JotForm has no way to delete a webhook by
+        its address, so a change of another client between the two requests cannot be excluded; it is noticed
+        afterwards.
+    */
+    private deleteJotformWebhook() {
+        if (deletion_lock.lock(DeletionLockTimeout)) {
+            throw "JOTFORM-WEBHOOK-ERROR", "timeout waiting for other triggers that delete their webhooks";
+        }
+        on_exit deletion_lock.unlock();
+
+        *string id = getWebhookId();
+        if (!exists id) {
+            log(LoggerLevel::WARN, "%s: JotForm no longer has the webhook for form %s", self.className(), formID);
+            return;
+        }
+        for (int i = 0; i < DeletionTries; ++i) {
+            doDelete(sprintf("/form/%s/webhooks/%s", formID, id));
+            id = getWebhookId();
+            # "0" is an ID
+            if (!exists id) {
+                log(LoggerLevel::INFO, "%s: deleted the JotForm webhook for form %s", self.className(), formID);
+                return;
+            }
+            log(LoggerLevel::ERROR, "%s: another client changed the webhooks of form %s at the same time; a webhook "
+                "that is not the trigger's own may have been deleted", self.className(), formID);
+        }
+        log(LoggerLevel::ERROR, "%s: JotForm still has the webhook for form %s", self.className(), formID);
     }
 
     #! Returns the ID that JotForm has for the webhook now, or @ref nothing if it does not have the webhook

@@ -25,11 +25,21 @@ class ApiHandler inherits AbstractHttpRequestHandler {
     public {
         #! the bodies of the POST requests
         list<string> posted = ();
+        #! True if a registration is refused, with an answer that repeats the request
+        bool fail;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (hdr.method == "POST") {
             posted += body.toString();
+            if (fail) {
+                string text = body.toString();
+                return <HttpResponseInfo>{
+                    "code": 400,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"message": "refused: " + text, "input": decode_url(text)}),
+                };
+            }
         }
         return <HttpResponseInfo>{
             "code": 200,
@@ -98,6 +108,7 @@ class WebhookUnsignedTest inherits QUnit::Test {
         foreach hash<auto> i in (Apps.pairIterator()) {
             addTestCase(i.key + ": the descriptions of the triggers", \descriptionTest(), (i.key, i.value));
             addTestCase(i.key + ": the address of the webhook is not logged", \logTest(), (i.key,));
+            addTestCase(i.key + ": the error of a registration does not have the address", \errorTest(), (i.key,));
         }
         set_return_value(main());
     }
@@ -128,6 +139,27 @@ class WebhookUnsignedTest inherits QUnit::Test {
         assertRegex(RandomPart, api.posted[0]);
         assertRegex("registered webhook", log.text);
         assertEq(-1, log.text.find(RandomPart));
+    }
+
+    errorTest(string app) {
+        api.posted = ();
+        api.fail = True;
+        on_exit api.fail = False;
+        MemoryAppender log();
+        DelayedObservable provider = getProvider(app, log);
+        provider.registerObserver(new EventCounter());
+        *hash<ExceptionInfo> error;
+        try {
+            provider.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("REST-RESPONSE-ERROR", error.err);
+        assertEq(400, error.arg.status_code);
+        assertRegex(RandomPart, api.posted[0]);
+        assertEq(-1, sprintf("%y", error{("err", "desc", "arg")}).find(RandomPart));
+        assertEq(-1, log.text.find(RandomPart));
+        assertNothing(config, "the webhook is deleted");
     }
 
     private DelayedObservable getProvider(string app, MemoryAppender appender) {
