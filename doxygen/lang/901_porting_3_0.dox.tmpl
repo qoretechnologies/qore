@@ -702,6 +702,11 @@
     \c "Shift_JIS") or the name in upper case (ex: \c "CP1047"), not the spelling with which the program first used
     it, which made the name depend on the order of use (see @ref character_encoding_overview; issue #6570).
 
+    @par A Regular Expression Pattern With an Embedded NUL Byte Uses Its Full Length
+    @ref Qore::regex() "regex()", @ref Qore::regex_extract() "regex_extract()", and @ref Qore::Regex "Regex" now
+    compile the full length of a pattern string containing an embedded NUL byte instead of stopping at the NUL byte
+    (matching @ref Qore::regex_subst() "regex_subst()").
+
     @par A Regular Expression Substitution Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     The @ref regex_subst_operator "=~ s///" operator and @ref Qore::regex_subst() "regex_subst()" raise an
     \c INVALID-ENCODING exception for a string that is not valid in its encoding, which cannot be matched,
