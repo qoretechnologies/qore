@@ -115,6 +115,10 @@ public class QoreStringDataTypeBase inherits QoreDataType {
         if (exists value) {
             # a string is the usual case, so it is tested first
             if (value.typeCode() == NT_STRING) {
+                if (!options) {
+                    checkConstraints(value);
+                    return value;
+                }
                 if (options."string.encoding" && (value.encoding() != options."string.encoding")) {
                     value = string(value, options."string.encoding");
                 }
@@ -124,21 +128,50 @@ public class QoreStringDataTypeBase inherits QoreDataType {
                     checkConstraints(value);
                     return value;
                 }
+                # An accepted integer always produces nonempty text. Check the original type before
+                # converting so the normal encoding and constraints still apply.
+                if (value instanceof int && accept_type_hash_simple."int") {
+                    value = string(value, options."string.encoding");
+                    checkConstraints(value);
+                    return value;
+                }
                 if (value === NULL) {
                     return QoreDataType::acceptsValue(value);
                 }
-                if (!accept_type_hash_simple{value.type()}) {
-                    throw "TYPE-VALUE-ERROR", sprintf("value of type %y cannot be converted to type %y (val: %y)",
-                        value.type(), getName(), value);
-                }
-                # the string conversion of a float has nine significant digits, and that of a number can drop digits
+                # Use the known acceptance key for each scalar. Float and number need a lossless
+                # representation before applying the output encoding.
                 switch (value.typeCode()) {
+                    case NT_BOOLEAN:
+                        if (!accept_type_hash_simple."bool") {
+                            rejectConversion(value);
+                        }
+                        break;
                     case NT_FLOAT:
+                        if (!accept_type_hash_simple."float") {
+                            rejectConversion(value);
+                        }
                         value = DataProvider::getFloatText(value);
                         break;
                     case NT_NUMBER:
+                        if (!accept_type_hash_simple."number") {
+                            rejectConversion(value);
+                        }
                         value = DataProvider::getExactNumberText(value);
                         break;
+                    case NT_DATE:
+                        if (!accept_type_hash_simple."date") {
+                            rejectConversion(value);
+                        }
+                        break;
+                    case NT_CHAR:
+                        if (!accept_type_hash_simple."char") {
+                            rejectConversion(value);
+                        }
+                        break;
+                    default:
+                        if (!accept_type_hash_simple{value.type()}) {
+                            rejectConversion(value);
+                        }
                 }
                 value = string(value, options."string.encoding");
             }
@@ -149,6 +182,11 @@ public class QoreStringDataTypeBase inherits QoreDataType {
             return value;
         }
         return QoreDataType::acceptsValue(value);
+    }
+
+    private:internal rejectConversion(auto value) {
+        throw "TYPE-VALUE-ERROR", sprintf("value of type %y cannot be converted to type %y (val: %y)",
+            value.type(), getName(), value);
     }
 
     #! returns supported options
