@@ -5075,6 +5075,18 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 */
 DLLLOCAL int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_path, std::string& canon);
 
+//! gets the canonical path of a file that exists: absolute, without links, and with one separator at its start
+/** POSIX allows a system to keep exactly two slashes at the start of a path, and realpath() of musl does so
+    (\c "//etc" gives \c "//etc"), although both forms name the same file on the systems supported.  A path that is
+    compared with another one must have a single form, so it is resolved with this function and not with realpath().
+
+    @param path the path to resolve
+    @param canon the canonical path; not changed if there is an error
+
+    @return 0 for OK, -1 for an error (errno is set)
+*/
+DLLLOCAL int q_canonical_path(const char* path, std::string& canon);
+
 #ifdef HAVE_READLINK
 //! gets the whole target of a symbolic link
 /** The target is given whole, whatever its length, or there is an error: it is never cut.  A target that is replaced

@@ -773,7 +773,7 @@ struct DLLLOCAL qore_fs_security_private {
     }
 
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
-    /** realpath() requires every component of the path to exist, but a path naming a file that
+    /** q_canonical_path() requires every component of the path to exist, but a path naming a file that
         has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc.
         Such a path is resolved one component after the other from the root, as the OS does it:
         each name is looked up in the open directory before it, so that a further level costs
@@ -804,13 +804,12 @@ struct DLLLOCAL qore_fs_security_private {
             return "";
         }
 
-        // make the path absolute the same way realpath() would
+        // make the path absolute the same way q_canonical_path() would
         std::string probe;
         if (*path == '/') {
             probe = path;
         } else {
-            std::unique_ptr<char, decltype(&free)> cwd(realpath(".", nullptr), &free);
-            if (!cwd) {
+            if (q_canonical_path(".", probe)) {
                 int err = errno;
                 if (failure) {
                     failure->os_err = err;
@@ -819,16 +818,15 @@ struct DLLLOCAL qore_fs_security_private {
                     "'%s': the current directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
-            probe = cwd.get();
             if (probe != "/") {
                 probe += '/';
             }
             probe += path;
         }
 
-        std::unique_ptr<char, decltype(&free)> real(realpath(probe.c_str(), nullptr), &free);
-        if (real) {
-            return real.get();
+        std::string real;
+        if (!q_canonical_path(probe.c_str(), real)) {
+            return real;
         }
         int err = errno;
         if (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG) {
@@ -919,8 +917,7 @@ struct DLLLOCAL qore_fs_security_private {
                     // /proc/self/fd/N, also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed
                     // file ("/path (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and
                     // it is not resolved as a link, which would name another file (qore#7498)
-                    real.reset(realpath((base == "/" ? base + comp : base + "/" + comp).c_str(), nullptr));
-                    if (!real) {
+                    if (q_canonical_path((base == "/" ? base + comp : base + "/" + comp).c_str(), real)) {
                         err = errno;
                         if (err != ENOENT && err != ENOTDIR) {
                             return canonError(path, err, xsink, failure);
@@ -933,7 +930,7 @@ struct DLLLOCAL qore_fs_security_private {
                             "applied to it", qore_msg_path(path).c_str());
                         return "";
                     }
-                    target = real.get();
+                    target = real;
                 }
                 // a relative link target is resolved against the directory holding the link
                 if (target[0] == '/') {
@@ -968,9 +965,7 @@ struct DLLLOCAL qore_fs_security_private {
             }
 #else
             std::string next = base == "/" ? base + comp : base + "/" + comp;
-            real.reset(realpath(next.c_str(), nullptr));
-            if (real) {
-                base = real.get();
+            if (!q_canonical_path(next.c_str(), base)) {
                 continue;
             }
             err = errno;
@@ -986,11 +981,7 @@ struct DLLLOCAL qore_fs_security_private {
         // a file system can ignore the case of names (ex: macOS): what exists gets the names that the OS gives it, as
         // the rules have them
         unsigned retries = 0;
-        while (true) {
-            real.reset(realpath(base.c_str(), nullptr));
-            if (real) {
-                break;
-            }
+        while (q_canonical_path(base.c_str(), real)) {
             err = errno;
             if (err != ENOENT || base == "/") {
                 return canonError(path, err, xsink, failure);
@@ -1011,7 +1002,7 @@ struct DLLLOCAL qore_fs_security_private {
             missing.insert(missing.begin(), base.substr(sep + 1));
             base.resize(sep ? sep : 1);
         }
-        base = real.get();
+        base = real;
 #endif
 
         return joinPath(base, missing);
@@ -4163,14 +4154,12 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
         }
     }
 
-    std::unique_ptr<char, decltype(&free)> canonical_root(realpath(module_root.c_str(), nullptr), &free);
-    std::unique_ptr<char, decltype(&free)> canonical_path(realpath(path, nullptr), &free);
-    if (!canonical_root || !canonical_path) {
+    std::string root;
+    std::string target;
+    if (q_canonical_path(module_root.c_str(), root) || q_canonical_path(path, target)) {
         return false;
     }
 
-    std::string root(canonical_root.get());
-    std::string target(canonical_path.get());
     if (target.compare(0, root.size(), root)) {
         return false;
     }

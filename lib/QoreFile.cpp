@@ -1413,6 +1413,21 @@ void qore_file_ops::makeOwnedSpecialImpl(QoreFile* b, int fd) {
     b->priv->owned_special = true;
 }
 
+int q_canonical_path(const char* path, std::string& canon) {
+    std::unique_ptr<char, decltype(&free)> real(realpath(path, nullptr), &free);
+    if (!real) {
+        return -1;
+    }
+    const char* p = real.get();
+#ifndef _Q_WINDOWS
+    while (p[0] == '/' && p[1] == '/') {
+        ++p;
+    }
+#endif
+    canon = p;
+    return 0;
+}
+
 #ifdef HAVE_READLINK
 int q_readlink(int dirfd, const char* path, std::string& target) {
     // far above the longest target that an operating system stores (PATH_MAX): a file system that gives more is not
@@ -1498,11 +1513,9 @@ int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_pat
         if (!opened_path) {
             return -1;
         }
-        std::unique_ptr<char, decltype(&free)> real(realpath(opened_path, nullptr), &free);
-        if (!real) {
+        if (q_canonical_path(opened_path, canon)) {
             return -1;
         }
-        canon = real.get();
     }
     // a descriptor alias (/dev/fd/N) names another file, not one of its own
     if (canon.empty() || canon[0] != '/' || !canon.compare(0, 8, "/dev/fd/")) {
