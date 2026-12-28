@@ -139,6 +139,11 @@ function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on
 declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
 checked addresses without checking them again).
 
+`qore_dbi_msg_restricted()` and `qore_dbi_raise_connect_denied()` (with the feature macro
+`QORE_HAS_DBI_CONNECT_DENIED_MSG`, qore/DBI.h) add two exported functions under API 2.4 (#10174): a DBI driver uses
+them to emit neutral connection denial messages for sandboxed or restricted callers without naming values of the
+connection; no existing declaration or layout changes, and a driver built with the previous headers does not use them.
+
 `enumTlsVerifyMode` (qore/QoreEnumDecl.h), `QoreFtpClient::setSslVerifyMode()` and
 `QoreFtpClient::getSslVerifyMode()` add exported symbols, and `QORE_SSL_VERIFY_MODE_UNSET` (qore/common.h) a macro,
 under API 2.4 (#8721); the default of `HttpClientConnectionManagerBase::Options::ssl_verify_mode` changes from

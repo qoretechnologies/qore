@@ -24015,6 +24015,27 @@ bool qore_caller_no_host_dirs() {
     return qore_caller_no_external_info();
 }
 
+bool qore_dbi_msg_restricted() {
+    // Like qore_caller_no_host_dirs() (qore#7662), the error text of a database connection check follows the code
+    // that receives the error, not the sandboxed code that created the Datasource object: trusted host code opening
+    // a sandbox-created Datasource sees full diagnostic detail, while sandboxed or restricted code opening any
+    // Datasource (including a host-created one) sees neutral text naming no value of the connection (qore#10174)
+    if (qore_caller_no_host_dirs()) {
+        return true;
+    }
+    if (QoreExceptionOriginScope::current()) {
+        return true;
+    }
+    ThreadData* td = thread_data.get();
+    if (td && td->sandbox_provenance && !td->receiver_provenance.empty()) {
+        QoreProvenanceFrameSkip skip(td, nullptr);
+        if (skip.skipsAny()) {
+            return qore_caller_sandbox_state_intern(nullptr, true, &skip) != 0;
+        }
+    }
+    return qore_caller_is_restricted();
+}
+
 int qore_canonical_path_for_caller(const char* arg, QoreString& canon, ExceptionSink* xsink) {
     if (!qore_caller_no_host_dirs()) {
         return 0;
