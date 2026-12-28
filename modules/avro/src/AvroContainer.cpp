@@ -97,6 +97,10 @@ public:
     }
 
     virtual int64 read(void* p, size_t len, ExceptionSink* xsink) override {
+        // the stream belongs to one thread
+        if (!is->check(xsink)) {
+            return -1;
+        }
         int64 rc = is->read(p, (int64)len, xsink);
         return *xsink ? -1 : rc;
     }
@@ -134,6 +138,10 @@ public:
     }
 
     virtual int write(const void* p, size_t len, ExceptionSink* xsink) override {
+        // the stream belongs to one thread, and it can have been closed
+        if (!os->check(xsink)) {
+            return -1;
+        }
         os->write(p, (int64)len, xsink);
         return *xsink ? -1 : 0;
     }
@@ -141,6 +149,11 @@ public:
     virtual int close(ExceptionSink* xsink) override {
         // the stream is owned by the caller, who decides when to close it
         return 0;
+    }
+
+    virtual bool callsCode() const override {
+        // the stream can be written in Qore
+        return true;
     }
 
 private:
@@ -556,6 +569,10 @@ bool QoreAvroFileReader::next(ExceptionSink* xsink) {
     if (check(xsink)) {
         return false;
     }
+    QoreInUseHelper call(mark, "AVRO-IN-USE-ERROR", "AvroFileReader", xsink);
+    if (!call) {
+        return false;
+    }
     value.discard(xsink);
     value = QoreValue();
     has_value = false;
@@ -597,6 +614,10 @@ QoreValue QoreAvroFileReader::getValue(ExceptionSink* xsink) const {
     if (check(xsink)) {
         return QoreValue();
     }
+    QoreInUseHelper call(mark, "AVRO-IN-USE-ERROR", "AvroFileReader", xsink);
+    if (!call) {
+        return QoreValue();
+    }
     if (!has_value) {
         xsink->raiseException("INVALID-ITERATOR", "the AvroFileReader is not pointing at a valid "
             "element; call AvroFileReader::next() and check the return value before calling this "
@@ -609,8 +630,25 @@ QoreValue QoreAvroFileReader::getValue(ExceptionSink* xsink) const {
 // -----------------------------------------------------------------------------------------------
 // writer
 
+QoreAvroFileWriter::CallHelper::CallHelper(QoreAvroFileWriter& w, ExceptionSink* xsink) {
+    if (!w.calls_code) {
+        w.m.lock();
+    } else if (w.m.trylock()) {
+        QoreInUseHelper::raise("AVRO-IN-USE-ERROR", "AvroFileWriter", xsink);
+        return;
+    }
+    writer = &w;
+}
+
+QoreAvroFileWriter::CallHelper::~CallHelper() {
+    if (writer) {
+        writer->m.unlock();
+    }
+}
+
 QoreAvroFileWriter::QoreAvroFileWriter(AvroSink* sink, AvroSchemaData* data, const AvroNode* root,
-        const QoreHashNode* opts, ExceptionSink* xsink) : sink(sink), data(data), root(root) {
+        const QoreHashNode* opts, ExceptionSink* xsink)
+        : sink(sink), calls_code(sink->callsCode()), data(data), root(root) {
     data->ref();
     writeHeader(opts, xsink);
 }
@@ -759,7 +797,10 @@ int QoreAvroFileWriter::writeHeader(const QoreHashNode* opts, ExceptionSink* xsi
 }
 
 int QoreAvroFileWriter::write(QoreValue v, ExceptionSink* xsink) {
-    AutoLocker al(m);
+    CallHelper call(*this, xsink);
+    if (!call) {
+        return -1;
+    }
     if (closed) {
         xsink->raiseException("AVRO-FILE-ERROR", "this AvroFileWriter object has already been "
             "closed");
@@ -810,7 +851,10 @@ int QoreAvroFileWriter::flushBlock(ExceptionSink* xsink) {
 }
 
 int QoreAvroFileWriter::flush(ExceptionSink* xsink) {
-    AutoLocker al(m);
+    CallHelper call(*this, xsink);
+    if (!call) {
+        return -1;
+    }
     if (closed) {
         xsink->raiseException("AVRO-FILE-ERROR", "this AvroFileWriter object has already been "
             "closed");
@@ -820,7 +864,10 @@ int QoreAvroFileWriter::flush(ExceptionSink* xsink) {
 }
 
 int QoreAvroFileWriter::close(ExceptionSink* xsink) {
-    AutoLocker al(m);
+    CallHelper call(*this, xsink);
+    if (!call) {
+        return -1;
+    }
     if (closed) {
         return 0;
     }
