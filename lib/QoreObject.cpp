@@ -648,10 +648,9 @@ void qore_object_private::invalidateIntern(QoreSafeVarRWWriteLocker& sl, Excepti
     internal_data = nullptr;
     QoreHashNode* td = data;
     data = nullptr;
-    // the other members of a valid recursive set that this invalidates are rechecked once the members are released;
-    // the recheck runs in a function of its own that keeps the lock to invalidate the set and releases it itself, so
-    // this function neither holds a locker across the out-of-line call nor passes it on (qore#9077, qore#9506)
     if (!removeInvalidateRSetInternIfNotValid()) {
+        // hand the held rsection over to cleanupInValidSet() (see its definition); nothing between here and its
+        // rml.unlock() may throw or return (qore#9077, qore#9506)
         sl.stay_locked();
         cleanupInValidSet(xsink, pd, td, tid);
         return;
@@ -6955,13 +6954,9 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         td = data;
         data = nullptr;
 
-        // the deletion of an object in a valid recursive set rechecks the set's other members, in a function of its
-        // own, so that the deletion of any other object runs the instructions that it ran before (qore#9077); that
-        // function keeps the rsection (handed over with stay_locked()) to invalidate the set and releases it itself,
-        // so this hot function neither passes its locker to the out-of-line call nor puts the kept members (an array)
-        // on its frame, and so keeps the small frame and no stack-protector check it had before the recheck was added
-        // (qore#9506)
         if (!removeInvalidateRSetInternIfNotValid()) [[unlikely]] {
+            // hand the held rsection over to cleanupInValidSet() (see its definition); nothing between here and its
+            // rml.unlock() may throw or return (qore#9077, qore#9506)
             al.stay_locked();
             cleanupInValidSet(xsink, pd, td, tid);
             obj->deref(xsink);
