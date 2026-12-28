@@ -59,6 +59,7 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
 
     constructor() : Test("ElasticSearchRequestPathsTest", "1.0") {
         addTestCase("documents", \documentsTest());
+        addTestCase("the values of a document", \documentValuesTest());
         addTestCase("indexes", \indexesTest());
         addTestCase("the arguments and the body of a search", \searchFieldsTest());
         addTestCase("pipelines", \pipelinesTest());
@@ -100,6 +101,28 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
                 {"index": "idx", "id": "a/b", "routing": "a&b", "doc": {"a": "1"}}));
         assertEq("POST i%2Fx/_doc?routing=a%26b",
             request(new ElasticSearchDocumentCreateDataProvider(rest), {"index": "i/x", "routing": "a&b", "a": "1"}));
+    }
+
+    #! A document can have values of all types that JSON has
+    documentValuesTest() {
+        hash<auto> document = {
+            "title": "Notes", "pages": 312, "price": 9.5, "in_stock": True, "tags": ("history", "computing"),
+            "author": {"name": "Ada", "born": 1815},
+        };
+        assertEq("POST idx/_doc",
+            request(new ElasticSearchDocumentCreateDataProvider(rest), {"index": "idx"} + document));
+        assertEq(document, rest.last_body);
+        assertEq("POST idx/_doc?refresh=true",
+            request(new ElasticSearchDocumentCreateDataProvider(rest), {"index": "idx", "refresh": "true"} + document));
+        assertEq(document, rest.last_body);
+
+        assertEq("POST idx/_update/7", request(new ElasticSearchDocumentUpdateDataProvider(rest),
+            {"index": "idx", "id": "7", "doc": document, "detect_noop": False}));
+        assertEq({"doc": document, "detect_noop": False}, rest.last_body);
+        # a field that the form does not have
+        assertEq("POST idx/_update/7", request(new ElasticSearchDocumentUpdateDataProvider(rest),
+            {"index": "idx", "id": "7", "doc": document, "fields": ("title",)}));
+        assertEq({"doc": document, "fields": ("title",)}, rest.last_body);
     }
 
     #! Lists and patterns of indexes are kept
