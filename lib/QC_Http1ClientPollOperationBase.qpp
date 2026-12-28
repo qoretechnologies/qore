@@ -2363,7 +2363,7 @@ void Http1ClientPollOperationPriv::takeCancelledUsageLocked(int64_t& send_bytes,
 void Http1ClientPollOperationPriv::settleHandedOffEnd(QoreHandedOffEnd& end, bool send_ok, int64_t send_total,
         int64_t send_acc, int64_t send_dt, bool recv_ok, int64_t recv_total, int64_t recv_acc, int64_t recv_acc_us,
         int64_t recv_dt, int64_t cancel_send_b, int64_t cancel_send_us, int64_t cancel_recv_b, int64_t cancel_recv_us,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, QorePollStepReleaseErrors errors) {
     if (end.action) {
         if (HttpClientEventSink* sink = end.action->getEventSink()) {
             if (end.connection_failed) {
@@ -2385,7 +2385,7 @@ void Http1ClientPollOperationPriv::settleHandedOffEnd(QoreHandedOffEnd& end, boo
             }
         }
     }
-    end.deliver(xsink);
+    end.deliver(xsink, errors);
 #ifdef DEBUG
     qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterHandoffFlush, *self);
 #endif
@@ -2459,7 +2459,8 @@ QoreHashNode* Http1ClientPollOperationPriv::continueCurrentRecvOp(ExceptionSink*
         xsink->clear();
         ExceptionSink deliver_xsink;
         settleHandedOffEnd(end, send_ok, send_total, send_acc, send_dt, recv_ok, recv_total, recv_acc, recv_acc_us,
-            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, &deliver_xsink);
+            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, &deliver_xsink,
+            QorePollStepReleaseErrors::Drop);
         deliver_xsink.clear();
         ended_by_handoff = true;
         return nullptr;
@@ -2537,7 +2538,8 @@ QoreHashNode* Http1ClientPollOperationPriv::continueCurrentSendOp(SocketPollOper
         xsink->clear();
         ExceptionSink deliver_xsink;
         settleHandedOffEnd(end, send_ok, send_total, send_acc, send_dt, recv_ok, recv_total, recv_acc, recv_acc_us,
-            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, &deliver_xsink);
+            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, &deliver_xsink,
+            QorePollStepReleaseErrors::Drop);
         deliver_xsink.clear();
         ended_by_handoff = true;
         return nullptr;
@@ -4091,7 +4093,8 @@ bool Http1ClientPollOperationPriv::endIoDispatch(ExceptionSink* xsink) {
     const bool ended = end.action;
     if (ended) {
         settleHandedOffEnd(end, send_ok, send_total, send_acc, send_dt, recv_ok, recv_total, recv_acc, recv_acc_us,
-            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, xsink);
+            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, xsink,
+            QorePollStepReleaseErrors::Raise);
     }
     return ended;
 }

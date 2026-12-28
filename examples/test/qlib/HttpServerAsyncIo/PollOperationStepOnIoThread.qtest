@@ -69,6 +69,22 @@ class FailingQueue inherits RecordingQueue {
     }
 }
 
+#! an EventNotifier that tells which thread destroys it, and whose destructor fails
+class FailingNotifier inherits EventNotifier {
+    private {
+        Queue<int> tids;
+    }
+
+    constructor(Queue<int> tids) {
+        self.tids = tids;
+    }
+
+    destructor() {
+        tids.push(gettid());
+        throw "TEST-DESTRUCTOR-ERROR", "this unhandled exception is expected";
+    }
+}
+
 #! an operation that waits for its peer: each of its steps returns poll information
 class Subject {
     public {
@@ -129,6 +145,23 @@ class Subject {
     #! returns the client of the HTTP/2 server operation
     RawHttp2Client getClient() {
         return client;
+    }
+
+    #! returns the connection of the client operation, which is not ready before the next steps
+    AbstractHttpPollConnection getConnection() {
+        return conn;
+    }
+
+    #! the other end of the client operation's connection answers: the connection is ready when this is read
+    acceptConnection() {
+        # an empty SETTINGS frame
+        peer.send(<000000040000000000>);
+    }
+
+    #! the other end of the client operation's connection closes it
+    closePeer() {
+        peer.close();
+        remove peer;
     }
 
     #! makes a step for the calling thread; returns "poll" if it returned poll information, or "none"
@@ -238,6 +271,10 @@ class PollOperationStepOnIoThreadTest inherits QUnit::Test {
         addTestCase("HTTP/2 server: the caller destroys the objects that the step gives up", \releaseServerTest());
         addTestCase("HTTP/2 client: the caller destroys the objects that the step gives up", \releaseClientTest());
         addTestCase("HTTP/2 server: an error of a destructor is no error of the step", \releaseErrorTest());
+        addTestCase("HTTP/2 client: an error of a waiting notifier's destructor is no error of the step",
+            \notifierErrorTest(), (True,));
+        addTestCase("HTTP/2 client: an error of a waiting notifier's destructor, the peer closes the connection",
+            \notifierErrorTest(), (False,));
         addTestCase("a child process continues an operation of its parent", \forkTest());
         # the last one: if it fails, the I/O thread can stay blocked
         addTestCase("a submitted operation is continued by another thread while the client does not read",
@@ -524,6 +561,38 @@ class PollOperationStepOnIoThreadTest inherits QUnit::Test {
             assertEq("poll", s.step());
         }
         assertEq(gettid(), tids.get(Guard), "the destructor runs on the thread that called continuePoll()");
+    }
+
+    #! the step that makes the connection ready, or finds it closed, gives up the notifier that waits for it
+    private notifierErrorTest(bool ready) {
+        Subject s = subject(Http2Client);
+        on_exit s.close();
+        Queue<int> tids();
+        # the connection has the only reference to the notifier
+        assertTrue(s.getConnection().registerReadyNotifier(new FailingNotifier(tids)), "the connection is not ready");
+        assertEq(0, tids.size(), "the connection keeps the notifier");
+        if (ready) {
+            s.acceptConnection();
+        } else {
+            s.closePeer();
+        }
+        # the peer has done its part: each step goes on
+        *string err;
+        for (int i = 0; i < 5 && !tids.size() && !err; ++i) {
+            try {
+                s.step();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }
+        assertEq(gettid(), tids.get(Guard), "the destructor runs on the thread that called continuePoll()");
+        assertEq(ready, s.getConnection().isReady());
+        if (ready) {
+            assertEq(NOTHING, err, "the step succeeds");
+            checkUsable(s);
+        } else {
+            assertNeq("TEST-DESTRUCTOR-ERROR", err, "the step does not end with the error of the destructor");
+        }
     }
 
     #! the child has no I/O thread of its parent: a controller of its own makes the step

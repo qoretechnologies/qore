@@ -1194,6 +1194,10 @@ of the native `continuePoll()`, so that it also covers a step made through a `De
 - a step that is canceled before the I/O thread makes it (another thread closed the socket, or the I/O thread stopped)
   returns nothing if the operation has ended, and otherwise raises `SOCKET-CLOSED`, as other synchronous calls do.
 
+The network policy for the connection of the HTTP/2 client operation is taken from the code that creates the operation.
+An operation that was created without a sandbox therefore connects with the authority of its creator also when code in a
+sandbox makes the step, as it does when that code gives it to `submit()`.
+
 The exceptions of the step are kept in the internal operation and raised on the waiting thread.  An exception that a
 destructor raises when such a reference is released is treated as in a step of the controller
 (`QorePollStepReleaseErrors`): raised, discarded, or, where the release has an `ExceptionSink` of its own, reported as

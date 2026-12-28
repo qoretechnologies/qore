@@ -27,6 +27,10 @@ const Guard = 60s;
 #! the number of messages of the cases with a server
 const ServerMessages = 20;
 
+#! the number of messages that can wait in the Queue of a tunnel: the stream window of an HTTP/2 server session divided
+#! by what a waiting message counts (WebSocketStreamFrameState::WaitingMessageCost)
+const MaxWaiting = 1024 * 1024 / 1280;
+
 #! what the client sends on the tunnel before and after the registration, and the messages that the Queue gets
 hashdecl RegistrationData {
     binary before;
@@ -236,6 +240,8 @@ class Http2FrameStateRegistrationTest inherits QUnit::Test {
         foreach string how in ("abort()", "clearStreamQueues()", "the destructor") {
             addTestCase("data left in the session: " + how, \testDataLeft(), how);
         }
+        addTestCase("a paused stream is aborted on another thread: the Queue is full", \testPausedAbort(), False);
+        addTestCase("a paused stream is aborted on another thread: the Queue has room", \testPausedAbort(), True);
         addTestCase("the registrations were cleared before the registration", \testCleared());
         addTestCase("control frames in the data left at the end", \testControlFrames());
         addTestCase("the message limit set after the registration", \testLimit());
@@ -344,6 +350,47 @@ class Http2FrameStateRegistrationTest inherits QUnit::Test {
             default: delete t.op; break;
         }
         assertEq(("text:one", "text:two", "END"), t.messages(), "the messages, then the end of the stream");
+    }
+
+    #! the messages wait for the handler when another thread aborts the operation
+    /** @param room if the handler takes the messages in the Queue before the abort
+    */
+    testPausedAbort(bool room) {
+        Tunnel t();
+        on_exit t.end();
+        t.registerStream();
+        t.op.continueReading();
+        # more messages than the Queue gets: the decoding pauses
+        int sent = MaxWaiting + 5;
+        binary data = binary();
+        for (int i = 0; i < sent; ++i) {
+            data += frame(i.toString());
+        }
+        receive(t, data);
+        list<string> expected = map sprintf("text:%d", $1), xrange(0, sent);
+        assertEq(MaxWaiting, t.q.size(), "the messages in the Queue are bounded in number");
+        if (room) {
+            assertEq(expected[0..(MaxWaiting - 1)], t.messages(), "the messages that the handler takes");
+        }
+        t.leaveData(frame("last"));
+
+        Queue<auto> aborted();
+        background sub () {
+            try {
+                t.op.abort();
+                aborted.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                aborted.push(ex);
+            }
+        }();
+        assertEq("done", aborted.get(Guard), "the operation is aborted");
+        if (room) {
+            assertEq(expected[MaxWaiting..] + ("text:last", "END"), t.messages(),
+                "the messages that waited, the data left in the session, then the end of the stream");
+        } else {
+            assertEq(expected[0..(MaxWaiting - 1)] + "END", t.messages(),
+                "the messages that had room, then the end of the stream");
+        }
     }
 
     testCleared() {

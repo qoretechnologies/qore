@@ -2112,7 +2112,9 @@ nothing Http2PollOperationBase::deregisterPersistentSessionQueue() {
     @note
     - Must be called before the handler starts reading; it can be called on any thread.
     - If the operation is closed on another thread than the I/O controller's, a Queue registered before gets the
-      messages in the data that was received and then its end; the control frames in that data are not answered.
+      messages in the data that was received and then its end, except those that wait because the Queue holds as many
+      messages as the stream's window allows: they are dropped, as for every connection that ends.  The control frames
+      in that data are not answered.
 
     @since %Qore 3.0
 */

@@ -3115,7 +3115,8 @@ void Http2ClientPollOperationPriv::endIoDispatch(const std::string& sid, int32_t
         }
     }
     const bool connection_failed = end.connection_failed;
-    end.deliver(xsink);
+    // the caller drops the exceptions of the delivery
+    end.deliver(xsink, QorePollStepReleaseErrors::Drop);
     if (connection_failed) {
         wakeFailedStreamListeners({stream_id});
     }
