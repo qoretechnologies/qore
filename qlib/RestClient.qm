@@ -4261,8 +4261,11 @@ public class RedirectedRequest {
         return rv;
     }
 
-    #! Returns an error description with the note about the redirect
-    static string addNote(*string desc, hash<RefusedRedirectInfo> refused) {
+    #! Returns an error description with the note about the redirect; one that is not a string is returned as it is
+    static auto addNote(auto desc, hash<RefusedRedirectInfo> refused) {
+        if (exists desc && desc.typeCode() != NT_STRING) {
+            return desc;
+        }
         return desc.val() ? sprintf("%s (%s)", desc, refused.note) : refused.note;
     }
 }

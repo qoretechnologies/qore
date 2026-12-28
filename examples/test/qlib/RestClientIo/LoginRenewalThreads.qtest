@@ -120,7 +120,9 @@ class LoginRenewalThreadsTest inherits QUnit::Test {
             addTestCase(name + ": a renewal is reported once", \reportTest(), cls);
         }
         addTestCase("a token request with the credentials of the client in its header", \basicTest());
-        addTestCase("RestClientIo: a request that is refused late uses the new token", \lateRefusalTest());
+        addTestCase("RestClientIo: a request that is refused late uses the new token", \lateRefusalTest(), \request());
+        addTestCase("RestClientIo: a request for a stream that is refused late uses the new token",
+            \lateRefusalTest(), \requestStream());
         set_return_value(main());
     }
 
@@ -368,7 +370,7 @@ class LoginRenewalThreadsTest inherits QUnit::Test {
         }
     }
 
-    lateRefusalTest() {
+    lateRefusalTest(code<hash<auto>(object)> late_request) {
         TokenServer server();
         Counter first(1);
         Counter renewed(1);
@@ -382,7 +384,7 @@ class LoginRenewalThreadsTest inherits QUnit::Test {
         run(server, sub (string url) {
             object client = getClient("RestClientIo::RestClientIo", url, {});
             Queue results();
-            background sub () { results.push(request(client)); }();
+            background sub () { results.push(late_request(client)); }();
             first.waitForZero(60s);
             {
                 on_exit renewed.dec();
@@ -444,6 +446,20 @@ class LoginRenewalThreadsTest inherits QUnit::Test {
         try {
             hash<auto> rv = client instanceof RestClientIo ? client.restGet("api") : client.get("api");
             return {"body": rv.body};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! returns the response whose body is read as a stream, or the error of the request
+    private static hash<auto> requestStream(object client) {
+        try {
+            InputStream stream = cast<RestClientIo>(client).restDoRawRequestInputStream("GET", "api").stream;
+            binary body;
+            while (*binary part = stream.read(4096)) {
+                body += part;
+            }
+            return {"body": parse_json(body.toString())};
         } catch (hash<ExceptionInfo> ex) {
             return {"err": ex.err, "desc": ex.desc};
         }
