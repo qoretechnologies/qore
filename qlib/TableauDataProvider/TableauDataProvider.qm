@@ -664,6 +664,8 @@ module TableauDataProvider {
       @ref tableaurestclientsessions); before, steps that ran at the same time ended the sessions of each other and
       failed with the HTTP status 401
     - these triggers have no poll interval anymore, as it had no effect
+    - the trigger for new projects asks for the newest projects first; before, new projects could be missed on a site
+      with more than 100 projects
     - the example data of the triggers for extract refreshes has the resource type that Tableau sends
 
     @subsection tableaudataproviderv1_4 TableauDataProvider v1.4

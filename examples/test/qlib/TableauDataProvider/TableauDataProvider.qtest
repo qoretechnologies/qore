@@ -1743,6 +1743,15 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq("session-1", handler.requests[0].auth);
         assertEq({"project": {"name": "New"}}, handler.requests[0].body);
 
+        # the polling triggers ask for the newest records first
+        foreach string type in ("projects", "datasources") {
+            handler.requests = ();
+            string event = "watch-" + type;
+            provider.getChildProviderPath("events/" + event).getExampleEventData(event);
+            assertEq(("api/3.27/sites/site-1/" + type + "?sort=createdAt:desc&pageSize=100&pageNumber=1",),
+                (map decode_url($1.path), handler.requests), event);
+        }
+
         # an expired session is renewed and the request is repeated
         handler.requests = ();
         handler.expire_session = 1;
