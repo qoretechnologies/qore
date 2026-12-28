@@ -3368,9 +3368,10 @@ uint64_t qore_sandbox_manager_ops::getIdImpl(const QoreSandboxManager* b) {
     return QoreSandboxComposition::getManagerId(b);
 }
 
-int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink) {
+int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink,
+        bool* limit_reached) {
     bool released = false;
-    int rc = qore_sandbox_manager_ops(b).acquireThreadSlotQuiet(xsink, released);
+    int rc = qore_sandbox_manager_ops(b).acquireThreadSlotQuiet(xsink, released, limit_reached);
     if (released) {
         // the slots of a composition taken before a member refused one were released again
         qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
@@ -3378,26 +3379,32 @@ int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, Excep
     return rc;
 }
 
-//! Raises the exception for a thread that a sandbox at its thread limit cannot start; returns -1
-static int raise_thread_limit(int max, ExceptionSink* xsink) {
+//! Raises the exception for a thread that a sandbox at its thread limit cannot start, or marks \a limit_reached;
+//! returns -1
+static int raise_thread_limit(int max, ExceptionSink* xsink, bool* limit_reached) {
+    if (limit_reached) {
+        *limit_reached = true;
+        return -1;
+    }
     xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d reached", max);
     return -1;
 }
 
-int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released) {
+int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released,
+        bool* limit_reached) {
     if (const auto* managers = QoreSandboxComposition::members(b)) {
         // no slot is taken while a member has none free: slots that are taken and released again wake the pools that
         // wait for them, and two pools that wait for the same members would wake each other without end (qore#9437)
         for (auto* manager : *managers) {
             int max = manager->max_threads.load();
             if (max > 0 && manager->active_threads.load() >= max) {
-                return raise_thread_limit(max, xsink);
+                return raise_thread_limit(max, xsink, limit_reached);
             }
         }
         size_t acquired = 0;
         for (auto* manager : *managers) {
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
-                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released)) {
+                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released, limit_reached)) {
                 while (acquired) {
                     qore_sandbox_manager_ops((*managers)[--acquired]).releaseThreadSlotQuiet();
                     released = true;
@@ -3412,7 +3419,7 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
     while (true) {
         int max = b->max_threads.load();
         if (max > 0 && count >= max) {
-            return raise_thread_limit(max, xsink);
+            return raise_thread_limit(max, xsink, limit_reached);
         }
         if (b->active_threads.compare_exchange_weak(count, count + 1)) {
             return 0;

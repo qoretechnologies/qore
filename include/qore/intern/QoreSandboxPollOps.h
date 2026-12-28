@@ -173,12 +173,16 @@ public:
     DLLLOCAL explicit qore_sandbox_manager_ops(const QoreSandboxManager& r) : b(const_cast<QoreSandboxManager*>(&r)) {
     }
 
-    //! Counts a new thread governed by this sandbox; raises THREAD-CREATION-FAILURE at the thread limit
-    /** @return 0 if the thread is counted, -1 if the limit has been reached (an exception is raised)
+    //! Counts a new thread governed by this sandbox; raises THREAD-CREATION-FAILURE at the thread limit unless
+    //! \a limit_reached is given
+    /** @param xsink exception sink
+        @param limit_reached if non-null, set to true without raising when the sandbox thread limit is reached
+        @return 0 if the thread is counted, -1 if the limit has been reached or another error occurred
     */
-    DLLLOCAL static int acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink);
-    DLLLOCAL int acquireThreadSlot(ExceptionSink* xsink) {
-        return acquireThreadSlotImpl(b, xsink);
+    DLLLOCAL static int acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink,
+        bool* limit_reached = nullptr);
+    DLLLOCAL int acquireThreadSlot(ExceptionSink* xsink, bool* limit_reached = nullptr) {
+        return acquireThreadSlotImpl(b, xsink, limit_reached);
     }
 
     //! Counts an OS thread that this sandbox starts until it is joined; waits while the limit is reached by threads
@@ -248,9 +252,10 @@ public:
         releases the slots it took again; \a released is then set to true, and the caller must call
         notifyThreadSlotReleased() once it has released its lock.
     */
-    DLLLOCAL static int acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released);
-    DLLLOCAL int acquireThreadSlotQuiet(ExceptionSink* xsink, bool& released) {
-        return acquireThreadSlotQuietImpl(b, xsink, released);
+    DLLLOCAL static int acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released,
+        bool* limit_reached = nullptr);
+    DLLLOCAL int acquireThreadSlotQuiet(ExceptionSink* xsink, bool& released, bool* limit_reached = nullptr) {
+        return acquireThreadSlotQuietImpl(b, xsink, released, limit_reached);
     }
 
     //! Wakes the thread pools waiting for a slot of this manager or of a member of this composition

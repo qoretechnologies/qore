@@ -1,0 +1,931 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - parallel_map()/parallel_foreach() worker thread creation and sandbox thread/time/memory limits
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ParallelSandboxThreadsTest
+
+#! Tests parallel_map() and parallel_foreach() under SandboxManager thread limits (qore#10392)
+/** When thread_count is 0 (auto), parallel_map() and parallel_foreach() start workers until the sandbox's thread
+    limit is reached and run with the workers already started, or sequentially in the calling thread if none could be
+    started.  With an explicit positive thread_count, hitting the limit still raises THREAD-CREATION-FAILURE.
+
+    Processor-count independence:
+    - Every row uses strictly more elements than processors: n_elems = max(cpus * 2 + 8, 32).
+    - On a 1-processor machine (hardware_concurrency() == 1), thread_count = 0 takes the single-thread sequential
+      branch directly (no worker threads started) for every positive limit, and cpus - 1 == 0 is no limit; the
+      "limit already used up" rows (with 1 background thread holding the only slot), the explicit thread_count > limit
+      rows, and the non-limit start-error rows still exercise worker startup and refusal on every processor count.
+*/
+class ParallelSandboxThreadsTest inherits QUnit::Test {
+    private {
+        int cpus;
+        int n_elems;
+        list<int> items;
+        list<int> expected_doubled;
+    }
+
+    constructor() : QUnit::Test("ParallelSandboxThreadsTest", "1.0", \ARGV) {
+        cpus = getCpuCount();
+        n_elems = cpus * 2 + 8;
+        if (n_elems < 32) {
+            n_elems = 32;
+        }
+        items = range(1, n_elems);
+        expected_doubled = map $1 * 2, items;
+
+        addTestCase("limit 1, 2, cpus-1 and no limit (trusted and untrusted)", \testLimits());
+        addTestCase("repeated explicit calls under tight limit never fail (2,000 calls)", \testRepeatedTightLimit());
+        addTestCase("limit already used up falls back to calling thread", \testLimitExhaustedSequential());
+        addTestCase("explicit thread_count over limit is refused cleanly", \testExplicitOverLimit());
+        addTestCase("exception in an element under reduced workers and sequential fallback", \testElementException());
+        addTestCase("cancellation via requestInterrupt and cancel_thread", \testCancellation());
+        addTestCase("order of results with skewed work under every limit", \testResultOrder());
+        addTestCase("sandbox wall time, CPU time and memory limits hold in sequential fallback",
+            \testSequentialFallbackSandboxLimits());
+        addTestCase("trusted module code running for restricted PO_NO_THREAD_CONTROL caller",
+            \testModuleOwnedRestrictedCaller());
+        addTestCase("non-limit thread start error is not dropped", \testNonLimitErrorNotDropped());
+
+        set_return_value(main());
+    }
+
+    private static int getCpuCount() {
+        try {
+            string out = PlatformOS == "Darwin" ? backquote("sysctl -n hw.ncpu") : backquote("nproc");
+            int n = trim(out).toInt();
+            if (n > 0) {
+                return n;
+            }
+        } catch () {
+        }
+        return 4;
+    }
+
+    #! Builds a sandboxed Program with the given parse options and helper functions
+    private Program makeProgram(SandboxManager sm, int po = PO_NEW_STYLE) {
+        Program p(po);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+list<auto> sub run_map(list<auto> xs, int tc = 0) {
+    return parallel_map(int sub (int x) { return x * 2; }, xs, tc);
+}
+
+list<auto> sub run_foreach(list<auto> xs, int tc = 0) {
+    Mutex m();
+    list<int> out = ();
+    parallel_foreach(sub (int x) {
+        int v = x * 2;
+        m.lock();
+        on_exit m.unlock();
+        push out, v;
+    }, xs, tc);
+    return sort(out);
+}
+
+hash<auto> sub run_map_track(list<auto> xs, int tc, bool hold_briefly) {
+    Mutex m();
+    int cur = 0;
+    int peak = 0;
+    hash<string, bool> tids = {};
+    int caller_tid = gettid();
+    list<auto> res = parallel_map(int sub (int x) {
+        int t = gettid();
+        {
+            m.lock();
+            on_exit m.unlock();
+            ++cur;
+            if (cur > peak) {
+                peak = cur;
+            }
+            tids{string(t)} = True;
+        }
+        if (hold_briefly) {
+            usleep(10ms);
+        }
+        {
+            m.lock();
+            on_exit m.unlock();
+            --cur;
+        }
+        return x * 2;
+    }, xs, tc);
+    return {
+        \"res\": res,
+        \"peak\": peak,
+        \"tids\": tids,
+        \"caller_tid\": caller_tid,
+    };
+}
+
+hash<auto> sub run_foreach_track(list<auto> xs, int tc, bool hold_briefly) {
+    Mutex m();
+    int cur = 0;
+    int peak = 0;
+    hash<string, bool> tids = {};
+    int caller_tid = gettid();
+    list<int> out = ();
+    parallel_foreach(sub (int x) {
+        int t = gettid();
+        {
+            m.lock();
+            on_exit m.unlock();
+            ++cur;
+            if (cur > peak) {
+                peak = cur;
+            }
+            tids{string(t)} = True;
+        }
+        if (hold_briefly) {
+            usleep(10ms);
+        }
+        {
+            m.lock();
+            on_exit m.unlock();
+            --cur;
+            push out, x * 2;
+        }
+    }, xs, tc);
+    return {
+        \"res\": sort(out),
+        \"peak\": peak,
+        \"tids\": tids,
+        \"caller_tid\": caller_tid,
+    };
+}
+
+hash<auto> sub run_map_with_holders(list<auto> xs, int holders, int tc = 0, bool hold_briefly = False) {
+    Counter ready(holders);
+    Counter release(1);
+    Counter done(holders);
+    for (int i = 0; i < holders; ++i) {
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            release.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    on_exit {
+        release.dec();
+        done.waitForZero();
+    }
+    return run_map_track(xs, tc, hold_briefly);
+}
+
+hash<auto> sub run_foreach_with_holders(list<auto> xs, int holders, int tc = 0, bool hold_briefly = False) {
+    Counter ready(holders);
+    Counter release(1);
+    Counter done(holders);
+    for (int i = 0; i < holders; ++i) {
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            release.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    on_exit {
+        release.dec();
+        done.waitForZero();
+    }
+    return run_foreach_track(xs, tc, hold_briefly);
+}
+
+list<auto> sub run_map_throws(list<auto> xs, int holders, int fail_val) {
+    Counter ready(holders);
+    Counter release(1);
+    Counter done(holders);
+    for (int i = 0; i < holders; ++i) {
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            release.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    on_exit {
+        release.dec();
+        done.waitForZero();
+    }
+    return parallel_map(int sub (int x) {
+        if (x == fail_val) {
+            throw \"ELEM-BOOM\", sprintf(\"bad element %d\", x), {\"elem\": x};
+        }
+        return x * 2;
+    }, xs);
+}
+
+nothing sub run_foreach_throws(list<auto> xs, int holders, int fail_val) {
+    Counter ready(holders);
+    Counter release(1);
+    Counter done(holders);
+    for (int i = 0; i < holders; ++i) {
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            release.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    on_exit {
+        release.dec();
+        done.waitForZero();
+    }
+    parallel_foreach(sub (int x) {
+        if (x == fail_val) {
+            throw \"ELEM-BOOM\", sprintf(\"bad element %d\", x), {\"elem\": x};
+        }
+    }, xs);
+}
+
+list<auto> sub run_map_wait_cancel(list<auto> xs, int holders, Counter started, Counter release, Counter done) {
+    if (holders > 0) {
+        Counter ready(holders);
+        for (int i = 0; i < holders; ++i) {
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                try {
+                    release.waitForZero();
+                } catch () {
+                }
+            }();
+        }
+        ready.waitForZero();
+    }
+    Mutex m();
+    bool signaled = False;
+    return parallel_map(int sub (int x) {
+        {
+            m.lock();
+            on_exit m.unlock();
+            if (!signaled) {
+                signaled = True;
+                started.dec();
+            }
+        }
+        usleep(50ms);
+        return x;
+    }, xs);
+}
+
+nothing sub run_foreach_wait_cancel(list<auto> xs, int holders, Counter started, Counter release, Counter done) {
+    if (holders > 0) {
+        Counter ready(holders);
+        for (int i = 0; i < holders; ++i) {
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                try {
+                    release.waitForZero();
+                } catch () {
+                }
+            }();
+        }
+        ready.waitForZero();
+    }
+    Mutex m();
+    bool signaled = False;
+    parallel_foreach(sub (int x) {
+        {
+            m.lock();
+            on_exit m.unlock();
+            if (!signaled) {
+                signaled = True;
+                started.dec();
+            }
+        }
+        usleep(50ms);
+    }, xs);
+}
+
+list<auto> sub run_map_skewed(list<auto> xs, int holders) {
+    Counter ready(holders);
+    Counter release(1);
+    Counter done(holders);
+    for (int i = 0; i < holders; ++i) {
+        background sub () {
+            on_exit done.dec();
+            ready.dec();
+            release.waitForZero();
+        }();
+    }
+    ready.waitForZero();
+    on_exit {
+        release.dec();
+        done.waitForZero();
+    }
+    int n = xs.size();
+    return parallel_map(int sub (int x) {
+        # earlier elements take slightly longer so later workers finish first
+        int spin = (n - x) * 15;
+        int acc = 0;
+        for (int i = 0; i < spin; ++i) {
+            acc += i;
+        }
+        return x * 10 + (acc >= 0 ? 1 : 0);
+    }, xs);
+}
+
+nothing sub run_seq_wall_limit(bool is_map, Counter release, Counter done) {
+    Counter ready(1);
+    background sub () {
+        on_exit done.dec();
+        ready.dec();
+        try {
+            release.waitForZero();
+        } catch () {
+        }
+    }();
+    ready.waitForZero();
+    list<int> xs = range(1, 200);
+    if (is_map) {
+        parallel_map(int sub (int x) { usleep(25ms); return x; }, xs);
+    } else {
+        parallel_foreach(sub (int x) { usleep(25ms); }, xs);
+    }
+}
+
+nothing sub run_seq_cpu_limit(bool is_map, Counter release, Counter done) {
+    Counter ready(1);
+    background sub () {
+        on_exit done.dec();
+        ready.dec();
+        try {
+            release.waitForZero();
+        } catch () {
+        }
+    }();
+    ready.waitForZero();
+    list<int> xs = range(1, 2000);
+    if (is_map) {
+        parallel_map(int sub (int x) {
+            int s = 0;
+            for (int i = 0; i < 50000; ++i) {
+                s += i;
+            }
+            return s;
+        }, xs);
+    } else {
+        parallel_foreach(sub (int x) {
+            int s = 0;
+            for (int i = 0; i < 50000; ++i) {
+                s += i;
+            }
+        }, xs);
+    }
+}
+
+nothing sub run_seq_mem_limit(bool is_map, Counter release, Counter done) {
+    Counter ready(1);
+    background sub () {
+        on_exit done.dec();
+        ready.dec();
+        try {
+            release.waitForZero();
+        } catch () {
+        }
+    }();
+    ready.waitForZero();
+    list<int> xs = range(1, 500);
+    if (is_map) {
+        parallel_map(string sub (int x) { return strmul(\"a\", 65536); }, xs);
+    } else {
+        list<string> keep = ();
+        parallel_foreach(sub (int x) { push keep, strmul(\"a\", 65536); }, xs);
+    }
+}
+
+int sub check_slots_free_once(int want) {
+    # Immediately verifies (with zero retries/sleeps) that all `want` sandbox thread slots are already free.
+    Counter ready(want);
+    Counter release(1);
+    Counter done(want);
+    int started = 0;
+    try {
+        for (int i = 0; i < want; ++i) {
+            background sub () {
+                on_exit done.dec();
+                ready.dec();
+                release.waitForZero();
+            }();
+            ++started;
+        }
+        ready.waitForZero();
+        release.dec();
+        done.waitForZero();
+        return started;
+    } catch (hash<ExceptionInfo> ex) {
+        release.dec();
+        for (int j = started; j < want; ++j) {
+            done.dec();
+        }
+        done.waitForZero();
+        rethrow;
+    }
+}
+
+int sub run_repeated_explicit(int iters, int tc, bool is_map) {
+    list<int> xs = (1, 2, 3, 4);
+    for (int i = 0; i < iters; ++i) {
+        if (is_map) {
+            list<auto> r = parallel_map(int sub (int x) { return x + 1; }, xs, tc);
+            if (r != (2, 3, 4, 5)) {
+                throw \"BAD-RESULT\", sprintf(\"iter %d: %y\", i, r);
+            }
+        } else {
+            parallel_foreach(sub (int x) {}, xs, tc);
+        }
+    }
+    return iters;
+}
+
+int sub wait_slots_free(int want) {
+    # Wait until all `want` sandbox thread slots are simultaneously available again, because a thread releases its
+    # sandbox slot in q_run_thread() after its Qore function (and any Counter::dec()) has returned.
+    date deadline = now_us() + 10s;
+    while (True) {
+        Counter ready(want);
+        Counter release(1);
+        Counter done(want);
+        int started = 0;
+        bool retry = False;
+        for (int i = 0; i < want; ++i) {
+            try {
+                background sub () {
+                    on_exit done.dec();
+                    ready.dec();
+                    release.waitForZero();
+                }();
+                ++started;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == \"THREAD-CREATION-FAILURE\" && now_us() < deadline) {
+                    retry = True;
+                    break;
+                }
+                release.dec();
+                for (int j = started; j < want; ++j) {
+                    done.dec();
+                }
+                done.waitForZero();
+                rethrow;
+            }
+        }
+        if (retry) {
+            release.dec();
+            for (int j = started; j < want; ++j) {
+                done.dec();
+            }
+            done.waitForZero();
+            usleep(1000);
+            continue;
+        }
+        ready.waitForZero();
+        release.dec();
+        done.waitForZero();
+        return started;
+    }
+}
+", "parallel_sbx");
+        return p;
+    }
+
+    testLimits() {
+        # Both trusted (PO_NEW_STYLE) and untrusted (PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK) Programs
+        list<hash<auto>> trust_modes = (
+            {"label": "trusted", "po": PO_NEW_STYLE},
+            {"label": "untrusted", "po": PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK},
+        );
+        list<int> limits = (1, 2);
+        if (cpus > 1 && cpus - 1 != 1 && cpus - 1 != 2) {
+            push limits, cpus - 1;
+        }
+        push limits, 0;  # no limit
+
+        foreach hash<auto> tm in (trust_modes) {
+            foreach int lim in (limits) {
+                string tag = sprintf("%s limit=%d (cpus=%d, n=%d)", tm.label, lim, cpus, n_elems);
+
+                # Separate SandboxManager and Program per call so a worker's post-return teardown in q_run_thread()
+                # cannot hold a tight sandbox slot against the next call.
+                {
+                    SandboxManager sm();
+                    sm.setMaxThreads(lim);
+                    Program p = makeProgram(sm, tm.po);
+                    hash<auto> m = p.callFunction("run_map_track", items, 0, lim > 0 && lim <= 2);
+                    assertEq(expected_doubled, m.res, "parallel_map " + tag);
+                    if (lim > 0) {
+                        assertLe(lim, m.peak, "parallel_map peak concurrency <= limit: " + tag);
+                    }
+                    if (lim == 1 && cpus >= 2) {
+                        # With 1 worker slot and >= 2 CPUs, runs in 1 worker thread (not caller thread)
+                        assertEq(1, m.tids.size(), "parallel_map limit=1 uses 1 worker tid: " + tag);
+                        assertFalse(m.tids.hasKey(string(m.caller_tid)),
+                            "parallel_map limit=1 runs on worker thread: " + tag);
+                    }
+                }
+
+                {
+                    SandboxManager sm();
+                    sm.setMaxThreads(lim);
+                    Program p = makeProgram(sm, tm.po);
+                    hash<auto> fe = p.callFunction("run_foreach_track", items, 0, lim > 0 && lim <= 2);
+                    assertEq(expected_doubled, fe.res, "parallel_foreach " + tag);
+                    if (lim > 0) {
+                        assertLe(lim, fe.peak, "parallel_foreach peak concurrency <= limit: " + tag);
+                    }
+                    if (lim == 1 && cpus >= 2) {
+                        assertEq(1, fe.tids.size(), "parallel_foreach limit=1 uses 1 worker tid: " + tag);
+                        assertFalse(fe.tids.hasKey(string(fe.caller_tid)),
+                            "parallel_foreach limit=1 runs on worker thread: " + tag);
+                    }
+                }
+            }
+        }
+    }
+
+    testRepeatedTightLimit() {
+        # 2,000 repeated explicit-count calls under a tight limit=2 sandbox: because parallel_map() and
+        # parallel_foreach() wait until workers have released their sandbox thread slots before returning,
+        # zero calls may be refused with THREAD-CREATION-FAILURE (qore#10392).
+        {
+            SandboxManager sm();
+            sm.setMaxThreads(2);
+            Program p = makeProgram(sm);
+            assertEq(2000, p.callFunction("run_repeated_explicit", 2000, 2, True),
+                "2,000 repeated parallel_map(tc=2) under limit=2");
+        }
+        {
+            SandboxManager sm();
+            sm.setMaxThreads(2);
+            Program p = makeProgram(sm);
+            assertEq(500, p.callFunction("run_repeated_explicit", 500, 2, False),
+                "500 repeated parallel_foreach(tc=2) under limit=2");
+        }
+        # Back-to-back parallel_map then parallel_foreach with limit=1 on the SAME SandboxManager
+        if (cpus >= 2) {
+            SandboxManager sm();
+            sm.setMaxThreads(1);
+            Program p = makeProgram(sm);
+            hash<auto> m = p.callFunction("run_map_track", items, 0, False);
+            assertEq(expected_doubled, m.res, "back-to-back limit=1 parallel_map");
+            assertEq(1, m.tids.size());
+            assertFalse(m.tids.hasKey(string(m.caller_tid)));
+            hash<auto> fe = p.callFunction("run_foreach_track", items, 0, False);
+            assertEq(expected_doubled, fe.res, "back-to-back limit=1 parallel_foreach");
+            assertEq(1, fe.tids.size());
+            assertFalse(fe.tids.hasKey(string(fe.caller_tid)));
+        }
+    }
+
+    testLimitExhaustedSequential() {
+        foreach hash<auto> row in ((
+            {"label": "trusted limit=1 holders=1", "po": PO_NEW_STYLE, "lim": 1, "holders": 1},
+            {"label": "trusted limit=2 holders=2", "po": PO_NEW_STYLE, "lim": 2, "holders": 2},
+            {"label": "untrusted limit=1 holders=1", "po": PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK,
+                "lim": 1, "holders": 1},
+        )) {
+            {
+                SandboxManager sm();
+                sm.setMaxThreads(row.lim);
+                Program p = makeProgram(sm, row.po);
+                hash<auto> m = p.callFunction("run_map_with_holders", items, row.holders, 0);
+                assertEq(expected_doubled, m.res, "parallel_map seq fallback: " + row.label);
+                assertEq(1, m.tids.size(), "parallel_map seq fallback single tid: " + row.label);
+                assertTrue(m.tids.hasKey(string(m.caller_tid)), "parallel_map seq fallback runs in caller: " + row.label);
+            }
+
+            {
+                SandboxManager sm();
+                sm.setMaxThreads(row.lim);
+                Program p = makeProgram(sm, row.po);
+                hash<auto> fe = p.callFunction("run_foreach_with_holders", items, row.holders, 0);
+                assertEq(expected_doubled, fe.res, "parallel_foreach seq fallback: " + row.label);
+                assertEq(1, fe.tids.size(), "parallel_foreach seq fallback single tid: " + row.label);
+                assertTrue(fe.tids.hasKey(string(fe.caller_tid)),
+                    "parallel_foreach seq fallback runs in caller: " + row.label);
+            }
+        }
+    }
+
+    testExplicitOverLimit() {
+        foreach hash<auto> row in ((
+            {"label": "trusted lim=1 tc=2", "po": PO_NEW_STYLE, "lim": 1, "holders": 0, "tc": 2},
+            {"label": "trusted lim=2 tc=4", "po": PO_NEW_STYLE, "lim": 2, "holders": 0, "tc": 4},
+            {"label": "trusted lim=1 holders=1 tc=2", "po": PO_NEW_STYLE, "lim": 1, "holders": 1, "tc": 2},
+            {"label": "untrusted lim=1 tc=2", "po": PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK,
+                "lim": 1, "holders": 0, "tc": 2},
+        )) {
+            foreach string fn in (("run_map_with_holders", "run_foreach_with_holders")) {
+                SandboxManager sm();
+                sm.setMaxThreads(row.lim);
+                Program p = makeProgram(sm, row.po);
+
+                *hash<ExceptionInfo> got;
+                try {
+                    # hold_briefly keeps already-started worker(s) alive while subsequent worker(s) are spawned,
+                    # so even under heavy CPU load worker 0 cannot drain the entire list and release its slot
+                    # before worker 1 attempts to start.
+                    p.callFunction(fn, items, row.holders, row.tc, True);
+                } catch (hash<ExceptionInfo> ex) {
+                    got = ex;
+                }
+                assertTrue(exists got, sprintf("%s %s must fail", fn, row.label));
+                assertEq("THREAD-CREATION-FAILURE", got.err, sprintf("%s %s: %s", fn, row.label, got.desc));
+                assertNothing(got.next, sprintf("%s %s must not chain synthetic PARALLEL-ERROR", fn, row.label));
+                # All partially-started workers must have already released their sandbox slots before parallel_* threw
+                # (for rows without background holders, verify immediately with zero retries/sleeps; background holders
+                # release their slots in q_run_thread() after done.dec(), so those wait for the holder slots).
+                if (row.holders == 0) {
+                    assertEq(row.lim, p.callFunction("check_slots_free_once", row.lim),
+                        sprintf("%s %s all %d slots immediately free", fn, row.label, row.lim));
+                } else {
+                    assertEq(row.lim, p.callFunction("wait_slots_free", row.lim),
+                        sprintf("%s %s all %d slots released", fn, row.label, row.lim));
+                }
+            }
+        }
+    }
+
+    testElementException() {
+        int fail_val = n_elems / 2;
+        foreach hash<auto> row in ((
+            {"label": "limit=1 workers", "lim": 1, "holders": 0},
+            {"label": "limit=2 workers", "lim": 2, "holders": 0},
+            {"label": "limit=1 exhausted (sequential)", "lim": 1, "holders": 1},
+        )) {
+            foreach string fn in (("run_map_throws", "run_foreach_throws")) {
+                SandboxManager sm();
+                sm.setMaxThreads(row.lim);
+                Program p = makeProgram(sm);
+
+                *hash<ExceptionInfo> got;
+                try {
+                    p.callFunction(fn, items, row.holders, fail_val);
+                } catch (hash<ExceptionInfo> ex) {
+                    got = ex;
+                }
+                assertTrue(exists got, sprintf("%s %s must throw", fn, row.label));
+                assertEq("ELEM-BOOM", got.err, fn + " " + row.label);
+                assertEq(sprintf("bad element %d", fail_val), got.desc, fn + " " + row.label);
+                assertEq({"elem": fail_val}, got.arg, fn + " " + row.label);
+                assertNothing(got.next, fn + " " + row.label + " no chained exception");
+            }
+        }
+    }
+
+    testCancellation() {
+        # 1. SandboxManager::requestInterrupt() under reduced workers (limit=2) and sequential fallback (holders=1)
+        foreach hash<auto> row in ((
+            {"label": "interrupt limit=2 workers", "lim": 2, "holders": 0},
+            {"label": "interrupt limit=1 sequential", "lim": 1, "holders": 1},
+        )) {
+            foreach string fn in (("run_map_wait_cancel", "run_foreach_wait_cancel")) {
+                SandboxManager sm();
+                sm.setMaxThreads(row.lim);
+                Program p = makeProgram(sm);
+                Counter started(1);
+                Counter release(1);
+                Counter holders_done(row.holders);
+                Counter bg_done(1);
+                background sub () {
+                    on_exit bg_done.dec();
+                    started.waitForZero();
+                    sm.requestInterrupt();
+                }();
+                *hash<ExceptionInfo> got;
+                try {
+                    p.callFunction(fn, range(1, 200), row.holders, started, release, holders_done);
+                } catch (hash<ExceptionInfo> ex) {
+                    got = ex;
+                }
+                bg_done.waitForZero();
+                release.dec();
+                holders_done.waitForZero();
+                assertTrue(exists got, sprintf("%s %s must interrupt", fn, row.label));
+                assertEq("PROGRAM-INTERRUPTED", got.err, sprintf("%s %s: %s", fn, row.label, got.desc));
+                assertNothing(got.next, sprintf("%s %s no chained PARALLEL-ERROR", fn, row.label));
+            }
+        }
+
+        # 2. cancel_thread() on the calling thread under reduced workers (limit=2) and sequential fallback (holders=1)
+        foreach hash<auto> row in ((
+            {"label": "cancel_thread limit=2 workers", "lim": 2, "holders": 0},
+            {"label": "cancel_thread limit=1 sequential", "lim": 1, "holders": 1},
+        )) {
+            foreach string fn in (("run_map_wait_cancel", "run_foreach_wait_cancel")) {
+                SandboxManager sm();
+                sm.setMaxThreads(row.lim);
+                Program p = makeProgram(sm);
+                Counter started(1);
+                Counter release(1);
+                Counter holders_done(row.holders);
+                Queue q();
+                int tid = background sub () {
+                    try {
+                        p.callFunction(fn, range(1, 200), row.holders, started, release, holders_done);
+                        q.push({"err": "NONE"});
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push({"err": ex.err, "desc": ex.desc, "has_next": exists ex.next});
+                    }
+                }();
+                started.waitForZero();
+                cancel_thread(tid);
+                hash<auto> res = q.get(15s);
+                release.dec();
+                holders_done.waitForZero();
+                assertEq("THREAD-CANCELLED", res.err, sprintf("%s %s: %y", fn, row.label, res));
+                assertFalse(res.has_next, sprintf("%s %s must not chain PARALLEL-ERROR", fn, row.label));
+            }
+        }
+    }
+
+    testResultOrder() {
+        list<int> expected_skewed = map $1 * 10 + 1, items;
+        list<hash<auto>> rows = (
+            {"label": "limit=1", "lim": 1, "holders": 0},
+            {"label": "limit=2", "lim": 2, "holders": 0},
+            {"label": "no limit", "lim": 0, "holders": 0},
+            {"label": "limit=1 exhausted (sequential)", "lim": 1, "holders": 1},
+        );
+        if (cpus > 1 && cpus - 1 != 1 && cpus - 1 != 2) {
+            push rows, {"label": sprintf("limit=cpus-1 (%d)", cpus - 1), "lim": cpus - 1, "holders": 0};
+        }
+        foreach hash<auto> row in (rows) {
+            SandboxManager sm();
+            sm.setMaxThreads(row.lim);
+            Program p = makeProgram(sm);
+            list<auto> res = p.callFunction("run_map_skewed", items, row.holders);
+            assertEq(expected_skewed, res, "order preserved: " + row.label);
+        }
+    }
+
+    testSequentialFallbackSandboxLimits() {
+        # Wall time limit in calling-thread sequential fallback (limit=1, 1 holder)
+        foreach bool is_map in ((True, False)) {
+            SandboxManager sm();
+            sm.setMaxThreads(1);
+            sm.setWallTimeLimit(100);
+            Program p = makeProgram(sm);
+            Counter release(1);
+            Counter holders_done(1);
+            *hash<ExceptionInfo> got;
+            try {
+                p.callFunction("run_seq_wall_limit", is_map, release, holders_done);
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex;
+            }
+            release.dec();
+            holders_done.waitForZero();
+            assertTrue(exists got, sprintf("wall limit is_map=%y must fire", is_map));
+            assertEq("SANDBOX-TIMEOUT", got.err, sprintf("wall limit is_map=%y: %s", is_map, got.desc));
+        }
+
+        # CPU time limit in calling-thread sequential fallback (limit=1, 1 holder)
+        foreach bool is_map in ((True, False)) {
+            SandboxManager sm();
+            sm.setMaxThreads(1);
+            sm.setCPUTimeLimit(100);
+            Program p = makeProgram(sm);
+            Counter release(1);
+            Counter holders_done(1);
+            *hash<ExceptionInfo> got;
+            try {
+                p.callFunction("run_seq_cpu_limit", is_map, release, holders_done);
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex;
+            }
+            release.dec();
+            holders_done.waitForZero();
+            assertTrue(exists got, sprintf("cpu limit is_map=%y must fire", is_map));
+            assertEq("SANDBOX-TIMEOUT", got.err, sprintf("cpu limit is_map=%y: %s", is_map, got.desc));
+        }
+
+        # Memory limit in calling-thread sequential fallback (limit=1, 1 holder)
+        foreach bool is_map in ((True, False)) {
+            SandboxManager sm();
+            sm.setMaxThreads(1);
+            sm.setMemoryLimit(512 * 1024);
+            Program p = makeProgram(sm);
+            Counter release(1);
+            Counter holders_done(1);
+            *hash<ExceptionInfo> got;
+            try {
+                p.callFunction("run_seq_mem_limit", is_map, release, holders_done);
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex;
+            }
+            release.dec();
+            holders_done.waitForZero();
+            assertTrue(exists got, sprintf("memory limit is_map=%y must fire", is_map));
+            assertEq("SANDBOX-MEMORY-LIMIT", got.err, sprintf("memory limit is_map=%y: %s", is_map, got.desc));
+        }
+    }
+
+    testModuleOwnedRestrictedCaller() {
+        # A trusted module (domains = "THREAD_CLASS,THREAD_CONTROL") calling parallel_map()/parallel_foreach() on
+        # its own code for an untrusted PO_NO_THREAD_CONTROL caller governed by a SandboxManager
+        TmpDir tmp("parallel-sbx-mod-");
+        string mod_file = tmp.path + "/ParallelSbxOwnedMod.qm";
+        File f();
+        f.open2(mod_file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%modern
+module ParallelSbxOwnedMod {
+    version = \"1.0\";
+    desc = \"test module for parallel_map/parallel_foreach under caller sandbox\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    domains = \"THREAD_CLASS,THREAD_CONTROL\";
+}
+public namespace ParallelSbxOwnedMod {
+    public list<auto> sub doMap(list<auto> xs, int tc = 0, bool hold_briefly = False) {
+        return parallel_map(int sub (int x) {
+            if (hold_briefly) {
+                usleep(10ms);
+            }
+            return x * 2;
+        }, xs, tc);
+    }
+    public list<auto> sub doForEach(list<auto> xs, int tc = 0, bool hold_briefly = False) {
+        Mutex m();
+        list<int> out = ();
+        parallel_foreach(sub (int x) {
+            if (hold_briefly) {
+                usleep(10ms);
+            }
+            m.lock();
+            on_exit m.unlock();
+            push out, x * 2;
+        }, xs, tc);
+        return sort(out);
+    }
+}
+");
+        f.close();
+        load_module(mod_file);
+
+        # Caller has PO_NO_THREAD_CONTROL and SandboxManager with limit=1 (fresh sandbox per call)
+        code make_restricted_caller = Program sub () {
+            SandboxManager sm();
+            sm.setMaxThreads(1);
+            Program caller(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+            caller.setSandboxManager(sm);
+            caller.parse("
+%modern
+%requires ParallelSbxOwnedMod
+list<auto> sub call_map(list<auto> xs, int tc = 0, bool hold = False) { return ParallelSbxOwnedMod::doMap(xs, tc, hold); }
+list<auto> sub call_foreach(list<auto> xs, int tc = 0, bool hold = False) { return ParallelSbxOwnedMod::doForEach(xs, tc, hold); }
+", "restricted_caller");
+            return caller;
+        };
+
+        assertEq(expected_doubled, make_restricted_caller().callFunction("call_map", items, 0));
+        assertEq(expected_doubled, make_restricted_caller().callFunction("call_foreach", items, 0));
+        assertThrows("THREAD-CREATION-FAILURE", sub () {
+            make_restricted_caller().callFunction("call_map", items, 2, True);
+        });
+        assertThrows("THREAD-CREATION-FAILURE", sub () {
+            make_restricted_caller().callFunction("call_foreach", items, 2, True);
+        });
+    }
+
+    testNonLimitErrorNotDropped() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("library debugging is not enabled");
+        }
+        # Inject an OS-thread-count allocation failure (MEMORY-ALLOCATION-ERROR) on the 1st worker start (spawned==0)
+        # and on the 2nd worker start (spawned==1 when cpus>=2): neither is the sandbox thread limit, so neither may
+        # be dropped by thread_count=0.
+        list<int> fail_ons = cpus >= 2 ? (1, 2) : (1,);
+        foreach int fail_on in (fail_ons) {
+            foreach string fn in (("run_map", "run_foreach")) {
+                SandboxManager sm();
+                sm.setMaxThreads(4);
+                Program p = makeProgram(sm);
+                on_exit call_function("dbg_sandbox_os_thread_fail_entry", 0);
+                call_function("dbg_sandbox_os_thread_fail_entry", fail_on);
+                *hash<ExceptionInfo> got;
+                try {
+                    p.callFunction(fn, items, 0);
+                } catch (hash<ExceptionInfo> ex) {
+                    got = ex;
+                }
+                assertTrue(exists got, sprintf("%s fail_on=%d must propagate non-limit error", fn, fail_on));
+                assertEq("MEMORY-ALLOCATION-ERROR", got.err,
+                    sprintf("%s fail_on=%d: %s", fn, fail_on, got.desc));
+                assertNothing(got.next, sprintf("%s fail_on=%d no chained PARALLEL-ERROR", fn, fail_on));
+            }
+        }
+    }
+}

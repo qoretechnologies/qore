@@ -22440,7 +22440,8 @@ QoreSandboxContextHelper::~QoreSandboxContextHelper() {
     }
 }
 
-int QoreInheritedSandbox::capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv) {
+int QoreInheritedSandbox::capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv,
+        bool* limit_reached) {
     assert(xsink);
     std::unique_ptr<QoreInheritedSandbox> sbx(new QoreInheritedSandbox);
     // a context that records restricted code (QoreSandboxContext::restricted) is kept also without a manager, so that
@@ -22456,14 +22457,14 @@ int QoreInheritedSandbox::capture(ExceptionSink* xsink, std::unique_ptr<QoreInhe
     // the thread is counted against the limit of the manager that governs everything but policy checks; the
     // policy manager differs only under a policy barrier, which does not change who started the thread
     if (QoreSandboxManager* sm = sbx->ctx.manager) {
-        if (qore_sandbox_manager_ops(sm).acquireThreadSlot(xsink)) {
+        if (qore_sandbox_manager_ops(sm).acquireThreadSlot(xsink, limit_reached)) {
             return -1;
         }
         sm->ref();
         sbx->counted = sm;
         // the OS thread counts until it is joined (qore#9437); waits for the threads of the sandbox that have ended
         // and are not joined yet; the destructor releases the slot if this fails
-        if (sbx->os_charge.charge(sm, xsink)) {
+        if (sbx->os_charge.charge(sm, xsink, limit_reached)) {
             return -1;
         }
     }
@@ -22500,13 +22501,17 @@ bool QoreOsThreadCharge::tryCharge(QoreSandboxManager* m, ExceptionSink* xsink) 
     return true;
 }
 
-int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink) {
+int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink, bool* limit_reached) {
     assert(!sm);
     if (qore_thread_ending) {
         // the thread keeps its own count until it is joined, which happens after this code: a wait for the count to
         // fall could wait for this very thread (qore#9437)
         if (!tryCharge(m, xsink)) {
             if (*xsink) {
+                return -1;
+            }
+            if (limit_reached) {
+                *limit_reached = true;
                 return -1;
             }
             xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: the OS threads of the sandbox "
@@ -27304,11 +27309,15 @@ struct ThreadArg {
     //! the count of the OS thread against the limit of the sandbox of the pool that starts it, until it is joined
     //! (qore#9437); the thread moves it to the reaper, which destroys the ThreadArg after the join
     QoreOsThreadCharge os_charge;
+    //! optional counter decremented in q_run_thread() after sandbox.reset() releases the thread's sandbox slot
+    //! (qore#10392)
+    QoreCounter* exit_counter = nullptr;
 
     DLLLOCAL ThreadArg(q_thread_t n_f, void* a, int n_tid, int n_flags = QTF_NONE,
-            std::unique_ptr<QoreInheritedSandbox>&& n_sandbox = std::unique_ptr<QoreInheritedSandbox>())
+            std::unique_ptr<QoreInheritedSandbox>&& n_sandbox = std::unique_ptr<QoreInheritedSandbox>(),
+            QoreCounter* n_exit_counter = nullptr)
             : f(n_f), arg(a), tid(n_tid), flags(n_flags), sandbox(std::move(n_sandbox)),
-                inherit_runtime_po(!(n_flags & QTF_NO_SANDBOX_INHERIT)) {
+                inherit_runtime_po(!(n_flags & QTF_NO_SANDBOX_INHERIT)), exit_counter(n_exit_counter) {
         if (inherit_runtime_po) {
             // the thread runs as part of the lent Program call that starts it, if any (qore#7693)
             runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
@@ -27960,6 +27969,12 @@ namespace {
                 // the thread stops counting against the thread limit of its sandbox here, after its data has been
                 // released (qore#9751)
                 sandbox.reset();
+                // notify a caller waiting for this thread's sandbox slot to be free (qore#10392); runs after
+                // sandbox.reset() and before ta is deleted below
+                if (QoreCounter* exit_counter = ta->exit_counter) {
+                    ta->exit_counter = nullptr;
+                    qore_counter_ops(*exit_counter).dec();
+                }
                 // no Qore code runs here, as the starting code's options and sandbox do not govern the thread any
                 // more: what is released holds its Programs with dependency references
                 assert(thread_data_ended(td, xsink));
@@ -28561,14 +28576,15 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
 
 //! Captures the sandbox that a thread started with q_start_thread() inherits, unless the flags opt out
 static int q_capture_start_thread_sandbox(ExceptionSink* xsink, int flags,
-        std::unique_ptr<QoreInheritedSandbox>& sandbox) {
+        std::unique_ptr<QoreInheritedSandbox>& sandbox, bool* sandbox_limited = nullptr) {
     if (flags & QTF_NO_SANDBOX_INHERIT) {
         return 0;
     }
-    return QoreInheritedSandbox::capture(xsink, sandbox);
+    return QoreInheritedSandbox::capture(xsink, sandbox, sandbox_limited);
 }
 
-int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
+static int q_start_thread_default(ExceptionSink* xsink, q_thread_t f, void* arg, bool* sandbox_limited,
+        QoreCounter* exit_counter) {
     // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
     // and the sandbox state can be torn down by libc exit() (qore#8294)
     if (q_thread_refused_at_exit()) {
@@ -28582,7 +28598,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
     // the new thread inherits the sandbox of the starting code; capturing it counts the thread against the sandbox's
     // thread limit
     std::unique_ptr<QoreInheritedSandbox> sandbox;
-    if (q_capture_start_thread_sandbox(xsink, QTF_NONE, sandbox)) {
+    if (q_capture_start_thread_sandbox(xsink, QTF_NONE, sandbox, sandbox_limited)) {
         return -1;
     }
     // the thread runs for the starting code, whose tenant it belongs to (qore#6750)
@@ -28599,13 +28615,19 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
         return -1;
     }
 
-    ThreadArg* ta = new ThreadArg(f, arg, tid, QTF_NONE, std::move(sandbox));
+    ThreadArg* ta = new ThreadArg(f, arg, tid, QTF_NONE, std::move(sandbox), exit_counter);
 
     // the reaper joins the thread when it ends (issue #6412)
     external_thread_reaper.ensureStartedQuiet();
     thread_counter.inc();
+    if (exit_counter) {
+        exit_counter->inc();
+    }
     int rc = q_create_native_thread(q_run_thread, ta);
     if (rc) {
+        if (exit_counter) {
+            qore_counter_ops(*exit_counter).dec();
+        }
         delete ta;
         qore_counter_ops(thread_counter).dec();
         deregister_thread(tid);
@@ -28614,6 +28636,18 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
     }
 
     return tid;
+}
+
+int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
+    return q_start_thread_default(xsink, f, arg, nullptr, nullptr);
+}
+
+int q_start_thread_with_exit_counter(ExceptionSink* xsink, q_thread_t f, void* arg,
+        bool* sandbox_limited, QoreCounter* exit_counter) {
+    if (sandbox_limited) {
+        *sandbox_limited = false;
+    }
+    return q_start_thread_default(xsink, f, arg, sandbox_limited, exit_counter);
 }
 
 size_t q_thread_stack_tls_size() {
