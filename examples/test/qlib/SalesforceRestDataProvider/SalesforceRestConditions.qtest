@@ -420,7 +420,11 @@ class SalesforceRestConditionsTest inherits QUnit::Test {
         assertEq("select Id from Contact using scope mine where Name = 'x' order by Name desc limit 5 offset 2",
             getQuery({"Name": "x"}, {"scope": "mine", "orderby": "Name", "orderby_desc": True, "limit": 5,
                 "offset": 2}));
-        assertEq("select Id from Contact limit 0", getQuery(NOTHING, {"limit": 0}));
+        # a search with a limit of 0 has no records and sends no query; an iterator that is made as it is sends it
+        assertEq((), getRequests(sub () {
+            assertEq((), map $1, contact.searchRecords(NOTHING, {"columns": ("Id",), "limit": 0}));
+        }), "no request");
+        assertEq("select Id from Contact limit 0", getIteratorQuery(NOTHING, {"limit": 0}));
         assertEq("select Id from Contact", getQuery());
         assertEq("select Name,count(Id),max(Amount) from Contact group by Name having count(Id) > 1",
             getQuery(NOTHING, {

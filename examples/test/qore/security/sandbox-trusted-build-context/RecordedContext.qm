@@ -1,0 +1,341 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of sandbox-trusted-build-context.qtest: host code that makes things that record the context of their maker: an
+# object, a closure, a thread and the task of a pool, for a service, a Program with a sandbox of its own, in a trusted
+# build, in the initialization of a library module, or directly; and an object that one of its methods has checked
+
+%modern
+
+module RecordedContext {
+    version = "1.0";
+    desc = "recorded context test fixture";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RecordedContext {
+#! an object that a method has checked, without a closure on the way, whose provenance frame would be the innermost one
+public class Checked {
+    private:internal {
+        static code trusted_build = SandboxManager::createTrustedBuildCall(\Checked::checkIntern());
+        static code nested_build = SandboxManager::createTrustedBuildCall(\Checked::checkInBuild());
+        static code policy_in_build = SandboxManager::createTrustedBuildCall(\Checked::checkWithSystemPolicy());
+        static code system_policy = SandboxManager::createSystemPolicyCall(\Checked::checkIntern());
+        static code build_in_policy = SandboxManager::createSystemPolicyCall(\Checked::checkInBuild());
+    }
+
+    #! returns "ok" if the object is owned by the calling code of the check, or the exception
+    string check(string how) {
+        try {
+            switch (how) {
+                case "build in a build":
+                    call_function(nested_build, self);
+                    break;
+                case "policy barrier in a build":
+                    call_function(policy_in_build, self);
+                    break;
+                case "build in a policy barrier":
+                    call_function(build_in_policy, self);
+                    break;
+                case "policy barrier":
+                    call_function(system_policy, self);
+                    break;
+                default:
+                    Checked::checkIntern(self);
+                    break;
+            }
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private:internal static checkIntern(Checked obj) {
+        SandboxManager::checkObjectOwnedByCaller(obj, "change");
+    }
+
+    private:internal static checkInBuild(Checked obj) {
+        call_function(trusted_build, obj);
+    }
+
+    private:internal static checkWithSystemPolicy(Checked obj) {
+        call_function(system_policy, obj);
+    }
+}
+
+#! what host code made: each thing is used from host code, so that only its own record tells for whom it was made
+public hashdecl Things {
+    Kept object;
+    code closure;
+    #! the calls for the thread and for the task, and their results
+    Queue thread_calls;
+    Queue thread_results;
+    ThreadPool pool;
+    Queue task_calls;
+    Queue task_results;
+}
+
+#! an object with a method that makes other things and one that tells if a request applies to it
+public class Kept {
+    bool cancelled() {
+        return thread_cancelled();
+    }
+
+    hash<Things> make() {
+        return Host::makeThings();
+    }
+
+    #! makes things in a trusted build that calls this object
+    hash<Things> makeInBuild() {
+        return Host::callInBuild(\self.make());
+    }
+}
+
+#! keeps a value for the thread; it ends when the sandboxed code that made the object returns, and is released later
+/** As the context helpers of the DataProvider module
+*/
+public class ScopedValue {
+    private:internal {
+        static *int slot;
+        int token = 0;
+    }
+
+    constructor(auto value) {
+        if (!exists slot) {
+            slot = SandboxManager::registerScopedThreadValueSlot("recorded_context");
+        }
+        token = SandboxManager::enterScopedThreadValue(self, slot, value);
+    }
+
+    destructor() {
+        if (token) {
+            SandboxManager::leaveScopedThreadValue(self, slot, token);
+        }
+    }
+
+    copy() {
+        throw "COPY-ERROR";
+    }
+
+    #! returns the value of the thread, if any; the values that have ended are released before
+    static auto get() {
+        return exists slot ? SandboxManager::getScopedThreadValue(slot) : NOTHING;
+    }
+}
+
+public class Host {
+    public {
+        #! the things that the initialization of a module makes
+        static *hash<Things> made;
+        #! the path of a module that is not library code
+        static *string outside;
+        #! host code that a service calls
+        static code maker = hash<Things> sub () { return Host::makeThings(); };
+        #! the same for a promise
+        static code promise_maker = Promise sub () { return new Promise(); };
+    }
+
+    private:internal {
+        static code trusted_build = SandboxManager::createTrustedBuildCall(\Host::makeIntern());
+        static code nested_build = SandboxManager::createTrustedBuildCall(\Host::makeNested());
+        static code policy_in_build = SandboxManager::createTrustedBuildCall(\Host::makeWithSystemPolicy());
+        static code calling_build = SandboxManager::createTrustedBuildCall(auto sub (code c) { return c(); });
+        static code releasing_build = SandboxManager::createTrustedBuildCall(\Host::releaseAndMakeIntern());
+        # the services, kept as their sandboxes would be gone with them
+        static list<Program> services = ();
+        static Mutex lck();
+    }
+
+    #! has a service made that has things made, the given way
+    hash<Things> make(string how, *string domain) {
+        switch (how) {
+            case "directly":
+                return Host::makeIntern(domain);
+            case "build":
+                return call_function(trusted_build, domain);
+            case "build in a build":
+                return call_function(nested_build, domain);
+            case "policy barrier in a build":
+                return call_function(policy_in_build, domain);
+            case "build in a policy barrier":
+                return SandboxManager::callWithSystemPolicy(hash<Things> sub () {
+                    return call_function(trusted_build, domain);
+                });
+            case "policy barrier":
+                return Host::makeWithSystemPolicy(domain);
+            case "module":
+                load_module("RecordedContextInit");
+                return made;
+            case "module in a module":
+                load_module("RecordedContextLift");
+                return made;
+        }
+        throw "UNKNOWN-WAY", how;
+    }
+
+    #! called by the initialization of a module: only this module can change its static member for sandboxed code
+    static makeForModule() {
+        made = Host::makeIntern();
+    }
+
+    #! called by the initialization of a library module
+    static loadOutside() {
+        load_module(outside);
+    }
+
+    #! has a trusted build call the code
+    static auto callInBuild(code c) {
+        return call_function(calling_build, c);
+    }
+
+    #! has the values that have ended in this thread released, and a service made after that, in a build or directly
+    /** @param made gets what the destructor of a value makes; empty before
+    */
+    static hash<Things> releaseAndMake(bool in_build, Queue made) {
+        return in_build ? call_function(releasing_build, made) : Host::releaseAndMakeIntern(made);
+    }
+
+    static hash<Things> makeIntern(*string domain) {
+        SandboxManager sm();
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+auto sub run(code c) {
+    return c();
+}", "service");
+        {
+            AutoLock al(lck);
+            services += p;
+        }
+        return p.callFunction("run", maker);
+    }
+
+    static hash<Things> makeThings() {
+        hash<Things> h = <Things>{
+            "object": new Kept(),
+            "closure": bool sub () { return thread_cancelled(); },
+            "thread_calls": new Queue(),
+            "thread_results": new Queue(),
+            "pool": new ThreadPool(1),
+            "task_calls": new Queue(),
+            "task_results": new Queue(),
+        };
+        background Host::answer(h.thread_calls, h.thread_results);
+        Queue calls = h.task_calls;
+        Queue results = h.task_results;
+        h.pool.submit(sub () { Host::answer(calls, results); });
+        return h;
+    }
+
+    #! tells if a request that is made while the code runs applies to the given thing as well
+    static bool use(hash<Things> h, string what, code c) {
+        switch (what) {
+            case "thread":
+                h.thread_calls.push(c);
+                return Host::getResult(h.thread_results);
+            case "task":
+                h.task_calls.push(c);
+                return Host::getResult(h.task_results);
+            case "object":
+                c();
+                return h.object.cancelled();
+            case "closure":
+                c();
+                return call_function(h.closure);
+            case "host":
+                # the host itself: for no one
+                c();
+                return thread_cancelled();
+        }
+        throw "UNKNOWN-USE", what;
+    }
+
+    #! tells if a request that is made while the code runs applies to a wait for the future, whose promise is not kept
+    static bool useFuture(Future f, code c) {
+        c();
+        try {
+            f.get(1ms);
+        } catch (hash<ExceptionInfo> ex) {
+            switch (ex.err) {
+                case "THREAD-CANCELLED":
+                    return True;
+                case "FUTURE-TIMEOUT":
+                    return False;
+            }
+            rethrow;
+        }
+        throw "FUTURE-SET";
+    }
+
+    #! returns the call context of this module's code
+    static CallContext getContext() {
+        return get_call_context();
+    }
+
+    static auto runIn(CallContext ctx, code c) {
+        return with_call_context(ctx, c);
+    }
+
+    #! ends the thread and the task, also if they were not used
+    static stop(hash<Things> h) {
+        h.thread_calls.push();
+        h.task_calls.push();
+        h.pool.stopWait();
+    }
+
+    #! runs one call; every end of it gives a result, so that nobody waits for one that does not come
+    /** Only one, as a request that applies stays pending until its requester withdraws it
+    */
+    private:internal static answer(Queue calls, Queue results) {
+        hash<auto> rv = {"err": "NOT-CALLED"};
+        on_exit {
+            results.push(rv);
+            # another call would not be run
+            results.push({"err": "ALREADY-USED"});
+        }
+        try {
+            if (*code c = calls.get()) {
+                c();
+                rv = {"rv": thread_cancelled()};
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv = {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    private:internal static bool getResult(Queue results) {
+        hash<auto> h = results.get();
+        if (h.err) {
+            throw h.err, h.desc;
+        }
+        return h.rv;
+    }
+
+    private:internal static hash<Things> releaseAndMakeIntern(Queue made) {
+        if (!made.empty()) {
+            throw "RELEASED-EARLY";
+        }
+        if (exists ScopedValue::get()) {
+            throw "VALUE-NOT-ENDED";
+        }
+        # released here, so in the build if there is one
+        if (made.empty()) {
+            throw "VALUE-NOT-RELEASED";
+        }
+        return Host::makeIntern();
+    }
+
+    private:internal static hash<Things> makeNested(*string domain) {
+        return call_function(trusted_build, domain);
+    }
+
+    private:internal static hash<Things> makeWithSystemPolicy(*string domain) {
+        return SandboxManager::callWithSystemPolicy(hash<Things> sub () { return Host::makeIntern(domain); });
+    }
+}
+}

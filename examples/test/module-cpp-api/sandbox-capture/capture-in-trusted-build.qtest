@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The context that is recorded for what is made while native code applies a QoreSandboxCapture in a trusted build
+# (SandboxManager::createTrustedBuildCall()), as a native bridge does that runs a handler for the code whose sandbox it
+# captured: it holds the Programs of the capture that is applied in the build, and none of what is around the build.
+#
+# The things are made and used by host code, as in qore/security/sandbox-trusted-build-context.qtest
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../qore/security/sandbox-trusted-build-context"
+%requires QUnit
+%requires Util
+%requires RecordedContext
+%include ../../qore/security/sandbox-trusted-build-context/Caller.qc
+
+%exec-class CaptureInTrustedBuildTest
+
+class CaptureInTrustedBuildTest inherits QUnit::Test {
+    public {
+        #! what is around the build
+        const Around = ("nothing", "the capture", "a task", "a thread", "a thread of the host");
+    }
+
+    private {
+        Host host();
+        #! host code, created before any call: a closure that is created in a call is made for the caller
+        code make = hash<Things> sub () { return host.make("directly"); };
+        code build = hash<Things> sub () { return Host::callInBuild(make); };
+        code capture = int sub () { return sb_capture(); };
+    }
+
+    constructor() : QUnit::Test("captures that are applied in trusted builds", "1.0", \ARGV) {
+        addTestCase("a capture that is applied in a build", \appliedTest());
+        addTestCase("a capture that is applied around a build", \aroundTest());
+        addTestCase("a capture that a build has applied before", \endedTest());
+        addTestCase("a build in a capture that a build applies", \nestedTest());
+        addTestCase("a build that another caller calls", \otherCallerTest());
+        set_return_value(main());
+    }
+
+    #! what is made with the capture applied is made for its code, also if the build runs in the same capture
+    appliedTest() {
+        forEachCapture(sub (Caller caller, string way, int handle) {
+            code apply = hash<Things> sub () { return sb_capture_applied_call(handle, make); };
+            assertEq(all(way != "host"), getReached(caller, apply), way + ", without a build");
+            code run = hash<Things> sub () { return Host::callInBuild(apply); };
+            foreach string around in (Around) {
+                assertEq(all(way != "host"), getReached(caller, getCall(caller, handle, around, run)),
+                    way + ", in " + around);
+            }
+        });
+    }
+
+    aroundTest() {
+        forEachCapture(sub (Caller caller, string way, int handle) {
+            foreach string around in (Around) {
+                assertEq(all(False), getReached(caller, getCall(caller, handle, around, build)),
+                    way + ", in " + around);
+            }
+        });
+    }
+
+    endedTest() {
+        forEachCapture(sub (Caller caller, string way, int handle) {
+            code apply_before = hash<Things> sub () {
+                assertEq("done", sb_capture_applied_call(handle, string sub () { return "done"; }), way);
+                return make();
+            };
+            code run = hash<Things> sub () { return Host::callInBuild(apply_before); };
+            foreach string around in (Around) {
+                assertEq(all(False), getReached(caller, getCall(caller, handle, around, run)), way + ", in " + around);
+            }
+        });
+    }
+
+    nestedTest() {
+        forEachCapture(sub (Caller caller, string way, int handle) {
+            code apply = hash<Things> sub () { return sb_capture_applied_call(handle, build); };
+            code run = hash<Things> sub () { return Host::callInBuild(apply); };
+            foreach string around in (Around) {
+                assertEq(all(False), getReached(caller, getCall(caller, handle, around, run)), way + ", in " + around);
+            }
+        });
+    }
+
+    otherCallerTest() {
+        Caller other();
+        forEachCapture(sub (Caller caller, string way, int handle) {
+            code apply = hash<Things> sub () { return sb_capture_applied_call(handle, make); };
+            code run = hash<Things> sub () { return Host::callInBuild(apply); };
+            foreach string other_way in (Caller::Ways) {
+                code call = hash<Things> sub () { return other.call(other_way, run); };
+                string label = sprintf("%s, called by %s", way, other_way);
+                assertEq(all(way != "host"), getReached(caller, call), label + ", the code of the capture");
+                assertEq(all(False), getReached(other, call), label + ", the caller of the build");
+            }
+        });
+    }
+
+    #! calls the code with a capture that is made in each kind of call of a caller
+    private forEachCapture(code c) {
+        Caller caller();
+        foreach string way in (Caller::Ways) {
+            int handle = caller.call(way, capture);
+            on_exit {
+                sb_capture_free(handle);
+            }
+            c(caller, way, handle);
+        }
+    }
+
+    #! returns a call that runs the code in the given surroundings
+    private code getCall(Caller caller, int handle, string around, code run) {
+        switch (around) {
+            case "nothing":
+                return run;
+            case "the capture":
+                return hash<Things> sub () { return sb_capture_applied_call(handle, run); };
+            case "a task":
+                return hash<Things> sub () { return caller.call("task", run); };
+            case "a thread":
+                return hash<Things> sub () { return caller.call("thread", run); };
+            case "a thread of the host":
+                code in_thread = hash<Things> sub () { return CaptureInTrustedBuildTest::inThread(run); };
+                return hash<Things> sub () { return sb_capture_applied_call(handle, in_thread); };
+        }
+        throw "UNKNOWN-SURROUNDINGS", around;
+    }
+
+    #! what the requests of the caller reach of the things that the code makes
+    private hash<auto> getReached(Caller caller, code c) {
+        hash<Things> things = c();
+        on_exit {
+            Host::stop(things);
+        }
+        return caller.reachesAll(things);
+    }
+
+    private static hash<auto> all(bool v) {
+        return map {$1: v}, Caller::Uses;
+    }
+
+    #! runs the code in a thread of the host
+    static auto inThread(code c) {
+        Queue q();
+        background sub () {
+            try {
+                q.push({"rv": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        hash<auto> h = q.get();
+        if (h.err) {
+            throw h.err, h.desc;
+        }
+        return h.rv;
+    }
+}

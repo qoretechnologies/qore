@@ -996,9 +996,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         };
     }
 
+%ifdef QoreDebug
     #! Sets the test hook that a request calls right after it was submitted on its connection
     /** For tests (qore#10254): the hook is process-wide (it is called by every submit of an HTTP client connection), so
-        only trusted code with process control can set it, and it is called only in a debug build of the library
+        only trusted code with process control can set it, and the method exists only in a debug build of the library
 
         @param hook the hook, called with the connection in the requesting thread, after the request was given to the
         protocol and before the I/O thread is woken for it, or @ref nothing to remove it; an exception that it raises
@@ -1018,6 +1019,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         }
         dbg_after_submit_hook = hook;
     }
+%endif
 
     #! Calls the after-submit test hook if one is set (see dbgSetAfterSubmitHook())
     private final callAfterSubmitHookIfSet() {
