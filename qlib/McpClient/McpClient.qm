@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.11";
+    version = "1.12";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_12 McpClient v1.12
+    - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
+      original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
 
     @subsection McpClient_1_11 McpClient v1.11
     - propagated \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE directly from streamable HTTP requests when

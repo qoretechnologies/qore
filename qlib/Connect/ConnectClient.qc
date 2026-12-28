@@ -129,6 +129,12 @@ public class ConnectClient {
     private:internal {
         #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
         int m_max_decompressed_body_size;
+
+        #! the identity of the object that the connections belong to
+        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
+            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        */
+        *string holder_id;
     }
 
     #! Create a Connect client
@@ -147,6 +153,7 @@ public class ConnectClient {
         the target of the client for the borrower
     */
     constructor(string url, *AbstractConnectCodec codec, *hash<ConnectClientOptions> opts) {
+        holder_id = get_object_unique_hash(self);
         m_url = url;
         if (!codec) {
             codec = new YamlConnectCodec();
@@ -565,8 +572,26 @@ if (exists reply) {
         m_mgr.closeAll();
     }
 
+    #! A client cannot be copied: its connections belong to it alone (qore#10009)
+    /** To get another client with connections of its own, create one with the same arguments
+
+        @throw COPY-ERROR always
+
+        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
+
+        @since Connect 1.22
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied, as its connections belong to it alone: create another one",
+            self.className());
+    }
+
     #! Destructor — ensures resources are released
     destructor() {
+        # not for a copy that was refused
+        if (holder_id != get_object_unique_hash(self)) {
+            return;
+        }
         try {
             m_mgr.closeAll();
         } catch (hash<ExceptionInfo> ex) {

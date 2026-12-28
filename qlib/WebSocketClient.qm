@@ -457,6 +457,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_22 v2.22
+    - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
+      original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
     - a connection whose data was not read yet, because its I/O thread is late, is not closed by the idle timeout
       (<a href="https://github.com/qoretechnologies/qore/issues/10349">issue 10349</a>)
     - the \c http3_mode option value \c "disabled" is respected: HTTP/3 is not used then, and it is refused together
@@ -2789,6 +2791,12 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! The HTTP URL that the client was created with: the login of the options is sent only to its origin
         #! (qore#9832)
         string login_origin_url;
+
+        #! the identity of the object that the connections belong to
+        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
+            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        */
+        transient *string holder_id;
     }
 
     #! Creates the WebSocket client object from the arguments
@@ -2911,8 +2919,35 @@ WebSocketClient ws(\event(), {
         callback = cb;
     }
 
+    #! A client cannot be copied: its connections belong to it alone (qore#10009)
+    /** To get another client with connections of its own, create one with the same arguments
+
+        @throw COPY-ERROR always
+
+        @note The destructor of a subclass also runs for the refused copy: one that ends something that the copy
+        shares with the original must not do it if @ref isRefusedCopy() returns @ref True
+        @since WebSocketClient 2.21
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied, as its connections belong to it alone: create another one",
+            self.className());
+    }
+
+    #! Returns True in the destructor of an object that copy() refused, or whose copy failed in another class
+    /** Such an object shares everything with the client that was to be copied, which goes on
+
+        @since WebSocketClient 2.21
+    */
+    private bool isRefusedCopy() {
+        # an object that was deserialized has no identity here, and is not a copy
+        return exists holder_id && holder_id != get_object_unique_hash(self);
+    }
+
     #! disconnects the connection and stops the event thread if connected
     destructor() {
+        if (isRefusedCopy()) {
+            return;
+        }
         # the handles of work of the module cleanup that no delivery task took are released when the destructor
         # ends, also on its early return (qore#7339)
         on_exit {
@@ -4777,6 +4812,7 @@ ws.setEventQueue();
 
     #! Common constructor code
     private constructorInit(hash<auto> opts) {
+        holder_id = get_object_unique_hash(self);
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
         # creates it grants, bound to its target (qore#7262)
         creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(opts.url, {"proxy": opts.proxy});

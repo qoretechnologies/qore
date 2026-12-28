@@ -37,7 +37,7 @@
 %modern
 
 module OneRecordClient {
-    version = "1.8.1";
+    version = "1.9";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,10 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_9 OneRecordClient v1.9
+    - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
+      original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
 
     @subsection onerecordclientv1_8_1 OneRecordClient v1.8.1
     - a response whose JSON body is not an object, such as a list of logistics events, is accepted again
