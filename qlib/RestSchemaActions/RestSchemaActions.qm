@@ -506,6 +506,19 @@ module RestSchemaActions {
 /** @page restschemaactionsrelnotes Release Notes
 
     @section restschemaactionsv1_12 RestSchemaActions v1.12
+    - behaviour change: an update or a delete in a record table writes only to the records that were asked for (see
+      @ref restschemarecordfilter_write):
+      - each record found is compared once more with the whole condition before anything is written; nothing is changed
+        if a record or a value of the condition cannot be compared
+      - a record that is read by its identity must have this identity, in every part
+      - if one of several requests fails, the description of the error says which one, and how many records were
+        confirmed before it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: an update or a delete in a record table refuses \c limit, and an \c offset other than 0, before
+      any request is made; they had no effect
+      (<a href="https://github.com/qoretechnologies/qore/issues/10202">issue 10202</a>)
+    - a time limit, an interrupt or a cancellation that ends the check of a schema keeps its own error code and is not
+      kept as an error of the application's types
     - a record filter reads text as a number or a date also for a field whose type converts its values with an option
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
 

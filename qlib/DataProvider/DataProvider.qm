@@ -2434,6 +2434,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_66 DataProvider v3.66
+    - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also
+      match a line end, text with a line end after the end of the pattern does not fit it, and \c "*" is an ordinary character
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - the condition of an update or a delete can have the operators that only expressions had: \c "notIn", \c "isNull",
+      \c "isNotNull", \c "like", \c "startsWith", \c "endsWith" and \c "contains"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
     - a @ref mapperintro "Mapper" converts a value for a type whose option converts it, however the option was set: the
       string options \c string.encoding and \c string.empty_to_nothing had no effect there if they were set after the
       type was created, and the integer options \c number.min and \c number.max had none at all
