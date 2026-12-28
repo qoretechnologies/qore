@@ -26,6 +26,28 @@
 public namespace ElasticSearchDataProvider {
 #! ElasticSearch REST connection
 public class ElasticSearchRestConnection inherits RestClient::RestConnection {
+    public {
+        #! Connection entry info
+        /** The options are those of @ref RestClient::RestConnection "RestConnection"
+        */
+        const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ElasticSearchDataProvider",
+            "ElasticSearchRestConnection", "en", <ConnectionSchemeInfo>{
+            "display_name": "ElasticSearch REST connection",
+            "short_desc": "A connection to an ElasticSearch server",
+            "desc": "A connection to an ElasticSearch server",
+            "cls": Class::forName("ElasticSearchRestConnection"),
+            "schemes": {
+                "esrest": True,
+                "esrests": True,
+            },
+            "base_scheme_map": {
+                "https": "esrests",
+                "http": "esrest",
+            },
+            "options": RestConnection::ConnectionScheme.options,
+        });
+    }
+
     #! creates the ElasticSearchRestConnection object
     /** @param name the name of the connection
         @param description connection description
@@ -84,6 +106,11 @@ public class ElasticSearchRestConnection inherits RestClient::RestConnection {
     */
     private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new RestClient(getClientCreationOptions(), !connect);
+    }
+
+    #! Returns the connection scheme info
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
     }
 }
 }

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider >= 2.2
+%requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.7
 %requires(reexport) RestClientIo
@@ -45,7 +45,7 @@
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -249,6 +249,12 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_8 ElasticSearchDataProvider v1.8
+    - a connection that is made for the type \c esrest or \c esrests is an
+      @ref ElasticSearchDataProvider::ElasticSearchRestConnection "ElasticSearchRestConnection", which returns the
+      data provider for ElasticSearch
+    - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
 
     @subsection elasticsearchdataprovider_v1_7 ElasticSearchDataProvider v1.7
     - names of indexes and pipelines, IDs of documents and the values of query arguments are encoded in the URI, so that

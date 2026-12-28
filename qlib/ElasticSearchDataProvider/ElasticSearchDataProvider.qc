@@ -163,7 +163,9 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
-            return;
+            # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
+            load_module("RestClientDataProvider");
+            return create_object("RestClientDataProvider::RestClientDataProvider", rest).getChildProvider(name);
         }
         return cls.newObject(rest);
     }
