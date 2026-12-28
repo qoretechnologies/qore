@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes in their own execution modes, and in a qcc executable
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ProgramSubclassBaseLifetimeModesTest
+
+#! A compiled program uses the classes of a Program that it makes from source
+/** Runs program-subclass-base-lifetime/host.q in each execution mode and as a qcc executable; the expected output is
+    program-subclass-base-lifetime/expected.txt.
+
+    Runs program-subclass-base-lifetime/thread-end.q in the same way, which ends a thread that holds an object of a
+    deleted Program: the exception of the object's destructor is reported on stderr, once.
+
+    Runs program-subclass-base-lifetime/process-end.q in the same way, which ends the process with such an object: the
+    exception of a destructor is reported on stderr, once, and makes the exit status 3.
+*/
+class ProgramSubclassBaseLifetimeModesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string dir = get_script_dir() + DirSep + "program-subclass-base-lifetime" + DirSep;
+    }
+
+    constructor() : QUnit::Test("ProgramSubclassBaseLifetimeModesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("each execution mode", \modes());
+        addTestCase("a qcc executable", \compiled());
+        addTestCase("a thread that ends with an object of a deleted Program", \threadEnd());
+        addTestCase("a process that ends with an object of a deleted Program", \processEnd());
+        set_return_value(main());
+    }
+
+    modes() {
+        string expected = ReadOnlyFile::readTextFile(dir + "expected.txt");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run_stdout(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s "
+                "--exec-mode=%s %shost.q", libqore_dir, libqore_dir, qore_bin, mode, dir)), mode);
+        }
+    }
+
+    compiled() {
+        string expected = ReadOnlyFile::readTextFile(dir + "expected.txt");
+        TmpDir tmp("program-subclass-base-lifetime-");
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(compile(tmp.path, "host"));
+        assertEq(0, res.rc, sprintf("exit status (output: %y)", res.out));
+        assertEq(expected, res.stdout);
+        assertEq("", res.stderr, "stderr");
+    }
+
+    threadEnd() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkThreadEnd(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %sthread-end.q",
+                libqore_dir, libqore_dir, qore_bin, mode, dir), mode);
+        }
+        TmpDir tmp("program-subclass-base-lifetime-");
+        checkThreadEnd(compile(tmp.path, "thread-end"), "qcc");
+    }
+
+    processEnd() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkProcessEnd(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %sprocess-end.q",
+                libqore_dir, libqore_dir, qore_bin, mode, dir), mode);
+        }
+        TmpDir tmp("program-subclass-base-lifetime-");
+        checkProcessEnd(compile(tmp.path, "process-end"), "qcc");
+    }
+
+    #! Runs process-end.q with the given command, without and with a destructor
+    private checkProcessEnd(string command, string label) {
+        foreach bool dest in ((False, True)) {
+            string l = label + (dest ? ", destructor" : "");
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(command
+                + (dest ? " destructor" : " none"));
+            ExecModeHarness::check_loader_warnings(res);
+            assertEq(dest ? 3 : 0, res.rc, sprintf("%s: exit status (output: %y)", l, res.out));
+            assertEq("the process ends with an object of the class Entry\n", res.stdout, l);
+            list<string> reports = select res.stderr.split("\n"), $1 =~ /unhandled QORE/;
+            assertEq(dest ? 1 : 0, reports.size(), sprintf("%s: exceptions reported on stderr: %y", l, res.stderr));
+            if (dest) {
+                assertRegex("PROGRAM-ERROR", res.stderr, l);
+            }
+        }
+    }
+
+    #! Compiles a script to an executable in the given directory and returns the command that runs it
+    private string compile(string out_dir, string name) {
+        string exe = out_dir + DirSep + name;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s%s.q 2>&1", libqore_dir, qcc_bin, exe, dir, name));
+        assertTrue(is_file(exe), "qcc compiled the executable: " + out);
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe);
+    }
+
+    #! Runs thread-end.q with the given command and checks its output and the exception reported on stderr
+    private checkThreadEnd(string command, string label) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(command);
+        ExecModeHarness::check_loader_warnings(res);
+        assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", label, res.out));
+        assertEq("the Program is deleted\nthe thread has ended\n", res.stdout, label);
+        list<string> reports = select res.stderr.split("\n"), $1 =~ /unhandled QORE/;
+        assertEq(1, reports.size(), sprintf("%s: exceptions reported on stderr: %y", label, res.stderr));
+        assertRegex("PROGRAM-ERROR", res.stderr, label);
+    }
+}
