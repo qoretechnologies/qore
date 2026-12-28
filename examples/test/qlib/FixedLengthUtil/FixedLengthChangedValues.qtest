@@ -1,0 +1,239 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The fixed-length readers change no value without an error (qore#10419): "int" values that do not fit into an integer,
+# whole numbers with a decimal point or an exponent, and values that are no dates.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FixedLengthUtil
+
+%exec-class FixedLengthChangedValuesTest
+
+public class FixedLengthChangedValuesTest inherits QUnit::Test {
+    public {
+        #! the length of the field "v"
+        const Length = 32;
+
+        #! texts of whole numbers
+        const IntTexts = {
+            "": 0,
+            "5": 5,
+            "+5": 5,
+            "-0012": -12,
+            "00000000000000000000000000000005": 5,
+            "12.00": 12,
+            "1.2e3": 1200,
+            "-1e3": -1000,
+            "1e18": 1000000000000000000,
+            "999999999999999999": 999999999999999999,
+            "9223372036854775807": 9223372036854775807,
+            "-9223372036854775808": -9223372036854775807 - 1,
+            "9007199254740993": 9007199254740993,
+            "9007199254740993.0": 9007199254740993,
+            "9007199254740993e0": 9007199254740993,
+            "9223372036854775807.0": 9223372036854775807,
+        };
+
+        #! texts of whole numbers that do not fit into an integer
+        const BigTexts = ("9223372036854775808", "-9223372036854775809", "99999999999999999999999", "1e19", "-1e19",
+            "1e400", "9223372036854775808.0");
+
+        #! texts that are no dates
+        const NoDateTexts = ("x", "0", "2026-13-01", "2026-02-30", "2026-01-02x");
+    }
+
+    constructor() : Test("FixedLengthChangedValuesTest", "1.0") {
+        addTestCase("int values", \intTest());
+        addTestCase("int values with a number format", \intFormatTest());
+        addTestCase("values that are no dates", \dateTest());
+        addTestCase("the line of an error", \lineTest());
+        addTestCase("values read as they were written", \roundTripTest());
+        set_return_value(main());
+    }
+
+    #! Returns the value of field "v" on the second line as read by each reader, or the error
+    private hash<auto> read(string line, hash<auto> field, *hash<auto> opts) {
+        string data = "first\n" + line + "\n";
+        hash<auto> spec = {
+            "head": {"h": {"length": 5, "type": "string"}},
+            "rec": {"v": {"length": Length} + field},
+        };
+        TmpFile file("fixed-changed");
+        file.file.write(data);
+        file.file.close();
+        hash<string, code> readers = {
+            "FixedLengthDataIterator": FixedLengthAbstractIterator sub () {
+                return new FixedLengthDataIterator(data, spec, opts);
+            },
+            "FixedLengthFileIterator": FixedLengthAbstractIterator sub () {
+                return new FixedLengthFileIterator(file.path, spec, opts);
+            },
+        };
+        hash<auto> rv;
+        foreach hash<auto> i in (readers.pairIterator()) {
+            rv{i.key} = value(auto sub () { return second(i.value); });
+        }
+        return rv;
+    }
+
+    #! Returns the value of field "v" of the second record
+    private static auto second(code reader) {
+        FixedLengthAbstractIterator i = reader();
+        i.next();
+        i.getValue();
+        i.next();
+        return i.getValue().record.v;
+    }
+
+    #! Returns the result of the code or the error and its description
+    private static auto value(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Returns the text padded with spaces on the right or on the left
+    private static string pad(string text, bool left) {
+        string spaces = strmul(" ", Length - text.length());
+        return left ? spaces + text : text + spaces;
+    }
+
+    #! Checks the value or the start of the error that every reader gives for the text on both sides of the field
+    private check(auto expected, string text, hash<auto> field, *hash<auto> opts) {
+        foreach bool left in ((True, False)) {
+            string line = pad(text, left);
+            auto exp = expected.typeCode() == NT_STRING ? sprintf(expected, line) : expected;
+            foreach hash<auto> i in (read(line, field, opts).pairIterator()) {
+                auto val = i.value;
+                if (exp.typeCode() == NT_STRING && val.typeCode() == NT_STRING) {
+                    val = val.substr(0, exp.length());
+                }
+                assertEq(exp, val, sprintf("%s: %y as %y %y", i.key, line, field, opts));
+            }
+        }
+    }
+
+    private intTest() {
+        map check($1.value, $1.key, {"type": "int"}), IntTexts.pairIterator();
+        foreach string text in (BigTexts) {
+            check("FIELD-VALUE-ERROR: line 2: int value %y out of range for field \"v\"", text, {"type": "int"});
+        }
+        foreach string text in ("1.5", "15e-1", "x", "0x10", "nan", "inf", "1e") {
+            check("FIELD-VALUE-ERROR: line 2: invalid int value %y for field \"v\"", text, {"type": "int"});
+        }
+
+        # fields without room for a space
+        foreach hash<auto> i in ({
+            "999999999999999999": 999999999999999999,
+            "9223372036854775807": 9223372036854775807,
+            "9223372036854775808": "FIELD-VALUE-ERROR: line 2: int value \"9223372036854775808\" out of range for "
+                "field \"v\"",
+            "1e4000": "FIELD-VALUE-ERROR: line 2: int value \"1e4000\" out of range for field \"v\"",
+        }.pairIterator()) {
+            foreach hash<auto> r in (read(i.key, {"type": "int", "length": i.key.length()}).pairIterator()) {
+                assertEq(i.value, r.value, r.key + ": " + i.key);
+            }
+        }
+        foreach hash<auto> r in (read("9223372036854775808", {"type": "int", "length": 19, "format": ",."})
+            .pairIterator()) {
+            assertEq("FIELD-VALUE-ERROR: line 2: int value \"9223372036854775808\" out of range for field \"v\"",
+                r.value, r.key + " with a number format");
+        }
+    }
+
+    private intFormatTest() {
+        hash<auto> values = {
+            "": 0,
+            "5": 5,
+            "1.234": 1234,
+            "-1.234.567": -1234567,
+            "9.223.372.036.854.775.807": 9223372036854775807,
+            "-9.223.372.036.854.775.808": -9223372036854775807 - 1,
+        };
+        foreach hash<auto> i in (({"field": {"type": "int", "format": ".,"}},
+            {"field": {"type": "int"}, "opts": {"number_format": ".,"}})) {
+            map check($1.value, $1.key, i.field, i.opts), values.pairIterator();
+            foreach string text in ("9.223.372.036.854.775.808", "-9.223.372.036.854.775.809",
+                "9223372036854775808") {
+                check("FIELD-VALUE-ERROR: line 2: int value %y out of range for field \"v\"", text, i.field, i.opts);
+            }
+            check("FIELD-VALUE-ERROR: line 2: invalid int value %y for field \"v\" with number format \".,\"",
+                "1.234,5", i.field, i.opts);
+        }
+    }
+
+    private dateTest() {
+        foreach string text in (NoDateTexts) {
+            check("FIELD-VALUE-ERROR: line 2: invalid date value %y for field \"v\": ", text, {"type": "date"});
+            check("FIELD-VALUE-ERROR: line 2: invalid date value %y for field \"v\": ", text,
+                {"type": "date", "timezone": 3600});
+            check("FIELD-VALUE-ERROR: line 2: invalid date value %y for field \"v\": ", text, {"type": "date"},
+                {"date_format": "DD.MM.YYYY"});
+        }
+        # the value and the format are the argument of the exception, as before
+        FixedLengthDataIterator i("31.02.2026\n", {"rec": {"v": {"length": 10, "type": "date",
+            "format": "DD.MM.YYYY"}}});
+        assertTrue(i.next());
+        assertThrows("FIELD-VALUE-ERROR", "^line 1: invalid date value \"31.02.2026\" for field \"v\": .",
+            \i.getValue());
+        try {
+            i.getValue();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq({"value": "31.02.2026", "fmt": "DD.MM.YYYY"}, ex.arg);
+        }
+    }
+
+    private lineTest() {
+        # an empty line that is ignored counts, and the reader goes on after the refused value
+        FixedLengthDataIterator i("00001\n\n1e400\n00003\nabcde\n", {"rec": {"v": {"length": 5, "type": "int"}}},
+            {"ignore_empty": True});
+        assertTrue(i.next());
+        assertEq(1, i.getValue().record.v);
+        assertTrue(i.next());
+        assertThrows("FIELD-VALUE-ERROR", "^line 3: int value \"1e400\" out of range for field \"v\"$",
+            \i.getValue());
+        assertTrue(i.next());
+        assertEq(3, i.getValue().record.v);
+        assertTrue(i.next());
+        assertThrows("FIELD-VALUE-ERROR", "^line 5: invalid int value \"abcde\" for field \"v\"$", \i.getValue());
+        assertFalse(i.next());
+        # the data provider
+        FixedLengthReadDataProvider prov({
+            "stream": new StringInputStream("00001\n1e400\n"),
+            "spec": {"rec": {"v": {"length": 5, "type": "int"}}},
+        });
+        assertThrows("FIELD-VALUE-ERROR", "^line 2: int value \"1e400\" out of range for field \"v\"$", sub () {
+            map $1, prov.searchRecords();
+        });
+        # other errors have no line
+        i = new FixedLengthDataIterator("0000\n", {"rec": {"v": {"length": 5, "type": "int"}}});
+        assertTrue(i.next());
+        assertThrows("FIXED-LENGTH-UTIL-NON-MATCHING-TYPE", \i.getValue());
+    }
+
+    private roundTripTest() {
+        hash<auto> values = {
+            "int": (0, -7, 9007199254740993, 9223372036854775807, -9223372036854775807 - 1),
+            "float": (0.0, 1.5, -0.1),
+            "number": (0n, 1.5n, 1234567890123456789012345.5n),
+            "string": ("a", "a b"),
+        };
+        foreach hash<auto> i in (values.pairIterator()) {
+            hash<auto> spec = {"rec": {"v": {"length": Length, "type": i.key}}};
+            foreach auto v in (i.value) {
+                FixedLengthDataWriter w(spec);
+                FixedLengthDataIterator it(w.write({"type": "rec", "record": {"v": v}}), spec);
+                assertTrue(it.next());
+                assertEq(v, it.getValue().record.v, sprintf("%s %y", i.key, v));
+            }
+        }
+    }
+}

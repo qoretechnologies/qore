@@ -34,7 +34,7 @@
 module FixedLengthUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9.1";
+    version = "1.10";
     desc    = "user module for working with files with fixed length lines";
     author  = "Jiri Vaclavik <jiri.vaclavik@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -142,6 +142,16 @@ module FixedLengthUtil {
 */
 /** @page fixedlengthutil_relnotes Release Notes
 
+
+    @section fixedlengthutil_v1_10 Version 1.10
+    - the readers changed values of \c "int" fields without an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>):
+      - a value that does not fit into an integer raises \c FIELD-VALUE-ERROR; it was the largest or smallest integer
+      - a whole number written with a decimal point or an exponent keeps all its digits (ex:
+        \c "9007199254740993.0"); it was rounded to a \c float value
+    - a value of a \c "date" field that is not a date raises \c FIELD-VALUE-ERROR with the field; it was
+      \c INVALID-DATE without it.  The description of each \c FIELD-VALUE-ERROR of a record begins with the line
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section fixedlengthutil_v1_9_1 Version 1.9.1
     - fixed the writers and the write data provider, which refused a record that is a typed hash
@@ -339,7 +349,9 @@ const Specs = (
     @subsection fixedlengthnumericvalues Numeric Field Values
 
     The value of an \c "int", \c "float" or \c "number" field must be a number of the field's type; a field of only
-    spaces is read as zero.  A value with any other character (ex: \c "12abc", or \c "1.5" in an \c "int" field)
+    spaces is read as zero.  An \c "int" value can be written with a decimal point or an exponent if it is a whole
+    number (ex: \c "1.2e3"), and a value that does not fit into an integer raises \c FIELD-VALUE-ERROR when it is
+    read.  A value with any other character (ex: \c "12abc", or \c "1.5" in an \c "int" field)
     raises \c FIELD-VALUE-ERROR when it is read, and a string value that is not such a number raises
     \c FIELD-INPUT-ERROR when it is written, as does a \c float or \c number value with decimals written to an
     \c "int" field.

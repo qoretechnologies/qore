@@ -2247,6 +2247,11 @@
     @ref fixedlengthnumericvalues "Numeric Field Values" (<a
     href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
 
+    @par FixedLengthUtil Refuses Integers Out of Range
+    The @ref fixedlengthutilintro "FixedLengthUtil" readers raise \c FIELD-VALUE-ERROR for an \c "int" value that does
+    not fit, which was the largest or smallest integer, and for a \c "date" value that is no date, which raised
+    \c INVALID-DATE; see @ref fixedlengthutil_v1_10 "FixedLengthUtil 1.10" (issue #10419).
+
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
     type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with
