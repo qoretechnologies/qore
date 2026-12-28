@@ -976,43 +976,64 @@ class ExecutionState {
 
     #! coerces a leaf scalar result value to its serialized form
     private auto completeLeafScalar(auto result, string tname, list<auto> path) {
-        # a structured (hash/list/object) value can never represent a built-in leaf scalar;
-        # reject it as a field error rather than silently coercing it (for example int(hash)
-        # yields 0 and boolean(hash) yields True, masking a resolver bug as a valid result)
-        switch (result.typeCode()) {
-            case NT_HASH:
-            case NT_LIST:
-            case NT_OBJECT: {
-                if (tname == "Int" || tname == "Float" || tname == "Boolean"
-                        || tname == "String" || tname == "ID") {
-                    throw GRAPHQL_EXECUTION_ERROR, sprintf("%s field at path %s cannot represent "
-                        "the value %y", tname, pathToString(path), result);
-                }
-            }
-        }
+        int kind = result.typeCode();
+        bool numeric = kind == NT_INT || ((kind == NT_FLOAT || kind == NT_NUMBER)
+            && !result.nanp() && !result.infp());
         switch (tname) {
             case "Int": {
-                int iv = int(result);
-                # the GraphQL Int scalar is a signed 32-bit value; an out-of-range result is an error
-                if (iv < Int32Min || iv > Int32Max) {
-                    throw GRAPHQL_EXECUTION_ERROR, sprintf("Int field at path %s cannot represent "
-                        "the value %d (outside the 32-bit range)", pathToString(path), iv);
+                if (kind == NT_BOOLEAN) {
+                    return int(result);
                 }
-                return iv;
+                # Limit significant digits before conversion to avoid machine integer overflow.
+                if (kind == NT_STRING && result =~ /^-?0*[0-9]{1,10}\z/) {
+                    result = result.toInt(10);
+                } else if (!numeric || result != int(result)) {
+                    break;
+                }
+                if (result < Int32Min || result > Int32Max) {
+                    throw GRAPHQL_EXECUTION_ERROR, sprintf("Int field at path %s cannot represent "
+                        "the value %y (outside the 32-bit range)", pathToString(path), result);
+                }
+                return int(result);
             }
-            case "Float":
-                return float(result);
+            case "Float": {
+                if (kind == NT_STRING) {
+                    if (result !~ /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/) {
+                        break;
+                    }
+                } else if (!numeric && kind != NT_BOOLEAN) {
+                    break;
+                }
+                float f = float(result);
+                if (f.nanp() || f.infp() || (kind == NT_INT && number(f) != number(result))
+                        || (f == 0.0 && (numeric ? result != 0
+                            : kind == NT_STRING && result =~ /^[^eE]*[1-9]/))) {
+                    break;
+                }
+                return f;
+            }
             case "Boolean":
-                return boolean(result);
+                if (kind == NT_BOOLEAN || numeric) {
+                    return boolean(result);
+                }
+                break;
             case "String":
+                if (kind == NT_STRING || kind == NT_BOOLEAN || numeric) {
+                    return result.toString();
+                }
+                break;
             case "ID":
-                return result.toString();
+                if (kind == NT_STRING || kind == NT_INT) {
+                    return result.toString();
+                }
+                break;
             default: {
-                # custom scalar: use a registered output coercer if present, else serialize as-is
                 *code coercer = scalar_coercers{tname}.output;
                 return exists coercer ? coercer(result) : result;
             }
         }
+        throw GRAPHQL_EXECUTION_ERROR, sprintf("%s field at path %s cannot represent the value %y",
+            tname, pathToString(path), result);
     }
 
     #! resolves the concrete object type for an interface or union result

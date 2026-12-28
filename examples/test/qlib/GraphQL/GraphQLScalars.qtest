@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GraphQL
+
+%exec-class GraphQLScalarTest
+
+class GraphQLScalarTest inherits QUnit::Test {
+    constructor() : Test("GraphQLScalarTest", "1.0") {
+        addTestCase("invalid scalar results", \badResults());
+        addTestCase("valid scalar results", \goodResults());
+        addTestCase("list and non-null errors", \paths());
+        set_return_value(main());
+    }
+
+    private hash<auto> resolve(string scalar, auto value) {
+        GraphQLExecutor ex(new GraphQLSchema("type Query { field: " + scalar + " ok: Int }"), {
+            "Query": {
+                "field": auto sub (auto p, hash<auto> a, auto c) { return value; },
+                "ok": int sub (auto p, hash<auto> a, auto c) { return 7; },
+            },
+        });
+        return ex.execute("{ alias: field ok }");
+    }
+
+    badResults() {
+        foreach string scalar in ("Int", "Float", "Boolean", "String", "ID") {
+            list<auto> bad = ({}, (1,), @nan@, @inf@, -@inf@, @nan@n, @inf@n, <ff>);
+            switch (scalar) {
+                case "Int":
+                    bad += ("three", "3x", "2\n", 1.25, 2.5n, 2147483648, -2147483649, "18446744073709551616");
+                    break;
+                case "Float":
+                    bad += ("three", "3e", "1.5x", "", "1e999", "1e-999", 9007199254740993);
+                    break;
+                case "Boolean":
+                    bad += ("three",);
+                    break;
+                case "ID":
+                    bad += (1.25, True);
+                    break;
+            }
+            foreach auto value in (bad) {
+                hash<auto> r = resolve(scalar, value);
+                assertEq(("alias",), r.errors[0].path, sprintf("%s %y", scalar, value));
+                assertRegex("cannot represent", r.errors[0].message);
+                assertEq(7, r.data.ok);
+                assertEq(NOTHING, r.data.alias);
+            }
+        }
+    }
+
+    goodResults() {
+        foreach list<auto> row in (("Int", "-2147483648", -2147483648), ("Int", 2147483647.0, 2147483647),
+                ("Int", True, 1), ("Int", 42n, 42), ("Float", "1.25e2", 125.0), ("Float", False, 0.0),
+                ("Boolean", 0, False), ("Boolean", -3.1, True), ("String", 42, "42"), ("ID", 23, "23"),
+                ("ID", "003", "003")) {
+            hash<auto> r = resolve(row[0], row[1]);
+            assertEq(NOTHING, r.errors);
+            assertEq(row[2], r.data.alias);
+            assertEq(row[2].typeCode(), r.data.alias.typeCode());
+        }
+    }
+
+    paths() {
+        hash<auto> r = resolve("[Int]", (1, "three", 2));
+        assertEq((1, NOTHING, 2), r.data.alias);
+        assertEq(("alias", 1), r.errors[0].path);
+        r = resolve("Int!", 2.5);
+        assertEq(NOTHING, r.data);
+        assertEq(("alias",), r.errors[0].path);
+        assertEq(1, r.errors.size());
+    }
+}
