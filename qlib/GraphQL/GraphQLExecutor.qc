@@ -707,14 +707,18 @@ class ExecutionState {
             case "Int": {
                 # JSON transports can supply an integral number as a float (for example 1.0).
                 if (value.typeCode() != NT_INT && !(value.typeCode() == NT_FLOAT
-                        && !value.nanp() && !value.infp() && value == int(value))) {
+                        && !value.nanp() && !value.infp())) {
                     throw GRAPHQL_VALIDATION_ERROR, sprintf("%s must be an integer", ctx);
                 }
                 if (value < Int32Min || value > Int32Max) {
                     throw GRAPHQL_VALIDATION_ERROR, sprintf("%s value %y is outside the 32-bit "
                         "range of the Int scalar", ctx, value);
                 }
-                return int(value);
+                int iv = int(value);
+                if (value != iv) {
+                    throw GRAPHQL_VALIDATION_ERROR, sprintf("%s must be an integer", ctx);
+                }
+                return iv;
             }
             case "Float":
                 if (value.typeCode() == NT_INT || (value.typeCode() == NT_FLOAT
@@ -986,14 +990,18 @@ class ExecutionState {
                 # Limit significant digits before conversion to avoid machine integer overflow.
                 if (kind == NT_STRING && result =~ /^-?0*[0-9]{1,10}\z/) {
                     result = result.toInt(10);
-                } else if (!numeric || result != int(result)) {
+                } else if (!numeric) {
                     break;
                 }
                 if (result < Int32Min || result > Int32Max) {
                     throw GRAPHQL_EXECUTION_ERROR, sprintf("Int field at path %s cannot represent "
                         "the value %y (outside the 32-bit range)", pathToString(path), result);
                 }
-                return int(result);
+                int iv = int(result);
+                if (result != iv) {
+                    break;
+                }
+                return iv;
             }
             case "Float": {
                 if (kind == NT_STRING) {

@@ -94,11 +94,19 @@ class GraphQLScalarTest inherits QUnit::Test {
             assertTrue(exists r.errors, sprintf("%y", row));
             assertFalse(exists r.data);
         }
+        foreach float huge in (1e30, -1e30) {
+            assertRegex("32-bit", resolve("Int", huge).errors[0].message);
+            assertRegex("32-bit", ex.execute('query($x: Int) { echo(i: $x) }', {"x": huge}).errors[0].message);
+        }
         assertEq(0, calls);
+        foreach float limit in (-2147483648.0, 2147483647.0) {
+            assertEq(int(limit), resolve("Int", limit).data.alias);
+            assertEq(NOTHING, ex.execute('query($x: Int) { echo(i: $x) }', {"x": limit}).errors);
+        }
         assertEq(NOTHING, ex.execute('{ echo(i: -2147483648 f: 1 b: false s: "RED" id: 2) }').errors);
         assertEq(NOTHING, ex.execute('{ echo(i: 2147483647 f: 2.5 id: "abc") }').errors);
         assertEq(NOTHING, ex.execute('query($x: Int) { echo(i: $x) }', {"x": 1.0}).errors);
-        assertEq(3, calls);
+        assertEq(5, calls);
     }
 
     paths() {
