@@ -377,7 +377,9 @@ sub bounded_functions() {
         try { p.callFunction("f0", 0); } catch (hash<ExceptionInfo> ex) { err = ex.err; }
         result(sprintf("%d functions that call each other: exception", size), err, "STACK-LIMIT-EXCEEDED");
         int n = p.callFunction("get");
-        result(sprintf("%d functions that call each other: calls", size), n > 100 && n < 20000, True);
+        # the number grows with the stack size, and with its square if each level has a bound of its own (368,000 with a
+        # stack of 1 MB in ast); more calls fit if the functions are compiled to native code while they recurse
+        result(sprintf("%d functions that call each other: calls", size), n > 100 && n < 60000, True);
         tier(sprintf("%d functions that call each other", size), p.callFunction("get_code"));
     }
 }
