@@ -64,6 +64,8 @@ class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClien
         list<string> read = ();
         #! raised instead of an answer
         bool fail;
+        #! raised instead of the answer to a GET request
+        bool fail_read;
     }
 
     constructor() : WooCommerceRestClientIo({
@@ -83,6 +85,9 @@ class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClien
         }
         if (method == "GET") {
             read += path;
+            if (fail_read) {
+                throw "REST-RESPONSE-ERROR", "the shop has no such order";
+            }
             return answer({"id": 7, "number": "7"});
         }
         return answer({});
@@ -556,17 +561,29 @@ class WebhookDeliveryTest inherits QUnit::Test {
         on_exit trigger.provider.stopEvents();
 
         # what is no ID is neither read from the shop nor logged
-        foreach string arg in (("{\"note\": \"Note-4711\"}", "[\"Note-4711\"]", "true", "4.5", "0", "null")) {
+        foreach string arg in (("{\"note\": \"Note-4711\"}", "[\"Note-4711\"]", "true", "4.5", "0", "null", "-7",
+                "\"Note-4711\"", "\"12 Note-4711\"", "\"1 2\"", "\" 12\"", "\"7/../4711\"", "\"7\\n\"", "\"0\"",
+                "\"\"")) {
             string body = "{\"action\": \"woocommerce_payment_complete\", \"arg\": " + arg + "}";
             deliver(body, trigger.sign(body));
         }
         assertEq((), trigger.observer.events);
-        assertEq(6, (trigger.log.text =~ x/(cannot enrich)/g).size(), trigger.log.text);
-        assertEq(-1, trigger.log.text.find("error enriching"), trigger.log.text);
+        assertEq(15, (trigger.log.text =~ x/(cannot enrich)/g).size(), trigger.log.text);
+        assertEq((), trigger.client.read);
         assertEq(-1, trigger.log.text.find("Note-4711"), trigger.log.text);
 
+        foreach string arg in (("7", "\"7\"", "\"007\"")) {
+            string body = "{\"action\": \"woocommerce_payment_complete\", \"arg\": " + arg + "}";
+            deliver(body, trigger.sign(body));
+        }
+        assertEq(3, trigger.observer.events.size(), trigger.log.text);
+        assertEq(("orders/7", "orders/7", "orders/7"), trigger.client.read);
+
+        # an answer that is an error gives no event
+        trigger.client.fail_read = True;
         string body = trigger.getBody();
         deliver(body, trigger.sign(body));
-        assertEq(1, trigger.observer.events.size(), trigger.log.text);
+        assertEq(3, trigger.observer.events.size());
+        assertRegex("error enriching orders/7: ", trigger.log.text);
     }
 }

@@ -58,8 +58,12 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
 
         # Custom action payloads: {"action": "...", "arg": <id>}
         auto arg = payload.arg;
-        if (!arg || arg == 0 || (arg.typeCode() != NT_INT && arg.typeCode() != NT_STRING)) {
-            # only an ID can be read; the argument itself is data of the shop, which the log must not have
+        # only a number can be the ID of a resource; the argument itself is data of the shop, which must not be in the
+        # log
+        int id = arg.typeCode() == NT_INT || (arg.typeCode() == NT_STRING && regex(arg, "^[0-9]{1,18}\\z"))
+            ? arg.toInt()
+            : 0;
+        if (id <= 0) {
             log(LoggerLevel::WARN, "handleVerifiedEvent: cannot enrich %s: the argument has the type %y and no ID",
                 event_type, arg.type());
             return;
@@ -68,11 +72,10 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         # Fetch full resource data
         hash<auto> full_data;
         try {
-            # the argument comes from the webhook payload; the REST client sends request paths verbatim
-            full_data = doGet(sprintf("%s/%s", getEnrichmentResource(), encode_url(string(arg), True)));
+            full_data = doGet(sprintf("%s/%d", getEnrichmentResource(), id));
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "handleVerifiedEvent: error enriching %s/%s: %s",
-                getEnrichmentResource(), string(arg), http_get_masked_exception_string(ex));
+            log(LoggerLevel::ERROR, "handleVerifiedEvent: error enriching %s/%d: %s",
+                getEnrichmentResource(), id, http_get_masked_exception_string(ex));
             return;
         }
 

@@ -2329,6 +2329,7 @@ module WooCommerceDataProvider {
     - the triggers need a server that hands the header \c X-WC-Webhook-Signature and the body as WooCommerce sent it
       over to them: with a server that does not know the header a trigger does not start, and with one that hands over
       the parsed body alone each delivery is refused; install the server's part no later than this module
+    - the triggers of custom actions read a resource only if the argument of the action is an integer above zero
     - a subclass of the base class of the triggers can no longer override \c handleWebhookEvent()
 
     @subsection woocommercedataproviderv1_5 WooCommerceDataProvider v1.5
