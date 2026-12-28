@@ -32,6 +32,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/LexicalSemanticPolicy.h"
@@ -8937,8 +8938,12 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             }
             ++count;
 
-            if (foff != FMT_NONE)
+            if (foff != FMT_NONE) {
+                if (xsink && foff > 0 && qore_sb_check_alloc(static_cast<size_t>(foff), xsink, "string formatting")) {
+                    return -1;
+                }
                 str.addch(' ', foff + 2);
+            }
 
             str.sprintf("%s : ", hi.getKey());
 

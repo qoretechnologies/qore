@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/qore_string_private.h"
@@ -1908,6 +1909,9 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             break;
         }
         if (foff != FMT_NONE) {
+            if (xsink && foff > 0 && qore_sb_check_alloc(static_cast<size_t>(foff), xsink, "string formatting")) {
+                return -1;
+            }
             str.addch(' ', foff + 2);
             str.sprintf("[%lu]=", i);
         }

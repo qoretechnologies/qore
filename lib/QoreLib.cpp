@@ -30,6 +30,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreAllocFailure.h"
 
 #include <exception>
@@ -964,6 +965,9 @@ static void process_opt_string(QoreString& tbuf, QoreValue qv, int type, int opt
 // limit is checked before any is used
 static constexpr int QORE_SPRINTF_MAX_FIELD = INT_MAX - 1024;
 
+// the largest field width or precision that is not checked against the sandbox memory limit
+static constexpr int QORE_SPRINTF_CHECKED_FIELD = 4096;
+
 // the conversions whose field width or precision is checked against QORE_SPRINTF_MAX_FIELD
 static const char QORE_SPRINTF_LIMITED_CONVERSIONS[] = "swpdoxXaAeEfFgG";
 
@@ -1038,6 +1042,17 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
             && strchr(QORE_SPRINTF_LIMITED_CONVERSIONS, *param)) {
         process_opt_limit_error(str, param, xsink);
         return static_cast<int>(param - str);
+    }
+    // the field is built in a string of its own and then copied to the output: a large one is checked against the
+    // sandbox memory limit first
+    if ((width > QORE_SPRINTF_CHECKED_FIELD || decimals > QORE_SPRINTF_CHECKED_FIELD) && *param
+        && strchr(QORE_SPRINTF_LIMITED_CONVERSIONS, *param)) {
+        // only the floating-point conversions use a precision
+        int field = strchr("aAeEfFgG", *param) ? std::max(width, decimals) : width;
+        if (field > 0
+            && qore_sb_check_alloc(qore_sb_mul(static_cast<size_t>(field), 2), xsink, "string formatting")) {
+            return static_cast<int>(param - str);
+        }
     }
 
     char p = *param;

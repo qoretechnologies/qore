@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -6444,6 +6445,11 @@ nothing Socket::sendHTTPResponse(softint status_code, string status_description,
             max_chunk_size);
         return QoreValue();
     }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (qore_sb_check_alloc(static_cast<size_t>(max_chunk_size), xsink, "Socket::sendHTTPResponse()")) {
+        return QoreValue();
+    }
 
     OptHashRefHelper ohrh(info, xsink);
     socket_exec_send_http_response_input_stream(self, s, *ohrh, status_code, status_description->c_str(),
@@ -6648,6 +6654,12 @@ nothing Socket::sendHTTPChunkedBodyFromInputStream(Qore::InputStream[InputStream
     if (max_chunk_size < 1) {
         xsink->raiseException("HTTP-CHUNK-ERROR", "the max chunk size must be greater than 0; value given is: " QLLD,
             max_chunk_size);
+        return QoreValue();
+    }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (qore_sb_check_alloc(static_cast<size_t>(max_chunk_size), xsink,
+            "Socket::sendHTTPChunkedBodyFromInputStream()")) {
         return QoreValue();
     }
     socket_exec_send_http_chunked_body_input_stream(self, s, *input_stream, const_cast<QoreObject*>(obj_input_stream),
@@ -9405,6 +9417,12 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
     if (socket_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return QoreValue();
     }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (chunk_size > 0 && qore_sb_check_alloc(static_cast<size_t>(chunk_size), xsink,
+            "Socket::startPollSendHttp2StreamingResponse()")) {
+        return QoreValue();
+    }
     // body ref is owned by QPP ReferenceHolder; poll operation takes ownership via release()
     InputStream* body_ptr = body.release();
     // Hold a strong reference to the QoreObject so the InputStream is not garbage collected
@@ -11471,6 +11489,12 @@ AbstractPollOperation<auto> Socket::startPollQuicSendStreamingResponse(int sessi
         return QoreValue();
     }
     if (socket_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
+        return QoreValue();
+    }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (chunk_size > 0 && qore_sb_check_alloc(static_cast<size_t>(chunk_size), xsink,
+            "Socket::startPollQuicSendStreamingResponse()")) {
         return QoreValue();
     }
     // body ref is owned by QPP ReferenceHolder; poll operation takes ownership via release()

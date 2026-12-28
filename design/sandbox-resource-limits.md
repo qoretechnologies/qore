@@ -451,7 +451,24 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   `arg: {"memory_limit": N}`), otherwise it clears the bit. The bit is therefore cleared once usage is below the limit
   again: code that catches the exception and frees memory can go on (`clearSandboxLimit()` also checks memory).
 - Where the size of a large allocation is known in advance with an `ExceptionSink`, `qore_sb_check_alloc()` raises
-  `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`.
+  `SANDBOX-MEMORY-LIMIT` before allocating: `strmul()`, `range()`, `q_sb_malloc()`, `q_sb_realloc()`, and every
+  operation of the library whose result has a size that comes from a number or a product and not from data that
+  exists:
+  - formatting: a width or a precision (`sprintf()` and the others), the indentation of `%N` / `%Y` with containers,
+    `format_number()` and number formats, a `number` with a large exponent as a string; the count is made with
+    arithmetic that saturates, so a size that cannot be represented is refused too
+  - `replace()` and `join()`, whose results are the product of a count and a length: the size is counted first
+  - lists: assignment to an index, `+=` and `push` when the storage grows, `a..b` as a value, a range of a list or of
+    a string with `%broken-list-range`
+  - `get_random_bytes()`, `pbkdf2()`, `<binary>::toHexArray()`
+  - sizes of buffers for reading: `File::readShortBinary()`, `File::startPollRead()`,
+    `PipeInputStream::read()`, `StreamPipe` and `BufferedStreamReader`, and the chunk sizes for sending streams with
+    `Socket`, `HTTPClient` and HTTP/3
+- The check acts on the charge of the current thread. The asynchronous I/O thread has none, so a size is checked in
+  the method that the caller calls, not where the I/O thread allocates; what poll operations allocate on the I/O
+  thread is not charged.
+- A conversion that has no `ExceptionSink` cannot refuse: a `number` whose digits do not fit is given in scientific
+  notation there, which is the same value.
 - Decompression asks before each growth, as a small input can have a very large result:
   - The one-shot functions share `DecompressionOutput` (`lib/ql_compression.qpp`), so they, the bodies that the HTTP
     client and server decode as a whole and compressed WebSocket messages have the same check. The buffer is charged
@@ -514,6 +531,8 @@ Found on the way, not related to this work: `s += "x"` on a local string in a fu
 - `decompression-memory-limit.qtest`: every format to binary and to string, above and just within the limit, with the
   peak of the process measured in a child process; damaged data, claimed sizes, threads, streams, HTTP bodies and
   WebSocket messages. `modules/avro/AvroMemoryLimit.qtest`: container files.
+- `size-memory-limit.qtest`: every operation above, refused above the limit with the peak of the process measured in a
+  child process, with the same result as without a limit just within it, and usable again after the exception.
 
 ## Cleanup after a limit
 

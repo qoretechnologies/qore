@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QorePseudoMethods.h"
 
@@ -501,10 +502,13 @@ string <binary>::toHexArray(*string byte_prefix, *string byte_suffix, int bytes_
 
     // Pre-compute output size to avoid realloc inside the hot loop
     size_t per_byte = bp_len + 2 + bs_len;
-    size_t out_size = size * per_byte;
+    size_t out_size = qore_sb_mul(size, per_byte);
     if (bytes_per_line > 0 && size > 0) {
         size_t line_count = (size - 1) / static_cast<size_t>(bytes_per_line);
-        out_size += line_count * ls_len;
+        out_size = qore_sb_add(out_size, qore_sb_mul(line_count, ls_len));
+    }
+    if (qore_sb_check_alloc(out_size, xsink, "<binary>::toHexArray()")) {
+        return QoreValue();
     }
 
     // released if the program's limit ends the call

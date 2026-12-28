@@ -501,6 +501,18 @@ DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* ope
 */
 DLLLOCAL void qore_sb_count_refusal();
 
+//! Returns the product of two sizes for a check, SIZE_MAX if it does not fit in a size_t
+DLLLOCAL inline size_t qore_sb_mul(size_t a, size_t b) {
+    size_t rv;
+    return __builtin_mul_overflow(a, b, &rv) ? SIZE_MAX : rv;
+}
+
+//! Returns the sum of two sizes for a check, SIZE_MAX if it does not fit in a size_t
+DLLLOCAL inline size_t qore_sb_add(size_t a, size_t b) {
+    size_t rv;
+    return __builtin_add_overflow(a, b, &rv) ? SIZE_MAX : rv;
+}
+
 //! Charges memory that is not allocated through %Qore to the current thread's sandbox charge while it exists
 /** For memory that a library allocates itself for the duration of a call, such as the working memory of a key
     derivation function in OpenSSL (qore#8191): reserve() checks the request against the memory limits of the current

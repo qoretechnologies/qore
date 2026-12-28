@@ -6358,7 +6358,9 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
     the limit.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
     lets the data that the failed operation created go) can go on.  An allocation itself never fails because of the
     limit; operations that know a large size in advance, such as @ref Qore::strmul() "strmul()" and
-    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  Decompression, such
+    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  The same is true of
+    widths and precisions in formats, of @ref Qore::replace() "replace()" and @ref Qore::join() "join()", of a list
+    that grows, and of the sizes of buffers that are given to functions and methods that read data.  Decompression, such
     as with @ref Qore::gunzip_to_binary() "gunzip_to_binary()", checks each growth of its result in the same way.
 
     @code{.py}
