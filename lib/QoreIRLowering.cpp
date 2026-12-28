@@ -10326,10 +10326,14 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                     analysis.clear();
                     return true;
                 }
-                // a variable always has a value of its declared type
+                // a variable always has a value of its declared type; one of a reference type is read as the value that
+                // its reference names, which can have any type
                 analysis.narrowed_type = nullptr;
                 analysis.clearFlag(QoreParseAnalysis::NarrowedType);
                 analysis.known_type = var->getTypeInfo();
+                if (QoreTypeInfo::isReference(analysis.known_type)) {
+                    analysis.known_type = autoTypeInfo;
+                }
                 if (!analysis.known_type) {
                     analysis.clearFlag(QoreParseAnalysis::KnownTypeInfo);
                 }

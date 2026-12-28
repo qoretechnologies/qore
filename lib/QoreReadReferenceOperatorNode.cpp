@@ -105,5 +105,7 @@ int QoreReadReferenceOperatorNode::parseInitImpl(QoreValue& val, QoreParseContex
         parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
         parse_context.analysis.known_type = get_or_nothing_type_check(returnTypeInfo);
     }
+    // the target type of the reference is no fact about the value of the lvalue that it names
+    ParseNarrowedTypeScope::note();
     return err;
 }

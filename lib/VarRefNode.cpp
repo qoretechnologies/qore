@@ -344,14 +344,19 @@ void VarRefNode::parseNoteNarrowedType() const {
     if (new_decl) {
         return;
     }
+    // a variable of a reference type is read as the value that its reference names, and the parser gives the read the
+    // target type of the reference: that type is no fact about the value, as the lvalue can have a wider type of its
+    // own (an element of a list, or a variable declared as auto), by which other code assigns it
     if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
         // a variable declared as auto is read with its declared type
-        if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()
-                && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()) {
+        if (ref.id && (QoreTypeInfo::isReference(ref.id->getTypeInfo())
+                || (ref.id->isAutoType() && ref.id->parseGetNarrowedType()
+                    && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()))) {
             ParseNarrowedTypeScope::note();
         }
-    } else if ((type == VT_GLOBAL || type == VT_THREAD_LOCAL) && ref.var && ref.var->isAutoType()
-            && ref.var->parseGetNarrowedType()) {
+    } else if ((type == VT_GLOBAL || type == VT_THREAD_LOCAL) && ref.var
+            && (QoreTypeInfo::isReference(ref.var->parseGetTypeInfoForInitialAssignment())
+                || (ref.var->isAutoType() && ref.var->parseGetNarrowedType()))) {
         // the analysis of a global variable has the narrowed type in any case
         ParseNarrowedTypeScope::note();
     }
