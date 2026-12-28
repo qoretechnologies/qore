@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The methods of a stream run while a YamlStreamWriter or YamlDocumentIterator works: they can delete the writer or
+# iterator, but not use it, and neither can another thread.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires yaml
+
+%exec-class YamlStreamCallsTest
+
+#! counts the streams that exist
+class Streams {
+    public {
+        static int objects = 0;
+    }
+}
+
+#! calls a closure for each write
+class HookOutputStream inherits OutputStream {
+    public {
+        #! all that was written since the last reset
+        static string text;
+
+        *code hook;
+    }
+
+    constructor(*code hook) {
+        self.hook = hook;
+        ++Streams::objects;
+    }
+
+    destructor() {
+        --Streams::objects;
+    }
+
+    write(binary data) {
+        text += data.toString();
+        if (hook) {
+            hook();
+        }
+    }
+
+    close() {
+    }
+
+    static reset() {
+        text = "";
+    }
+}
+
+#! gives one part of the data for each read, and calls a closure before
+class HookInputStream inherits InputStream {
+    public {
+        *code hook;
+    }
+
+    private {
+        list<binary> parts;
+        int pos = 0;
+    }
+
+    constructor(list<binary> parts, *code hook) {
+        self.parts = parts;
+        self.hook = hook;
+        ++Streams::objects;
+    }
+
+    destructor() {
+        --Streams::objects;
+    }
+
+    *binary read(int limit) {
+        if (hook) {
+            hook();
+        }
+        if (pos == parts.size()) {
+            return;
+        }
+        binary rv = parts[pos].substr(0, limit);
+        parts[pos] = parts[pos].substr(rv.size());
+        if (!parts[pos].size()) {
+            ++pos;
+        }
+        return rv;
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+class YamlStreamCallsTest inherits QUnit::Test {
+    private {
+        #! a value that libyaml writes with several calls of the stream
+        const Large = map strmul($1, 20000), ("a", "b", "c", "d");
+
+        const Encodings = ("UTF-8", "ISO-8859-1", "UTF-16LE");
+    }
+
+    constructor() : QUnit::Test("YAML stream calls", "1.0", \ARGV) {
+        addTestCase("writer: deleted stream", \writerDeletedStreamTest());
+        addTestCase("writer: deleted writer", \writerDeletedTest());
+        addTestCase("writer: one call at a time", \writerCallsTest());
+        addTestCase("writer: after an error", \writerAfterErrorTest());
+        addTestCase("iterator: deleted stream", \iteratorDeletedStreamTest());
+        addTestCase("iterator: deleted iterator", \iteratorDeletedTest());
+        addTestCase("iterator: one call at a time", \iteratorCallsTest());
+        addTestCase("iterator: after an error", \iteratorAfterErrorTest());
+        set_return_value(main());
+    }
+
+    #! runs the code and returns the codes of the exceptions
+    static list<string> errors(code c) {
+        list<string> rv = ();
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> i = ex;
+            while (i) {
+                rv += i.err;
+                i = i.next;
+            }
+        }
+        return sort(rv);
+    }
+
+    #! calls each closure and returns what did not raise the expected exception
+    static list<string> refused(string cls, hash<string, code> calls, auto arg) {
+        list<string> rv = ();
+        foreach hash<auto> i in (calls.pairIterator()) {
+            try {
+                i.value(arg);
+                rv += i.key + ": no exception";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "YAML-IN-USE-ERROR" || ex.desc !~ /another call of this/ || ex.desc.find(cls) < 0) {
+                    rv += i.key + ": " + ex.err + ": " + ex.desc;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! runs the closure in another thread and waits for it
+    static inThread(code c) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            c();
+        }();
+        done.waitForZero();
+    }
+
+    static writeDocument(YamlStreamWriter writer, auto value) {
+        writer.startDocument();
+        writer.write(value);
+        writer.endDocument();
+        writer.close();
+    }
+
+    #! the parts of a stream with two documents, in the encoding
+    static list<binary> getParts(string enc) {
+        string text = "a: [1, 2]\nb: \"" + strmul("x", 100000) + "\"\n---\nc: 3\n";
+        binary all = binary(convert_encoding(text, enc));
+        list<binary> rv = ();
+        # an even number of bytes, for UTF-16
+        for (int i = 0; i < all.size(); i += 3000) {
+            rv += all.substr(i, 3000);
+        }
+        return rv;
+    }
+
+    static YamlDocumentIterator getIterator(string enc, *code hook) {
+        return new YamlDocumentIterator(new HookInputStream(YamlStreamCallsTest::getParts(enc), hook),
+            <YamlDocumentIteratorOptions>{"encoding": enc});
+    }
+
+    writerDeletedStreamTest() {
+        {
+            HookOutputStream stream();
+            YamlStreamWriter writer(stream);
+            writer.startDocument();
+            delete stream;
+            assertEq(("OBJECT-ALREADY-DELETED", "YAML-STREAM-EMIT-ERROR"),
+                YamlStreamCallsTest::errors(sub () { writer.write(Large); }));
+        }
+        {
+            StringOutputStream stream();
+            YamlStreamWriter writer(stream);
+            writer.startDocument();
+            delete stream;
+            assertEq(("OBJECT-ALREADY-DELETED", "YAML-STREAM-EMIT-ERROR"),
+                YamlStreamCallsTest::errors(sub () { writer.write(Large); }));
+        }
+    }
+
+    writerDeletedTest() {
+        int before = Streams::objects;
+        {
+            HookOutputStream::reset();
+            *YamlStreamWriter writer;
+            # only the writer refers to the stream
+            writer = new YamlStreamWriter(new HookOutputStream(sub () { delete writer; }));
+            assertEq(("OBJECT-ALREADY-DELETED", "YAML-STREAM-EMIT-ERROR"),
+                YamlStreamCallsTest::errors(sub () { YamlStreamCallsTest::writeDocument(writer, Large); }));
+            assertEq(before, Streams::objects);
+        }
+        {
+            HookOutputStream::reset();
+            *YamlStreamWriter writer;
+            writer = new YamlStreamWriter(new HookOutputStream(sub () { writer = NOTHING; }));
+            # the last reference is given back; the call ends first
+            YamlStreamCallsTest::writeDocument(writer, Large);
+            assertEq(Large, parse_yaml(HookOutputStream::text));
+            assertEq(NOTHING, writer);
+        }
+        assertEq(before, Streams::objects);
+    }
+
+    writerCallsTest() {
+        hash<string, code> calls = {
+            "startDocument": sub (YamlStreamWriter w) { w.startDocument(); },
+            "endDocument": sub (YamlStreamWriter w) { w.endDocument(); },
+            "startSequence": sub (YamlStreamWriter w) { w.startSequence(); },
+            "endSequence": sub (YamlStreamWriter w) { w.endSequence(); },
+            "startMapping": sub (YamlStreamWriter w) { w.startMapping(); },
+            "endMapping": sub (YamlStreamWriter w) { w.endMapping(); },
+            "writeKey": sub (YamlStreamWriter w) { w.writeKey("k"); },
+            "writeScalar": sub (YamlStreamWriter w) { w.writeScalar(1); },
+            "writeAlias": sub (YamlStreamWriter w) { w.writeAlias("a"); },
+            "write": sub (YamlStreamWriter w) { w.write((1, 2)); },
+            "flush": sub (YamlStreamWriter w) { w.flush(); },
+            "close": sub (YamlStreamWriter w) { w.close(); },
+        };
+        list<string> bad = ();
+        *YamlStreamWriter writer;
+        code attempt = sub () { bad += YamlStreamCallsTest::refused("YamlStreamWriter", calls, writer); };
+        int count = 0;
+        foreach code hook in ((attempt, sub () { YamlStreamCallsTest::inThread(attempt); })) {
+            HookOutputStream::reset();
+            writer = new YamlStreamWriter(new HookOutputStream(sub () { ++count; hook(); }));
+            YamlStreamCallsTest::writeDocument(writer, Large);
+            assertEq((), bad);
+            assertEq(Large, parse_yaml(HookOutputStream::text));
+            # the number of documents can be read
+            assertEq(1, writer.getDocumentCount());
+        }
+        assertGt(3, count);
+    }
+
+    writerAfterErrorTest() {
+        YamlStreamWriter writer(new HookOutputStream());
+        assertThrows("YAML-STREAM-EMIT-ERROR", \writer.endDocument());
+        # the call has ended
+        HookOutputStream::reset();
+        YamlStreamCallsTest::writeDocument(writer, (1,));
+        assertEq((1,), parse_yaml(HookOutputStream::text));
+    }
+
+    iteratorDeletedStreamTest() {
+        foreach string enc in (Encodings) {
+            HookInputStream stream(YamlStreamCallsTest::getParts(enc));
+            YamlDocumentIterator i(stream, <YamlDocumentIteratorOptions>{"encoding": enc});
+            delete stream;
+            assertThrows("OBJECT-ALREADY-DELETED", \i.next(), NOTHING, enc);
+        }
+        StringInputStream stream("a: 1\n");
+        YamlDocumentIterator i(stream);
+        delete stream;
+        assertThrows("OBJECT-ALREADY-DELETED", \i.next());
+    }
+
+    iteratorDeletedTest() {
+        int before = Streams::objects;
+        foreach string enc in (Encodings) {
+            {
+                *YamlDocumentIterator i;
+                # only the iterator refers to the stream
+                i = YamlStreamCallsTest::getIterator(enc, sub () { delete i; });
+                assertThrows("OBJECT-ALREADY-DELETED", sub () { i.next(); }, NOTHING, enc);
+                assertEq(before, Streams::objects, enc);
+            }
+            {
+                *YamlDocumentIterator i;
+                i = YamlStreamCallsTest::getIterator(enc, sub () { i = NOTHING; });
+                # the last reference is given back; the call ends first
+                assertEq(True, i.next(), enc);
+                assertEq(NOTHING, i, enc);
+            }
+            assertEq(before, Streams::objects, enc);
+        }
+    }
+
+    iteratorCallsTest() {
+        hash<string, code> calls = {
+            "next": sub (YamlDocumentIterator i) { i.next(); },
+            "getValue": sub (YamlDocumentIterator i) { auto v = i.getValue(); },
+            "reset": sub (YamlDocumentIterator i) { i.reset(); },
+        };
+        foreach string enc in (Encodings) {
+            list<string> bad = ();
+            *YamlDocumentIterator i;
+            code attempt = sub () { bad += YamlStreamCallsTest::refused("YamlDocumentIterator", calls, i); };
+            foreach code hook in ((attempt, sub () { YamlStreamCallsTest::inThread(attempt); })) {
+                i = YamlStreamCallsTest::getIterator(enc, hook);
+                list<auto> l = ();
+                while (i.next()) {
+                    l += i.getValue();
+                }
+                assertEq((), bad, enc);
+                assertEq(({"a": (1, 2), "b": strmul("x", 100000)}, {"c": 3}), l, enc);
+            }
+        }
+    }
+
+    iteratorAfterErrorTest() {
+        YamlDocumentIterator i("a: 1\n");
+        assertThrows("ITERATOR-ERROR", \i.getValue());
+        # the call has ended
+        assertEq(True, i.next());
+        assertEq({"a": 1}, i.getValue());
+        i.reset();
+        assertEq(True, i.next());
+
+        # an exception of the stream
+        bool fail = True;
+        YamlDocumentIterator other(new HookInputStream((binary("a: 1\n"),), sub () {
+            if (fail) {
+                fail = False;
+                throw "TEST-ERROR", "x";
+            }
+        }));
+        assertThrows("TEST-ERROR", \other.next());
+        # the call has ended, and so has the iteration
+        assertEq(False, other.next());
+    }
+}

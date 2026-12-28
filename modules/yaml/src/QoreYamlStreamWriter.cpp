@@ -75,7 +75,7 @@ int QoreYamlStreamWriter::yaml_write_handler(void* data, unsigned char* buffer, 
 // Stream writer implementation
 QoreYamlStreamWriter::QoreYamlStreamWriter(QoreObject* stream, int flags, int width, int indent,
                                            ExceptionSink* xsink)
-    : output_stream(stream), emitter_initialized(false), state(YWS_INITIAL),
+    : emitter_initialized(false), state(YWS_INITIAL),
       emit_flags(flags), document_count(0), write_handler(nullptr) {
     block_style = (flags & QYE_BLOCK_STYLE) != 0;
     explicit_start_doc = (flags & QYE_EXPLICIT_START_DOC) != 0;

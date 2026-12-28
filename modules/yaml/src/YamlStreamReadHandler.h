@@ -45,7 +45,8 @@ public:
         @param enc the character encoding of the input stream
         @param owner the object whose \c stream and \c reader internal members hold the references to the stream and
         to the StreamReader that the handler creates, where the garbage collector can follow them, so that the
-        handler only points to them; with no owner, the handler is used within one call and references them itself
+        handler only has weak references to them; with no owner, the handler is used within one call and references
+        them itself
         @param owner_cls the class of the internal members of \a owner
     */
     DLLLOCAL YamlStreamReadHandler(QoreObject* s, const QoreEncoding* enc, QoreObject* owner = nullptr,
@@ -98,9 +99,11 @@ public:
 private:
     //! the exception that the stream raised while reading, kept to be raised by raiseError()
     mutable ExceptionSink stream_xsink;
+    //! the stream; with an owner a weak reference, so that a call raises an exception if the stream was deleted
     QoreObject* stream;
     const QoreEncoding* encoding;
-    //! a Qore StreamReader reading the text of the stream in an encoding other than UTF-8, created at the first read
+    //! a Qore StreamReader reading the text of the stream in an encoding other than UTF-8, created at the first read;
+    //! referenced as the stream is
     QoreObject* reader = nullptr;
     //! the object referencing the stream and the reader in its internal members, if any
     QoreObject* owner;
