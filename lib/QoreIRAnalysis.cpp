@@ -5040,6 +5040,64 @@ struct QoreIRFixedAggregateScalarizationStats {
     size_t hashes = 0;
 };
 
+//! returns the type that the literal \a make converts its values to, or nullptr if it stores them as they are
+/** @param strips_types if not nullptr, set to true if the literal can store a list or a hash without its value type
+*/
+static const QoreTypeInfo* qore_ir_get_literal_value_type(const QoreIRFunction& func, const QoreIRInstruction* make,
+        bool* strips_types = nullptr) {
+    const QoreTypeInfo* value_type = nullptr;
+    if (make->opcode == QoreIROpcode::MakeList) {
+        const QoreTypeInfo* type = func.specializeType(static_cast<const QoreIRMakeListInstruction*>(make)->typeInfo);
+        value_type = QoreTypeInfo::getUniqueReturnComplexList(type);
+        if (!value_type) {
+            value_type = QoreTypeInfo::getReturnComplexListOrNothing(type);
+        }
+    } else {
+        assert(make->opcode == QoreIROpcode::MakeHash || make->opcode == QoreIROpcode::MakeHashConstKeys);
+        const QoreTypeInfo* type = func.specializeType(make->opcode == QoreIROpcode::MakeHash
+            ? static_cast<const QoreIRMakeHashInstruction*>(make)->typeInfo
+            : static_cast<const QoreIRMakeHashConstKeysInstruction*>(make)->typeInfo);
+        value_type = QoreTypeInfo::getUniqueReturnComplexHash(type);
+        if (!value_type) {
+            value_type = QoreTypeInfo::getReturnComplexHashOrNothing(type);
+        }
+        if (strips_types && type == hashTypeInfo) {
+            *strips_types = true;
+        }
+    }
+    if (strips_types && value_type == autoNoNarrowTypeInfo) {
+        *strips_types = true;
+    }
+    return value_type == anyTypeInfo || value_type == autoTypeInfo || value_type == autoNoNarrowTypeInfo
+        ? nullptr : value_type;
+}
+
+//! returns true if a literal whose values have the type \a value_type stores a value of the type \a type as it is
+/** A read of a literal can be replaced with the value that the literal is made with only then: otherwise the literal
+    converts the value, or raises an exception
+
+    @param value_type the type given by qore_ir_get_literal_value_type()
+    @param type the type of the value, nullptr if it is not known
+*/
+static bool qore_ir_literal_keeps_value(const QoreTypeInfo* value_type, const QoreTypeInfo* type) {
+    return !value_type
+        || (QoreTypeInfo::hasType(type) && QoreTypeInfo::acceptsInputUnchecked(value_type, type));
+}
+
+//! returns the type of a native value, or nullptr for another representation
+static const QoreTypeInfo* qore_ir_get_native_value_type(QoreIRValueRepresentation representation) {
+    switch (representation) {
+        case QoreIRValueRepresentation::NativeInt:
+            return bigIntTypeInfo;
+        case QoreIRValueRepresentation::NativeFloat:
+            return floatTypeInfo;
+        case QoreIRValueRepresentation::NativeBool:
+            return boolTypeInfo;
+        default:
+            return nullptr;
+    }
+}
+
 //! Replaces the members of local lists and hashes with a fixed layout with scalars
 /** @param forwarded_loads receives the results of the local loads with a native representation that the replacement
     forwards to the reads of the members (see qore_ir_refine_local_value_facts())
@@ -5694,6 +5752,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             continue;
         }
         bool retain_aggregate_owner = false;
+        bool literal_strips_types = false;
+        const QoreTypeInfo* literal_value_type = qore_ir_get_literal_value_type(func, make, &literal_strips_types);
         std::unordered_map<std::string, const QoreIRLocalInstruction*>
             hash_owned_aggregate_loads;
         for (size_t operand_index = 0;
@@ -5707,6 +5767,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             bool exact_string_constant = false;
             bool exact_aggregate_constructor = false;
             bool exact_owned_aggregate = false;
+            // the type of the value that the literal is made with
+            const QoreTypeInfo* operand_type = facts ? qore_ir_get_native_value_type(facts->representation) : nullptr;
             if (facts
                     && facts->representation
                         == QoreIRValueRepresentation::Boxed
@@ -5715,6 +5777,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 exact_string_constant = definition != definitions.end()
                     && definition->second.inst->opcode
                         == QoreIROpcode::ConstString;
+                if (exact_string_constant) {
+                    operand_type = stringTypeInfo;
+                }
             }
             if (expected_boxed_aggregate) {
                 auto definition = definitions.find(operand.id);
@@ -5742,6 +5807,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     && QoreTypeInfo::hasType(constructor_type)
                     && QoreTypeInfo::isInputIdentical(
                         expected_type, constructor_type);
+                if (exact_aggregate_constructor) {
+                    operand_type = constructor_type;
+                }
             }
             if ((hashdecl_type || field_sensitive_aggregate_projection)
                     && facts
@@ -5790,7 +5858,13 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 }
                 exact_owned_aggregate = load && load->local
                     && constant_local_assignments.count(load->local)
-                    && compatible_aggregate_type;
+                    && compatible_aggregate_type
+                    // a literal with a value type checks the value, which is known to have the type only if every store
+                    // of the variable checks it; a literal without one stores the value as it is
+                    && (!literal_value_type || load->local->hasKnownValueType());
+                if (exact_owned_aggregate) {
+                    operand_type = value_type;
+                }
                 if (exact_owned_aggregate
                         && operand_index < hash_keys.size()) {
                     hash_owned_aggregate_loads.emplace(
@@ -5829,7 +5903,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     || (!exact_aggregate_constructor
                         && (facts->assigned_state
                                 != QoreIRAssignedState::Assigned
-                            || !facts->never_nothing))) {
+                            || !facts->never_nothing))
+                    || (exact_owned_aggregate && literal_strips_types)
+                    || !qore_ir_literal_keeps_value(literal_value_type, operand_type)) {
                 invalid = true;
                 break;
             }
@@ -7340,6 +7416,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                                     child_hash_inst->keys[i], i);
                             }
                         }
+                        const QoreTypeInfo* child_value_type = qore_ir_get_literal_value_type(func, replacement_inst);
                         for (QoreIRValue child_value : child_values) {
                             if (qore_ir_analysis_cancelled(check_count,
                                     "IR nested fixed-aggregate value analysis")) {
@@ -7356,7 +7433,11 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                                         && child_facts->representation
                                             != QoreIRValueRepresentation::NativeFloat
                                         && child_facts->representation
-                                            != QoreIRValueRepresentation::NativeBool)) {
+                                            != QoreIRValueRepresentation::NativeBool)
+                                    // the literal checks a value whose type is not known (see above)
+                                    || !known_values.count(child_value.id)
+                                    || !qore_ir_literal_keeps_value(child_value_type,
+                                        qore_ir_get_native_value_type(child_facts->representation))) {
                                 invalid = true;
                                 break;
                             }
@@ -16051,7 +16132,9 @@ size_t qore_ir_fold_fresh_hash_key_calls(QoreIRFunction& func,
                 continue;
             }
         }
-        bool safe_operands = true;
+        // each value is read as it is only if the literal stores it without a conversion
+        bool safe_operands = qore_ir_literal_keeps_value(qore_ir_get_literal_value_type(func, definition),
+            bigIntTypeInfo);
         for (QoreIRValue operand : values) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR fresh hash-key call operand analysis")) {

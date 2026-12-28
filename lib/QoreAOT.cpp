@@ -9214,7 +9214,22 @@ static bool qore_aot_get_fixed_hash_remap(const QoreIRFunction& func,
             return false;
         }
     }
-    result.result_type_info = make_hash->typeInfo;
+    // the call gives the hash that the function makes, so the return has to leave it as it is.  The hash is made with
+    // the type of the literal, which converts or refuses the values; without one, its type is found from the values.
+    // The type is not compared where it is known only with the type arguments of the function
+    const QoreTypeInfo* literal_type = make_hash->typeInfo;
+    if (literal_type && qore_type_contains_type_parameter(literal_type)) {
+        return false;
+    }
+    QoreIRClassContextHelper class_ctx(func);
+    QoreIRValueFacts facts;
+    facts.type_info = literal_type ? literal_type : autoHashTypeInfo;
+    facts.assigned_state = QoreIRAssignedState::Assigned;
+    facts.never_nothing = true;
+    if (qore_ir_return_needs_coercion(func.specializeType(sig.getReturnTypeInfo()), &facts)) {
+        return false;
+    }
+    result.result_type_info = literal_type;
     return true;
 }
 
@@ -10320,6 +10335,80 @@ static bool qore_aot_get_collection_op(const QoreIRFunction& func,
     }
 }
 
+//! Returns true if a list or a hash of the type \a type can store a value without the value's complex type
+/** @param type the type of the list or hash, nullptr if there is none
+    @param value_type the type of its values, nullptr if there is none
+    @param value the type of the value, nullptr if it is not known
+*/
+static bool qore_aot_container_may_strip_value(const QoreTypeInfo* type, const QoreTypeInfo* value_type,
+        const QoreTypeInfo* value) {
+    return (type == hashTypeInfo || type == hashOrNothingTypeInfo || type == listTypeInfo
+            || type == listOrNothingTypeInfo || value_type == autoNoNarrowTypeInfo)
+        && (!value || QoreTypeInfo::parseAcceptsReturns(value, NT_LIST)
+            || QoreTypeInfo::parseAcceptsReturns(value, NT_HASH));
+}
+
+//! Returns true if a list or hash literal stores a value of the type \a type as it is
+/** @param literal_type the type of the literal, nullptr if it takes its type from its values
+    @param list true for a list, false for a hash
+    @param type the type of the value, nullptr if it is not known
+*/
+static bool qore_aot_literal_keeps_value(const QoreTypeInfo* literal_type, bool list, const QoreTypeInfo* type) {
+    const QoreTypeInfo* value_type = list ? QoreTypeInfo::getReturnComplexListOrNothing(literal_type)
+        : QoreTypeInfo::getReturnComplexHashOrNothing(literal_type);
+    if (qore_aot_container_may_strip_value(literal_type, value_type, type)) {
+        return false;
+    }
+    return !QoreTypeInfo::hasType(value_type)
+        || (QoreTypeInfo::hasType(type) && QoreTypeInfo::acceptsInputUnchecked(value_type, type));
+}
+
+//! Returns true if the return type \a return_type leaves a value of the type \a type in a list or a hash as it is
+/** A type that is neither a plain list or hash nor one with a value type, such as a hashdecl, a soft list or a union,
+    is taken as one that can convert the value.
+
+    @param return_type the declared return type, nullptr if there is none
+    @param list true for a list, false for a hash
+    @param type the type of the value, nullptr if it is not known
+*/
+static bool qore_aot_return_keeps_value(const QoreTypeInfo* return_type, bool list, const QoreTypeInfo* type) {
+    if (!QoreTypeInfo::hasType(return_type)
+            || return_type == (list ? listTypeInfo : hashTypeInfo)
+            || return_type == (list ? listOrNothingTypeInfo : hashOrNothingTypeInfo)) {
+        return !qore_aot_container_may_strip_value(return_type, nullptr, type);
+    }
+    return (list ? QoreTypeInfo::getReturnComplexListOrNothing(return_type)
+            : QoreTypeInfo::getReturnComplexHashOrNothing(return_type))
+        && qore_aot_literal_keeps_value(return_type, list, type);
+}
+
+//! Returns the type of a value of an aggregate-return summary, or nullptr if it is not known
+/** The type of a parameter is known only if every store of it checks the value; the functions with such a summary do
+    not assign their parameters.
+
+    @param kind the kind of the value
+    @param param the parameter that a value of the kind Parameter gives, nullptr for another kind
+*/
+static const QoreTypeInfo* qore_aot_get_aggregate_value_type(AOTAggregateReturnValueKind kind, const LocalVar* param) {
+    switch (kind) {
+        case AOTAggregateReturnValueKind::Parameter:
+            return param && param->hasKnownValueType() ? param->getTypeInfo() : nullptr;
+        case AOTAggregateReturnValueKind::IntConstant:
+        case AOTAggregateReturnValueKind::IntParamAddConstant:
+        case AOTAggregateReturnValueKind::IntParamMulConstant:
+        case AOTAggregateReturnValueKind::IntParamBinary:
+            return bigIntTypeInfo;
+        case AOTAggregateReturnValueKind::FloatConstant:
+        case AOTAggregateReturnValueKind::FloatParamAddConstant:
+            return floatTypeInfo;
+        case AOTAggregateReturnValueKind::BoolConstant:
+        case AOTAggregateReturnValueKind::BoolIntParamCompare:
+            return boolTypeInfo;
+        default:
+            return nullptr;
+    }
+}
+
 static bool qore_aot_get_conditional_aggregate_shape(
         const QoreIRFunction& func, const UserSignature& sig,
         AOTAggregateReturnInfo& result) {
@@ -10409,7 +10498,10 @@ static bool qore_aot_get_conditional_aggregate_shape(
         size_t size = 0;
         std::vector<std::string> keys;
         std::vector<AggregateValue> values;
+        // the types of the values, which the literal stores as they are; nullptr if not known
+        std::vector<const QoreTypeInfo*> value_types;
     };
+    const QoreTypeInfo* return_type = func.specializeType(sig.getReturnTypeInfo());
     std::unordered_map<uint32_t, Shape> shapes;
     std::unordered_map<uint32_t, AggregateValue> values;
     std::unordered_map<uint32_t, std::string> string_constants;
@@ -10542,6 +10634,23 @@ static bool qore_aot_get_conditional_aggregate_shape(
             return true;
         }
         return false;
+    };
+    // adds the value of a literal of the type given to its shape; returns false if the literal can convert or refuse
+    // the value, as the summary would then give another value than the literal
+    auto add_shape_value = [&](Shape& shape, const QoreTypeInfo* literal_type, QoreIRValue value) {
+        auto source = values.find(value.id);
+        AggregateValue shape_value = source == values.end() ? AggregateValue{} : source->second;
+        const QoreTypeInfo* type = string_constants.count(value.id) ? stringTypeInfo
+            : qore_aot_get_aggregate_value_type(shape_value.kind,
+                shape_value.kind == AOTAggregateReturnValueKind::Parameter
+                    ? param_locals[static_cast<size_t>(shape_value.param)] : nullptr);
+        if (!qore_aot_literal_keeps_value(func.specializeType(literal_type),
+                shape.kind == AOTAggregateReturnKind::FixedList, type)) {
+            return false;
+        }
+        shape.values.push_back(shape_value);
+        shape.value_types.push_back(type);
+        return true;
     };
     Shape common;
     bool have_common = false;
@@ -10679,9 +10788,10 @@ static bool qore_aot_get_conditional_aggregate_shape(
                     shape.size = inst->operands.size();
                     shape.values.reserve(shape.size);
                     for (QoreIRValue value : inst->operands) {
-                        auto source = values.find(value.id);
-                        shape.values.push_back(source == values.end()
-                            ? AggregateValue{} : source->second);
+                        if (!add_shape_value(shape,
+                                static_cast<const QoreIRMakeListInstruction*>(inst)->typeInfo, value)) {
+                            return false;
+                        }
                     }
                     shapes.emplace(inst->result.id, std::move(shape));
                     break;
@@ -10704,10 +10814,11 @@ static bool qore_aot_get_conditional_aggregate_shape(
                             return false;
                         }
                         shape.keys.push_back(key->second);
-                        auto source =
-                            values.find(inst->operands[i + 1].id);
-                        shape.values.push_back(source == values.end()
-                            ? AggregateValue{} : source->second);
+                        if (!add_shape_value(shape,
+                                static_cast<const QoreIRMakeHashInstruction*>(inst)->typeInfo,
+                                inst->operands[i + 1])) {
+                            return false;
+                        }
                     }
                     shapes.emplace(inst->result.id, std::move(shape));
                     break;
@@ -10728,9 +10839,9 @@ static bool qore_aot_get_conditional_aggregate_shape(
                     shape.keys = hash->keys;
                     shape.values.reserve(shape.size);
                     for (QoreIRValue value : inst->operands) {
-                        auto source = values.find(value.id);
-                        shape.values.push_back(source == values.end()
-                            ? AggregateValue{} : source->second);
+                        if (!add_shape_value(shape, hash->typeInfo, value)) {
+                            return false;
+                        }
                     }
                     shapes.emplace(inst->result.id, std::move(shape));
                     break;
@@ -10777,6 +10888,12 @@ static bool qore_aot_get_conditional_aggregate_shape(
                         ? shapes.find(ret->value.id) : shapes.end();
                     if (shape == shapes.end()) {
                         return false;
+                    }
+                    for (const QoreTypeInfo* type : shape->second.value_types) {
+                        if (!qore_aot_return_keeps_value(return_type,
+                                shape->second.kind == AOTAggregateReturnKind::FixedList, type)) {
+                            return false;
+                        }
                     }
                     if (!have_common) {
                         common = shape->second;
@@ -11371,6 +11488,8 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
         aggregate_type =
             static_cast<const QoreIRMakeHashInstruction*>(aggregate)->typeInfo;
     }
+    const QoreTypeInfo* literal_type = func.specializeType(aggregate_type);
+    const QoreTypeInfo* return_type = func.specializeType(sig.getReturnTypeInfo());
     if (!aggregate_type) {
         aggregate_type = sig.getReturnTypeInfo();
     }
@@ -11465,6 +11584,16 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
                 || (source->second.kind
                         == AOTAggregateReturnValueKind::BoolConstant
                     && element_kind != BatchCalleeParamKind::NativeBool))) {
+            return false;
+        }
+        // the summary gives the value that the literal is made with, so neither the literal nor the return can
+        // convert it; the values of a hashdecl were compared with the types of its members above
+        const LocalVar* value_param = source->second.kind == AOTAggregateReturnValueKind::Parameter
+            ? func.param_local_vars.find(static_cast<unsigned>(source->second.param))->second : nullptr;
+        const QoreTypeInfo* value_type = qore_aot_get_aggregate_value_type(source->second.kind, value_param);
+        bool list = aggregate->opcode == QoreIROpcode::MakeList;
+        if (!qore_aot_literal_keeps_value(literal_type, list, value_type)
+                || (!hashdecl && !qore_aot_return_keeps_value(return_type, list, value_type))) {
             return false;
         }
         result.value_params.push_back(source->second.param);
@@ -11986,6 +12115,12 @@ static bool qore_aot_collect_composed_aggregate_return_summaries(
                             == AOTAggregateReturnValueKind::BoolConstant
                         && element_kind
                             != BatchCalleeParamKind::NativeBool)) {
+                return fail();
+            }
+            // the return of the wrapper can convert the value too
+            if (!qore_aot_return_keeps_value(func->specializeType(aggregate_type), fixed_list,
+                    qore_aot_get_aggregate_value_type(kind, kind == AOTAggregateReturnValueKind::Parameter
+                        ? param_locals[static_cast<size_t>(param)] : nullptr))) {
                 return fail();
             }
         }
