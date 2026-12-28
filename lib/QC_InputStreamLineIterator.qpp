@@ -234,6 +234,18 @@ StreamReader InputStreamLineIterator::getStreamReader() {
     ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_STREAMREADER, getProgram(), sr), xsink);
     // the object's reference: taken once the object exists
     sr->ref();
+    // the object keeps the object of the stream, as one that was made with the stream does
+    ValueHolder stream(self->getReferencedMemberNoMethod("is", QC_INPUTSTREAMLINEITERATOR, xsink), xsink);
+    if (!stream) {
+        // the iterator was made with a reader
+        ValueHolder reader(self->getReferencedMemberNoMethod("sr", QC_INPUTSTREAMLINEITERATOR, xsink), xsink);
+        if (reader->getType() == NT_OBJECT) {
+            stream = reader->get<QoreObject>()->getReferencedMemberNoMethod("is", QC_STREAMREADER, xsink);
+        }
+    }
+    if (*xsink || rv->setMemberValue("is", QC_STREAMREADER, stream.release(), xsink)) {
+        return QoreValue();
+    }
     // the iterator reads from the same reader: a sandbox that governs the iterator governs the object too (qore#9565)
     qore_object_private::get(**rv)->setSharedStateProvenance(*qore_object_private::get(*self));
     return rv.release();
