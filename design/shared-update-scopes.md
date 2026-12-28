@@ -30,7 +30,14 @@ of `qore_update_shared_object()`, and `@ref sandbox_shared_objects` / `@ref sand
   Program is not restricted; it runs in one scope only
 - a change of the object in the scope is exempt from the shared and registered rules only while no restricted code
   (for the registered rule: no code that a sandbox governs) has been entered since the scope opened, and only for the
-  code of the scope's Program; a thread that the scope starts does not inherit it
+  code of the scope's Program and that of the classes that the object inherits; a thread that the scope starts does
+  not inherit it; code that was entered counts while it runs, so the object's own code goes on after it returned
+
+The class of an object can be declared in another Program than its base class: an application derives an appender from
+one of the `Logger` module, and the code of the base class runs in the module's Program.  That code is the object's own
+code as well (`qore_object_private::runsInheritedClassCode()`): a method of a class of the object's hierarchy that runs
+for the object itself, in the Program that declared the class, neither of them restricted (qore#9880).  A method of
+another object, or a function of the module that the method calls, does not count.
 
 A builtin method that changes what a shared object holds outside its members (a file, a stream, a client), or hands
 it out, is called both by the object's callers and by the object's own code in a scope (an appender of a published

@@ -1,0 +1,64 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Module classes that code of other Programs inherits, for the update scope tests (qore#9880)
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module UpdateScopeBaseFixture {
+    version = "1.0";
+    desc = "test module whose classes change shared objects of derived classes";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! A base class whose methods change the object
+public class UpdateScopeBase {
+    public {
+        #! the number of changes
+        int changes = 0;
+    }
+
+    #! changes the object
+    change() {
+        ++changes;
+    }
+
+    #! changes the object in a closure of the base class
+    changeInClosure() {
+        code c = sub () {
+            ++changes;
+        };
+        c();
+    }
+
+    #! changes the object after a check of the caller, as an appender's event processing
+    changeChecked() {
+        SandboxManager::checkSharedObjectUpdate(self, "change");
+        ++changes;
+    }
+
+    #! changes another object of the class
+    changeOther(UpdateScopeBase other) {
+        ++other.changes;
+    }
+
+    #! changes an object of the class with no object of its own
+    static changeStatic(UpdateScopeBase obj) {
+        ++obj.changes;
+    }
+}
+
+#! A class that the object does not inherit
+public class UpdateScopeHelper {
+    #! changes another object
+    change(UpdateScopeBase obj) {
+        ++obj.changes;
+    }
+}
+
+#! changes an object outside a class
+public sub update_scope_change(UpdateScopeBase obj) {
+    ++obj.changes;
+}
