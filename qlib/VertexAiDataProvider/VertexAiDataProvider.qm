@@ -34,7 +34,7 @@
 module VertexAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.1.2";
     desc = "user module providing a data provider API for Google Vertex AI — "
         "Gemini :generateContent + Gecko :predict embeddings via regional "
         "endpoints with Application Default Credentials / service-account "
@@ -173,6 +173,9 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section vertexaidataproviderrelnotes Release Notes
+
+    @subsection vertexaidataprovider_v1_1_2 VertexAiDataProvider v1.1.2
+    - the examples name models that Google offers
 
     @subsection vertexaidataprovider_v1_1 VertexAiDataProvider v1.1
     - the region of a connection builds its API URL with VertexAiRestClient::vertexApiUrl(), which checks that

@@ -12,8 +12,8 @@
           "message": "xAI Grok REST-Verbindung"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The xAI Grok chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `grok-3` (the default)",
-          "message": "Das xAI Grok-Chatmodell, das von LLM-Clients verwendet wird, wenn diese Verbindung für Chats ausgewählt wird.\n\nChatmodelle bilden eine separate Familie ab, die nicht mit Embedding-Modellen austauschbar ist.\n\nBeispielwerte: `grok-3` (der Standard)"
+          "source": "The xAI Grok chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `grok-4.3` (the default), `grok-4.7`",
+          "message": "Das xAI Grok-Chatmodell, das von LLM-Clients verwendet wird, wenn diese Verbindung für Chats ausgewählt wird.\n\nChatmodelle bilden eine separate Familie ab, die nicht mit Embedding-Modellen austauschbar ist.\n\nBeispielwerte: `grok-4.3` (der Standard), `grok-4.7`"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",

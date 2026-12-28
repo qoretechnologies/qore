@@ -41,7 +41,7 @@ module GrokDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.2.0";
+    version = "1.2.1";
     desc = "user module providing a data provider API for xAI Grok services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -143,8 +143,8 @@ module GrokDataProvider {
                 "model": <DataProviderPathVarInfo>{
                     "display_name": "Model",
                     "short_desc": "The Grok model to use",
-                    "desc": "The Grok model to use (e.g., `grok-3`, `grok-4`)",
-                    "example_value": "grok-3",
+                    "desc": "The Grok model to use (e.g., `grok-4.3`, `grok-4.7`)",
+                    "example_value": "grok-4.3",
                 },
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -177,8 +177,8 @@ module GrokDataProvider {
                 "model": <DataProviderPathVarInfo>{
                     "display_name": "Model",
                     "short_desc": "The Grok model to use",
-                    "desc": "The Grok model to use (e.g., `grok-3`, `grok-4`)",
-                    "example_value": "grok-3",
+                    "desc": "The Grok model to use (e.g., `grok-4.3`, `grok-4.7`)",
+                    "example_value": "grok-4.3",
                 },
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -318,7 +318,7 @@ GrokDataProvider::GrokDataProvider prov(rc.getAsync());
 
 AbstractDataProvider chat = prov.getChildProvider("simple-chat");
 hash<auto> result = chat.doRequest({
-    "model": "grok-3",
+    "model": "grok-4.3",
     "role": "user",
     "content": "What is the capital of France?",
 });
@@ -333,7 +333,7 @@ printf("Response: %s\n", result.choice.message.content);
 GrokRestConnection rc = get_connection("grok");
 GrokDataProvider::GrokDataProvider prov(rc.getAsync());
 
-AbstractDataProvider stream = prov.getChildProvider("models").getChildProvider("grok-3").getChildProvider("stream");
+AbstractDataProvider stream = prov.getChildProvider("models").getChildProvider("grok-4.3").getChildProvider("stream");
 stream.registerObserver(myObserver);
 stream.observersReady();
 stream.doRequest({
@@ -342,6 +342,9 @@ stream.doRequest({
     @endcode
 
     @section grokdataprovider_relnotes Release Notes
+
+    @subsection grokdataprovider_v1_2_1 GrokDataProvider v1.2.1
+    - the examples name models that xAI documents
 
     @subsection grokdataprovider_v1_2_0 GrokDataProvider v1.2.0
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

@@ -45,13 +45,13 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
         const ExpectedDefaults = {
             "openai": "gpt-6-luna",
             "anthropic": "claude-opus-5",
-            "gemini": "gemini-2.5-flash",
-            "vertex-ai": "gemini-2.0-flash",
-            "grok": "grok-3",
+            "gemini": "gemini-3.5-flash-lite",
+            "vertex-ai": "gemini-3.5-flash-lite",
+            "grok": "grok-4.3",
             "perplexity": "sonar",
             "deepseek": "deepseek-flash",
             "mistral": "mistral-large-latest",
-            "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            "together": "MiniMaxAI/MiniMax-M3.1-Flash",
             "fireworks": "accounts/fireworks/models/gpt-oss-120b",
             "cohere": "command-a-03-2025",
             "groq": NOTHING,
@@ -62,12 +62,11 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
         const ExpectedProviderDefaults = {
             "OpenAiRestClient::OpenAiLlmProvider": "gpt-6-luna",
             "AnthropicRestClient::AnthropicLlmProvider": "claude-opus-5",
-            "GrokRestClient::GrokLlmProvider": "grok-3",
+            "GrokRestClient::GrokLlmProvider": "grok-4.3",
             "PerplexityRestClient::PerplexityLlmProvider": "sonar",
             "DeepSeekRestClient::DeepSeekLlmProvider": "deepseek-flash",
             "MistralRestClient::MistralLlmProvider": "mistral-large-latest",
-            "TogetherRestClient::TogetherLlmProvider":
-                "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            "TogetherRestClient::TogetherLlmProvider": "MiniMaxAI/MiniMax-M3.1-Flash",
             "FireworksRestClient::FireworksLlmProvider":
                 "accounts/fireworks/models/gpt-oss-120b",
             "CohereRestClient::CohereLlmProvider": "command-a-03-2025",
@@ -91,8 +90,9 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
                 "^gpt-3\\.5", "^gpt-4($|-|o|\\.1)", "^gpt-5($|-)", "^gpt-5\\.1($|-)", "^gpt-5\\.3-codex",
                 "^gpt-5\\.4-nano", "^o[134]($|-)", "^(babbage|davinci)-",
             ),
-            "gemini": ("^gemini-2\\.5-flash$",),
-            "vertex-ai": ("^gemini-2\\.0-flash$",),
+            # no end is announced for gemini-2.5-flash-lite there
+            "gemini": ("^gemini-(1|2\\.0)-", "^gemini-2\\.5-(flash|pro)$"),
+            "vertex-ai": ("^gemini-(1|2\\.0|2\\.5)-",),
             "together": ("^meta-llama/Llama-3\\.3-70B-Instruct-Turbo$",),
             "grok": ("^grok-3$",),
         };
@@ -126,14 +126,52 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
                     "openai://api.openai.com.example.com"),
                 "kept": ("gpt-6.1-terra", "gpt-5.5", "ft:gpt-4o-mini:example::1"),
             },
-        };
-
-        #! defaults that name an ended model and are not repaired yet; a repaired one has to be removed here
-        const OpenEndedDefaults = {
-            "gemini": "gemini-2.5-flash",
-            "vertex-ai": "gemini-2.0-flash",
-            "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-            "grok": "grok-3",
+            "gemini": {
+                "ended": {
+                    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+                    "gemini-2.5-pro": "gemini-3.8-flash",
+                    "gemini-2.0-flash": "gemini-3.6-flash",
+                    "gemini-2.0-flash-001": "gemini-3.6-flash",
+                    "gemini-2.0-flash-lite": "gemini-3.1-flash-lite",
+                    "gemini-2.0-flash-lite-001": "gemini-3.1-flash-lite",
+                },
+                "code": GeminiRestClient::GeminiRestClientBase::EndedChatModels,
+                "opts": {"apikey": "k"},
+                "own": ("gemini://generativelanguage.googleapis.com", "gemini://generativelanguage.googleapis.com:443"),
+                "other": ("gemini://gateway.example.com", "gemini://localhost:8080"),
+                "kept": ("gemini-3.8-flash", "gemini-2.5-flash-lite"),
+            },
+            "vertex-ai": {
+                "ended": {
+                    "gemini-2.0-flash": "gemini-3.5-flash-lite",
+                    "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
+                    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+                    "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+                    "gemini-2.5-pro": "gemini-3.8-flash",
+                },
+                "code": VertexAiRestClient::VertexAiLlmProvider::EndedChatModels,
+                "opts": {"gcp_project_id": "p"},
+                "own": ("vertex-ai://us-central1-aiplatform.googleapis.com",),
+                "other": ("vertex-ai://gateway.example.com", "vertex-ai://localhost:8080"),
+                "other_opts": {"gcp_endpoint_location": "us-central1"},
+                "kept": ("gemini-3.8-flash", "gemini-3.5-flash"),
+            },
+            "grok": {
+                # the new default would reason in connections that do not reason now
+                "opts": {"apikey": "k"},
+                "own": ("grok://api.x.ai",),
+                "kept": ("grok-3", "grok-4.7"),
+            },
+            "together": {
+                "ended": {
+                    "meta-llama/Llama-3.3-70B-Instruct-Turbo": "MiniMaxAI/MiniMax-M3.1-Flash",
+                },
+                "code": TogetherRestClient::TogetherRestClientBase::EndedChatModels,
+                "opts": {"apikey": "k"},
+                "own": ("together://api.together.xyz", "together://x"),
+                "other": ("together://gateway.example.com", "together://localhost:8080"),
+                "kept": ("deepseek-ai/DeepSeek-V4.1-Flash",),
+            },
         };
     }
 
@@ -146,6 +184,8 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             \endedModelsTest());
         addTestCase("a saved connection moves from an ended model to its replacement",
             \savedModelsTest());
+        addTestCase("a saved Vertex AI connection keeps the location of a model that is replaced",
+            \savedLocationsTest());
         addTestCase("explicit configuration always wins over the default",
             \explicitModelWinsTest());
         addTestCase("chat-model is stripped from REST client options",
@@ -206,7 +246,7 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
                     found{scheme} = i.value.default_value;
                 }
                 # neither are the examples in the texts of the form
-                if (i.key =~ /model$/ && !exists OpenEndedDefaults{scheme}) {
+                if (i.key =~ /model$/) {
                     string examples = join("\n", (i.value.desc =~ x/(Example values?: [^\n]+)/g) ?? ());
                     foreach string name in ((examples =~ x/`([^`\n]+)`/g) ?? ()) {
                         assertFalse(isEnded(scheme, name), sprintf("%s: %s is an example in the help text of %y",
@@ -215,7 +255,7 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
                 }
             }
         }
-        assertEq(OpenEndedDefaults, found, "only the defaults that are known to be open");
+        assertEq({}, found, "no default is a model that has an end");
     }
 
     #! A connection is saved with the options that it was made with, and is made from the saved options again
@@ -223,10 +263,10 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
         foreach hash<auto> i in (SavedConnections.pairIterator()) {
             string scheme = i.key;
             string model = ExpectedDefaults{scheme};
-            hash<auto> ended = i.value.ended;
-            assertEq(ended, i.value.code, scheme + ": the ended models and their replacements");
-            code make = AbstractConnection sub (string url, *string model) {
-                hash<auto> opts = i.value.opts + (model ? {"chat-model": model} : {});
+            hash<auto> ended = i.value.ended ?? {};
+            assertEq(ended, i.value.code ?? {}, scheme + ": the ended models and their replacements");
+            code make = AbstractConnection sub (string url, *string model, *hash<auto> more) {
+                hash<auto> opts = i.value.opts + (model ? {"chat-model": model} : {}) + more;
                 return cast<AbstractConnection>(ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).cls
                     .newObject({"name": "test", "desc": "test", "url": url, "opts": opts}));
             };
@@ -245,7 +285,7 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
                 }
                 # another server can have a model with this name
                 foreach string url in (i.value.other) {
-                    AbstractConnection conn = make(url, old.key);
+                    AbstractConnection conn = make(url, old.key, i.value.other_opts);
                     assertEq(old.key, conn.opts."chat-model", sprintf("%s with %s", url, old.key));
                     assertEq(old.key, conn.getRealOptions()."chat-model", sprintf("%s with %s", url, old.key));
                 }
@@ -258,13 +298,65 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
         }
         # no default is replaced
         foreach hash<auto> i in (SavedConnections.pairIterator()) {
-            assertFalse(i.value.ended.hasKey(ExpectedDefaults{i.key}), i.key);
+            assertFalse((i.value.ended ?? {}).hasKey(ExpectedDefaults{i.key}), i.key);
         }
 
         # the names that the form of an OpenAI connection gives are the ones that end with the former default
         string desc = ConnectionProvider::ConnectionSchemeCache::getScheme("openai").options."chat-model".desc;
         string ending = (desc =~ x/OpenAI shuts down (.+) on 14 January 2027/)[0];
         assertEq(("gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"), sort(ending =~ x/`([^`]+)`/g));
+    }
+
+    #! \c gcp_model_locations names the location in which the requests of a model must be processed
+    savedLocationsTest() {
+        code make = AbstractConnection sub (string model, hash<auto> locations, *string url) {
+            return cast<AbstractConnection>(ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").cls
+                .newObject({
+                    "name": "test",
+                    "desc": "test",
+                    "url": url ?? "vertex-ai://us-central1-aiplatform.googleapis.com",
+                    "opts": {
+                        "gcp_project_id": "p",
+                        "gcp_region": "us-central1",
+                        "gcp_endpoint_location": "us-central1",
+                        "chat-model": model,
+                        "gcp_model_locations": locations,
+                    },
+                }));
+        };
+        # (locations of the saved connection, locations that are used and saved)
+        foreach list<auto> i in ((
+            ({"gemini-2.5-flash": "eu"}, {"gemini-2.5-flash": "eu", "gemini-3.5-flash-lite": "eu"}),
+            ({"gemini-2.5-flash": "eu", "other": "us"},
+                {"gemini-2.5-flash": "eu", "other": "us", "gemini-3.5-flash-lite": "eu"}),
+            # the new model has a location of its own
+            ({"gemini-2.5-flash": "eu", "gemini-3.5-flash-lite": "us"},
+                {"gemini-2.5-flash": "eu", "gemini-3.5-flash-lite": "us"}),
+            # the location of another model says nothing about this one
+            ({"gemini-2.5-pro": "eu"}, {"gemini-2.5-pro": "eu"}),
+            ({}, {}),
+        )) {
+            AbstractConnection conn = make("gemini-2.5-flash", i[0]);
+            string label = sprintf("%y", i[0]);
+            assertEq("gemini-3.5-flash-lite", conn.opts."chat-model", label);
+            assertEq(i[1], conn.opts.gcp_model_locations, label);
+            assertEq(i[1], conn.getRealOptions().gcp_model_locations, label);
+        }
+
+        # a request for the new model is refused as one for the former model was, before anything is sent
+        AbstractConnection conn = make("gemini-2.5-flash", {"gemini-2.5-flash": "eu"});
+        hash<string, string> locations = VertexAiRestClient::checkLocationOptions(conn.opts, conn.opts.gcp_region);
+        foreach string model in ("gemini-2.5-flash", "gemini-3.5-flash-lite") {
+            assertThrows("VERTEX-AI-CONFIG-ERROR", "must be processed in", sub () {
+                VertexAiRestClient::checkModelLocation(locations, model, conn.opts.gcp_region);
+            });
+        }
+
+        # nothing is added for a model that is kept, or for another server
+        hash<auto> eu = {"gemini-3.8-flash": "eu"};
+        assertEq(eu, make("gemini-3.8-flash", eu).opts.gcp_model_locations);
+        hash<auto> own = {"gemini-2.5-flash": "us-central1"};
+        assertEq(own, make("gemini-2.5-flash", own, "vertex-ai://gateway.example.com").opts.gcp_model_locations);
     }
 
     private static bool isEnded(string scheme, string model) {

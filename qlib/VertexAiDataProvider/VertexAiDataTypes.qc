@@ -33,11 +33,10 @@ public class VertexAiGenerateContentRequestDataType inherits HashDataType {
                 "short_desc": "Gemini publisher model name",
                 "type": StringType,
                 "desc": "The Gemini publisher model name (e.g. "
-                    "`gemini-2.0-flash`, `gemini-2.5-pro`, "
-                    "`gemini-1.5-pro-002`); becomes the `{model}` segment "
+                    "`gemini-3.5-flash-lite`, `gemini-3.8-flash`); becomes the `{model}` segment "
                     "in the Vertex URL path",
                 "required": True,
-                "example_value": "gemini-2.0-flash",
+                "example_value": "gemini-3.5-flash-lite",
             },
             "contents": {
                 "display_name": "Contents",

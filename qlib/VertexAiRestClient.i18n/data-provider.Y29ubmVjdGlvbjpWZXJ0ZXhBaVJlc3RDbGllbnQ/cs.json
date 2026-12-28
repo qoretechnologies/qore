@@ -12,8 +12,8 @@
           "message": "Připojení k Google Vertex AI"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The Vertex AI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-2.0-flash` (the default), `gemini-2.5-pro`",
-          "message": "Chatový model Vertex AI používaný klienty LLM, když je tato připojení vybráno pro chat.\n\nChatové modely tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `gemini-2.0-flash` (výchozí), `gemini-2.5-pro`"
+          "source": "The Vertex AI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-3.5-flash-lite` (the default), `gemini-3.8-flash`.\n\nGoogle serves these models only in the locations `global`, `us`, and `eu`: a chat fails unless the GCP region of the connection is one of them",
+          "message": "Chatový model Vertex AI používaný klienty LLM, když je tato připojení vybráno pro chat.\n\nChatové modely tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `gemini-3.5-flash-lite` (výchozí), `gemini-3.8-flash`.\n\nGoogle poskytuje tyto modely pouze v umístěních `global`, `us` a `eu`: chat selže, pokud region GCP připojení není jedním z nich"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",
@@ -24,8 +24,8 @@
           "message": "Název chatového modelu Vertex AI"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
-          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
-          "message": "Názvy modelů namapované na umístění Vertex AI, ve kterém se musí zpracovat jejich požadavky, kvůli rezidenci dat.\n\nPožadavek na uvedený model je odmítnut, pokud jeho umístění není `gcp_region` připojení, takže model se nikdy nezpracuje mimo umístění, které je pro něj nastaveno; pro každé umístění použijte samostatné připojení.\n\nPříklad hodnoty: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
+          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-3.8-flash\": \"eu\"}`",
+          "message": "Názvy modelů namapované na umístění Vertex AI, ve kterém se musí zpracovat jejich požadavky, kvůli rezidenci dat.\n\nPožadavek na uvedený model je odmítnut, pokud jeho umístění není `gcp_region` připojení, takže model se nikdy nezpracuje mimo umístění, které je pro něj nastaveno; pro každé umístění použijte samostatné připojení.\n\nPříklad hodnoty: `{\"gemini-3.8-flash\": \"eu\"}`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.display_name": {
           "source": "Model locations",
@@ -72,8 +72,8 @@
           "message": "Projekt pro účtování/zásahy pro hlavičku x-goog-user-project"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.desc": {
-          "source": "Vertex AI region (e.g. us-central1, europe-west4), multi-region (us or eu), or global location",
-          "message": "Region Vertex AI (např. us-central1, europe-west4), mnoho-regionální (us nebo eu) nebo globální umístění"
+          "source": "The location where Vertex AI processes the data: a region, such as `us-central1` or `europe-west4`, a multi-region (`us` or `eu`), or `global`.\n\nGoogle serves its current Gemini chat models only in `global`, `us`, and `eu`: a chat with one of them fails in any other region, also in the default one, `us-central1`",
+          "message": "Umístění, kde Vertex AI zpracovává data: region, například `us-central1` nebo `europe-west4`, multiregion (`us` nebo `eu`) nebo `global`.\n\nGoogle poskytuje své aktuální chatovací modely Gemini pouze v `global`, `us` a `eu`: chat s některým z nich selže v jakémkoli jiném regionu, i ve výchozím `us-central1`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.display_name": {
           "source": "GCP region",

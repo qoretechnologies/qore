@@ -379,7 +379,7 @@ public class GrokChatCompletionRequestType inherits HashDataType {
             "model": {
                 "display_name": "Model ID",
                 "short_desc": "Model to use to create the response",
-                "desc": "Model to use to create the response (e.g., `grok-3`, `grok-4`)",
+                "desc": "Model to use to create the response (e.g., `grok-4.3`, `grok-4.7`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "attr": {
                     "ref_data": "models",
