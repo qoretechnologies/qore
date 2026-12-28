@@ -7081,6 +7081,9 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
     const bool single = hasSingleCallVariant();
     // without a class context in the reference, the code that makes the call decides which variants it can select
     const bool same_variants = !cls || cctx || !hasNonPublicMethodVariants();
+    // whether a variant matches every call only says if the classes after its own are searched: not asked for a function
+    // or a method without other classes to search
+    const bool more_classes = ilist.size() > 1;
     bool has_candidate = false;
     QoreCallCandidates candidates(ilist, qore_call_variant_class_ctx(cls ? qore_class_private::get(*cls) : nullptr,
         cctx));
@@ -7109,7 +7112,7 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
             if (single) {
                 return false;
             }
-            every_call = every_call || (same_variants && access.refTypes()
+            every_call = every_call || (more_classes && same_variants && access.refTypes()
                 && qore_variant_takes_code_type_calls(v, target, receiver, explicit_type_args));
         }
         // the search of a call ends with the first class that has a variant that matches: a call through the target
