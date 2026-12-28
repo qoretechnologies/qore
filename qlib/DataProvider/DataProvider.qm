@@ -2567,6 +2567,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       discard pending groups and windows and restore running statistics and record limits to their last completed
       flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
+    - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers
+      that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
+      the body as it was sent. With a server that supports this, the 3 triggers of Linear and the 11 triggers of
+      WooCommerce run as well
 
     @section dataprovider_v3_66 DataProvider v3.66
     - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also

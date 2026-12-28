@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -172,6 +172,15 @@ module PaddleDataProvider {
 */
 /** @page paddledataproviderrelnotes Release Notes
 
+
+    @section paddledataproviderv1_5 PaddleDataProvider v1.5
+    - the triggers ask for the signature and the body as Paddle sent it, so that they can verify a delivery; before, a
+      webhook infrastructure that hands over the parsed body alone had every delivery refused
+    - an automation with one of these triggers that is already deployed starts to run when the server supports this; it
+      does not get the events of the time before
+    - the signature of a refused delivery is no longer in the log
+    - the log tells when a delivery was signed whose signature did not verify, as one whose time is more than five minutes
+      from that of the server is refused too
 
     @section paddledataproviderv1_4 PaddleDataProvider v1.4
     - an update or a delete in a record table compares each record found with the whole condition before anything is

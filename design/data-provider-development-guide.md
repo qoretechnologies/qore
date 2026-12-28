@@ -1166,6 +1166,34 @@ private hash<auto> fetchResourceData(string resource_url) {
 
 **Reference implementation:** `ShipStationBaseEventDataProvider.qc` — receives only a `resource_url` in the webhook payload, fetches the full order/shipment via REST, then notifies observers with the enriched data.
 
+### Signed Webhooks
+
+A service that signs its deliveries in a request header covers the bytes that it sent, so the callback needs that header and the unparsed body. Without `signature_headers`, the callback gets only the parsed body, and no signature can be checked.
+
+**Pattern:**
+
+```qore
+webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+    "method": "POST",
+    "callback": \handleWebhookEvent(),
+    # only the headers that the callback needs: the signature and, if the service sends it there, the event's name
+    "signature_headers": (SignatureHeader,),
+});
+```
+
+The callback then gets `{"hdr": {<the named headers, in lower case>}, "body": <the bytes>}` once for each request:
+
+- verify the signature with `WebhookSignature::verify()` before the body is parsed, and drop a delivery that has no signature, no raw body, or a wrong signature
+- drop a delivery if there is no secret yet; a delivery that cannot be verified is not an event
+- log why a delivery is dropped, without the signature and the body
+- an infrastructure that does not know the key delivers the parsed body as before; the callback finds no raw body and drops it
+
+The infrastructure decides which headers it hands over: it can have a fixed list of names and refuse any other one when the webhook is created. A service with a new header may need an entry there first.
+
+A field `action` in the message of a service is the service's own data. An infrastructure that serves webhooks with a `RestHandler` must return `False` in `RestHandler::usesActionArgument()`; the handler takes the field as the name of a REST method otherwise.
+
+**Reference implementation:** `GitHubBaseEventDataProvider.qc`; the test `examples/test/qlib/DataProvider/SignedWebhooks.qtest` covers all modules with such a trigger.
+
 ---
 
 ## Dynamic Options
