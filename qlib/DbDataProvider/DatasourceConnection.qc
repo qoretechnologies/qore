@@ -191,9 +191,21 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         credential (qore#7017, qore#7070)
     */
     private *hash<auto> getSafeOptions(*hash<auto> opts) {
-        opts = AbstractConnectionWithInfo::getSafeOptions(opts);
+        *hash<auto> safe_opts = AbstractConnectionWithInfo::getSafeOptions(opts);
         *hash<auto> driver_opts = opts - keys ConnectionScheme.options;
-        return driver_opts ? opts + mask_datasource_options(ds_urlh.type ?? urlh.type ?? "", driver_opts) : opts;
+        if (!driver_opts) {
+            return safe_opts;
+        }
+        # the values of the driver options are judged as they are, not as the base class leaves them; hash<auto!>: a
+        # mask is a string, whatever the type of the values is
+        hash<auto!> masked = mask_datasource_options(ds_urlh.type ?? urlh.type ?? "", driver_opts);
+        foreach string name in (keys masked) {
+            # a value that the base class does not show as it is, is not shown at all
+            if (safe_opts{name} != driver_opts{name}) {
+                masked{name} = "****";
+            }
+        }
+        return safe_opts + masked;
     }
 
     #! Returns the ConnectionSchemeInfo hash
