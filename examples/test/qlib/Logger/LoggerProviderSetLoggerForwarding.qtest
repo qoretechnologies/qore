@@ -220,6 +220,10 @@ const Governed = ("qorus-portable-group", "sandboxed", "tenant");
 const Controls = ("unrestricted", "PO_NO_FILESYSTEM");
 
 class MockSalesforceClient inherits SalesforceRestClient::SalesforceRestClientIo {
+    public {
+        *code hook;
+    }
+
     private {
         SalesforceRestClient::SalesforceRestClientIo mock_api;
     }
@@ -229,8 +233,64 @@ class MockSalesforceClient inherits SalesforceRestClient::SalesforceRestClientIo
         self.mock_api = mock_api;
     }
 
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        SalesforceRestClient::SalesforceRestClientIo::setLogger(logger);
+    }
+
     SalesforceRestClient::SalesforceRestClientIo getApiClient() {
         return mock_api;
+    }
+}
+
+class HookPdfCoClient inherits PdfCoRestClient::PdfCoRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
+            : PdfCoRestClient::PdfCoRestClientIo(opts, shared_mgr) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        PdfCoRestClient::PdfCoRestClientIo::setLogger(logger);
+    }
+}
+
+class HookCustomerIoClient inherits CustomerIoRestClient::CustomerIoRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts) : CustomerIoRestClient::CustomerIoRestClientIo(opts) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        CustomerIoRestClient::CustomerIoRestClientIo::setLogger(logger);
+    }
+}
+
+class HookUnstructuredClient inherits UnstructuredRestClient::UnstructuredRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts) : UnstructuredRestClient::UnstructuredRestClientIo(opts) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        UnstructuredRestClient::UnstructuredRestClientIo::setLogger(logger);
     }
 }
 
@@ -380,6 +440,8 @@ public class LoggerProviderSetLoggerForwardingTest inherits QUnit::Test {
         addTestCase("governed code sets logger of its own repaired providers", \ownTableTest());
         addTestCase("GoogleDocumentAi updates rest without mutating retained source_rest", \googleDocumentAiTest());
         addTestCase("lazy clients (PdfCo, Salesforce, Unstructured, CustomerIo) sync logger", \lazyClientsTest());
+        addTestCase("lazy client created during setLogger() set and clear (Salesforce, PdfCo, CustomerIo, Unstructured)",
+            \lazyClientCreatedDuringSetLoggerTest());
         addTestCase("atomic rollback on failure (Mews, Salesforce, RestSchemaActionDataProvider)",
             \atomicRollbackTest());
         set_return_value(main());
@@ -814,6 +876,169 @@ object sub provider_%s() {
         cio_dp.setLogger();
         assertEq(NOTHING, cio_rest.getLogger(), "CustomerIo: rest cleared");
         assertEq(NOTHING, track.getLogger(), "CustomerIo: track_rest cleared");
+    }
+
+    lazyClientCreatedDuringSetLoggerTest() {
+        Logger log_a("A", LoggerLevel::getLevelInfo());
+        Logger log_b("B", LoggerLevel::getLevelInfo());
+
+        # 1. Salesforce: api_rest created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            SalesforceRestClient::SalesforceRestClientIo sf_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, sf_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(log_a);
+            sf_rest.hook = sub () { sf_dp.exposeApiRest(); };
+            sf_dp.setLogger(log_b);
+            delete sf_rest.hook;
+            assertTrue(loggerOf(sf_dp) === log_b, "Salesforce race set: provider has B");
+            assertTrue(sf_rest.getLogger() === log_b, "Salesforce race set: rest has B");
+            assertTrue(sf_api.getLogger() === log_b, "Salesforce race set: lazy api_rest has B");
+        }
+        {
+            SalesforceRestClient::SalesforceRestClientIo sf_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, sf_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(log_a);
+            sf_rest.hook = sub () { sf_dp.exposeApiRest(); };
+            sf_dp.setLogger();
+            delete sf_rest.hook;
+            assertEq(NOTHING, loggerOf(sf_dp), "Salesforce race clear: provider cleared");
+            assertEq(NOTHING, sf_rest.getLogger(), "Salesforce race clear: rest cleared");
+            assertEq(NOTHING, sf_api.getLogger(), "Salesforce race clear: lazy api_rest cleared");
+        }
+
+        # 2. PdfCo: rest_v2 created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            HookPdfCoClient pdf_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+            TestPdfCoProvider pdf_dp(pdf_rest);
+            pdf_dp.setLogger(log_a);
+            *PdfCoRestClient::PdfCoRestClientIo v2;
+            pdf_rest.hook = sub () { v2 = pdf_dp.exposeV2(); };
+            pdf_dp.setLogger(log_b);
+            delete pdf_rest.hook;
+            assertTrue(exists v2, "PdfCo race set: v2 created");
+            assertTrue(loggerOf(pdf_dp) === log_b, "PdfCo race set: provider has B");
+            assertTrue(pdf_rest.getLogger() === log_b, "PdfCo race set: rest has B");
+            assertTrue(v2.getLogger() === log_b, "PdfCo race set: lazy rest_v2 has B");
+        }
+        {
+            HookPdfCoClient pdf_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+            TestPdfCoProvider pdf_dp(pdf_rest);
+            pdf_dp.setLogger(log_a);
+            *PdfCoRestClient::PdfCoRestClientIo v2;
+            pdf_rest.hook = sub () { v2 = pdf_dp.exposeV2(); };
+            pdf_dp.setLogger();
+            delete pdf_rest.hook;
+            assertTrue(exists v2, "PdfCo race clear: v2 created");
+            assertEq(NOTHING, loggerOf(pdf_dp), "PdfCo race clear: provider cleared");
+            assertEq(NOTHING, pdf_rest.getLogger(), "PdfCo race clear: rest cleared");
+            assertEq(NOTHING, v2.getLogger(), "PdfCo race clear: lazy rest_v2 cleared");
+        }
+
+        # 3. CustomerIo: track_rest created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            HookCustomerIoClient cio_rest({"url": "http://127.0.0.1:1"});
+            TestCustomerIoProvider cio_dp(cio_rest);
+            cio_dp.setTrackApiCredentials("site", "key", "us");
+            cio_dp.setLogger(log_a);
+            *RestClientIo::RestClientIo track;
+            cio_rest.hook = sub () { track = cio_dp.getTrackRestClient(); };
+            cio_dp.setLogger(log_b);
+            delete cio_rest.hook;
+            assertTrue(exists track, "CustomerIo race set: track_rest created");
+            assertTrue(loggerOf(cio_dp) === log_b, "CustomerIo race set: provider has B");
+            assertTrue(cio_rest.getLogger() === log_b, "CustomerIo race set: rest has B");
+            assertTrue(track.getLogger() === log_b, "CustomerIo race set: lazy track_rest has B");
+        }
+        {
+            HookCustomerIoClient cio_rest({"url": "http://127.0.0.1:1"});
+            TestCustomerIoProvider cio_dp(cio_rest);
+            cio_dp.setTrackApiCredentials("site", "key", "us");
+            cio_dp.setLogger(log_a);
+            *RestClientIo::RestClientIo track;
+            cio_rest.hook = sub () { track = cio_dp.getTrackRestClient(); };
+            cio_dp.setLogger();
+            delete cio_rest.hook;
+            assertTrue(exists track, "CustomerIo race clear: track_rest created");
+            assertEq(NOTHING, loggerOf(cio_dp), "CustomerIo race clear: provider cleared");
+            assertEq(NOTHING, cio_rest.getLogger(), "CustomerIo race clear: rest cleared");
+            assertEq(NOTHING, track.getLogger(), "CustomerIo race clear: lazy track_rest cleared");
+        }
+
+        # 4. Unstructured: platform_rest created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            HookUnstructuredClient un_rest({"url": "http://127.0.0.1:1", "apikey": "k"});
+            TestUnstructuredProvider un_dp({
+                "restclient": un_rest,
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            un_dp.setLogger(log_a);
+            *UnstructuredRestClient::UnstructuredPlatformRestClientIo plat;
+            un_rest.hook = sub () { plat = un_dp.getPlatformClient(); };
+            un_dp.setLogger(log_b);
+            delete un_rest.hook;
+            assertTrue(exists plat, "Unstructured race set: platform_rest created");
+            assertTrue(loggerOf(un_dp) === log_b, "Unstructured race set: provider has B");
+            assertTrue(un_rest.getLogger() === log_b, "Unstructured race set: rest has B");
+            assertTrue(plat.getLogger() === log_b, "Unstructured race set: lazy platform_rest has B");
+        }
+        {
+            HookUnstructuredClient un_rest({"url": "http://127.0.0.1:1", "apikey": "k"});
+            TestUnstructuredProvider un_dp({
+                "restclient": un_rest,
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            un_dp.setLogger(log_a);
+            *UnstructuredRestClient::UnstructuredPlatformRestClientIo plat;
+            un_rest.hook = sub () { plat = un_dp.getPlatformClient(); };
+            un_dp.setLogger();
+            delete un_rest.hook;
+            assertTrue(exists plat, "Unstructured race clear: platform_rest created");
+            assertEq(NOTHING, loggerOf(un_dp), "Unstructured race clear: provider cleared");
+            assertEq(NOTHING, un_rest.getLogger(), "Unstructured race clear: rest cleared");
+            assertEq(NOTHING, plat.getLogger(), "Unstructured race clear: lazy platform_rest cleared");
+        }
+
+        # 5. Refusal during the post-step surfaces the exact error rather than silently leaving stale A on api_rest
+        {
+            ThrowingSalesforceClient bad_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, bad_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(log_a);
+            sf_rest.hook = sub () {
+                sf_dp.exposeApiRest();
+                # allow initial sync to A during getter, then fail the post-step update to B
+                bad_api.should_throw = True;
+            };
+            assertThrows("TEST-LOGGER-ERROR", \sf_dp.setLogger(), (log_b,));
+            delete sf_rest.hook;
+            assertTrue(loggerOf(sf_dp) === log_b, "post-step refusal: provider has B from initial atomic step");
+            assertTrue(sf_rest.getLogger() === log_b, "post-step refusal: rest has B from initial atomic step");
+            assertTrue(bad_api.getLogger() === log_a, "post-step refusal: rejected lazy client keeps A");
+        }
     }
 
     atomicRollbackTest() {

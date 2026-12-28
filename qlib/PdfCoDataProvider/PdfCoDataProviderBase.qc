@@ -118,9 +118,15 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
+        *PdfCoRestClient::PdfCoRestClientIo cur_v2 = rest_v2;
         # the owner check, then the REST clients (read once here), which get the logger only if the caller may give it
         # to them, and the logger of the provider, which its child providers get: all or nothing (qore#9623, qore#10282)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, rest_v2,));
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_v2,));
+        if (*PdfCoRestClient::PdfCoRestClientIo after_v2 = rest_v2) {
+            if (after_v2 !== cur_v2) {
+                syncLazyClientLogger(after_v2);
+            }
+        }
     }
 
     #! Returns the supported reference data types for this provider
@@ -282,20 +288,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         # the copy keeps the configuration of the v1 client, including the API key, and shares its connection manager
         PdfCoRestClient::PdfCoRestClientIo v2 = cast<PdfCoRestClient::PdfCoRestClientIo>(rest.copyWithUrl(v2_url));
         rest_v2 = v2;
-        # copyWithUrl() gave v2 the logger of rest; if the provider has a logger of its own or setLogger() ran
-        # concurrently before rest_v2 was stored, sync it (qore#10282)
-        *LoggerInterface l = logger ?? rest.getLogger();
-        if (l !== v2.getLogger()) {
-            Logger::LoggerWrapper::setLoggerOf(v2, l, self);
-        }
-        while (True) {
-            *LoggerInterface l2 = logger ?? rest.getLogger();
-            if (l2 === l) {
-                break;
-            }
-            l = l2;
-            Logger::LoggerWrapper::setLoggerOf(v2, l, self);
-        }
+        syncLazyClientLogger(v2, rest);
         return v2;
     }
 

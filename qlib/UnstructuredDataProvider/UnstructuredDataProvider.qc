@@ -439,20 +439,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
             UnstructuredRestClient::UnstructuredPlatformRestClientIo p =
                 new UnstructuredRestClient::UnstructuredPlatformRestClientIo(opts);
             platform_rest = p;
-            # give the lazily-built client the provider's logger (or the partition client's logger), re-checking so
-            # a concurrent setLogger() is not missed or overwritten by an older read (qore#10282)
-            *LoggerInterface l = logger ?? (rest ? rest.getLogger() : NOTHING);
-            if (l) {
-                Logger::LoggerWrapper::setLoggerOf(p, l, self);
-            }
-            while (True) {
-                *LoggerInterface l2 = logger ?? (rest ? rest.getLogger() : NOTHING);
-                if (l2 === l) {
-                    break;
-                }
-                l = l2;
-                Logger::LoggerWrapper::setLoggerOf(p, l, self);
-            }
+            syncLazyClientLogger(p, rest);
             return p;
         }
         return platform_rest;
@@ -468,7 +455,13 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, platform_rest,));
+        *UnstructuredRestClient::UnstructuredPlatformRestClientIo cur_platform = platform_rest;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_platform,));
+        if (*UnstructuredRestClient::UnstructuredPlatformRestClientIo after_platform = platform_rest) {
+            if (after_platform !== cur_platform) {
+                syncLazyClientLogger(after_platform);
+            }
+        }
     }
 
     #! Resolves a local document and the common timing options for both Transform actions

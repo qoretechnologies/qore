@@ -3,10 +3,12 @@
 LoggerWrapper::setLoggerAndGiveTo() (qore#10282).
 
 A class of a data provider module (or RestSchemaActions) that inherits LoggerWrapper (directly or through
-AbstractDataProvider) and holds one or more REST client members must inherit a setLogger() method (not
-LoggerWrapper::setLogger() itself) that:
+AbstractDataProvider) and holds one or more REST client members (directly or inherited from a base class) must
+reach a setLogger() method (not LoggerWrapper::setLogger() itself) that:
 - calls LoggerWrapper::setLoggerAndGiveTo() (all-or-nothing, rather than separate setLoggerOf() calls); and
-- names every REST client member of the class (except members listed in INTENDED_UNFORWARDED_MEMBERS).
+- passes every effective REST client member of the class (direct and inherited, except members listed in
+  INTENDED_UNFORWARDED_MEMBERS) in the target list argument of setLoggerAndGiveTo() (directly, or through a local
+  snapshot variable initialized directly from that member before the call).
 
 Classes listed in INTENDED_CLASSES intentionally leave their client's logger unchanged (for example,
 GenericApiCallProvider wraps a caller-owned client).  Modules listed in KNOWN_PENDING_10242 are tracked
@@ -36,6 +38,13 @@ SET_LOGGER_DEF_RE = re.compile(
     r"^[ \t]*(?:(?:public|private(?::internal|:hierarchy)?|synchronized|final|nothing)\s+)*setLogger\s*\([^)]*\)\s*\{",
     re.M,
 )
+GIVE_AND_SET_RE = re.compile(r"(?<![\w.])(?:(?:Logger::)?LoggerWrapper::)?setLoggerAndGiveTo\s*\(")
+#: simple local snapshot declaration before setLoggerAndGiveTo(): e.g. "*RestClientIo cur_api = api_rest;"
+LOCAL_SNAPSHOT_RE = re.compile(
+    r"^[ \t]*(?:[\w:*<>, \t]+?)\s+(\w+)\s*=\s*(?:self\.)?(\w+)\s*;",
+    re.M,
+)
+IDENT_RE = re.compile(r"\b(\w+)\b")
 REGEX_OP_RE = re.compile(r"[=!]~\s*(?P<kind>s|x|tr)?(?=/)")
 
 #: classes that intentionally do not forward setLogger() to their REST client: class name -> reason
@@ -116,6 +125,73 @@ def strip_code(src):
             out.append(c)
             i += 1
     return "".join(out)
+
+
+def closing(text, start):
+    """Returns the index of the closing delimiter matching the one before start, or -1."""
+    depth = 1
+    i = start
+    while i < len(text):
+        c = text[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return -1
+
+
+def split_args(text):
+    """Splits a top-level comma-separated argument list."""
+    args = []
+    depth = 0
+    cur = []
+    for c in text:
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        if c == "," and not depth:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(c)
+    tail = "".join(cur).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def forwarded_targets(setter_body):
+    """Returns (has_call, targets) from setLoggerAndGiveTo(logger, <targets>) call(s) in setter_body.
+
+    Each identifier referenced in the 2nd argument (<targets>) is recorded; if it is a local snapshot variable
+    initialized directly from a member before the call (e.g. ``*RestClientIo cur_api = api_rest;``), that member
+    name is also added.  Identifiers mentioned elsewhere in setter_body outside <targets> are NOT included.
+    """
+    has_call = False
+    targets = set()
+    for m in GIVE_AND_SET_RE.finditer(setter_body):
+        end = closing(setter_body, m.end())
+        if end < 0:
+            continue
+        has_call = True
+        args = split_args(setter_body[m.end():end])
+        if len(args) < 2:
+            continue
+        # Local snapshot aliases declared before this call in the same setLogger() body
+        prefix = setter_body[:m.start()]
+        aliases = {}
+        for am in LOCAL_SNAPSHOT_RE.finditer(prefix):
+            aliases[am.group(1)] = am.group(2)
+        target_expr = args[1]
+        for ident in IDENT_RE.findall(target_expr):
+            targets.add(ident)
+            if ident in aliases:
+                targets.add(aliases[ident])
+    return has_call, targets
 
 
 def parse_classes(sources):
@@ -201,10 +277,29 @@ def check_sources(sources, pending_modules=KNOWN_PENDING_10242):
 
     for c in sorted(all_classes, key=lambda x: (x["file"], x["line"])):
         mod = c["file"].split("/")[0].removesuffix(".qm")
-        if not c["members"] or not mod.endswith(("Provider", "RestSchemaActions")):
+        if not mod.endswith(("Provider", "RestSchemaActions")):
             continue
         chain = list(_mro(classes, c))
         if "LoggerWrapper" not in [x["name"] for x in chain]:
+            continue
+
+        # Collect effective REST client members (direct and inherited), respecting INTENDED_UNFORWARDED_MEMBERS.
+        effective_members = []
+        seen_mnames = set()
+        for anc in chain:
+            for mname, _ in anc["members"]:
+                key = (anc["file"], anc["name"], mname)
+                if key in INTENDED_UNFORWARDED_MEMBERS:
+                    seen_intended_members.add(key)
+                    continue
+                if mname not in seen_mnames:
+                    seen_mnames.add(mname)
+                    effective_members.append(mname)
+
+        if not effective_members:
+            continue
+        # Only check classes that either declare a REST client member themselves or override setLogger().
+        if not c["members"] and c["setter"] is None:
             continue
         if c["name"] in INTENDED_CLASSES:
             seen_intended_classes.add(c["name"])
@@ -215,32 +310,25 @@ def check_sources(sources, pending_modules=KNOWN_PENDING_10242):
         checked += 1
         setter = next((x for x in chain if x["setter"] is not None and x["name"] != "LoggerWrapper"), None)
         if setter is None:
-            mnames = ", ".join(n for n, _ in c["members"])
             errors.append(
-                f"{c['file']}:{c['line']}: {c['name']} holds REST client member(s) ({mnames}) but inherits "
-                f"no setLogger() override forwarding them with LoggerWrapper::setLoggerAndGiveTo()"
+                f"{c['file']}:{c['line']}: {c['name']} holds REST client member(s) ({', '.join(effective_members)}) "
+                f"but inherits no setLogger() override forwarding them with LoggerWrapper::setLoggerAndGiveTo()"
             )
             continue
 
-        sb = setter["setter"]
-        if "setLoggerAndGiveTo" not in sb:
+        has_call, targets = forwarded_targets(setter["setter"])
+        if not has_call:
             errors.append(
                 f"{setter['file']}:{setter['line']}: {c['name']} reaches {setter['name']}::setLogger() which "
                 f"does not use LoggerWrapper::setLoggerAndGiveTo()"
             )
+            continue
 
-        required_members = []
-        for mname, _ in c["members"]:
-            key = (c["file"], c["name"], mname)
-            if key in INTENDED_UNFORWARDED_MEMBERS:
-                seen_intended_members.add(key)
-            else:
-                required_members.append(mname)
-        missing = [m for m in required_members if not re.search(r"\b%s\b" % re.escape(m), sb)]
+        missing = [m for m in effective_members if m not in targets]
         if missing:
             errors.append(
-                f"{c['file']}:{c['line']}: {c['name']} reaches {setter['name']}::setLogger() which does not "
-                f"forward to REST client member(s): {', '.join(missing)}"
+                f"{c['file']}:{c['line']}: {c['name']} reaches {setter['name']}::setLogger() whose "
+                f"setLoggerAndGiveTo() target list omits REST client member(s): {', '.join(missing)}"
             )
 
     return errors, checked, seen_intended_classes, seen_intended_members
@@ -319,6 +407,60 @@ public class FooDataProviderBase inherits AbstractDataProvider {
         self.assertEqual(1, len(errors))
         self.assertIn("setLoggerAndGiveTo", errors[0])
 
+    def test_detects_omitted_inherited_member(self):
+        """Planted fault: subclass overrides setLogger() forwarding only its own client and omits inherited rest."""
+        sources = self._base_sources() + [
+            ("RestSchemaActions/Base.qc", """
+public class RestSchemaActionDataProvider inherits AbstractDataProvider {
+    private {
+        *AbstractRestClient rest;
+    }
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+}
+"""),
+            ("FooDataProvider/Sub.qc", """
+public class FooActionDataProvider inherits RestSchemaActionDataProvider {
+    private {
+        FooRestClientIo root_client;
+    }
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (req_dp, root_client,));
+    }
+}
+"""),
+        ]
+        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        self.assertEqual(2, checked)
+        self.assertEqual(1, len(errors))
+        self.assertIn("FooActionDataProvider", errors[0])
+        self.assertIn("rest", errors[0])
+
+    def test_detects_member_mentioned_outside_target_list(self):
+        """Planted fault: second client is mentioned in setLogger() body but omitted from setLoggerAndGiveTo() list."""
+        sources = self._base_sources() + [
+            ("FooDataProvider/Foo.qc", """
+public class FooDataProviderBase inherits AbstractDataProvider {
+    private {
+        RestClientIo::RestClientIo rest;
+        *RestClientIo::RestClientIo rest_v2;
+    }
+    setLogger(*LoggerInterface logger) {
+        *RestClientIo::RestClientIo unused = rest_v2;
+        if (rest_v2) {
+            log(LoggerLevel::DEBUG, "has v2");
+        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+}
+"""),
+        ]
+        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        self.assertEqual(1, checked)
+        self.assertEqual(1, len(errors))
+        self.assertIn("rest_v2", errors[0])
+
     def test_accepts_set_logger_and_give_to(self):
         sources = self._base_sources() + [
             ("FooDataProvider/Foo.qc", """
@@ -329,6 +471,30 @@ public class FooDataProviderBase inherits AbstractDataProvider {
     }
     setLogger(*LoggerInterface logger) {
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, rest_v2,));
+    }
+}
+"""),
+        ]
+        errors, checked, _, _ = check_sources(sources, pending_modules=frozenset())
+        self.assertEqual(1, checked)
+        self.assertEqual([], errors)
+
+    def test_accepts_snapshot_local_in_target_list(self):
+        sources = self._base_sources() + [
+            ("FooDataProvider/Foo.qc", """
+public class FooDataProviderBase inherits AbstractDataProvider {
+    private {
+        RestClientIo::RestClientIo rest;
+        *RestClientIo::RestClientIo rest_v2;
+    }
+    setLogger(*LoggerInterface logger) {
+        *RestClientIo::RestClientIo cur_v2 = rest_v2;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_v2,));
+        if (*RestClientIo::RestClientIo after_v2 = rest_v2) {
+            if (after_v2 !== cur_v2) {
+                syncLazyClientLogger(after_v2);
+            }
+        }
     }
 }
 """),

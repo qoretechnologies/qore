@@ -189,22 +189,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
         if (!api_rest) {
             RestClientIo::RestClientIo c = cast<SalesforceRestClient::SalesforceRestClientIo>(rest).getApiClient();
             api_rest = c;
-            if (c !== rest) {
-                # sync with the provider's logger (or rest's logger), re-checking so a concurrent setLogger() is not
-                # missed or overwritten by an older read (qore#10282)
-                *LoggerInterface l = logger ?? rest.getLogger();
-                if (l !== c.getLogger()) {
-                    Logger::LoggerWrapper::setLoggerOf(c, l, self);
-                }
-                while (True) {
-                    *LoggerInterface l2 = logger ?? rest.getLogger();
-                    if (l2 === l) {
-                        break;
-                    }
-                    l = l2;
-                    Logger::LoggerWrapper::setLoggerOf(c, l, self);
-                }
-            }
+            syncLazyClientLogger(c, rest);
         }
         return api_rest;
     }
@@ -219,7 +204,13 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, api_rest,));
+        *RestClientIo::RestClientIo cur_api = api_rest;
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_api,));
+        if (*RestClientIo::RestClientIo after_api = api_rest) {
+            if (after_api !== cur_api && after_api !== rest) {
+                syncLazyClientLogger(after_api);
+            }
+        }
     }
 
     #! Returns the REST client object

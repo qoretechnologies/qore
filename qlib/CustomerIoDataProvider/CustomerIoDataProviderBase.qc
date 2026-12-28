@@ -201,9 +201,15 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, track_rest,));
+        *RestClientIo::RestClientIo cur_track = track_rest;
+        # the owner check, then the REST clients (read once here), which get the logger only if the caller may give it
+        # to them, and the logger of the provider, which its child providers get: all or nothing (qore#9623, qore#10282)
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_track,));
+        if (*RestClientIo::RestClientIo after_track = track_rest) {
+            if (after_track !== cur_track) {
+                syncLazyClientLogger(after_track);
+            }
+        }
     }
 
     #! Makes a GET request to the Customer.io App API
@@ -305,20 +311,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 "url_path_mask_source": rest,
             } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
             track_rest = tc;
-            # the logger of the provider, else that of the App API client (qore#9623); re-check after setting so a
-            # logger set or cleared concurrently is not missed or overwritten by an older read (qore#10282)
-            *LoggerInterface l = getTrackLogger();
-            if (l) {
-                Logger::LoggerWrapper::setLoggerOf(tc, l, self);
-            }
-            while (True) {
-                *LoggerInterface l2 = getTrackLogger();
-                if (l2 === l) {
-                    break;
-                }
-                l = l2;
-                Logger::LoggerWrapper::setLoggerOf(tc, l, self);
-            }
+            syncLazyClientLogger(tc, rest);
             return tc;
         }
         return track_rest;
