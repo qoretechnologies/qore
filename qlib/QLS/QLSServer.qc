@@ -764,9 +764,11 @@ public class QLSServer {
 
     #! Forgets a request that has been answered
     private:internal finishRequest(string key) {
-        AutoLock al(requestLock);
-        remove pendingRequests{key};
-        remove cancelledRequests{key};
+        defer_thread_cancel(sub () {
+            AutoLock al(requestLock);
+            remove pendingRequests{key};
+            remove cancelledRequests{key};
+        });
     }
 
     #! Ends the current request if the client has cancelled it

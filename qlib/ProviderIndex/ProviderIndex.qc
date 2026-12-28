@@ -2692,10 +2692,10 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
                 });
                 worker_processes{batch_path} = p;
             }
-            on_exit {
+            on_exit defer_thread_cancel(sub () {
                 AutoLock al(worker_lock);
                 remove worker_processes{batch_path};
-            }
+            });
             if (!p.wait(timeout_ms)) {
                 run.timed_out = True;
                 p.terminate();

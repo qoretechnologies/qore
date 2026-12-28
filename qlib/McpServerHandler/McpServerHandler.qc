@@ -800,6 +800,9 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @param extra extra free-form info to store for the tool
         @param prov a data provider to resolve reference data for allowed values, if any
 
+        @throw TOOL-ARG-ERROR the description, or that of a type in it, is shortened
+        (@ref DataProvider::DataTypeInfo::shortened "shortened")
+
         @par Example:
         @code{.py}
 # the option's type is described in the data provider index; the Stripe module is not loaded
@@ -2363,8 +2366,10 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
     #! Forgets the summary that setOwnSummary() noted for the current thread
     private:internal static nothing clearOwnSummary() {
-        AutoLock al(own_summaries_m);
-        remove own_summaries{gettid().toString()};
+        defer_thread_cancel(sub () {
+            AutoLock al(own_summaries_m);
+            remove own_summaries{gettid().toString()};
+        });
     }
 
     #! Returns @ref True if the text is the summary that throwClientError() made on the current thread
@@ -4077,6 +4082,12 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         if (info.type_ref) {
             info = McpServerHandler::getReferencedTypeInfo(info);
         }
+        # what the type is made of is not known, so it must not be published as a type without fields
+        if (info.shortened) {
+            throw "TOOL-ARG-ERROR", sprintf("the description of type %s is shortened: it does not say what the type is "
+                "made of; use a complete description, such as the one with a type table that "
+                "DataTypeGraphBuilder::getDescription() returns", AbstractDataProvider::getErrorName(info.name));
+        }
         # a type that the description refers to more than once, including with a recursion marker, is described
         # once in the schema's "$defs" and referred to with "$ref"
         if ((info.fields || (info.recursive && info.base_type == "hash")) && info.unique_key.val()
@@ -5691,12 +5702,12 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!exists rid) {
             return;
         }
-        {
+        defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             if (smap{cx.mcp_session}) {
                 remove smap{cx.mcp_session}.activeRequests{rid};
             }
-        }
+        });
         clearRequestCancellation(cx.mcp_session, rid);
     }
 
@@ -5706,16 +5717,18 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!exists rid) {
             return;
         }
-        AutoWriteLock al(rwl);
-        if (smap{sessionId}) {
-            remove smap{sessionId}.cancellations{rid};
-        }
-        if (cancelledRequestTombstones{sessionId}) {
-            remove cancelledRequestTombstones{sessionId}{rid};
-            if (!cancelledRequestTombstones{sessionId}) {
-                remove cancelledRequestTombstones{sessionId};
+        defer_thread_cancel(sub () {
+            AutoWriteLock al(rwl);
+            if (smap{sessionId}) {
+                remove smap{sessionId}.cancellations{rid};
             }
-        }
+            if (cancelledRequestTombstones{sessionId}) {
+                remove cancelledRequestTombstones{sessionId}{rid};
+                if (!cancelledRequestTombstones{sessionId}) {
+                    remove cancelledRequestTombstones{sessionId};
+                }
+            }
+        });
     }
 
     #! Returns the cancel registry key of a request in a session
@@ -5781,10 +5794,10 @@ hash<auto> sub myTool(*hash<auto> args) {
             smap{sessionId}.pendingRequests{requestId} = pending;
         }
 
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             remove smap{sessionId}.pendingRequests{requestId};
-        }
+        });
 
         # Send the request
         conn.sendRequestWithId(id, method, params);

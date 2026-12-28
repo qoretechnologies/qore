@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.21";
+    version = "1.22";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -268,10 +268,14 @@ module HttpServerAsyncIo {
 
     @section httpserverasyncio_relnotes Release Notes
 
-    @subsection httpserverasyncio_v1_21 Version 1.21
+    @subsection httpserverasyncio_v1_22 Version 1.22
     - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::submitStreamMessages() "submitStreamMessages()", with
       which the server has the messages of an HTTP/2 or HTTP/3 WebSocket processed on the handler pool; they count
       among the handler threads of their connection (see @ref httpserverasyncio_connection_threads)
+
+    @subsection httpserverasyncio_v1_21 Version 1.21
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection httpserverasyncio_v1_20 Version 1.20
     - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a

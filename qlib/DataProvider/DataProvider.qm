@@ -2572,6 +2572,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
       the body as it was sent. With a server that supports this, the 3 triggers of Linear and the 11 triggers of
       WooCommerce run as well
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - the types of a data provider are described also if one of them is above the limit of
+      @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()", and a
+      @ref DataProvider::DpqlActionSession "DpqlActionSession" shortens the description of such a type
 
     @section dataprovider_v3_66 DataProvider v3.66
     - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also

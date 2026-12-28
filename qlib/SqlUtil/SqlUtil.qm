@@ -818,6 +818,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - added @ref SqlUtil::AbstractTable::getRowBindArgs() "AbstractTable::getRowBindArgs()", which gives the values of a
       row as they are bound; a driver that has to be told the type of a value for some columns overrides it
       (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section sqlutilv3_34 SqlUtil v3.34
     - divided @ref SqlUtil::AbstractTable::getAlignSqlUnlocked() "AbstractTable::getAlignSqlUnlocked()" into smaller

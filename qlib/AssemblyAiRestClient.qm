@@ -37,7 +37,7 @@
 %requires Logger >= 1.8
 
 module AssemblyAiRestClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for calling AssemblyAI speech-to-text REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -151,6 +151,10 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     origin (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()").
 
     @section AssemblyAiRestClientRelnotes Release Notes
+
+    @subsection AssemblyAiRestClientv1_8 AssemblyAiRestClient v1.8
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection AssemblyAiRestClientv1_7 AssemblyAiRestClient v1.7
     - LLM Gateway requests go to the hosts that the vendor documents now (\c llmgw.us.assemblyai.com and
@@ -649,10 +653,10 @@ public class AssemblyAiAudioUpload {
 
     #! Cancels the underlying stream
     close() {
-        {
+        defer_thread_cancel(sub () {
             AutoLock al(state_lock);
             finished = True;
-        }
+        });
         if (exists stream) {
             stream.cancel();
         }

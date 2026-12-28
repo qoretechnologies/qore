@@ -146,11 +146,13 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       message handlers could delay others (with %HttpServer 1.38 or later)
     - if the Program of a handler was deleted, the server's end of its HTTP/2 and HTTP/3 WebSockets was lost in some
       cases, so that the process did not end
-
-    @section websockethandler_v2_24 Version 2.24
     - an HTTP/2 or HTTP/3 connection is not closed by the idle timeout or for missed heartbeats while data from the
       client waits unread, as the server is late; a part of a message counts as activity on every connection
       (<a href="https://github.com/qoretechnologies/qore/issues/10351">issue 10351</a>)
+
+    @section websockethandler_v2_24 Version 2.24
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section websockethandler_v2_23 Version 2.23
     - while the code of a connection is busy, the server receives only a bounded amount from the client, whose sending
@@ -3466,12 +3468,12 @@ class WebSocketStreamProcessor {
                 return;
             }
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(notify_lock);
             processing = False;
             left = pending_cleanup_work;
             pending_cleanup_work = ();
-        }
+        });
         markClosedOnce();
     }
 
@@ -6286,11 +6288,11 @@ handler.setCloseTimeout(2s);
             # Safety net: clean up any pending extension data for this connection
             remove pending_extensions{cid};
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             rwl_pin.writeLock();
             on_exit rwl_pin.writeUnlock();
             remove ending{cid};
-        }
+        });
         try {
             # a connection that the application has deleted has no hooks
             if (!WebSocketConnection::isDeleted(wsc)) {
@@ -6766,19 +6768,21 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
 
     #! Removes a broadcast that no longer waits for the client of the connection
     private:internal removeWaitingBroadcast(string key, int id) {
-        Mutex broadcast_lock_pin = broadcast_lock;
-        AutoLock al(broadcast_lock_pin);
-        *list<int> ids = waiting_broadcasts{key};
-        if (!ids) {
-            return;
-        }
-        ids = select ids, $1 != id;
-        if (ids) {
-            waiting_broadcasts{key} = ids;
-        } else {
-            remove waiting_broadcasts{key};
-        }
-        broadcast_cond.broadcast();
+        defer_thread_cancel(sub () {
+            Mutex broadcast_lock_pin = broadcast_lock;
+            AutoLock al(broadcast_lock_pin);
+            *list<int> ids = waiting_broadcasts{key};
+            if (!ids) {
+                return;
+            }
+            ids = select ids, $1 != id;
+            if (ids) {
+                waiting_broadcasts{key} = ids;
+            } else {
+                remove waiting_broadcasts{key};
+            }
+            broadcast_cond.broadcast();
+        });
     }
 
     #! Removes what a broadcast that ended early left behind
