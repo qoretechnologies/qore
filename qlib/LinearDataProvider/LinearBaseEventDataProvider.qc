@@ -154,10 +154,10 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
         int now = clock_getmillis();
         int tolerance = ReplayTolerance.durationMilliseconds();
         if (sent.typeCode() != NT_INT || sent < now - tolerance || sent > now + tolerance) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: Linear sent it at %y, which must be within %y of "
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: its time is %y, which must be within %y of "
                 "the time of this server; it is a late retry, or was sent again by somebody else; if all deliveries "
                 "are dropped, check the clock of this server", self.className(), getName(),
-                sent.typeCode() == NT_INT ? date_ms(sent) : NOTHING, ReplayTolerance);
+                sent.typeCode() == NT_INT ? date_ms(sent) : "missing", ReplayTolerance);
             return;
         }
         handleVerifiedEvent(payload);

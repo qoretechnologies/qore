@@ -51,6 +51,14 @@ class WebhookSignedJsonTest inherits QUnit::Test {
         request.hdr.sig = WebhookSignature::sign(secret, body, "sha1", "base64");
         assertEq({"a": 1}, WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "base64", "", "sha1"));
         assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "base64"));
+        # a signature that another program made:
+        # printf '{"id": 727, "status": "processing"}' | openssl dgst -sha256 -hmac invented-base64-key -binary | base64
+        request = {
+            "hdr": {"sig": "6BCC5dZ2cBzTZlmUF4/UZw6r6f0jjDZWfiJ5Xdov30E="},
+            "body": "{\"id\": 727, \"status\": \"processing\"}",
+        };
+        assertEq({"id": 727, "status": "processing"}, WebhookDelivery::getSignedJson(request, "invented-base64-key",
+            "sig", \refusal, "base64"));
         # an object without a key is refused with a reason too
         request = {"hdr": {"sig": WebhookSignature::sign(secret, "{}")}, "body": "{}"};
         assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));

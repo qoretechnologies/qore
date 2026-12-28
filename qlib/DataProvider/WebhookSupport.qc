@@ -368,8 +368,8 @@ hash<string, list<string>> parts = WebhookSignature::parseKeyValueHeader(hdr);
 
 #! Reads the deliveries of a webhook that is created with \c signature_headers
 /** A webhook endpoint gets whatever is sent to its address, so a trigger uses a delivery only after its signature has
-    been checked over the bytes that arrived.  This class has the steps that are the same for all services that sign the
-    body with a shared secret; the caller logs why a delivery is refused.
+    been checked over the bytes that arrived.  This class has the steps that are the same for the services that sign
+    the body alone with a shared secret; the caller logs why a delivery is refused.
 
     @par Example:
     @code{.py}

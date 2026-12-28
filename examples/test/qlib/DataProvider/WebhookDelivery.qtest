@@ -254,6 +254,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
             addTestCase(name + ": Linear does not make the webhook", \noSuccessTest(), (name,));
         }
         addTestCase("WooCommerce: the test request for a new webhook", \pingTest());
+        addTestCase("argument of a custom action", \actionArgumentTest());
         set_return_value(main());
     }
 
@@ -525,11 +526,31 @@ class WebhookDeliveryTest inherits QUnit::Test {
 
         # nothing else is taken for one
         foreach string body in (("webhook_id=", "webhook_id=4x", "webhook_id=42&id=7", "webhook_id=42\n",
+                "xwebhook_id=42", "webhook_id=" + strmul("4", 29),
                 "{\"webhook_id\": 42}")) {
             deliver(body, {});
         }
         deliver("webhook_id=42", {trigger.header: "x"});
-        assertEq(6, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        assertEq(8, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
         assertEq((), trigger.observer.events);
+    }
+    actionArgumentTest() {
+        Trigger trigger("WooCommerce payment complete");
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        # what is no ID is neither read from the shop nor logged
+        foreach string arg in (("{\"note\": \"Note-4711\"}", "[\"Note-4711\"]", "true", "4.5", "0", "null")) {
+            string body = "{\"action\": \"woocommerce_payment_complete\", \"arg\": " + arg + "}";
+            deliver(body, trigger.sign(body));
+        }
+        assertEq((), trigger.observer.events);
+        assertEq(6, (trigger.log.text =~ x/(cannot enrich)/g).size(), trigger.log.text);
+        assertEq(-1, trigger.log.text.find("error enriching"), trigger.log.text);
+        assertEq(-1, trigger.log.text.find("Note-4711"), trigger.log.text);
+
+        string body = trigger.getBody();
+        deliver(body, trigger.sign(body));
+        assertEq(1, trigger.observer.events.size(), trigger.log.text);
     }
 }

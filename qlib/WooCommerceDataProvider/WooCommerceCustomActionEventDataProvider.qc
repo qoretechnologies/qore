@@ -58,9 +58,10 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
 
         # Custom action payloads: {"action": "...", "arg": <id>}
         auto arg = payload.arg;
-        if (!arg || arg == 0) {
-            # Non-scalar argument or missing - cannot enrich
-            log(LoggerLevel::WARN, "handleVerifiedEvent: cannot enrich %s - arg is %y", event_type, arg);
+        if (!arg || arg == 0 || (arg.typeCode() != NT_INT && arg.typeCode() != NT_STRING)) {
+            # only an ID can be read; the argument itself is data of the shop, which the log must not have
+            log(LoggerLevel::WARN, "handleVerifiedEvent: cannot enrich %s: the argument has the type %y and no ID",
+                event_type, arg.type());
             return;
         }
 

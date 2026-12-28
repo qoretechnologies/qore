@@ -857,6 +857,10 @@ printf("Created issue: %s\n", issue.identifier);
     - the triggers check the signature and the time of each delivery: a delivery that Linear did not sign with the
       secret of the webhook, which is new each time a trigger starts, or that was not sent within five minutes, is
       refused and logged
+    - the triggers need a server that hands the header \c Linear-Signature and the body as Linear sent it over to them:
+      with a server that does not know the header a trigger does not start, and with one that hands over the parsed body
+      alone each delivery is refused; install the server's part no later than this module
+    - a subclass of the base class of the triggers can no longer override \c handleWebhookEvent()
 
     @subsection lineardataproviderv1_6 LinearDataProvider v1.6
     - the triggers for issues watch the team of their form; before, they always watched all public teams

@@ -2326,6 +2326,10 @@ module WooCommerceDataProvider {
     - the triggers check the signature of each delivery: a delivery that WooCommerce did not sign with the secret of the
       webhook, which is new each time a trigger starts, is refused and logged
     - WooCommerce does not sign the time of a delivery: a delivery that is sent again unchanged is another event
+    - the triggers need a server that hands the header \c X-WC-Webhook-Signature and the body as WooCommerce sent it
+      over to them: with a server that does not know the header a trigger does not start, and with one that hands over
+      the parsed body alone each delivery is refused; install the server's part no later than this module
+    - a subclass of the base class of the triggers can no longer override \c handleWebhookEvent()
 
     @subsection woocommercedataproviderv1_5 WooCommerceDataProvider v1.5
     - orders, products, customers, and coupons can be searched by \c id, so that the actions "Get order", "Get product",
