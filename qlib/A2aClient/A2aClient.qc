@@ -602,6 +602,11 @@ public class A2aClient {
         #! Default agent card path
         const AgentCardPath = "/.well-known/agent-card.json";
 
+        #! HTTP status codes that say that a server has nothing at an address
+        /** 501 is the answer of a \c %HttpServer without a handler for the address
+        */
+        const NoCardStatus = (404, 405, 501);
+
         #! JSON-RPC version
         const JsonRpcVersion = "2.0";
     }
@@ -679,8 +684,11 @@ public class A2aClient {
             - \c logger: a LoggerInterface object for logging
             - \c headers: extra default headers as a hash
             - \c detect_version: if @ref True "True", the first call reads the agent card first, if it has not been
-              read, and uses the protocol version of the agent; if not (the default), calls use the protocol version
-              \c "0.3" until getAgentCard() or setProtocolVersion() is called (since A2aClient 1.9)
+              read, and uses the protocol version that the card has for the address of the client, or \c "0.3" for an
+              agent that has no card at the addresses of the protocol, and for one whose card is not for this address;
+              if the agent answers with an error, or with something else than a card, the call uses \c "0.3", its error
+              names this answer, too, and the next call reads the card again; if not (the default), calls use the
+              protocol version \c "0.3" until getAgentCard() or setProtocolVersion() is called (since A2aClient 1.9)
             - \c username and \c password: the login sent as HTTP basic authentication, unless the URL has a login or
               the headers have an \c Authorization field
             - \c proxy: the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections of the client
@@ -775,19 +783,35 @@ public class A2aClient {
 
     #! Retrieves the agent card, trying v1.0 path first then falling back to v0.3
     /** Auto-detects protocol version from the agent card format.
-        If the card has \c supportedInterfaces, protocol version is set to \c "1.0".
+        If the card has \c supportedInterfaces, protocol version is set to the one of the interface with the address of
+        the client, or to \c "1.0" if there is none.
 
         @return the agent card information (always in v0.3 internal format)
 
-        @throw A2A-HTTP-ERROR if the HTTP request fails
-        @throw A2A-AGENT-CARD-ERROR if the response cannot be parsed
+        @throw A2A-HTTP-ERROR the agent answers with an HTTP status other than 2xx; the argument has \c status_code
+        with that status, and \c no_card with @ref True if the agent has no card: both addresses of the card, the one
+        of version 1.0 and the one of 0.3, were answered with 404, 405, or 501
+        @throw A2A-AGENT-CARD-ERROR if the request fails without an answer or the response cannot be parsed; the
+        argument has \c status_code with the HTTP status of the response, if there is one
     */
     hash<auto> getAgentCard() {
+        return readAgentCard(A2aVersionV10);
+    }
+
+    #! Reads the agent card and sets the protocol version
+    /** @param other_version the protocol version if the card has interfaces, but none with the address of the client
+
+        See @ref getAgentCard() for the return value and the exceptions
+    */
+    private:internal hash<auto> readAgentCard(string other_version) {
+        # the status of the response with the card
+        *int status;
         try {
             # Try v1.0 path first
             string card_path = AgentCardPathV10;
             *string response_body;
             bool got_card = False;
+            *int v10_status;
 
             hash<auto> req_headers = {
                 "Accept": MimeTypeJson,
@@ -795,7 +819,9 @@ public class A2aClient {
 
             try {
                 hash<auto> resp = mgr.request(url, "GET", card_path, req_headers);
+                v10_status = resp.status_code;
                 if (resp.status_code >= 200 && resp.status_code < 300) {
+                    status = resp.status_code;
                     response_body = resp.body;
                     got_card = True;
                 }
@@ -808,9 +834,12 @@ public class A2aClient {
                 card_path = AgentCardPath;
                 hash<auto> resp = mgr.request(url, "GET", card_path, req_headers);
                 if (resp.status_code < 200 || resp.status_code >= 300) {
-                    throw "A2A-HTTP-ERROR", sprintf("Failed to get agent card: HTTP %d",
-                        resp.status_code);
+                    throw "A2A-HTTP-ERROR", sprintf("Failed to get agent card: HTTP %d", resp.status_code), {
+                        "status_code": resp.status_code,
+                        "no_card": inlist(v10_status, NoCardStatus) && inlist(resp.status_code, NoCardStatus),
+                    };
                 }
+                status = resp.status_code;
                 response_body = resp.body;
             }
 
@@ -818,7 +847,7 @@ public class A2aClient {
 
             # Auto-detect protocol version from card structure
             if (card.supportedInterfaces) {
-                protocol_version = A2aVersionV10;
+                protocol_version = getInterfaceVersion(card.supportedInterfaces) ?? other_version;
                 # Translate v1.0 card to v0.3 internal format
                 card = a2aTranslateAgentCardToV03(card);
             } else {
@@ -834,22 +863,118 @@ public class A2aClient {
             if (ex.err == "A2A-HTTP-ERROR") {
                 rethrow;
             }
-            throw "A2A-AGENT-CARD-ERROR", sprintf("Failed to get agent card: %s: %s", ex.err, ex.desc);
+            throw "A2A-AGENT-CARD-ERROR", sprintf("Failed to get agent card: %s: %s", ex.err, ex.desc),
+                (status ? {"status_code": status} : NOTHING);
+        }
+    }
+
+    #! Returns the protocol version of the interface with the address of the client, if the agent card has one
+    /** Each interface of a card has an address and a version of its own.  A server can have more than one name, so that
+        an interface with the same path is enough, but one on the same server comes first.  A card is read from the root
+        of the server: it belongs to a client that has this address, whatever the addresses of its interfaces are
+
+        @param interfaces the interfaces in the card, the preferred one first
+
+        @return the version, or @ref nothing if the card has no interface for the client
+    */
+    private:internal *string getInterfaceVersion(softlist<auto> interfaces) {
+        *hash<string, string> own = getEndpoint(url);
+        *string version;
+        int best = 0;
+        foreach auto i in (interfaces) {
+            # the client uses JSON-RPC
+            if (i.typeCode() != NT_HASH || (exists i.protocolBinding && i.protocolBinding != "JSONRPC")) {
+                continue;
+            }
+            *hash<string, string> endpoint = getEndpoint(i.url);
+            if (!own || !endpoint) {
+                continue;
+            }
+            int match = endpoint.path == own.path
+                ? (endpoint.server == own.server ? 3 : 2)
+                : (own.path == "" ? 1 : 0);
+            if (match > best) {
+                best = match;
+                version = i.protocolVersion.toString() =~ /^0(\.|$)/ ? A2aVersionV03 : A2aVersionV10;
+            }
+        }
+        return version;
+    }
+
+    #! Returns the server and the path of an address to compare them, or @ref nothing if it is no address
+    private:internal static *hash<string, string> getEndpoint(auto address) {
+        if (address.typeCode() != NT_STRING) {
+            return;
+        }
+        try {
+            hash<UrlInfo> info = parse_url(address);
+            if (!info.host.val()) {
+                return;
+            }
+            string path = info.path ?? "";
+            path =~ s/\/+$//;
+            return {
+                "server": sprintf("%s:%d", info.host.lwr(), info.port ?? (info.protocol == "http" ? 80 : 443)),
+                "path": path,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PARSE-URL-ERROR") {
+                rethrow;
+            }
         }
     }
 
     #! Reads the agent card if the client must use the protocol version of the agent and does not know it yet
-    /** Concurrent first calls read the card once.  If the card cannot be read, the next call tries it again
+    /** Concurrent first calls read the card once.  An agent can be used without a card: if it has none at the addresses
+        of the protocol, its calls use version 0.3, and the card is not asked for again.  After any other answer without
+        a card, such as a refused login, the call uses version 0.3, too, and the next call asks for the card again.  An
+        error without an answer is raised
+
+        @return the reason why the version of the agent is not known, if this is to be told if the call fails
     */
-    private:internal detectProtocolVersion() {
+    private:internal *string detectProtocolVersion() {
         if (!detect_version) {
             return;
         }
         detect_lck.lock();
         on_exit detect_lck.unlock();
         # another thread can have read it while this one waited
-        if (detect_version) {
-            getAgentCard();
+        if (!detect_version) {
+            return;
+        }
+        try {
+            readAgentCard(A2aVersionV03);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!ex.arg.status_code) {
+                rethrow;
+            }
+            if (!ex.arg.no_card) {
+                logDebug("the agent card cannot be read; using version %y", protocol_version);
+                return ex.desc;
+            }
+            logDebug("the agent has no card at the addresses of the protocol; using version %y", protocol_version);
+            detect_version = False;
+        }
+    }
+
+    #! Makes a call with the protocol version of the agent
+    /** @param call makes the call
+
+        @return the return value of the call
+    */
+    private:internal auto callWithVersion(code<auto ()> call) {
+        *string reason = detectProtocolVersion();
+        if (!reason) {
+            return call();
+        }
+        try {
+            return call();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err !~ /^A2A-/) {
+                rethrow;
+            }
+            rethrow ex.err, sprintf("%s (version %s of the protocol was used, as the agent card could not be read: %s)",
+                ex.desc, protocol_version, reason), ex.arg;
         }
     }
 
@@ -1280,8 +1405,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @throw A2A-HTTP-ERROR if the HTTP request fails
     */
     private hash<auto> doRpcCall(string method, *hash<auto> params) {
-        detectProtocolVersion();
+        return callWithVersion(auto sub () { return doRpcCallIntern(method, params); });
+    }
 
+    #! Performs a JSON-RPC call with the protocol version of the client; see @ref doRpcCall()
+    private:internal hash<auto> doRpcCallIntern(string method, *hash<auto> params) {
         int id;
         {
             lck.lock();
@@ -1430,8 +1558,12 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         @param on_event callback for each SSE event; receives (event_type, event_data)
     */
     private doRpcStream(string method, hash<auto> params, code<auto (string, hash<auto>)> on_event) {
-        detectProtocolVersion();
+        callWithVersion(auto sub () { doRpcStreamIntern(method, params, on_event); });
+    }
 
+    #! Performs a streaming call with the protocol version of the client; see @ref doRpcStream()
+    private:internal doRpcStreamIntern(string method, hash<auto> params,
+            code<auto (string, hash<auto>)> on_event) {
         int id;
         {
             lck.lock();

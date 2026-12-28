@@ -135,7 +135,10 @@ module A2aClient {
     @subsection A2aClient_1_9 A2aClient v1.9
     - connections return the A2A data provider, so that the actions of the A2A application can be used with them
     - added the \c detect_version option: the first call reads the agent card and uses the protocol version of the
-      agent; clients of connections that have not read the card do so
+      agent; clients of connections that have not read the card do so, and use version 0.3 for an agent whose card is
+      not there or cannot be read
+    - the protocol version of an agent whose card has more than one interface is the one of the interface with the
+      address of the client
     - messages to agents that use protocol version 0.3 have the \c kind of the message and of its parts, and the
       context ID in the message; they had neither
     - the task that an agent with protocol version 1.0 answers in \c "task" is returned
