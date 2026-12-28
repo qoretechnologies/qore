@@ -706,14 +706,38 @@ class DbTableReadHelper {
             DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
     }
 
+    private {
+        # Only the built-in definitions are constant. Driver and registered expressions can change between calls.
+        const ClientExpressions = cast<hash<string, hash<DataProviderExpressionInfo>>>(
+            map {
+                $1.key: cast<hash<DataProviderExpressionInfo>>($1.value + {"supports_pushdown": False})
+            }, DataProviderGenericExpressions.pairIterator()
+        );
+        const ClientAliases = select keys ClientExpressions, exists OperatorAliasMap{$1};
+    }
+
     #! Returns expression info annotated with native pushdown capability
     static hash<string, hash<DataProviderExpressionInfo>> getTableExpressionInfo(AbstractTable table) {
-        return cast<hash<string, hash<DataProviderExpressionInfo>>>(
+        hash<string, hash<DataProviderExpressionInfo>> rv = cast<hash<string, hash<DataProviderExpressionInfo>>>(
             map {
                 $1.key: cast<hash<DataProviderExpressionInfo>>(
                     $1.value.exp + {"supports_pushdown": exists $1.value.code})
             }, table.getExpressionMap().pairIterator()
         );
+        # Keep driver definitions, including aliases that already resolve to a driver operation.
+        auto client = ClientExpressions - keys rv;
+        foreach string op in (ClientAliases) {
+            if (rv{OperatorAliasMap{op}}) {
+                delete client{op};
+            }
+        }
+        foreach auto i in (AbstractDataProvider::getExtraExpressionInfo().pairIterator()) {
+            if (!rv.hasKey(i.key) && !rv{OperatorAliasMap{i.key}}) {
+                client{i.key} = cast<hash<DataProviderExpressionInfo>>(i.value + {"supports_pushdown": False});
+            }
+        }
+        rv += client;
+        return rv;
     }
 }
 }
