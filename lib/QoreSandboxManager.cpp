@@ -70,6 +70,9 @@
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 
 #include <cassert>
 #include <cctype>
@@ -107,9 +110,83 @@
 struct PathRule {
     std::string path;
     int mode;
+    //! true if the path is on a procfs file system: only such a rule allows files of procfs
+    bool procfs;
 
-    PathRule(const std::string& p, int m) : path(p), mode(m) {}
+    PathRule(const std::string& p, int m, bool procfs) : path(p), mode(m), procfs(procfs) {}
 };
+
+#ifdef __linux__
+//! the f_type of a procfs file system (PROC_SUPER_MAGIC of <linux/magic.h>)
+static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
+
+//! returns the answer of q_procfs_fd() for the result of fstatfs() or statfs()
+static int procfs_answer(int rc, const struct statfs& sfs) {
+    if (rc) {
+        return -errno;
+    }
+    return static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC ? 1 : 0;
+}
+#endif
+
+int q_procfs_fd(int fd) {
+#ifdef __linux__
+    struct statfs sfs;
+    int rc;
+    do {
+        rc = fstatfs(fd, &sfs);
+    } while (rc && errno == EINTR);
+#ifdef DEBUG
+    return qore_dbg_procfs_answer(procfs_answer(rc, sfs), false);
+#else
+    return procfs_answer(rc, sfs);
+#endif
+#else
+    return 0;
+#endif
+}
+
+int q_procfs_at(int dirfd, const char* leaf) {
+    int rv = q_procfs_fd(dirfd);
+#ifdef __linux__
+    if (rv || !leaf || !*leaf || !strcmp(leaf, ".")) {
+        return rv;
+    }
+    // the object can be on another file system than the directory: a mount point, or a single file that is mounted
+    int fd;
+    do {
+        fd = qore_move_internal_descriptor(openat(dirfd, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        // an object that does not exist can only be made in the directory
+        return errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG ? rv : -errno;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    rv = q_procfs_fd(fd);
+#endif
+    return rv;
+}
+
+int q_procfs_path(std::string canon) {
+#ifdef __linux__
+    while (true) {
+        struct statfs sfs;
+        int rc;
+        do {
+            rc = statfs(canon.c_str(), &sfs);
+        } while (rc && errno == EINTR);
+        if (!rc || (errno != ENOENT && errno != ENOTDIR && errno != ENAMETOOLONG) || canon.size() <= 1) {
+            return procfs_answer(rc, sfs);
+        }
+        // the parent directory; that of a path directly below the root is the root itself
+        size_t pos = canon.rfind('/');
+        assert(pos != std::string::npos);
+        canon.resize(pos ? pos : 1);
+    }
+#else
+    return 0;
+#endif
+}
 
 //! the maximum number of symbolic links resolved when canonicalizing a path that does not exist
 /** matches the traditional kernel limit (SYMLOOP_MAX / MAXSYMLINKS)
@@ -142,11 +219,6 @@ struct QoreSandboxMembers {
         }
     }
 };
-
-#ifdef __linux__
-//! the f_type of a procfs file system (PROC_SUPER_MAGIC of <linux/magic.h>)
-static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
-#endif
 
 // the sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
 // external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
@@ -395,10 +467,13 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
-    // Check if path is in allowed list with required mode
-    bool isAllowed(const std::string& canon_path, int mode) const {
+    // Check if path is in allowed list with required mode; a path on procfs is allowed only by a rule for procfs
+    bool isAllowed(const std::string& canon_path, int mode, bool procfs) const {
         readCheck();
         for (const auto& rule : allowed_paths) {
+            if (procfs && !rule.procfs) {
+                continue;
+            }
             if (pathStartsWith(canon_path, rule.path)) {
                 // Check if all required modes are allowed
                 if ((rule.mode & mode) == mode) {
@@ -455,14 +530,18 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         OUTSIDE_ROOT,
         //! the access is not allowed
         NOT_PERMITTED,
+        //! the path is on procfs, and only the default policy or a rule for a directory above procfs covers it
+        PROCFS_NOT_ALLOWED,
     };
 
     //! applies the rules of the policy to a canonical path
-    /** @param root set to the sandbox root for @ref OUTSIDE_ROOT
+    /** @param procfs true if the canonical path is on a procfs file system (see
+        q_procfs_path()), or if that is not known; it is found before the read
+        @param root set to the sandbox root for @ref OUTSIDE_ROOT
 
         The exception is raised by applyDecision() after the read (see QoreSandboxRulesRead)
     */
-    Decision checkRules(const std::string& canon, int mode, std::string& root) const {
+    Decision checkRules(const std::string& canon, int mode, bool procfs, std::string& root) const {
         readCheck();
         // denied paths always take precedence
         if (isDenied(canon)) {
@@ -472,18 +551,23 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
             root = sandbox_root;
             return OUTSIDE_ROOT;
         }
-        if (isAllowed(canon, mode) || default_allow) {
+        if (isAllowed(canon, mode, procfs)) {
             return ALLOWED;
         }
-        return NOT_PERMITTED;
+        if (procfs) {
+            return default_allow || isAllowed(canon, mode, false) ? PROCFS_NOT_ALLOWED : NOT_PERMITTED;
+        }
+        return default_allow ? ALLOWED : NOT_PERMITTED;
     }
 
     //! raises the exception of a decision of checkRules() other than @ref ALLOWED; errors name the path as given
     //! (\a path), in the form for the code that the messages are built for (qore_msg_path(), see
     //! qore_fs_security_private::canonicalize())
-    /** @return true if the access is allowed
+    /** @param procfs the answer that checkRules() had, or a negative error number (see q_procfs_path())
+
+        @return true if the access is allowed
     */
-    static bool applyDecision(Decision decision, const std::string& root, const char* path, int mode,
+    static bool applyDecision(Decision decision, int procfs, const std::string& root, const char* path, int mode,
             ExceptionSink* xsink) {
         switch (decision) {
             case ALLOWED:
@@ -503,6 +587,18 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                         "Access to '%s' denied: path is outside sandbox root '%s'",
                         qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
+                return false;
+
+            case PROCFS_NOT_ALLOWED:
+                if (procfs < 0) {
+                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                        "Access to '%s' denied: it is not known if it is a file of the proc file system: %s",
+                        qore_msg_path(path).c_str(), strerror(-procfs));
+                    return false;
+                }
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    "Access to '%s' denied: files of the proc file system must be allowed with a path in it",
+                    qore_msg_path(path).c_str());
                 return false;
 
             case NOT_PERMITTED:
@@ -590,21 +686,6 @@ struct DLLLOCAL qore_fs_security_private {
     template <typename F>
     int change(F&& f) {
         return rules.change(std::forward<F>(f));
-    }
-
-    //! Checks if an open directory is on a procfs file system, wherever it is mounted
-    /** @return 1 if it is, 0 if not, a negative error number if it cannot be determined
-    */
-    static int is_in_proc(int dirfd) {
-#ifdef __linux__
-        struct statfs sfs;
-        if (fstatfs(dirfd, &sfs)) {
-            return -errno;
-        }
-        return static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC ? 1 : 0;
-#else
-        return 0;
-#endif
     }
 
     //! Returns the path of components below a canonical directory
@@ -829,7 +910,7 @@ struct DLLLOCAL qore_fs_security_private {
                 if (target.empty() || target.find('\0') != std::string::npos) {
                     return canonError(path, EINVAL, xsink, failure);
                 }
-                int in_proc = is_in_proc(dir.get());
+                int in_proc = q_procfs_fd(dir.get());
                 if (in_proc < 0) {
                     return canonError(path, -in_proc, xsink, failure);
                 }
@@ -953,6 +1034,8 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
     std::string canon = priv->canonicalize(path, xsink);
     if (*xsink) return -1;
 
+    // only a rule that is known to be for procfs allows files of procfs
+    bool procfs = q_procfs_path(canon) == 1;
     // the root that the path is outside of, if it is; the error is raised after the change, outside its lock
     std::string outside_root;
     int rc = priv->change([&](QoreFilesystemRules& rules) -> int {
@@ -961,7 +1044,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
             outside_root = rules.sandbox_root;
             return -1;
         }
-        rules.allowed_paths.emplace_back(canon, mode);
+        rules.allowed_paths.emplace_back(canon, mode, procfs);
         return 0;
     });
     if (rc) {
@@ -1006,12 +1089,13 @@ int QoreFilesystemSecurityManager::setSandboxRoot(const char* path, ExceptionSin
     std::string canon = priv->canonicalize(path, xsink);
     if (*xsink) return -1;
 
+    bool procfs = q_procfs_path(canon) == 1;
     // the root and its rule are replaced in one change, so a check sees both or neither (qore#8727); a failure (an
     // exception while the rules are copied) leaves the old root and the old rules
     return priv->change([&](QoreFilesystemRules& rules) -> int {
         // replacing a root removes the rule of the previous one; the rule implicitly allows the root with all access
         remove_sandbox_root_rule(rules.allowed_paths, rules.sandbox_root);
-        rules.allowed_paths.emplace_back(canon, QSEC_ALL);
+        rules.allowed_paths.emplace_back(canon, QSEC_ALL, procfs);
         rules.sandbox_root = canon;
         return 0;
     });
@@ -1145,6 +1229,10 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         }
     }
 
+    // whether the file is on procfs: the object that the name reaches answers, or for a name that reaches nothing, the
+    // file system that the path would be in
+    int procfs = -1;
+    bool procfs_known = false;
 #ifdef O_PATH
     // the object that the name reaches must be the one at its canonical path: a name through a procfs link (ex:
     // /proc/self/fd/N) reaches the object of the link, whatever a file at the path that the link shows is (ex: a file
@@ -1172,6 +1260,8 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
                     qore_msg_path(path).c_str());
                 return false;
             }
+            procfs = q_procfs_fd(pfd);
+            procfs_known = true;
         }
     }
 #elif !defined(_Q_WINDOWS)
@@ -1189,28 +1279,34 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
 #endif
 
     // decided in the read, raised after it (see QoreSandboxRulesRead)
+    if (!procfs_known) {
+        procfs = q_procfs_path(canon);
+    }
+#ifdef DEBUG
+    procfs = qore_dbg_procfs_answer(procfs, true);
+#endif
     std::string root;
-    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, root);
-    return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
+    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, procfs, root);
+    return QoreFilesystemRules::applyDecision(decision, procfs, root, path, mode, xsink);
 }
 
 bool QoreSandboxComposition::checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon,
-        const char* path, int mode, ExceptionSink* xsink) {
+        const char* path, int mode, int procfs, ExceptionSink* xsink) {
     if (fs.priv->composition) {
         unsigned checked = 0;
         for (auto* manager : fs.priv->composition->managers) {
             if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
                 return false;
             }
-            if (!checkCanonicalAccess(manager->filesystem(), canon, path, mode, xsink)) {
+            if (!checkCanonicalAccess(manager->filesystem(), canon, path, mode, procfs, xsink)) {
                 return false;
             }
         }
         return true;
     }
     std::string root;
-    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, root);
-    return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
+    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, procfs, root);
+    return QoreFilesystemRules::applyDecision(decision, procfs, root, path, mode, xsink);
 }
 
 QoreHashNode* QoreFilesystemSecurityManager::getConfiguration(ExceptionSink* xsink) const {
@@ -4082,11 +4178,11 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
 }
 
 bool QoreSandboxComposition::checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon,
-        const char* path, int mode, ExceptionSink* xsink) {
+        const char* path, int mode, int procfs, ExceptionSink* xsink) {
     if (is_module_initialization_resource_read(canon, mode)) {
         return true;
     }
-    return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, xsink);
+    return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, procfs, xsink);
 }
 
 bool QoreSandboxManager::checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) {
@@ -12656,7 +12752,9 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
         return -1;
     }
     pin.canon = canon;
-    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, xsink)) {
+    pin.procfs = q_procfs_fd(fd);
+    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, pin.procfs,
+            xsink)) {
         return -1;
     }
     q_dbg_fs_swap_point(name);
@@ -12787,7 +12885,9 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
 
     // the policy is checked for the canonical path pinned, without resolving it again: the directory was opened along
     // it without following a link, so the decision applies to the directory pinned; the error names the path as given
-    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, xsink)) {
+    pin.procfs = q_procfs_at(pin.dirfd, pin.leaf.c_str());
+    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, pin.procfs,
+            xsink)) {
         return -1;
     }
     if (pin.dir_required) {
@@ -13046,7 +13146,7 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
     }
     for (size_t i = 1; i < managers.size(); ++i) {
         if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name, mode,
-                xsink)) {
+                pin.procfs, xsink)) {
             return -1;
         }
     }
@@ -13228,7 +13328,7 @@ struct QorePinnedPath {
         } else {
             std::string canon = canon_dir == "/" ? std::string("/") + name : canon_dir + "/" + name;
             ok = QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(),
-                displayName(name).c_str(), policy_need, xsink ? xsink : &local_xsink);
+                displayName(name).c_str(), policy_need, q_procfs_at(pin.dirfd, name), xsink ? xsink : &local_xsink);
         }
         if (!ok) {
             if (!xsink) {

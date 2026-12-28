@@ -125,10 +125,14 @@ auto sub run(string op, string path) {
         return path == dir || path.equalPartial(dir + "/");
     }
 
-    #! returns a Program whose sandbox allows every file but the given path
-    private Program denyingSandbox(string denied) {
+    #! returns a Program whose sandbox allows every file but the given path and those of the proc file system, which
+    #! only a path in it allows (/dev/fd is a link to /proc/self/fd on Linux)
+    private Program denyingSandbox(string denied, *string proc_path) {
         SandboxManager manager();
         manager.setFilesystemDefaultPolicy(True);
+        if (proc_path) {
+            manager.addFilesystemAllowedPath(proc_path, QSEC_READ);
+        }
         manager.addFilesystemDeniedPath(denied);
         Program p(PO_MODERN);
         p.setSandboxManager(manager);
@@ -273,7 +277,7 @@ auto sub run(string op, string path) {
         string denied_id = fileId(hstat(denied_file));
         string inside_id = fileId(hstat(inside_file));
 
-        Program p = denyingSandbox(denied_dir);
+        Program p = denyingSandbox(denied_dir, "/dev/fd");
         hash<auto> l = p.callFunction("run", "listInfo", "/dev/fd");
         list<string> ids = map fileId($1), l.iterator();
         assertFalse(ids.contains(denied_id), "the status of the file of a descriptor that the policy denies "
@@ -305,7 +309,7 @@ auto sub run(string op, string path) {
         File inside_f();
         inside_f.open2(inside_file);
 
-        Program p = denyingSandbox(dir + DirSep + "outside-dir");
+        Program p = denyingSandbox(dir + DirSep + "outside-dir", "/dev/fd");
         hash<auto> l = p.callFunction("run", "listInfo", "/dev/fd");
         list<string> ids = map fileId($1), l.iterator();
         assertFalse(ids.contains(decoy_id), "the file that has the name of the removed file is not reported");
