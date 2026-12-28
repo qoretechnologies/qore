@@ -781,9 +781,11 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                     processServerFrame(frame);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED") {
-                    # Connection torn down mid-dispatch; skip the remaining
-                    # frames and the notifyIo().
+                # the connection was deleted while the frame was processed: the remaining frames and the notifyIo() are
+                # skipped.  If another object was, such as the handler or one that the code of the message uses, the
+                # client's close frame can be among the remaining frames, and nothing else processes and answers it;
+                # without the handler, the messages before it are lost
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !conn) {
                     deleted = True;
                     continue;
                 }
@@ -965,7 +967,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             try {
                 processServerFrame(frame);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                # see handlerPoolDrain()
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
                     return;
                 }
                 if (handler) {

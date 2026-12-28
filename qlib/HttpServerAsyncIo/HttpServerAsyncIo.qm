@@ -284,6 +284,9 @@ module HttpServerAsyncIo {
     - the callback that makes the message of a heartbeat of an event stream
       (@ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback() "setHeartbeatMessageCallback()")
       runs on the handler pool; if it does not return in time, the stream sends its fixed message
+    - the close frame of an HTTP/1.1 WebSocket client is answered also if the handler, or an object that the code of a
+      message uses, is deleted while a message before it is processed; before, the connection stayed open until the
+      client gave up
 
     @subsection httpserverasyncio_v1_20 Version 1.20
     - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a

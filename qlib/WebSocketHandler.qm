@@ -150,6 +150,10 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       given to @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "gotRawMessage()" anymore
     - if the Program of a handler was deleted, the server's end of its HTTP/2 and HTTP/3 WebSockets was lost in some
       cases, so that the process did not end
+    - if the code called for a message used an object that had been deleted, or the handler of an HTTP/1.1 connection
+      was deleted meanwhile, the frames that waited behind the message were not processed, and a client that had sent
+      a close frame got no answer; the exception is now an error like any other, which ends the stream of an HTTP/2 or
+      HTTP/3 connection if @ref WebSocketHandler::WebSocketConnection::gotMessage() "gotMessage()" raises it
 
     @section websockethandler_v2_24 Version 2.24
     - an HTTP/2 or HTTP/3 connection is not closed by the idle timeout or for missed heartbeats while data from the
@@ -1851,9 +1855,9 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         pong for a ping is already sent in C++, and the close response for a close frame is already queued), so the
         return value is ignored and cannot suppress the automatic pong or the close, nor close the connection for a
         ping or pong. When the server initiates the close (for example via @ref stop()), this method also receives
-        the client's close answer frame. If the callback throws \c OBJECT-ALREADY-DELETED, dispatch stops (for a
-        close frame, connection teardown still completes). For other exceptions, the handler logs the error, drops
-        the data message if applicable, and continues with the next frame.
+        the client's close answer frame. If the callback deletes the connection, or over HTTP/2 and HTTP/3 its
+        handler, dispatch stops (for a close frame, connection teardown still completes). If it throws an exception,
+        the handler logs the error, drops the data message if applicable, and continues with the next frame.
 
         @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
@@ -3723,7 +3727,7 @@ class WebSocketStreamProcessor {
                     try {
                         state = wsc.gotRawMessage(raw);
                     } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "OBJECT-ALREADY-DELETED") {
+                        if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                             return;
                         }
                         logError("H2/H3 WebSocket gotRawMessage() error: %s", log_get_masked_exception_string(ex));
@@ -3794,7 +3798,7 @@ class WebSocketStreamProcessor {
                     try {
                         handler.messageReceived(wsc, msg);
                     } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "OBJECT-ALREADY-DELETED") {
+                        if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                             return;
                         }
                         logError("H2/H3 WebSocket messageReceived() error: %s",
@@ -3816,7 +3820,7 @@ class WebSocketStreamProcessor {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OBJECT-ALREADY-DELETED") {
+            if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                 return;
             }
             # also if the error cannot be logged, as in a cancelled thread; process_mutex is held here
@@ -3825,13 +3829,21 @@ class WebSocketStreamProcessor {
         }
     }
 
+    #! Returns True if the connection or its handler was deleted, so that an error of a frame ends the processing
+    /** An \c OBJECT-ALREADY-DELETED exception can also be about another object that the code of a message uses: it is
+        an error like any other then, as the client's close frame can wait behind the message.
+    */
+    private:internal bool isTargetDeleted() {
+        return !handler || WebSocketConnection::isDeleted(wsc);
+    }
+
     #! Calls wsc.gotRawMessage() for a control frame (ping, pong, or close), ignoring its return value and logging any
-    #! exception; returns False if the connection was already deleted
+    #! exception; returns False if the connection or its handler was deleted
     private bool callGotRawMessageControl(hash<WsMsgInfo> raw) {
         try {
             wsc.gotRawMessage(raw);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OBJECT-ALREADY-DELETED") {
+            if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                 return False;
             }
             logError("H2/H3 WebSocket gotRawMessage() error: %s", log_get_masked_exception_string(ex));
