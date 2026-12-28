@@ -1050,6 +1050,33 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         cast<DelayedObservable>(source).stopEvents();
         assertRegex("error deleting Mailgun webhook", join("\n", appender.messages));
         assertNRegex("hooks\\.example\\.invalid(/|%2F)", join("\n", appender.messages));
+
+        # with three addresses that were left there, a trigger does not start, and the error says what to do
+        handler.remove_status = 200;
+        list<string> left = map sprintf("https://hooks.example.invalid/left-%d", $1), xrange(1, 4);
+        handler.addresses = {action.action_val: left};
+        *hash<ExceptionInfo> error;
+        try {
+            startTrigger(provider, action.path, new TestObserver());
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("REST-RESPONSE-ERROR", error.err);
+        assertRegex("^HTTP 400 .*up to three addresses .*\"mg\\.example\\.com\".*under \"Webhooks\"", error.desc ?? "");
+        assertNRegex("hooks\\.example", error.desc ?? "");
+        assertEq(400, error.arg.status_code);
+        assertEq(left, handler.addresses{action.action_val});
+
+        # another error does not name the limit
+        handler.refused_keys = {"test-api-key": True};
+        remove error;
+        try {
+            startTrigger(provider, action.path, new TestObserver());
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("REST-RESPONSE-ERROR", error.err);
+        assertNRegex("three addresses", error.desc ?? "");
     }
 
     #! The debugging messages of a request give the names of the values in its body, and not the values

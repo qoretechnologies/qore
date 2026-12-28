@@ -134,6 +134,12 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
+            # a trigger that could not stop, such as after a crash, leaves its address there
+            if (ex.err == "REST-RESPONSE-ERROR" && get_exception_arg_hash(ex.arg).status_code == 400) {
+                rethrow ex.err, sprintf("%s; Mailgun takes up to three addresses for an event of a domain: if the "
+                    "domain %y has three for %y already, remove those that are no longer used in Mailgun under "
+                    "\"Webhooks\", and start the trigger again", ex.desc, domain, webhook_name), ex.arg;
+            }
             rethrow;
         }
     }

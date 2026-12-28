@@ -648,7 +648,9 @@ printf("Sent: %s\n", result.id);
       empty key, events are refused, and were not verified before; code that a sandbox governs can set the key only for
       a provider that its sandbox created
     - a trigger that stops removes only its own address from the webhook of the domain; the addresses of other triggers
-      and systems for the same event were removed too
+      and systems for the same event were removed too; Mailgun takes up to three addresses for an event of a domain, so
+      an address that is left there, such as after a crash, has to be removed in Mailgun under "Webhooks", and the error
+      of a trigger that cannot register its address says so
     - the debugging messages of requests give the names of the values in the body, and not the values
 
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
