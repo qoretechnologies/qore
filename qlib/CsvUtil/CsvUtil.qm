@@ -251,6 +251,9 @@ module CsvUtil {
     - a value of a field of type \c "date" that is not a date raises \c FIELD-VALUE-ERROR with the field, its type and
       the line; it was \c INVALID-DATE without them
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - without the \c "date_format" option, the writers write dates as \c "DD/MM/YYYY HH:mm:SS", with the hour from \c 00
+      to \c 23; the hour was from \c 01 to \c 12 without AM or PM, so that 3:00 and 15:00 were written the same way
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - the option \c verify_columns counts an empty field after a separator at the end of a line, with or without quotes:
       <tt>1,</tt> has two fields and was refused with a header of two columns, and <tt>1,2,</tt> has three and was
       accepted.  With the option, a header line that ends with a separator, such as <tt>A,B,</tt>, has a last column

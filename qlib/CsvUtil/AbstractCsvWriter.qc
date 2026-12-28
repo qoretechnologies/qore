@@ -37,7 +37,7 @@ public namespace CsvUtil {
         <b>AbstractCsvWriter Options</b>
         |!Option|!Data Type|!Description
         |\c "block"|@ref int_type "int"|the block size when generating output based on a @ref Qore::SQL::SQLStatement "SQLStatement" source (default: \c 1000)
-        |\c "date_format"|@ref string_type "string"|the default mask for date values formatting
+        |\c "date_format"|@ref string_type "string"|the default mask for date values formatting (see @ref date_formatting "date formatting"); if not given, dates are written as \c "DD/MM/YYYY HH:mm:SS", with the hour from \c 00 to \c 23
         |\c "encoding"|@ref string_type "string"|the @ref character_encoding "character encoding" for the file (and for tagging string data read); if the value of this key is not a string then it will be ignored
         |\c "eol"|@ref string_type "string"|the end of line character(s) (default: auto-detect); if the value of this key is not a string then it will be ignored
         |\c "info_log"|@ref code_type "code"|a call reference / closure for informational logging when performing bulk generation with write(Qore::SQL::SQLStatement); must take a single string argument
@@ -303,7 +303,7 @@ public namespace CsvUtil {
 
         #! Process options and set internal variables
         private processCommonOptions(*hash<auto> n_opts, int C_OPTx) {
-            date_format = 'DD/MM/YYYY hh:mm:SS';  # different default value in writer
+            date_format = 'DD/MM/YYYY HH:mm:SS';  # different default value in writer
             if (n_opts.encoding.typeCode() == NT_STRING) {
                 encoding = n_opts.encoding;
                 # ensure that the default value for the encoding is used (to handle case + encoding aliases); also validates that

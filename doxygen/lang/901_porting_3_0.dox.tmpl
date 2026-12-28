@@ -2076,6 +2076,11 @@
     of \c INVALID-DATE.  The writers write a missing \c "*bool" value, which was \c false, and \c NULL in a field whose
     type starts with \c "*", which was \c null, as an empty field; see @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
 
+    @par CsvUtil Writes Dates with a 24-Hour Clock by Default
+    Without the \c date_format option the hour is written from \c 00 to \c 23; it was from \c 01 to \c 12 without AM or
+    PM.  Set \c date_format to \c "DD/MM/YYYY hh:mm:SS" for the earlier text; see
+    @ref csvutil_v1_18 "CsvUtil 1.18" (issue #10419).
+
     @par OpenAI Assistants API Removed
     OpenAiDataProvider removes the retired Assistants API providers and actions. See
     @ref openaidataprovidermigration "Migrating to the Responses API" for migration to Responses and Conversations (<a
