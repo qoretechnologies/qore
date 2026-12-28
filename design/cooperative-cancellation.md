@@ -812,7 +812,9 @@ Every execution mode checks at the same elements, but for the native folds:
   counts them (`FunctionalOperator::countsElements()`, a pure virtual function, so a new operator has to answer): `map`,
   map/select, `select` and the lazy streaming operators do; a range (`a..b`), `keys`, the square brackets operators
   (an index list, a slice, several selectors), `iterate` and the result of `first`, `any`, `all` and `count` do not, so
-  the operator that takes their elements counts (qore#10378);
+  the operator that takes their elements counts (qore#10378).  One difference stays: for selectors with a range that
+  has a negative offset (`l[0, -n..-1]`) in a pure expression, IR builds the selectors first, and the check of that
+  range comes before the one for the elements, so the exception names the range;
 - IR: `QoreIROpcode::CheckCancelEvery` with the points `QoreIRCancelPoint::Map` to `TakeUntilElement`
   (`qore_ir_cancel_point_is_element_limit()`) at the head of the loop, before its test for the end; the specialized
   opcodes (`FoldlSumInt`, `MapScaleInt`, `SelectPositiveInt`, ...) run their loops in parts of 100 elements

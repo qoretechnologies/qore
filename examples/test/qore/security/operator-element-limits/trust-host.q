@@ -36,7 +36,7 @@ code report = sub (string s) { print(s + "; "); };
 # the elements that an operator takes when the interrupt comes at element 150, or at element 270 of two runs in one call;
 # with jit and tiered, the call before it compiles the function
 foreach string f in ("t_count", "t_count_fold", "t_count_foldr", "t_count_select", "t_count_hash", "t_count_chain",
-    "t_count_foreach", "t_count_again", "t_count_fold_again",
+    "t_count_foreach", "t_count_foreach_none", "t_count_again", "t_count_fold_again",
     "t_count_nopos_iter", "t_count_nopos_fold", "t_count_nested") {
     p.callFunction(f, l[0..1], int sub (int i) { return i; });
     int n = 0;

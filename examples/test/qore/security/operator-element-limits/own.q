@@ -165,6 +165,7 @@ auto sub s_foldl_iter_int(int n) { auto r = foldl $1 + $2, ((iterate n)); return
 auto sub s_take_iter_int(int n) { auto r = map $1, (take 300, (iterate n)); return r.size(); }
 auto sub s_void_range(int n) { int c = 0; map ++c, 1..n; return c; }
 auto sub s_hmap_range(int n) { auto r = map {$1.toString(): $1}, 1..n; return r.size(); }
+auto sub s_drop_range(int n) { auto r = map $1, (drop 20, 1..n); return r.size(); }
 auto sub s_foldr_range(int n) { auto r = foldr $1 + $2, 1..n; return r; }
 auto sub s_first_range(int n) { auto r = first $1 < 0, 1..n; return r.typeCode(); }
 auto sub s_takewhile_range(int n) { auto r = map $1, (takewhile $1 < 1000, 1..n); return r.size(); }
@@ -201,6 +202,7 @@ auto sub t_count_nopos_iter(list<int> l, code tick) { list<auto> r = map tick($1
 auto sub t_count_nopos_fold(list<int> l, code tick) { return foldl tick($2), new NoPosIt(l.size()); }
 auto sub t_count_nested(list<int> l, code tick) { list<auto> r = map (map $1 + 1, NoPosIt::of3()).size() + tick($1), new NoPosIt(l.size()); return r.size(); }
 sub t_count_foreach(list<int> l, code tick) { foreach auto i in (map tick($1), l) { } }
+sub t_count_foreach_none(list<int> l, code tick) { foreach auto i in (select l, tick($1) < 0) { } }
 sub t_nocall_range_map(int n) { map ($1 * 3 + 1), xrange(0, n); }
 auto sub t_nocall_range_fold(int n) { return foldl ($1 + $2 * 2), xrange(0, n); }
 sub t_cancel_nopos_iter(Counter waiting) {
