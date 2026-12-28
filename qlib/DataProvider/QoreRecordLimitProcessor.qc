@@ -123,7 +123,8 @@ public class QoreRecordLimitProcessor inherits AbstractDataProvider {
         int take = record_count < remaining ? record_count : remaining;
         switch (shape) {
             case DataProviderShape::RowRecords:
-                return records;
+                # a value that is not a list of records is one record
+                return AbstractDataProcessor::isRecordList(records) ? records[0..take - 1] : records;
             case DataProviderShape::DataFrameBlock:
                 return records.head(take);
             case DataProviderShape::BufferColumns:

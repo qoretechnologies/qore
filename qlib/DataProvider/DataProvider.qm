@@ -2581,6 +2581,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - @ref DataProvider::DataProviderPipeline::waitDone() "DataProviderPipeline::waitDone()" also returns after a run on
       the caller's thread in which no data was submitted, because the source had none or raised an exception; it waited
       without end
+    - the \c record-limit processor cuts a list of records that crosses the limit; the whole list was passed through
     - options without a declaration of their own are judged by the fields of their types, also in lists and unions: the
       values of fields that are declared \c sensitive or with \c sensitive_entries are sensitive (see
       @ref dataprovider_sensitive_entries)
