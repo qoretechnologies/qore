@@ -36,7 +36,7 @@
 %requires QoreTokenizerUtils
 %requires QoreStructuredExtraction
 %requires QoreGuardrails
-%requires QoreOcrUtils
+%requires QoreOcrUtils >= 1.2
 %requires QoreVisionExtraction
 %requires FileLocationHandler
 
@@ -45,7 +45,7 @@ module DataProviderML {
     # binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed() and
     # isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.1.1";
+    version = "1.2";
     desc = "user module providing ML-based data pipeline processors wrapping the ml binary module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1996,13 +1996,15 @@ list<string> generated = replies.getColumn("generated_text").toList();
 */
 /** @page dataproviderml_relnotes Release Notes
 
+    @section dataproviderml_v1_2 DataProviderML v1.2
+    - added the \c max_pages option to the document-ocr and pdf-ocr processors; documents with more than 1,000 pages are
+      refused by default
+    - the document-ocr processor accepts images in formats whose data cannot name other files: SVG is refused
+
     @section dataproviderml_v1_1_1 DataProviderML v1.1.1
     - fixed generating text with a causal language model from the Qore model registry when the number of input tokens
       is limited
       (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
-    - added the \c max_pages option to the document-ocr and pdf-ocr processors; documents with more than 1,000 pages are
-      refused by default
-    - the document-ocr processor accepts images in formats whose data cannot name other files: SVG is refused
 
     @section dataproviderml_v1_1 DataProviderML v1.1
     - the tokenizer configuration of the tokenize, chunk-text and embed-text processors and the URL of the embedding
