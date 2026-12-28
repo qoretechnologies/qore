@@ -550,7 +550,8 @@ while (i.next()) {
       - \c error: throw \c EDIFACT-CACHE-ERROR on cache parse/type errors
     - \c cache_warnings: optional list reference (use <tt>\\cache_warnings</tt>) to receive warning strings when
       \c cache_error is \c warn
-    - \c loader_opts: options passed to \c EdifactDirectoryLoader
+    - \c loader_opts: options passed to \c EdifactDirectoryLoader. When changing these options, set both
+      \c reload and \c skip_cache_read to \c True because both caches are keyed by release.
       - \c strict: validate EDMD content strictly (segment table header, indentation, structure)
       - \c encoding: override character encoding for all files. By default each file is read as UTF-8 if valid.
         A legacy file with DOS drawing rules and known text bytes is read as CP850. For other non-UTF-8 files,

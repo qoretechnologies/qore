@@ -49,6 +49,10 @@ public namespace EdifactUtil {
                         get_masked_url(path), n);
                 }
             }
+            # Splitting on a single LF byte can hide an invalid multibyte sequence.
+            if (!dos) {
+                throw "EDIFACT-DIR-ERROR", sprintf("%s: invalid directory encoding", get_masked_url(path));
+            }
             return convert_encoding(binary_to_string(data, "CP850"), "UTF-8");
         }
 

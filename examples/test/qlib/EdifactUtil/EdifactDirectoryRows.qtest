@@ -85,6 +85,12 @@ class EdifactDirectoryRows inherits QUnit::Test {
         write(path, "     9001  Town\n");
         assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*line 1", \EdifactSchemaRegistry::loadRelease(),
             ("D77Z", opts));
+        # Both byte ranges on either side of the LF decode separately, but the file has odd length.
+        write(path, <41000a4200>);
+        opts.loader_opts = {"encoding": "UTF-16LE"};
+        assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*invalid directory encoding",
+            \EdifactSchemaRegistry::loadRelease(), ("D77Z", opts));
+        opts.loader_opts = {};
         write(path, <c4c40a> + binary("     9001  Town") + <820a> + binary("     Repr: an..16\n"));
         assertThrows("EDIFACT-DIR-ERROR", "EDED.77Z.*line 2", \EdifactSchemaRegistry::loadRelease(),
             ("D77Z", opts));
