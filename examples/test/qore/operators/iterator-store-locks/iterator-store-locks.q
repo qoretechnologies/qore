@@ -8,6 +8,7 @@
 
 %modern
 %allow-weak-references
+%allow-opaque-references
 
 hashdecl Decl {
     list<int> l;
@@ -22,6 +23,45 @@ hashdecl Tree {
     *list<int> l;
     *union<hash<Tree>, hash<auto>> a;
     *union<hash<Tree>, hash<auto>> b;
+}
+
+hashdecl Shared {
+    *list<int> l;
+    *hash<Shared> a;
+    *hash<Shared> b;
+}
+
+# hashdecls whose only lists are lists of the hashdecl itself; each is used by one form only, as what is known of a type
+# must not depend on the type that is looked at first
+hashdecl Node {
+    *list<hash<Node>> kids;
+}
+
+hashdecl NodePlus {
+    *list<hash<NodePlus>> kids;
+}
+
+hashdecl NodeList {
+    *list<hash<NodeList>> kids;
+}
+
+hashdecl NodeUnion {
+    *union<hash<string, int>, list<hash<NodeUnion>>> kids;
+}
+
+hashdecl NodeParent {
+    *list<hash<NodeChild>> kids;
+}
+
+hashdecl NodeChild inherits NodeParent {
+    int k;
+}
+
+# the values of most members cannot be read as an iterator
+hashdecl Data {
+    *list<int> l;
+    *list<auto> data;
+    *list<list<int>> ll;
 }
 
 hashdecl Mixed {
@@ -48,6 +88,26 @@ class Target {
         hash<string, union<list<list<int>>, reference<softint>>> hu = {};
         hash<string, union<hash<string, list<int>>, reference<softint>>> hw = {};
         list<hash<string, list<int>>> lh = ();
+        *list<hash<string, list<int>>> nlh;
+        hash<string, union<list<int>, hash<auto>>> hx = {};
+        list<hash<Decl>> ld = ();
+        hash<string, list<hash<Decl>>> hd = {};
+        hash<Shared> shared();
+        list<hash<Shared>> ls = ();
+        hash<Data> data();
+        hash<Node> node();
+        hash<NodePlus> node_plus();
+        *list<hash<NodeList>> node_list;
+        hash<NodeUnion> node_union();
+        hash<NodeParent> node_parent();
+        # push and unshift make a list of the first type that takes an empty one
+        *union<list<list<int>>, hash<string, list<int>>> ul;
+        *union<list<list<int>>, int> ui;
+        *union<list<list<int>>, string> us;
+        *union<list<hash<string, list<int>>>, hash<string, list<int>>> uh;
+        hash<string, hash<string, hash<string, hash<string, hash<string, list<int>>>>>> h5 = {};
+        list<softlist<int>> sl = ();
+        hash<string, hash<Decl>> dh = {};
         auto a = {};
     }
     public {
@@ -142,6 +202,27 @@ class Bad inherits It {
     }
 }
 
+#! gives the same hash for each value of another iterator; the store does not convert the values of an iterator
+class Hashes inherits AbstractIterator {
+    private {
+        It i;
+        hash<auto> h;
+    }
+    constructor(It i, hash<auto> h) {
+        self.i = i;
+        self.h = h;
+    }
+    bool next() {
+        return i.next();
+    }
+    auto getValue() {
+        return h;
+    }
+    bool valid() {
+        return i.valid();
+    }
+}
+
 const L = (1, 2, 3);
 
 # each form is a function, so that it runs in the execution mode of the run
@@ -160,6 +241,12 @@ sub s_list(Target t, It i) { t.ll = ((4,), i); }
 sub s_push(Target t, It i) { push t.ll, i; }
 sub s_push_nothing(Target t, It i) { push t.nl, i; }
 sub s_push_nested(Target t, It i) { push t.lh, {"a": i}; }
+sub s_push_nested_nothing(Target t, It i) { push t.nlh, {"a": i}; }
+sub s_push_union(Target t, It i) { push t.ul, i; }
+sub s_push_union_int(Target t, It i) { push t.ui, i; }
+sub s_push_union_string(Target t, It i) { push t.us, i; }
+sub s_push_union_hash(Target t, It i) { push t.uh, {"a": i}; }
+sub s_unshift_union(Target t, It i) { unshift t.ul, i; }
 sub s_unshift(Target t, It i) { unshift t.ll, i; }
 sub s_unshift_nothing(Target t, It i) { unshift t.nl, i; }
 sub s_splice(Target t, It i) { t.ll = ((4,), (5,)); splice t.ll, 1, 1, (i, (6,)); }
@@ -168,8 +255,12 @@ sub s_extract(Target t, It i) { t.ll = ((4,), (5,)); t.a = extract t.ll, 1, 1, (
 sub s_plus(Target t, It i) { t.ll += i; }
 sub s_plus_list(Target t, It i) { t.ll += (i, (4,)); }
 sub s_plus_nothing(Target t, It i) { t.nl += (i, (4,)); }
+sub s_plus_nested(Target t, It i) { t.lh += {"a": i}; }
+sub s_plus_nested_nothing(Target t, It i) { t.nlh += {"a": i}; }
 sub s_hash_plus(Target t, It i) { t.h += {"a": i, "b": (4,)}; }
 sub s_hash_plus_nothing(Target t, It i) { t.nh += {"a": i}; }
+sub s_union(Target t, It i) { t.hx.a = i; }
+sub s_union_plus(Target t, It i) { t.hx += {"a": i, "b": {"c": 1}}; }
 sub s_hash_plus_object(Target t, It i) { t.h += new Source(i); }
 sub s_decl_plus(Target t, It i) { t.d += {"l": i, "i": 5}; }
 sub s_child_plus(Target t, It i) { t.c += {"l": i, "k": 5}; }
@@ -179,6 +270,15 @@ sub s_weak_mixed_plus_object(Target t, It i) { auto x = 1; MixedSource s(i); s.r
 sub s_object_plus(Target t, It i) { t += {"l": i, "n": (4,)}; }
 sub s_object_plus_object(Target t, It i) { t += new Source(i); }
 sub s_nested_object_plus(Target t, It i) { t.a.o = t; t.a.o += {"l": i}; remove t.a.o; }
+# a hash without the hashdecl is converted in a list that is assigned
+sub s_list_of_decl(Target t, It i) { t.ld = ({"l": i},); }
+sub s_hash_of_decls(Target t, It i) { t.hd = {"a": ({"l": (4,)}, {"l": i})}; }
+sub s_data_plus(Target t, It i) { t.data += {"data": (i, {"a": 1}), "l": (1, 2, 3), "ll": ((4,), i)}; }
+sub s_node(Target t, It i) { t.node.kids = ({"kids": new Hashes(i, <Node>{})},); }
+sub s_node_plus(Target t, It i) { t.node_plus += {"kids": ({"kids": new Hashes(i, <NodePlus>{})},)}; }
+sub s_node_list(Target t, It i) { t.node_list = ({"kids": new Hashes(i, <NodeList>{})},); }
+sub s_node_union(Target t, It i) { t.node_union.kids = ({"kids": new Hashes(i, <NodeUnion>{})},); }
+sub s_node_parent(Target t, It i) { t.node_parent.kids = ({"kids": new Hashes(i, <NodeChild>{})},); }
 sub s_list_assignment(Target t, It i) { (t.l, t.n) = (i, (4,)); }
 sub s_weak(Target t, It i) { auto w := t; w.l = i; }
 sub s_weak_hash(Target t, It i) { auto w := t.h; w.a = i; }
@@ -194,6 +294,23 @@ sub s_of_weak_hash(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {};
 sub s_of_weak_hash_plus(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t.hh += h; }
 sub s_of_weak_hash_union(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t.hw += h; }
 sub s_of_weak_hash_object(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t += {"hh": h}; }
+# hashes and lists with more levels or entries than a quick look at a value reads
+sub s_deep(Target t, It i) { t.h5 = {"a": {"b": {"c": {"d": {"e": i}}}}}; }
+sub s_deep_plus(Target t, It i) { t.h5 += {"a": {"b": {"c": {"d": {"e": i}}}}}; }
+hash<auto> sub many(It i) { return (map {"k" + $1: (4,)}, xrange(600)) + {"a": i}; }
+sub s_many(Target t, It i) { t.h = many(i); }
+sub s_many_plus(Target t, It i) { t.h += many(i); }
+sub s_many_elements(Target t, It i) { t.ll = (map (4,), xrange(600)) + (i,); }
+sub s_softlist(Target t, It i) { t.sl = (4, i); }
+sub s_softlist_push(Target t, It i) { push t.sl, i; }
+sub s_decl_in_hash(Target t, It i) { t.dh = {"a": {"l": i}}; }
+sub s_decl_in_hash_plus(Target t, It i) { t.dh += {"a": {"l": i}}; }
+sub s_splice_nested(Target t, It i) { t.lh = ({"b": (4,)}, {"b": (5,)}); splice t.lh, 1, 1, {"a": i}; }
+sub s_extract_nested(Target t, It i) { t.lh = ({"b": (4,)}, {"b": (5,)}); t.a = extract t.lh, 1, 1, {"a": i}; }
+# an opaque reference to a list that has the iterator
+sub s_of_opaque_list(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.a @= l; t.hl = h; }
+sub s_of_opaque_list_plus(Target t, It i) { list<auto> l = (i,); hash<auto> h = {}; h.a @= l; t.hl += h; }
+sub s_of_opaque_hash_plus(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a @= g; t.hh += h; }
 sub s_global(Target t, It i) { gl = i; }
 sub s_global_hash(Target t, It i) { gh.a = i; }
 sub by_reference(reference<list<int>> r, It i) { r = i; }
@@ -216,6 +333,12 @@ const Forms = {
     "push": (\s_push(), auto sub (Target t) { return t.ll; }, (L,)),
     "push, no value": (\s_push_nothing(), auto sub (Target t) { return t.nl; }, (L,)),
     "push of a hash": (\s_push_nested(), auto sub (Target t) { return t.lh; }, ({"a": L},)),
+    "push of a hash, no value": (\s_push_nested_nothing(), auto sub (Target t) { return t.nlh; }, ({"a": L},)),
+    "push, union with no value": (\s_push_union(), auto sub (Target t) { return t.ul; }, (L,)),
+    "push, union with int and no value": (\s_push_union_int(), auto sub (Target t) { return t.ui; }, (L,)),
+    "push, union with string and no value": (\s_push_union_string(), auto sub (Target t) { return t.us; }, (L,)),
+    "push of a hash, union with no value": (\s_push_union_hash(), auto sub (Target t) { return t.uh; }, ({"a": L},)),
+    "unshift, union with no value": (\s_unshift_union(), auto sub (Target t) { return t.ul; }, (L,)),
     "unshift": (\s_unshift(), auto sub (Target t) { return t.ll; }, (L,)),
     "unshift, no value": (\s_unshift_nothing(), auto sub (Target t) { return t.nl; }, (L,)),
     "splice": (\s_splice(), auto sub (Target t) { return t.ll; }, ((4,), L, (6,))),
@@ -224,6 +347,11 @@ const Forms = {
     "list += value": (\s_plus(), auto sub (Target t) { return t.ll; }, (L,)),
     "list += list": (\s_plus_list(), auto sub (Target t) { return t.ll; }, (L, (4,))),
     "list += list, no value": (\s_plus_nothing(), auto sub (Target t) { return t.nl; }, (L, (4,))),
+    "list += hash": (\s_plus_nested(), auto sub (Target t) { return t.lh; }, ({"a": L},)),
+    "list += hash, no value": (\s_plus_nested_nothing(), auto sub (Target t) { return t.nlh; }, ({"a": L},)),
+    "element that can be any hash": (\s_union(), auto sub (Target t) { return t.hx; }, {"a": L}),
+    "+= to elements that can be any hash": (\s_union_plus(), auto sub (Target t) { return t.hx; },
+        {"a": L, "b": {"c": 1}}),
     "hash += hash": (\s_hash_plus(), auto sub (Target t) { return t.h; }, {"a": L, "b": (4,)}),
     "hash += hash, no value": (\s_hash_plus_nothing(), auto sub (Target t) { return t.nh; }, {"a": L}),
     "hash += object": (\s_hash_plus_object(), auto sub (Target t) { return t.h; }, {"l": L}),
@@ -231,10 +359,24 @@ const Forms = {
     "hashdecl with a parent += hash": (\s_child_plus(), auto sub (Target t) { return (t.c.l, t.c.k); }, (L, 5)),
     "hashdecl += hash with a reference": (\s_mixed_plus(), auto sub (Target t) { return t.m.l; }, L),
     "hashdecl += object with a reference": (\s_mixed_plus_object(), auto sub (Target t) { return t.m.l; }, L),
-    "weak: hashdecl += object with a reference": (\s_weak_mixed_plus_object(), auto sub (Target t) { return t.m.l; }, L),
+    "weak: hashdecl += object with a reference": (\s_weak_mixed_plus_object(),
+        auto sub (Target t) { return t.m.l; }, L),
     "object += hash": (\s_object_plus(), auto sub (Target t) { return (t.l, t.n); }, (L, (4,))),
     "object += object": (\s_object_plus_object(), auto sub (Target t) { return t.l; }, L),
     "object of a member += hash": (\s_nested_object_plus(), auto sub (Target t) { return t.l; }, L),
+    "list of a hashdecl": (\s_list_of_decl(), auto sub (Target t) { return t.ld[0].l; }, L),
+    "hash of lists of a hashdecl": (\s_hash_of_decls(), auto sub (Target t) { return map $1.l, t.hd.a; }, ((4,), L)),
+    "hashdecl with untyped data += hash": (\s_data_plus(), auto sub (Target t) { return (t.data.l, t.data.ll); },
+        (L, ((4,), L))),
+    "hashdecl that refers to itself": (\s_node(), auto sub (Target t) { return t.node.kids[0].kids.size(); }, 3),
+    "hashdecl that refers to itself += hash": (\s_node_plus(),
+        auto sub (Target t) { return t.node_plus.kids[0].kids.size(); }, 3),
+    "list of a hashdecl that refers to itself": (\s_node_list(),
+        auto sub (Target t) { return t.node_list[0].kids.size(); }, 3),
+    "hashdecl that refers to itself in a union": (\s_node_union(),
+        auto sub (Target t) { return t.node_union.kids[0].kids.size(); }, 3),
+    "hashdecl that refers to a hashdecl with it as the parent": (\s_node_parent(),
+        auto sub (Target t) { return t.node_parent.kids[0].kids.size(); }, 3),
     "list assignment": (\s_list_assignment(), auto sub (Target t) { return (t.l, t.n); }, (L, (4,))),
     "weak: member": (\s_weak(), auto sub (Target t) { return t.l; }, L),
     "weak: hash element": (\s_weak_hash(), auto sub (Target t) { return t.h; }, {"a": L}),
@@ -252,6 +394,19 @@ const Forms = {
     "hash += hash that holds a weak hash, with a reference type": (\s_of_weak_hash_union(),
         auto sub (Target t) { return t.hw; }, {"a": {"b": L}}),
     "object += hash that holds a weak hash": (\s_of_weak_hash_object(), auto sub (Target t) { return t.hh; },
+        {"a": {"b": L}}),
+    "five levels": (\s_deep(), auto sub (Target t) { return t.h5; }, {"a": {"b": {"c": {"d": {"e": L}}}}}),
+    "five levels +=": (\s_deep_plus(), auto sub (Target t) { return t.h5; }, {"a": {"b": {"c": {"d": {"e": L}}}}}),
+    "many keys": (\s_many(), auto sub (Target t) { return (t.h.a, t.h.size()); }, (L, 601)),
+    "many keys +=": (\s_many_plus(), auto sub (Target t) { return (t.h.a, t.h.size()); }, (L, 601)),
+    "many elements": (\s_many_elements(), auto sub (Target t) { return (t.ll.last(), t.ll.size()); }, (L, 601)),
+    "hash of a hashdecl": (\s_decl_in_hash(), auto sub (Target t) { return t.dh.a.l; }, L),
+    "splice of a hash": (\s_splice_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
+    "extract of a hash": (\s_extract_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
+    "hash that holds an opaque list": (\s_of_opaque_list(), auto sub (Target t) { return t.hl; }, {"a": (L,)}),
+    "hash += hash that holds an opaque list": (\s_of_opaque_list_plus(), auto sub (Target t) { return t.hl; },
+        {"a": (L,)}),
+    "hash += hash that holds an opaque hash": (\s_of_opaque_hash_plus(), auto sub (Target t) { return t.hh; },
         {"a": {"b": L}}),
     "global variable": (\s_global(), auto sub (Target t) { return gl; }, L),
     "element of a global variable": (\s_global_hash(), auto sub (Target t) { return gh; }, {"a": L}),
@@ -290,6 +445,8 @@ sub bad_list() { list<int> l = (); l = new Bad(); }
 sub bad_push() { list<list<int>> l = (); push l, new Bad(); }
 sub bad_plus() { list<list<int>> l = (); l += (new Bad(),); }
 sub bad_hash_plus() { hash<string, list<int>> h = {}; h += {"a": new Bad()}; }
+sub bad_nested() { hash<string, hash<string, list<int>>> h = {}; h = {"a": {"b": new Bad()}}; }
+sub bad_push_nested() { list<hash<string, list<int>>> l = (); push l, {"a": new Bad()}; }
 sub bad_decl() { hash<Decl> d(); d.l = new Bad(); }
 sub bad_decl_plus() { hash<Decl> d(); d += {"l": new Bad()}; }
 
@@ -398,6 +555,24 @@ sub locks() {
         });
         check(f.key + ": stores into its own target", "ok", call(form, t, i));
         check(f.key + ": is read once then", 4, i.calls);
+    }
+
+    # an iterator is not taken for an element of a softlist type, nor a hash for a hashdecl with +=: the store is
+    # refused, changes nothing, and holds no lock
+    foreach hash<auto> f in ({
+        "softlists": (\s_softlist(), auto sub (Target t) { return t.sl; }, ()),
+        "push, softlists": (\s_softlist_push(), auto sub (Target t) { return t.sl; }, ()),
+        "hash of a hashdecl +=": (\s_decl_in_hash_plus(), auto sub (Target t) { return t.dh; }, {}),
+    }.pairIterator()) {
+        code form = f.value[0];
+        code read = f.value[1];
+        reset();
+        Target t();
+        It i();
+        check(f.key + ": refused", "RUNTIME-TYPE-ERROR", call(form, t, i));
+        check(f.key + ": unchanged", f.value[2], read(t));
+        check(f.key + ": the iterator is not read", 0, i.calls);
+        check(f.key + ": no lock is held", "ok", in_thread(sub () { t.l = (7,); }));
     }
 
     # an iterator that deletes the object written
@@ -510,6 +685,17 @@ sub locks() {
         check("shared hashes, hashdecl member", ("a", "b"), keys t.tree.a);
         t.tree += y;
         check("shared hashes, hashdecl +=", ("a", "b"), keys t.tree.b);
+        # a hash without the hashdecl is refused as the value of a hashdecl member: its members are not looked at
+        y = {"l": (1,)};
+        for (int i = 0; i < 50; ++i) {
+            y = {"a": y, "b": y};
+        }
+        check("shared hashes, list of a hashdecl", "RUNTIME-TYPE-ERROR",
+            call(sub (Target t, It i) { t.ls = (y,); }, t, new It()));
+        check("shared hashes, push", "RUNTIME-TYPE-ERROR", call(sub (Target t, It i) { push t.ls, y; }, t, new It()));
+        check("shared hashes, member +=", "RUNTIME-TYPE-ERROR",
+            call(sub (Target t, It i) { t.shared += {"a": y}; }, t, new It()));
+        check("shared hashes refused: the values stay", ((), NOTHING), (t.ls, t.shared.a));
         It i();
         t.tree.a = {"l": i};
         auto kept = t.tree.a;
@@ -533,6 +719,12 @@ sub locks() {
         check("description, list +=", description(\bad_plus()), description(sub () { t.ll += (new Bad(),); }));
         check("description, hash +=", description(\bad_hash_plus()),
             description(sub () { t.h += {"a": new Bad()}; }));
+        check("description, nested hash", description(\bad_nested()),
+            description(sub () { t.hh = {"a": {"b": new Bad()}}; }));
+        check("description, push of a hash", description(\bad_push_nested()),
+            description(sub () { push t.lh, {"a": new Bad()}; }));
+        check("wrong type in a nested hash: nothing is stored", {}, t.hh);
+        check("wrong type in a hash that is pushed: nothing is stored", (), t.lh);
         string desc = description(sub () { t.d.l = new Bad(); });
         check("description, hashdecl member", description(\bad_decl()), desc);
         check("description, name of the hashdecl", True, desc =~ /while assigning to hashdecl 'Decl'/);

@@ -540,8 +540,14 @@ public:
     //! returns the StoreCheck value of the type, which is computed and cached if it is not known; out of line and cold
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static signed char getStoreCheckIntern(const QoreTypeInfo* ti);
 
-    //! returns the StoreCheck value of \a ti; \a seen holds the types and hashdecls being walked
-    DLLLOCAL static signed char storeCheckWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen);
+    //! looks for getStoreCheckIntern() at the types that values inside a value of \a ti are stored with
+    /** @param ti the type
+        @param seen the types and hashdecls that were reached already
+        @param nested set to true if one of those types reads an iterator
+
+        @return true if one of the types, or \a ti itself, can bind a reference; the walk ends then
+    */
+    DLLLOCAL static bool storeCheckWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen, bool& nested);
 
     //! returns true if the check of \a n for a store into an lvalue of type \a ti would read an iterator (qore#9672)
     /** \a n is an object that is an iterator, or a list or hash that is not of the type \a ti and that holds one, and
@@ -549,6 +555,50 @@ public:
         no code and takes no lock.
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n);
+
+    //! returns false if storeReadsIterator() is false for \a n, found with less work; true if it has to be called
+    /** For the values that are stored normally, which hold no object where the type has a list: they are looked at in
+        place, and the types only once for each container.  Every store of a list or hash into a type with a
+        StoreCheckNestedIterator check pays this.  For a type with a softlist, or with more than one type for the value,
+        only the value is looked at (valueMayHoldIterator()).
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIterator(const QoreTypeInfo* ti, const QoreValue& n);
+
+    //! storeMayReadIterator() for all other types and values
+    /** @param depth the number of levels of containers to look at; true is returned for a value with more
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorIntern(const QoreTypeInfo* ti, const QoreValue& n,
+            unsigned depth);
+
+    //! storeMayReadIterator() for a hash whose members are stored into the hashdecl \a hd
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeMayReadIteratorHashDecl(const TypedHashDecl* hd,
+            const QoreHashNode& h, unsigned depth);
+
+    //! returns the hashdecl of a hashdecl type or of its or-nothing type, else nullptr
+    DLLLOCAL QORE_INTERN_NOINLINE static const TypedHashDecl* storeHashDecl(const QoreTypeInfo* ti);
+
+    //! returns false if \a n is no object and holds none at any depth, so that no store of it reads an iterator
+    /** @param entries the number of entries to look at, reduced by those looked at; true is returned for a value with
+        more, as a value can be stored without a look at its entries
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool valueMayHoldIterator(const QoreValue& n, unsigned& entries);
+
+    //! the number of entries that valueMayHoldIterator() looks at for one value
+    static constexpr unsigned StoreEntriesMax = 256;
+
+    //! the bits of the cached byte that says for which containers storeMayReadIterator() only looks for objects
+    /** For a list or hash whose only element or member type has a StoreCheckIterator check, such as the hash of a
+        hash<string, list<int>> type, or for the hash of a hashdecl whose members all have such a check or none: an
+        entry that is not an object cannot be read as an iterator there.
+    */
+    enum StoreEntriesMask : unsigned char {
+        StoreEntriesList = 1,
+        StoreEntriesHash = 2,
+        //! the members of the type's hashdecl were looked at: StoreEntriesHash is set if none can hold an iterator
+        StoreEntriesMembersKnown = 4,
+        //! an or-nothing type, for which no other bit is set
+        StoreEntriesOrNothing = 8,
+    };
 
     //! returns true if an operation that stores values into a container must check them before it changes it
     /** The check of a value can bind a reference (qore#7391), or would read an iterator (qore#9672): the operation
@@ -558,15 +608,17 @@ public:
         @param cti the type of the container: an operand of this type holds no value to convert
         @param operand the value stored
         @param merge true if the elements or members of \a operand are stored, false if it is stored itself
+        @param no_value true if the target is an lvalue with no value, for which += makes the container
     */
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool storeNeedsProbe(const QoreTypeInfo* ti, const QoreTypeInfo* cti,
-            const QoreValue& operand, bool merge) {
-        return getStoreCheck(ti) == StoreCheckPlain ? false : storeNeedsProbeIntern(ti, cti, operand, merge);
+            const QoreValue& operand, bool merge, bool no_value = false) {
+        return getStoreCheck(ti) == StoreCheckPlain ? false
+            : storeNeedsProbeIntern(ti, cti, operand, merge, no_value);
     }
 
     //! the part of storeNeedsProbe() for a type whose check can do something; out of line
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeNeedsProbeIntern(const QoreTypeInfo* ti, const QoreTypeInfo* cti,
-            const QoreValue& operand, bool merge);
+            const QoreValue& operand, bool merge, bool no_value);
 
     //! checks and converts \a n as the check of a store does, with no lvalue lock held (qore#9672)
     /** @param policy the lexical semantic policy of the store, or nullptr
@@ -2161,6 +2213,9 @@ private:
     //! what the check of a value for a store does that needs the lock of the target released: -1 = not known yet; see
     //! getStoreCheck()
     mutable std::atomic<signed char> store_check_cache {-1};
+    //! which containers of the type have entries of which only an iterator itself is read, as far as
+    //! known; see StoreEntriesMask
+    mutable std::atomic<unsigned char> store_entries_cache {0};
     //! for a builtin type: the index of its or-nothing type + 1, otherwise 0; see getBuiltinOrNothingIndex()
     mutable uint16_t builtin_or_nothing_index = 0;
     //! for a complex list type: its list<*T> type; see getOrNothingListType()

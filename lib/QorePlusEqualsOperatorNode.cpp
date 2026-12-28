@@ -255,7 +255,7 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
     }
     if ((((vt == NT_LIST || vt == NT_HASH) && qore_container_store_needs_probe(v.getValue(), *right_holder))
             || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::storeNeedsProbe(v.getTypeInfo(),
-                get_or_nothing_base_type(v.getTypeInfo()), *right_holder, true)))
+                get_or_nothing_base_type(v.getTypeInfo()), *right_holder, true, true)))
             && !right_holder->isNothing()) [[unlikely]] {
         LexicalSemanticPolicy policy;
         if constexpr (Lexical) {

@@ -23740,7 +23740,7 @@ int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
     }
     return ((vt == NT_LIST || vt == NT_HASH) && qore_container_store_needs_probe(lvh.getValue(), right))
         || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::storeNeedsProbe(lvh.getTypeInfo(),
-            get_or_nothing_base_type(lvh.getTypeInfo()), right, true));
+            get_or_nothing_base_type(lvh.getTypeInfo()), right, true, true));
 }
 
 // documented in QoreIRInterpreter.h

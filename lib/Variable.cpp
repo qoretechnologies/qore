@@ -7548,8 +7548,10 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
             // A type that can only convert an iterator to a list is checked there if the value can hold one (qore#9672)
             const signed char store_check = QoreTypeInfo::getStoreCheck(typeInfo);
             if (store_check != QoreTypeInfo::StoreCheckPlain
-                    && (store_check < 0 || store_check == QoreTypeInfo::StoreCheckBind || n.getType() == NT_OBJECT
-                        || store_check == QoreTypeInfo::StoreCheckNestedIterator)) [[unlikely]] {
+                    && (store_check == QoreTypeInfo::StoreCheckNestedIterator
+                        ? QoreTypeInfo::storeMayReadIterator(typeInfo, n)
+                        : (store_check < 0 || store_check == QoreTypeInfo::StoreCheckBind
+                            || n.getType() == NT_OBJECT))) [[unlikely]] {
                 int rc;
                 if constexpr (Lexical) {
                     rc = checkTypesMayBind<Lexical, Native>(n, desc, policy, weak_source, mode);
@@ -7949,7 +7951,7 @@ QORE_INTERN_COLD void LValueHelper::dropWriteBack() {
 }
 
 bool qore_container_store_needs_probe(const QoreValue& container, const QoreValue& operand) {
-    switch (container.getType()) {
+    switch (container.isPlainPointer() ? container.getPtr()->getType() : container.getType()) {
         case NT_LIST: {
             const qore_list_private* lp = qore_list_private::get(*container.get<const QoreListNode>());
             return lp->elementStoreNeedsProbe(operand, true);
@@ -7968,11 +7970,47 @@ bool qore_container_store_needs_probe(const QoreValue& container, const QoreValu
     }
 }
 
+//! returns the element type of the list that push and unshift make for an lvalue of the type \a vti with no value
+/** The operation assigns the lvalue an empty list (see QorePushOperatorNode), which a union converts to one of its list
+    types: found by converting an empty list in the same way.
+
+    @return nullptr if the list has no element type, or one that needs no check
+*/
+static const QoreTypeInfo* qore_list_push_nothing_element(const QoreTypeInfo* vti) {
+    if (const QoreTypeInfo* eti = QoreTypeInfo::getReturnComplexListOrNothing(vti)) {
+        return eti;
+    }
+    if (QoreTypeInfo::getStoreCheckIntern(vti) == QoreTypeInfo::StoreCheckPlain) {
+        return nullptr;
+    }
+    // the operation raises the exception if the type takes no list
+    ExceptionSink check_xsink;
+    ValueHolder list(new QoreListNode(static_cast<const QoreTypeInfo*>(nullptr)), &check_xsink);
+    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", *list, &check_xsink);
+    const QoreTypeInfo* cti = !check_xsink && list->getType() == NT_LIST
+        ? qore_list_private::get(*list->get<const QoreListNode>())->complexTypeInfo.get()
+        : nullptr;
+    check_xsink.clear();
+    return cti ? QoreTypeInfo::getUniqueReturnComplexList(cti) : nullptr;
+}
+
 QORE_INTERN_NOINLINE bool qore_list_push_nothing_needs_probe(const LValueHelper& lvh, const QoreValue& operand) {
     // see QorePushOperatorNode: an "auto" lvalue is given a list of "auto" elements, which binds nothing
     const QoreTypeInfo* vti = lvh.getTypeInfo();
-    return vti != autoTypeInfo && QoreTypeInfo::parseAcceptsReturns(vti, NT_LIST)
-        && QoreTypeInfo::storeNeedsProbe(QoreTypeInfo::getReturnComplexListOrNothing(vti),
+    if (vti == autoTypeInfo) {
+        return false;
+    }
+    if (QoreTypeInfo::getStoreCheckIntern(vti) != QoreTypeInfo::StoreCheckBind) {
+        // most values hold no object: no need to find the type of the elements
+        unsigned entries = QoreTypeInfo::StoreEntriesMax;
+        if (!QoreTypeInfo::valueMayHoldIterator(operand, entries)) {
+            return false;
+        }
+    }
+    if (!QoreTypeInfo::parseAcceptsReturns(vti, NT_LIST)) {
+        return false;
+    }
+    return QoreTypeInfo::storeNeedsProbe(qore_list_push_nothing_element(vti),
             get_or_nothing_base_type(vti), operand, false);
 }
 
@@ -8088,7 +8126,8 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
             // the operation stores the default value of the lvalue's type first (+=), or an empty list (push,
             // unshift)
             const QoreTypeInfo* ti = lvh.getTypeInfo();
-            if ((list_elem = QoreTypeInfo::getReturnComplexListOrNothing(ti))) {
+            if ((list_elem = merge ? QoreTypeInfo::getReturnComplexListOrNothing(ti)
+                    : qore_list_push_nothing_element(ti))) {
                 is_list = true;
             } else if ((hd = QoreTypeInfo::getUniqueReturnHashDecl(get_or_nothing_base_type(ti)))) {
                 is_hash = true;
