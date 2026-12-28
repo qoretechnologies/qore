@@ -523,7 +523,7 @@ public class HttpWebSocketReceiveLimitTest inherits QUnit::Test {
             stopped = new Counter(1);
             call_function("dbg_http_hold_at", "ws-receive-stopped", stopped, new Counter(0));
         }
-        on_exit if (stopped) {
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
             call_function("dbg_http_hold_clear");
         }
         BusyHandler h();
