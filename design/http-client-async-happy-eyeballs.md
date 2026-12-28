@@ -88,6 +88,13 @@ background race keeps its count across each watch it submits again).
   call is counted in `in_flight`, so `closeAll()` and the destructor wait for it.
 - **Closed.**  `closeAll()` ends every race with `HTTPCLIENT-SHUTDOWN` under `async_race_lock`, and then waits for
   `in_flight`; the race's pending watch is cancelled with the manager's owner id.
+  A step that has not begun is not waited for, and its watch is dropped (`dropRaceWatches()`), where the step may
+  never run: on a callback worker and in a task of the I/O controller, and when
+  `AsyncIoController::callbacksDiscarded()` is true.  That is so while the module's Program is deleted, and already
+  from the time that the module cleanup has closed the Programs of all modules to other threads: a watch that
+  completes by itself then has no step, as its callback worker cannot enter the module's Program, and the manager is
+  deleted with the data of the module that holds it, before the HttpClientIo module's own Program is.  A user's thread
+  waits for the step otherwise.
 
 ## The outcome of a candidate
 

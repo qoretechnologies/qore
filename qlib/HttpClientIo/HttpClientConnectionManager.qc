@@ -4698,6 +4698,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         A callback worker of the I/O controller that calls it, or that releases the last reference to the manager, does
         not wait for other work that needs a callback worker: the steps of races that have not begun are dropped, as
         the races have ended, and the messages that a step passes to the logger on another worker are not waited for.
+        A task of the I/O controller (@ref Qore::AsyncIoController::submitTask() "AsyncIoController::submitTask()") that
+        calls it, and a manager that is deleted with the modules at the end of the process, do not wait for the steps of
+        races that have not begun either.
         Release a manager in a callback only if none of the following waits for that callback, as the callback worker
         then waits for the full time above, and other callbacks can be delayed:
         - a call of the manager in another thread whose first-connection callback or logger waits for a callback
@@ -4946,17 +4949,22 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # When this module's Program is deleted, at the end of the process, the controller cancels the Program's
         # operations and releases them without calling their onComplete(), and the release of one of them can delete the
         # manager here.  The steps of the watches of the races never run then, and the drain does not wait for them
-        # (qore#9091); the races were ended above.
+        # (qore#9091); the races were ended above.  The same holds from the time that the Programs of all modules are
+        # closed to other threads, before the first module's data is deleted: a watch that completes by itself then has
+        # no step, as its callback worker cannot enter this module's Program, and the manager can be deleted with the
+        # data of the module that holds it, before this module's Program is deleted.
         #
         # The steps of the watches need a callback worker.  A callback worker that closes the manager therefore does not
         # wait for a step that has not begun: if it is the only worker, or if all workers close managers, the step
         # cannot run before the wait ends.  The step has nothing left to do, as the races were ended above.  A step that
         # has begun on another worker is waited for until its work is done; it waits for nothing itself.
+        # A thread of the controller's task pool does not wait for a step that has not begun either: the end of the
+        # process does not wait for its task before it closes the Programs of the modules, so the step may never run.
         #
         # A request that waits for the candidates of its race, or for the poll operation of a request with a limit of its
         # own, is woken by a callback worker as well, so its wait is ended here; it leaves the manager then.
         bool on_worker = AsyncIoController::onCallbackWorker();
-        if (on_worker || AsyncIoController::callbacksDiscarded()) {
+        if (on_worker || AsyncIoController::onTaskWorker() || AsyncIoController::callbacksDiscarded()) {
             dropRaceWatches();
             race_waits.endAll();
         }

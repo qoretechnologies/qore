@@ -342,6 +342,9 @@ if (state == HttpClientConnectionState::Draining) {
       no longer waits for a connection race of the manager, also one that a request waits for, or for a request with
       the \c max_response_body_size option, whose end needs a callback worker; before, other callbacks could be blocked for up to the connect timeout plus 5 seconds
       (see @ref HttpClientIo::HttpClientConnectionManager::closeAll() "HttpClientConnectionManager::closeAll()")
+    - the end of a process no longer waits for a connection race of a manager that a module holds when the race's
+      notifier is signaled while the modules are deleted; before, it could wait for up to the connect timeout plus 5
+      seconds
 
     @subsection httpclientio_v1_40 Version 1.40
     - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
