@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.17
 %requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.7
+%requires AsyncSocketIo >= 3.8
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.23";
+    version = "2.24";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_24 Version 2.24
+    - an HTTP/2 or HTTP/3 connection is not closed by the idle timeout or for missed heartbeats while data from the
+      client waits unread, as the server is late; a part of a message counts as activity on every connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10351">issue 10351</a>)
 
     @section websockethandler_v2_23 Version 2.23
     - while the code of a connection is busy, the server receives only a bounded amount from the client, whose sending
@@ -3693,8 +3698,9 @@ class WebSocketStreamProcessor {
     #! Starts timer-driven heartbeat PINGs and idle-timeout enforcement for H2/H3 WebSocket streams
     /** Uses AsyncSocketIoController timers and sends a PING only when no
         inbound WebSocket frame has arrived within the heartbeat interval; when
-        \a idle_timeout_s is positive, the stream is closed if no inbound frame
-        arrives within that interval (reclaims resources held by idle clients).
+        \a idle_timeout_s is positive, the stream is closed if no inbound data
+        (also a part of a frame) arrives within that interval (reclaims
+        resources held by idle clients).
     */
     startHeartbeat(softint heartbeat_s, data heartbeat_msg, softint idle_timeout_s = 0) {
         AutoLock al(heartbeat_mutex);
@@ -3797,10 +3803,11 @@ class WebSocketStreamProcessor {
                 delay_ms = idle_delay_ms;
             }
         }
-        if (delay_ms < 1) {
-            delay_ms = 1;
-        }
+        armHeartbeatTimerLocked(delay_ms < 1 ? 1 : delay_ms);
+    }
 
+    #! Arms the timer of the heartbeat and of the idle timeout; no timer is armed
+    private armHeartbeatTimerLocked(int delay_ms) {
         int generation = heartbeat_generation;
         try {
             # the static API: no controller wrapper per frame (issue #6836)
@@ -3848,6 +3855,50 @@ class WebSocketStreamProcessor {
         };
     }
 
+    #! Returns the time until the next look if the client may have sent data that is not processed yet
+    /** Asked only if the stream would be ended as idle, or a PING be counted as missed: the last frame that was
+        processed does not say what has arrived since.
+
+        @param generation the number of the timer that has fired
+        @param ctx the context of the stream
+        @param now the time in milliseconds for which the timer decides
+        @param active set to @ref True if the client has sent data since the last PING or for the idle timeout
+
+        @return the time in milliseconds; @ref nothing if the clock decides: nothing is due, or the client has sent
+        nothing for the time
+    */
+    private *int getIdleCheckDelay(int generation, *AsyncSocketIo::AbstractStreamContext ctx, int now,
+            reference<bool> active) {
+        if (!ctx) {
+            return;
+        }
+        int since_ms;
+        int period_ms;
+        {
+            AutoLock al(heartbeat_mutex);
+            if (generation != heartbeat_generation || closed) {
+                return;
+            }
+            if (idle_timeout_s > 0 && (now - last_recv_ms) >= (idle_timeout_s * 1000)) {
+                since_ms = last_recv_ms;
+                period_ms = idle_timeout_s * 1000;
+            } else if (heartbeat_s > 0 && last_ping_ms && last_recv_ms < last_ping_ms
+                    && (now - last_ping_ms) >= (heartbeat_s * 1000)) {
+                since_ms = last_ping_ms;
+                period_ms = heartbeat_s * 1000;
+            } else {
+                return;
+            }
+        }
+        *bool idle = ctx.isIdle(since_ms * 1000, period_ms * 1000);
+        if (idle) {
+            return;
+        }
+        active = exists idle;
+        # a tenth of the time for each answer that is not "idle"
+        return min(period_ms / 10, 1000);
+    }
+
     #! The timer of the heartbeat and of the idle timeout: sends a PING, ends the stream, or arms the timer again
     /** The stream ends if the client has sent nothing for the idle timeout, or if it has missed
         @ref MaxMissedHeartbeats PINGs in a row.  A PING that is not sent, as the send buffer of the stream is full,
@@ -3877,6 +3928,16 @@ class WebSocketStreamProcessor {
         bool unread = ctx && ctx.hasUnreadFrames();
         # True if the check counted the client as active for the frames that wait
         bool counted_unread;
+        # data that the connection has not read yet is no idle time (qore#10351): asked before the lock is taken, as the
+        # call can wake the connection; one time for both, or a time that ends in between would not be asked about
+        int now = clock_get_monotonic_us() / 1000;
+        bool active = False;
+        # not asked about while frames wait: the client counts as active then
+        *int check_ms = unread ? NOTHING : getIdleCheckDelay(generation, ctx, now, \active);
+        if (!unread && !exists check_ms) {
+            # frames can have been decoded since the first question; the clock decides only if there are none
+            unread = ctx && ctx.hasUnreadFrames();
+        }
 
         {
             AutoLock al(heartbeat_mutex);
@@ -3885,13 +3946,20 @@ class WebSocketStreamProcessor {
             }
             remove heartbeat_timer_id;
 
-            int now = clock_get_monotonic_us() / 1000;
             if (unread) {
                 last_recv_ms = now;
                 missed_heartbeats = 0;
                 counted_unread = True;
+            } else if (exists check_ms) {
+                # neither idle nor a missed PING, as far as is known: looked at again a little later
+                if (active) {
+                    missed_heartbeats = 0;
+                }
+                armHeartbeatTimerLocked(check_ms);
+                return;
             }
-            # idle timeout takes precedence: close the stream when no inbound frame has arrived within the interval
+
+            # idle timeout takes precedence: close the stream when no inbound data has arrived within the interval
             if (idle_timeout_s > 0 && (now - last_recv_ms) >= (idle_timeout_s * 1000)) {
                 close_idle = True;
             } else if (heartbeat_s > 0) {
@@ -3913,7 +3981,7 @@ class WebSocketStreamProcessor {
                             && ++missed_heartbeats >= MaxMissedHeartbeats) {
                         close_dead = True;
                     } else {
-                        last_ping_ms = now;
+                        last_ping_ms = clock_get_monotonic_us() / 1000;
                         msg = heartbeat_msg;
                         send_ping = True;
                     }

@@ -47,6 +47,9 @@
 /** The time of the last data that was read says nothing about data that has arrived and was not read yet.  The code
     that checks a stream asks the connection's own thread for one more read pass, and that thread records when the
     socket had no more data: the stream is idle only if it had no data for the whole idle period before that time.
+
+    A client poll operation has its own; the server's operations use that of their socket, which the sockets of an
+    HTTP/3 listener's sessions share, as one thread reads them all (qore#10351).
 */
 class HttpClientIdleCheck {
 public:

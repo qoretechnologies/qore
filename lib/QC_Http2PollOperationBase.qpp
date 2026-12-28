@@ -581,6 +581,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
             poll_info = nullptr;
             return nullptr;
         }
+        qore_socket_object_private(sock).finishIdleReadPass(*poll_info);
         // Inner op needs more polling
         return poll_info.release();
     }
@@ -635,7 +636,9 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
 
         // Return POLLIN on the socket to wait for new data, and preserve any
         // readiness needed by the pending outbound flush.
-        return getSocketPollInfoHash(xsink, SOCK_POLLIN | flush_events);
+        poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN | flush_events);
+        qore_socket_object_private(sock).finishIdleReadPass(*poll_info);
+        return poll_info.release();
     }
 
     // not reached: a read that ended without its goal has closed the connection above
