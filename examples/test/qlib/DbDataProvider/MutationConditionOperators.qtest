@@ -152,6 +152,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             - \c k: the name of a column or a table, a mask or an option: no value
             - \c o: a number that is an option: no value
             - \c f: free text, such as a pattern: not checked on purpose
+            - \c p: a regex pattern: an empty pattern is refused with \c WHERE-ERROR (qore#10161)
             - \c x: an argument of an operator that is given by its name; see the function for that operator
             - \c -: the operator cannot be used in a where clause, or only in the join of a subquery, which is not
               checked
@@ -160,7 +161,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             # DataProvider
             "dp_make_op": "kxo", "dp_op_between": "cc", "dp_op_eq": "c", "dp_op_ge": "c", "dp_op_gt": "c",
             "dp_op_in": "c", "dp_op_le": "c", "dp_op_like": "f", "dp_op_lt": "c", "dp_op_ne": "c", "dp_op_not": "n",
-            "dp_op_regex": "f",
+            "dp_op_regex": "p",
             # SqlUtil
             "make_op": "kx", "op_between": "cc", "op_ceq": "k", "op_cge": "k", "op_cgt": "k", "op_cle": "k",
             "op_clt": "k", "op_cne": "k", "op_eq": "c", "op_ge": "c", "op_gt": "c", "op_in": "c", "op_in_select": "kt",
@@ -213,6 +214,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             - \c i: evaluated for each item of the source: checked with the fields of the items
             - \c t: a query with a condition: checked with the columns of the table of the query
             - \c f: a pattern or an element of a list, and the text that it is looked for in: not checked on purpose
+            - \c p: a regex pattern: an empty pattern is refused with \c WHERE-ERROR (qore#10161)
             - \c v: a value or an option for a result that is not known here: not checked
         */
         const hash<string, string> ExpressionArgs = {
@@ -221,12 +223,13 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             DP_OP_ABSOLUTE_EQ: "cc", DP_OP_ABSOLUTE_NE: "cc", DP_SEARCH_OP_BETWEEN: "ccc", DP_OP_RANGE: "ccc",
             SOQL_OP_NOT_IN: "cc",
             DP_OP_AND: "n", DP_OP_OR: "n", DP_SEARCH_OP_NOT: "n", OP_IN_SELECT: "vvt",
+            DP_SEARCH_OP_REGEX: "vp", DP_OP_REGEX_MATCH: "vp", DP_OP_REGEX_NMATCH: "vp",
             DP_FUNC_COUNT_IF: "li", DP_OP_MAP: "ili", DP_OP_SELECT: "li", DP_OP_FIRST: "il", DP_OP_ANY: "il",
             DP_OP_ALL: "il", DP_OP_COUNT: "il", DP_OP_TAKEWHILE: "il", DP_OP_TAKEUNTIL: "il", DP_OP_HASH_MAP: "iili",
             DP_FUNC_LIST_WILDCARD: "li", DP_FUNC_HASH_WILDCARD: "li",
         } + (map {$1: "f"}, (DP_OP_STARTS_WITH, DP_OP_ENDS_WITH, DP_OP_CONTAINS, DP_OP_CONTAINS_ANY,
-            DP_OP_LIST_CONTAINS, DP_OP_LIST_CONTAINS_ANY, OP_LIKE, DP_SEARCH_OP_REGEX, DP_OP_REGEX_MATCH,
-            DP_OP_REGEX_NMATCH, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES, "startsWith", "endsWith", "not like")
+            DP_OP_LIST_CONTAINS, DP_OP_LIST_CONTAINS_ANY, OP_LIKE,
+            SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES, "startsWith", "endsWith", "not like")
         ) + (map {$1: "v"}, ("sum", "avg", "min", "max", "distinct", "sort", "group_by", "greatest", "least", "median",
             "flatten", "min_by", "max_by", "percentile", "has-value", "+", "-", "*", "/", "ternary", "findIn",
             "regex-subst", "replace", "unaccent", "lwr", "upr", "join", "size", "length", "width", "encoding", "substr",
@@ -375,6 +378,8 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
                     case "o": args += 1; break;
                     # an empty pattern is not checked
                     case "f": args += exists pos && i == pos ? "" : "a"; break;
+                    # an empty regex pattern is refused with WHERE-ERROR
+                    case "p": args += exists pos && i == pos ? "" : "a"; break;
                     default: args += name =~ /_date$/ ? "Y" : "s"; break;
                 }
             }
@@ -386,7 +391,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             hash<auto> cond = name =~ /wop_or$/ ? op : {"i": op};
             return isRefused(sub () {
                 check(cond);
-            });
+            }, exists pos && codes.substr(pos, 1) == "p");
         };
         assertFalse(refused(5), name + ": valid values");
         int rv = 0;
@@ -394,7 +399,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
             string c = codes.substr(i, 1);
             # the subquery needs a table; see sqlTest()
             if (c != "t") {
-                assertEq(c == "c" || c == "n", refused("", i), sprintf("%s: argument %d", name, i + 1));
+                assertEq(c == "c" || c == "n" || c == "p", refused("", i), sprintf("%s: argument %d", name, i + 1));
                 ++rv;
             }
         }
@@ -471,7 +476,7 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
                 return isRefused(sub () {
                     AbstractDataProvider::checkMutationExpressionValues(dp.fields,
                         <DataProviderExpression>{"exp": op, "args": args});
-                });
+                }, getCode(codes, pos) == "p");
             };
             foreach int pos in (xrange(0, size)) {
                 string label = sprintf("%s: argument %d", op, pos + 1);
@@ -486,7 +491,8 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
                     assertFalse(refused(record_cond, pos, "infos"), label + ": the record is not used for a hash");
                 }
                 if (pos) {
-                    assertEq(getCode(codes, pos) == "c", refused("", pos), label + ": empty text");
+                    string c = getCode(codes, pos);
+                    assertEq(c == "c" || c == "p", refused("", pos), label + ": empty text");
                 }
             }
         }
@@ -741,11 +747,14 @@ public class MutationConditionOperatorsTest inherits QUnit::Test {
     }
 
     #! returns True if the call refuses an empty text; other errors are not expected
-    private bool isRefused(code call) {
+    private bool isRefused(code call, bool allow_where_error = False) {
         try {
             call();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "FIELD-VALUE-ERROR" || ex.desc =~ /FIELD-VALUE-ERROR/) {
+                return True;
+            }
+            if (allow_where_error && (ex.err == "WHERE-ERROR" || ex.desc =~ /WHERE-ERROR/)) {
                 return True;
             }
             rethrow;
