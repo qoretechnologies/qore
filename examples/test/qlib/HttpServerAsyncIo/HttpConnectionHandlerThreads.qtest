@@ -1306,7 +1306,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         assertEq(1, gate.getPortCount(), "the test uses one connection");
         list<string> warnings = recorder.getWarnings();
         assertEq(1, warnings.size(), "a client cannot flood the log");
-        assertRegex("^WARN: connection .* has 4 requests in their handlers: its next requests wait", warnings[0]);
+        assertRegex("^WARN: connection .* uses 4 handler threads: its next requests wait", warnings[0]);
     }
 
     #! There is one message for a connection, also after the time in which no connection makes another one

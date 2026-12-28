@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.20";
+    version = "1.21";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -230,6 +230,12 @@ module HttpServerAsyncIo {
     - A request above the limit waits, and is handled when another request of the connection ends; the requests get the
       free places in the order in which they arrived.  No error is sent.  A request whose stream the client ends while
       it waits is not handled.
+    - A WebSocket counts while messages of its client are processed, also after the end of its stream.  Its messages
+      never wait for a place, so that WebSockets can take the connection above the limit, by one thread for each
+      WebSocket that was open; requests then wait until the number is below the limit again, but one request at a time
+      is handled in any case, unless it opens a WebSocket.  The threads that report the end of a WebSocket to its
+      handler are not counted.
+    - A WebSocket keeps its thread while messages of its client wait.
     - When the server stops, the requests that wait are still started until the drain ends (see
       @ref HttpServer::HttpServer::stop()).  The stream of one that is not handled is then reset with
       \c REFUSED_STREAM (HTTP/2) or \c H3_REQUEST_REJECTED (HTTP/3), which tells the client that it can send the
@@ -257,10 +263,15 @@ module HttpServerAsyncIo {
 
     @par All connections together
     The limit is one for each connection.  The option \c max_handler_threads limits the threads of all connections;
-    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread.  It does
-    not limit the threads that read the bodies of answers.
+    set \c max_connection_handler_threads to a lower value than that, or one connection can take every thread; its
+    WebSockets can take it above the limit.  It does not limit the threads that read the bodies of answers.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_21 Version 1.21
+    - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::submitStreamMessages() "submitStreamMessages()", with
+      which the server has the messages of an HTTP/2 or HTTP/3 WebSocket processed on the handler pool; they count
+      among the handler threads of their connection (see @ref httpserverasyncio_connection_threads)
 
     @subsection httpserverasyncio_v1_20 Version 1.20
     - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a

@@ -1,0 +1,934 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket messages of HTTP/2 and HTTP/3 connections on the threads of the handler pool
+/*  WebSocketMessageThreads.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    Checks the threads that process the messages of several WebSockets on one HTTP/2 or HTTP/3 connection: their
+    number, their place among the handler threads of the connection, and the end of a WebSocket whose messages cannot
+    be processed.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires reflection
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketMessageThreadsTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 60s;
+
+#! the limit of the handler threads of a connection
+const Limit = 2;
+
+#! the idle timeout of the WebSockets in seconds
+const IdleTimeout = 1;
+
+#! the client of a stream resource
+typedef StreamHandle = HttpClientIo::HttpClientStreamHandle;
+
+#! holds messages that start with "hold", and answers the others
+class ThreadConnection inherits WebSocketConnection {
+    public {
+        ThreadHandler th;
+        string name;
+    }
+
+    constructor(ThreadHandler handler, string name) : WebSocketConnection(handler) {
+        th = handler;
+        self.name = name;
+    }
+
+    registered() {
+        th.registered_queue.push(self);
+    }
+
+    gotMessage(string msg) {
+        th.messages.push(name + ":" + msg);
+        if (msg.startsWith("hold")) {
+            th.getGate(name).get(HangGuard);
+        } else if (msg == "stop-server") {
+            th.server.stop();
+        } else if (msg == "stop-listener") {
+            th.server.stopListenerID(th.listener_id);
+        } else if (msg != "quiet") {
+            send("ECHO:" + msg);
+        }
+        th.returned.push(name + ":" + msg);
+    }
+
+    connectionClosed() {
+        th.closed.push(name);
+    }
+}
+
+class ThreadHandler inherits WebSocketHandler {
+    public {
+        Queue registered_queue();
+        Queue messages();
+        Queue returned();
+        Queue closed();
+        #! the debug messages of the handler and the threads in which it was called
+        Queue debug_log();
+        HttpServer server;
+        int listener_id;
+    }
+
+    private {
+        Mutex gate_lock();
+        hash<string, Queue> gates;
+    }
+
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts + {"heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new ThreadConnection(self, hdr.path.split("/").last());
+    }
+
+    logDebug(string fmt) {
+        debug_log.push({"msg": vsprintf(fmt, argv), "tid": gettid()});
+    }
+
+    Queue getGate(string name) {
+        AutoLock al(gate_lock);
+        return gates{name} ?? (gates{name} = new Queue());
+    }
+}
+
+#! holds requests for a path that ends with "hold"
+class PlainHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue held();
+        Queue gate();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path.endsWith("hold")) {
+            held.push(True);
+            gate.get(HangGuard);
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! The dispatch context of this target cannot be saved
+class NoContextTarget inherits HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{};
+    }
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    auto saveDispatchContext() {
+        throw "TEST-CONTEXT-ERROR", "the dispatch context cannot be saved";
+    }
+}
+
+#! Fails submissions to the handler pool, and gives the test the state of the limit
+class ThreadController inherits HttpAsyncSocketIoController {
+    public {
+        bool fail_before = False;
+        #! the task of the next submission cannot save the context of its target
+        bool fail_context = False;
+        #! called after the next submission, which fails then
+        *code<nothing()> fail_after;
+        #! the submissions that have begun and have not returned
+        Counter submitting();
+        #! the tasks that have not ended, also those that wait for a thread, which the pool does not count as active
+        Counter tasks();
+    }
+
+    private {
+        *NoContextTarget no_context;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, *hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        if (fail_context) {
+            fail_context = False;
+            # held until the task has ended
+            no_context = new NoContextTarget();
+            HttpAsyncSocketIoController::submitToHandlerPool(no_context, remove body);
+            return;
+        }
+        if (fail_before) {
+            fail_before = False;
+            throw "TEST-ERROR", "the task cannot be submitted";
+        }
+        # taken first: the task can run, and the test can go on, before this submission returns
+        *code<nothing()> fail = remove fail_after;
+        {
+            submitting.inc();
+            on_exit submitting.dec();
+            submitTask(target, remove body);
+        }
+        if (fail) {
+            fail();
+            throw "TEST-ERROR", "the submission fails after the task was submitted";
+        }
+    }
+
+    private submitTask(HttpAsyncTarget target, code<nothing()> body) {
+        tasks.inc();
+        on_error tasks.dec();
+        Counter c = tasks;
+        code<nothing()> task = remove body;
+        HttpAsyncSocketIoController::submitToHandlerPool(target, sub () {
+            on_exit c.dec();
+            # released before the task counts as ended
+            code<nothing()> call = remove task;
+            call();
+        });
+    }
+
+    #! Waits until all submissions have returned and all their tasks have ended
+    waitIdle() {
+        if (submitting.waitForZero(HangGuard) || tasks.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "the handler pool does not become idle";
+        }
+        handler_pool.active.waitForZero();
+    }
+
+    Counter getActive() {
+        return handler_pool.active;
+    }
+
+    #! Returns the number of places that are taken and of requests that wait
+    list<int> getPlaces() {
+        object places = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember("places")
+            .getValue(self);
+        hash<auto> h = places.getCounts();
+        return ((foldl $1 + $2, h.taken.iterator()) ?? 0, (foldl $1 + $2, h.waiting.iterator()) ?? 0);
+    }
+}
+
+class ThreadServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, *hash<auto> ctrl_opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new ThreadController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger, ctrl_opts);
+        asyncIo.start();
+    }
+
+    ThreadController getController() {
+        return cast<ThreadController>(asyncIo);
+    }
+}
+
+class WebSocketMessageThreadsTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        *ThreadServer server;
+        ThreadController ctrl;
+        ThreadHandler handler;
+        PlainHandler plain;
+        int port;
+        string protocol;
+        HttpClientIo::HttpClientConnectionManager mgr;
+        #! the requests that wait, in debug builds
+        Queue events;
+        #! the threads that no longer count for the connection, in debug builds
+        Queue releases;
+    }
+
+    constructor() : Test("WebSocketMessageThreadsTest", "1.0") {
+        foreach string p in ("h2", "h3") {
+            addTestCase(p + ": more busy WebSockets on a connection than the limit", \run(), (p, \busyTest()));
+            addTestCase(p + ": requests wait for the messages of WebSockets above the limit", \run(),
+                (p, \requestWaitsTest()));
+            addTestCase(p + ": a WebSocket that ends while a message is processed keeps its thread", \run(),
+                (p, \endedTest()));
+            addTestCase(p + ": no limit", \run(), (p, \noLimitTest(), {"max_connection_handler_threads": 0}));
+            addTestCase(p + ": the pool takes no message", \run(), (p, \refusedTest()));
+            addTestCase(p + ": the submission fails after a thread has taken the message", \run(),
+                (p, \failedLateTest()));
+            addTestCase(p + ": the submission fails while its message waits for a thread", \run(),
+                (p, \failedWaitingTest(), NOTHING, {"max_handler_threads": 1}));
+            addTestCase(p + ": the pool takes no end of a WebSocket", \run(), (p, \refusedEndTest()));
+            addTestCase(p + ": the server stops while messages wait for a thread", \run(),
+                (p, \stopTest(), NOTHING, {"max_handler_threads": 1}));
+            addTestCase(p + ": a message stops the server", \run(), (p, \stopInMessageTest()));
+            addTestCase(p + ": a message stops its listener with the only thread", \run(),
+                (p, \stopListenerTest(), NOTHING, {"max_handler_threads": 1}));
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                addTestCase(p + ": a message stops its listener, which is deleted meanwhile", \run(),
+                    (p, \deletedListenerTest(), NOTHING, {"max_handler_threads": 1}));
+            }
+            addTestCase(p + ": the answer to the close frame of the server waits for a thread", \run(),
+                (p, \serverCloseTest(), NOTHING, {"max_handler_threads": 1}, {"close_timeout": 3s}));
+            addTestCase(p + ": the answer to the close frame of the server waits for a slow message", \run(),
+                (p, \busyCloseTest(), NOTHING, NOTHING, {"close_timeout": 3s}));
+            addTestCase(p + ": a part of a frame is no data that waits for a thread", \run(),
+                (p, \partIdleTest(), NOTHING, {"max_handler_threads": 1},
+                {"idle_timeout": 1, "close_timeout": 1s}));
+            addTestCase(p + ": one request at a time starts if only messages have the threads", \run(),
+                (p, \requestPassesTest()));
+            addTestCase(p + ": a message that waits for a thread is no idle time", \run(),
+                (p, \idleTest(), NOTHING, {"max_handler_threads": 1}, {"idle_timeout": IdleTimeout}));
+            addTestCase(p + ": the answer to a close frame waits for a thread", \run(),
+                (p, \closeTest(), NOTHING, {"max_handler_threads": 1}));
+            addTestCase(p + ": the Program of the handler is deleted", \run(), (p, \deletedProgramTest()));
+            addTestCase(p + ": the Program of the handler is deleted when a WebSocket ends", \run(),
+                (p, \deletedProgramAtEndTest()));
+            addTestCase(p + ": the task of a message cannot run normally", \run(), (p, \contextTest()));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("ws-message-threads", m_options.verbose > 2
+            ? LoggerLevel::getLevelDebug()
+            : LoggerLevel::getLevelOff());
+        logger.addAppender(new StdoutAppender());
+    }
+
+    private run(string protocol, code<nothing()> test, *hash<auto> opts, *hash<auto> ctrl_opts,
+            *hash<auto> handler_opts) {
+        self.protocol = protocol;
+        hash<HttpServerOptionInfo> o = cast<hash<HttpServerOptionInfo>>({
+            "logger": logger,
+            "max_connection_handler_threads": Limit,
+        } + opts);
+        server = new ThreadServer(o, {"max_connection_handler_threads": Limit} + opts + ctrl_opts);
+        on_exit {
+            if (server) {
+                server.stop();
+                delete server;
+            }
+        }
+        ctrl = server.getController();
+        handler = new ThreadHandler({"logger": logger} + handler_opts);
+        handler.server = server;
+        server.setDefaultHandler("ws", handler);
+        plain = new PlainHandler();
+        server.setHandler("plain", "/plain", NOTHING, plain);
+        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        });
+        port = info.port;
+        handler.listener_id = info.id;
+        server.waitForAsyncIo();
+        events = new Queue();
+        releases = new Queue();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            Queue q = events;
+            Queue r = releases;
+            HttpAsyncSocketIoController::dbgSetRequestPlaceHook(sub (string event, string conn, int taken, int waiting) {
+                if (event == "ready") {
+                    q.push(True);
+                } else if (event == "release") {
+                    r.push(True);
+                }
+            });
+        }
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+            HttpAsyncSocketIoController::dbgSetRequestPlaceHook();
+        }
+        mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        test();
+    }
+
+    #! Opens a WebSocket on the connection
+    private StreamHandle open(string name) {
+        StreamHandle s = startOpen(name);
+        finishOpen(s, name);
+        return s;
+    }
+
+    private StreamHandle startOpen(string name) {
+        StreamHandle s = mgr.acquireStream(sprintf("https://127.0.0.1:%d/%s", port, name));
+        s.startStreaming("CONNECT", "/" + name, {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        return s;
+    }
+
+    private finishOpen(StreamHandle s, string name) {
+        assertEq(200, s.readData(HangGuard).status_code, "status of the handshake");
+        assertEq(name, handler.registered_queue.get(HangGuard).name);
+        # the setup has ended when a message is answered
+        echo(s, name, "setup");
+    }
+
+    private sendText(StreamHandle s, string msg) {
+        s.sendData(ws_encode_message(msg, WSOP_Text, True));
+    }
+
+    private echo(StreamHandle s, string name, string msg) {
+        sendText(s, msg);
+        assertEq("ECHO:" + msg, readFrame(s).msg);
+        assertEq(name + ":" + msg, handler.messages.get(HangGuard));
+        assertEq(name + ":" + msg, handler.returned.get(HangGuard));
+    }
+
+    #! Reads the next WebSocket frame of the stream
+    private hash<auto> readFrame(StreamHandle s) {
+        binary b = binary();
+        while (!b.size()) {
+            auto d = s.readData(HangGuard);
+            if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.err))) {
+                throw "TEST-ERROR", sprintf("the stream has ended: %y", d);
+            }
+            b = d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
+        }
+        return ws_parse_frame(b);
+    }
+
+    #! Opens WebSockets and sends a message on each that is held
+    private hash<string, StreamHandle> hold(int n) {
+        # all are open before the first one is busy
+        hash<string, StreamHandle> rv = map {"ws" + $1: open("ws" + $1)}, xrange(n);
+        ctrl.waitIdle();
+        releases.clear();
+        map sendText($1, "hold"), rv.iterator();
+        list<string> l = map handler.messages.get(HangGuard), xrange(n);
+        assertEq((map $1 + ":hold", keys rv), sort(l), "each WebSocket has a thread for its message");
+        assertEq(n, ctrl.getActive().getCount(), "the threads of the handler pool process the messages");
+        return rv;
+    }
+
+    #! Ends the messages that are held
+    private release(softlist<string> names) {
+        map handler.getGate($1).push(True), names;
+    }
+
+    private waitReturned(softlist<string> names) {
+        list<string> l = map handler.returned.get(HangGuard), names;
+        assertEq(sort(map $1 + ":hold", names), sort(l), "the messages have been processed");
+    }
+
+    #! Sends a request on the connection; the queue gets the status of the answer
+    private Queue request(string path = "/plain") {
+        Queue rv();
+        background sub () {
+            try {
+                rv.push(mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", path).status_code);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(ex.err);
+            }
+        }();
+        return rv;
+    }
+
+    private busyTest() {
+        hash<string, StreamHandle> h = hold(Limit + 2);
+        assertEq((Limit + 2, 0), ctrl.getPlaces(), "each thread counts for the connection");
+        map sendText($1, "second"), h.iterator();
+        map release($1), keys h;
+        foreach hash<auto> i in (h.pairIterator()) {
+            assertEq("ECHO:second", readFrame(i.value).msg, "the next message follows");
+        }
+        list<string> l = map handler.messages.get(HangGuard), keys h;
+        assertEq((map $1 + ":second", keys h), sort(l));
+        ctrl.waitIdle();
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+        map $1.cancel(), h.iterator();
+    }
+
+    private requestWaitsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for the hook of the requests that wait");
+        }
+        hash<string, StreamHandle> h = hold(Limit + 1);
+        Queue first = request("/plain/hold");
+        assertTrue(plain.held.get(HangGuard), "the only request starts");
+        Queue answer = request();
+        assertTrue(events.get(HangGuard), "the next request waits");
+        assertEq((Limit + 2, 1), ctrl.getPlaces());
+        # the WebSocket that is not busy any more has a message processed although the limit is reached
+        release("ws0");
+        waitReturned("ws0");
+        assertTrue(releases.get(HangGuard));
+        echo(h.ws0, "ws0", "more");
+        assertTrue(releases.get(HangGuard));
+        assertEq((Limit + 1, 1), ctrl.getPlaces(), "the limit is still reached");
+        assertEq(0, answer.size(), "the request waits still");
+        release("ws1");
+        waitReturned("ws1");
+        release("ws2");
+        assertEq(200, answer.get(HangGuard), "the request gets the place of the last message");
+        assertEq(0, first.size());
+        waitReturned("ws2");
+        plain.gate.push(True);
+        assertEq(200, first.get(HangGuard));
+        ctrl.waitIdle();
+        assertEq((0, 0), ctrl.getPlaces());
+        map $1.cancel(), h.iterator();
+    }
+
+    private requestPassesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for the hook of the requests that wait");
+        }
+        hash<string, StreamHandle> h = hold(Limit + 1);
+        # a new WebSocket could take one more thread for its messages
+        StreamHandle next = startOpen("next");
+        assertTrue(events.get(HangGuard), "the request for a WebSocket waits");
+        assertEq(200, request().get(HangGuard), "a request that arrives later does not wait");
+        assertTrue(releases.get(HangGuard));
+        Queue first = request("/plain/hold");
+        assertTrue(plain.held.get(HangGuard), "the next one starts too");
+        Queue second = request();
+        assertTrue(events.get(HangGuard), "only one at a time starts");
+        assertEq((Limit + 2, 2), ctrl.getPlaces());
+        plain.gate.push(True);
+        assertEq(200, first.get(HangGuard));
+        assertEq(200, second.get(HangGuard), "it follows, before the request for the WebSocket");
+        assertEq(0, handler.registered_queue.size(), "the request for the WebSocket waits still");
+        release(("ws0", "ws1"));
+        waitReturned(("ws0", "ws1"));
+        finishOpen(next, "next");
+        release("ws2");
+        waitReturned("ws2");
+        ctrl.waitIdle();
+        assertEq((0, 0), ctrl.getPlaces());
+        next.cancel();
+        map $1.cancel(), h.iterator();
+    }
+
+    #! Lets a request have the only thread of the handler pool
+    private Queue holdPool() {
+        ctrl.waitIdle();
+        Queue rv = request("/plain/hold");
+        assertTrue(plain.held.get(HangGuard));
+        return rv;
+    }
+
+    private idleTest() {
+        StreamHandle s = open("ws");
+        Queue answer = holdPool();
+        sendText(s, "late");
+        # the time is what is tested: the message waits for longer than the idle timeout
+        usleep(IdleTimeout * 2500ms);
+        assertEq((0, 0), (handler.messages.size(), handler.closed.size()), "the message waits");
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        assertEq("ECHO:late", readFrame(s).msg, "the WebSocket was not closed");
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, WSCC_GoingAway), (f.op, f.close), "it is closed when it is idle");
+        s.cancel();
+        assertEq("ws", handler.closed.get(HangGuard));
+    }
+
+    private closeTest() {
+        StreamHandle s = open("ws");
+        Queue answer = holdPool();
+        s.sendData(ws_encode_message(WSCC_NormalClosure.encodeMsb(2), WSOP_Close, True));
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, WSCC_NormalClosure), (f.op, f.close), "the close frame is answered");
+        assertEq("ws", handler.closed.get(HangGuard));
+        s.cancel();
+        checkNext();
+    }
+
+    #! Returns a Program with restricted code that has a handler
+    private Program getRestrictedProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("%modern
+%requires WebSocketHandler
+class C inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+    gotMessage(string msg) {
+        if (msg == 'hold') {
+            H h = cast<H>(handler);
+            Queue gate = h.gate;
+            h.held.push(True);
+            gate.get();
+            return;
+        }
+        send('ECHO:' + msg);
+    }
+}
+class H inherits WebSocketHandler {
+    public {
+        Queue held;
+        Queue gate;
+    }
+    constructor(Queue held, Queue gate) {
+        self.held = held;
+        self.gate = gate;
+    }
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new C(self);
+    }
+}
+object sub get(Queue held, Queue gate) {
+    return new H(held, gate);
+}
+", "restricted handler");
+        return p;
+    }
+
+    #! The last reference to the Program is released while the end of a WebSocket is processed
+    /** Without the server's end of the connection, the process would not end
+    */
+    private deletedProgramAtEndTest() {
+        startDeletedProgramAtEnd();
+        # the server stops at the same time
+        stopServerWithoutProgram();
+    }
+
+    private startDeletedProgramAtEnd() {
+        Program p = getRestrictedProgram();
+        AbstractHttpRequestHandler h = p.callFunction("get", new Queue(), new Queue());
+        server.setHandler("restricted", "/restricted", NOTHING, h);
+        StreamHandle s = startOpen("restricted");
+        assertEq(200, s.readData(HangGuard).status_code);
+        sendText(s, "first");
+        assertEq("ECHO:first", readFrame(s).msg);
+        s.cancel();
+    }
+
+    #! Stops and deletes the server of a handler whose Program is gone
+    /** The server can have the last reference to a connection of that Program, whose destructor cannot run anymore
+    */
+    private stopServerWithoutProgram() {
+        ThreadServer s = remove server;
+        s.stop();
+        try {
+            delete s;
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROGRAM-ERROR", ex.err, ex.desc);
+        }
+    }
+
+    private deletedProgramTest() {
+        Queue held();
+        Queue gate();
+        Program p = getRestrictedProgram();
+        # only the server has the handler, see stopServerWithoutProgram()
+        server.setHandler("restricted", "/restricted", NOTHING, p.callFunction("get", held, gate));
+        StreamHandle s = startOpen("restricted");
+        assertEq(200, s.readData(HangGuard).status_code);
+        sendText(s, "first");
+        assertEq("ECHO:first", readFrame(s).msg);
+        ctrl.waitIdle();
+        StreamHandle busy = startOpen("restricted");
+        assertEq(200, busy.readData(HangGuard).status_code);
+        sendText(busy, "hold");
+        assertTrue(held.get(HangGuard));
+        # the server gets the end of the WebSocket while its message is processed
+        busy.cancel();
+        StreamHandle next = open("next");
+        next.cancel();
+        assertEq("next", handler.closed.get(HangGuard));
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            # waits for the message that is processed
+            delete p;
+        }();
+        # the message should end when the Program cannot be called any more, which has no event; if it ends before, the
+        # test checks less
+        usleep(200ms);
+        gate.push(True);
+        assertEq(0, deleted.waitForZero(HangGuard), "the Program is deleted");
+        sendText(s, "second");
+        s.cancel();
+        checkNext();
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        assertEq(0, stopped.waitForZero(HangGuard), "the stop of the server waits for nothing that is left");
+        stopServerWithoutProgram();
+    }
+
+    private contextTest() {
+        StreamHandle s = open("ws");
+        ctrl.waitIdle();
+        ctrl.fail_context = True;
+        sendText(s, "quiet");
+        checkFailed(s);
+    }
+
+    private stopListenerTest() {
+        # the last listener of a server cannot be stopped
+        server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        StreamHandle s = open("ws");
+        sendText(s, "stop-listener");
+        assertEq("ws:stop-listener", handler.messages.get(HangGuard));
+        assertEq("ws:stop-listener", handler.returned.get(HangGuard), "the stop does not wait for its own thread");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
+    }
+
+    private deletedListenerTest() {
+        server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        StreamHandle s = open("ws");
+        HttpListener::dbgSetStoppingHook(sub (HttpListener l) { delete l; });
+        on_exit HttpListener::dbgSetStoppingHook();
+        sendText(s, "stop-listener");
+        assertEq("ws:stop-listener", handler.messages.get(HangGuard));
+        assertEq("ws:stop-listener", handler.returned.get(HangGuard), "the stop does not wait for its own thread");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
+    }
+
+    private serverCloseTest() {
+        StreamHandle s = startOpen("ws");
+        assertEq(200, s.readData(HangGuard).status_code);
+        ThreadConnection conn = handler.registered_queue.get(HangGuard);
+        echo(s, "ws", "setup");
+        Queue answer = holdPool();
+        handler.debug_log.clear();
+        conn.stop(4001, "test");
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, 4001), (f.op, f.close), "the server's close frame");
+        s.sendData(ws_encode_message(4001.encodeMsb(2), WSOP_Close, True));
+        # the stream ends after the close timeout
+        auto d = s.readData(HangGuard);
+        assertTrue(!exists d || d.end_stream || exists d.err, "the stream ends");
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        assertEq("ws", handler.closed.get(HangGuard));
+        checkCloseLog();
+        s.cancel();
+        checkNext();
+    }
+
+    #! checks the reason that is logged if the client's answer to the close frame was not read
+    private checkCloseLog() {
+        list<string> l = ();
+        while (*hash<auto> m = handler.debug_log.tryGet()) {
+            l += m.value.msg;
+        }
+        assertEq(1, (select l, $1 =~ /no handler thread has read the client's data/).size(), "the reason is logged");
+        assertEq((), (select l, $1 =~ /did not answer the close frame/), "the client has answered");
+    }
+
+    #! the thread of the WebSocket is in a message handler when the client answers the close frame
+    private busyCloseTest() {
+        StreamHandle s = startOpen("ws");
+        assertEq(200, s.readData(HangGuard).status_code);
+        ThreadConnection conn = handler.registered_queue.get(HangGuard);
+        echo(s, "ws", "setup");
+        sendText(s, "hold");
+        assertEq("ws:hold", handler.messages.get(HangGuard));
+        handler.debug_log.clear();
+        conn.stop(4001, "test");
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, 4001), (f.op, f.close), "the server's close frame");
+        s.sendData(ws_encode_message(4001.encodeMsb(2), WSOP_Close, True));
+        auto d = s.readData(HangGuard);
+        assertTrue(!exists d || d.end_stream || exists d.err, "the stream ends");
+        release("ws");
+        assertEq("ws:hold", handler.returned.get(HangGuard));
+        assertEq("ws", handler.closed.get(HangGuard));
+        checkCloseLog();
+        s.cancel();
+        checkNext();
+    }
+
+    #! a client that sends only a part of a frame is idle, also while the task of the WebSocket waits for a thread
+    private partIdleTest() {
+        StreamHandle s = open("ws");
+        Queue answer = holdPool();
+        binary b = ws_encode_message("a long message", WSOP_Text, True);
+        s.sendData(b.substr(0, 9));
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, WSCC_GoingAway), (f.op, f.close), "the idle stream is closed");
+        assertEq(0, answer.size(), "the pool has had no free thread");
+        plain.gate.push(True);
+        assertEq(200, answer.get(HangGuard));
+        assertEq("ws", handler.closed.get(HangGuard));
+        s.cancel();
+        checkNext();
+    }
+
+    private endedTest() {
+        hash<string, StreamHandle> h = hold(Limit);
+        map $1.cancel(), h.iterator();
+        assertEq((Limit, 0), ctrl.getPlaces(), "the messages are still processed");
+        assertEq(0, handler.closed.size(), "the end follows the message");
+        # another WebSocket could take one more thread
+        StreamHandle next = startOpen("next");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertTrue(events.get(HangGuard), "the request for a WebSocket waits");
+            assertEq((Limit, 1), ctrl.getPlaces());
+        }
+        release(keys h);
+        waitReturned(keys h);
+        finishOpen(next, "next");
+        assertEq(keys h, sort(map handler.closed.get(HangGuard), keys h), "each WebSocket ends once");
+        ctrl.waitIdle();
+        assertEq(0, handler.closed.size());
+        assertEq((0, 0), ctrl.getPlaces());
+        next.cancel();
+        assertEq("next", handler.closed.get(HangGuard));
+    }
+
+    private noLimitTest() {
+        hash<string, StreamHandle> h = hold(Limit + 1);
+        assertEq((0, 0), ctrl.getPlaces(), "nothing is counted");
+        assertEq(200, request().get(HangGuard), "no request waits");
+        release(keys h);
+        waitReturned(keys h);
+        map $1.cancel(), h.iterator();
+    }
+
+    #! Checks that the server has ended a WebSocket with an error, and that its connection goes on
+    private checkFailed(StreamHandle s) {
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, WSCC_InternalServerError), (f.op, f.close), "the server ends the WebSocket");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
+        s.cancel();
+        checkNext();
+    }
+
+    #! Checks that the connection serves another WebSocket, and that nothing is left of the others
+    private checkNext() {
+        StreamHandle next = open("next");
+        ctrl.waitIdle();
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+        next.cancel();
+        assertEq("next", handler.closed.get(HangGuard));
+        assertEq((0, 0), (handler.messages.size(), handler.closed.size()), "nothing was processed twice");
+    }
+
+    private refusedTest() {
+        StreamHandle s = open("ws");
+        ctrl.waitIdle();
+        ctrl.fail_before = True;
+        sendText(s, "quiet");
+        checkFailed(s);
+    }
+
+    private failedLateTest() {
+        StreamHandle s = open("ws");
+        ctrl.waitIdle();
+        Queue failed();
+        ctrl.fail_after = sub () {
+            failed.push(handler.messages.get(HangGuard));
+        };
+        sendText(s, "hold");
+        assertEq("ws:hold", failed.get(HangGuard), "the message is processed when the submission fails");
+        release("ws");
+        waitReturned("ws");
+        echo(s, "ws", "more");
+        assertEq(0, handler.closed.size(), "the WebSocket goes on");
+        s.cancel();
+        assertEq("ws", handler.closed.get(HangGuard));
+        checkNext();
+    }
+
+    private failedWaitingTest() {
+        StreamHandle other = open("other");
+        StreamHandle s = open("ws");
+        ctrl.waitIdle();
+        sendText(other, "hold");
+        assertEq("other:hold", handler.messages.get(HangGuard));
+        Queue failed();
+        ctrl.fail_after = sub () {
+            failed.push(True);
+        };
+        sendText(s, "quiet");
+        assertTrue(failed.get(HangGuard));
+        hash<auto> f = readFrame(s);
+        assertEq((WSOP_Close, WSCC_InternalServerError), (f.op, f.close), "the server ends the WebSocket");
+        # its end waits for the only thread
+        release("other");
+        waitReturned("other");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
+        s.cancel();
+        other.cancel();
+        assertEq("other", handler.closed.get(HangGuard));
+        checkNext();
+    }
+
+    private refusedEndTest() {
+        StreamHandle s = open("ws");
+        ctrl.waitIdle();
+        ctrl.fail_before = True;
+        handler.debug_log.clear();
+        s.cancel();
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
+        while (*hash<auto> m = handler.debug_log.tryGet()) {
+            assertNRegex("close frame", m.value.msg, "the shared thread does not call the handler to log");
+        }
+        checkNext();
+    }
+
+    private stopTest() {
+        list<StreamHandle> l = map open("ws" + $1), xrange(2);
+        ctrl.waitIdle();
+        sendText(l[0], "hold");
+        assertEq("ws0:hold", handler.messages.get(HangGuard));
+        sendText(l[1], "quiet");
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        release("ws0");
+        assertEq(0, stopped.waitForZero(HangGuard), "the server stops");
+        assertEq("ws0:hold", handler.returned.get(HangGuard));
+        assertEq((0, 0), ctrl.getPlaces(), "all places are free");
+    }
+
+    private stopInMessageTest() {
+        StreamHandle s = open("ws");
+        sendText(s, "stop-server");
+        assertEq("ws:stop-server", handler.messages.get(HangGuard));
+        assertEq("ws:stop-server", handler.returned.get(HangGuard), "the stop does not wait for its own thread");
+        assertEq("ws", handler.closed.get(HangGuard), "the WebSocket ends");
+    }
+}

@@ -3001,6 +3001,63 @@ public class HttpAsyncSocketIoController {
         Priv::HttpHandlerHandoff::submitOfKind(self, kind, target, remove body);
     }
 
+    #! Submits the processing of the messages of a WebSocket stream to the handler pool
+    /** One of the two calls runs once: \a body, which runs user code, with the target's dispatch hooks around it, or
+        \a abort, which runs none, if the task cannot run normally: this controller was deleted, the pool canceled the
+        task, or the target's saveDispatchContext() raised an exception.
+
+        @param target the async target whose dispatch hooks should wrap the call
+        @param body processes the messages
+        @param abort ends the stream without its messages
+        @param sock the socket of the connection (HTTP/2) or of the listener (HTTP/3); the call counts among the
+        handler threads of the connection, but does not wait for one (see @ref httpserverasyncio_connection_threads)
+        @param listener the listener of the connection
+        @param quic_session_id the connection's session ID (HTTP/3)
+
+        @throw PERMISSION-DENIED see submitToHandlerPool()
+        @throw any exception raised by submitToHandlerPool() (e.g. when stopping); neither call runs then.  If an
+        override of it raises an exception after a task took the call, this method returns normally
+
+        @since HttpServerAsyncIo 1.21
+    */
+    submitStreamMessages(HttpAsyncTarget target, code<nothing()> body, code<nothing()> abort, *Socket sock,
+            *HttpServer::HttpListenerInterface listener, *int quic_session_id) {
+        # checked here, as the closure submitted for them is code of this module (qore#7056)
+        check_thread_callable(body, "HttpAsyncSocketIoController::submitStreamMessages()");
+        check_thread_callable(abort, "HttpAsyncSocketIoController::submitStreamMessages()");
+        *Priv::HttpRequestPlace place;
+        # the place is lost otherwise if this thread is canceled or the pool takes no work
+        on_error if (place) {
+            place.release();
+        }
+        if (sock && (int max = getMaxConnectionHandlerThreads(listener))) {
+            string conn = get_object_unique_hash(sock);
+            if (exists quic_session_id) {
+                conn += ":quic:" + quic_session_id;
+            }
+            place = places.takeForMessages(conn, max, sock);
+        }
+        # taken once: by the task or, if the submission fails, here
+        Priv::HttpHandlerWorkItem item(sub () {
+            on_exit if (place) {
+                place.release();
+            }
+            if (Priv::aborting_task) {
+                abort();
+            } else {
+                body();
+            }
+        });
+        try {
+            submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, target,
+                Priv::HttpHandlerWorkItem::getRunner(item));
+        } catch () {
+            if (item.take()) {
+                rethrow;
+            }
+        }
+    }
+
     #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
     /** For a caller that runs the code elsewhere when the handler pool does not take it (it is stopping), and that
         must therefore get it back: the code is handed over to the task that runs it, so this call and its caller keep
@@ -7430,7 +7487,8 @@ public class HttpAsyncSocketIoController {
                 on_error if (place) {
                     place.release();
                 }
-                place = places.take(conn, max, listener);
+                bool connect = conn_info.header_info.is_extended_connect;
+                place = places.take(conn, max, listener, connect);
                 if (place) {
                     # streams that the client has reset count until their handlers have returned, so that its next
                     # requests can wait at the client, where this server does not see them
@@ -7446,7 +7504,7 @@ public class HttpAsyncSocketIoController {
                             sub (Priv::HttpRequestPlace p) {
                         ctrl.dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id,
                             NOTHING, p);
-                    });
+                    }, connect);
                     return;
                 }
             }
@@ -11955,9 +12013,10 @@ public class HttpAsyncSocketIoController {
     */
     private:internal waitForPlace(string conn, int max, Socket conn_obj, Priv::HttpWaitingStream stream,
             *HttpServer::DeferredRequestBody deferred, *code<bool()> to_session,
-            code<nothing(Priv::HttpRequestPlace)> dispatch) {
+            code<nothing(Priv::HttpRequestPlace)> dispatch, bool connect = False) {
         Priv::HttpRequestPlace place(places, conn, conn_obj, max, stream, cast<*Priv::HttpDeferredBody>(deferred),
             to_session, dispatch);
+        place.connect = connect;
         if (*string msg = places.wait(place)) {
             logIntern(LoggerLevel::WARN, "%s", msg);
         }
@@ -12428,7 +12487,7 @@ public class HttpAsyncSocketIoController {
         HttpAsyncTarget dispatch_target = dispatch_cinfo.target;
         if (!place) {
             if (int max = getMaxConnectionHandlerThreads(conn_info.listener)) {
-                place = places.take(dispatch_uh, max, dispatch_sock);
+                place = places.take(dispatch_uh, max, dispatch_sock, True);
                 if (!place) {
                     # the operation holds this controller while the request waits
                     HttpAsyncSocketIoController ctrl @= self;
@@ -12444,7 +12503,7 @@ public class HttpAsyncSocketIoController {
                         }
                         ctrl.dispatchHttp2Connect(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
                             dispatch_h2op, cleanup_stream, p);
-                    });
+                    }, True);
                     return;
                 }
             }
@@ -13833,6 +13892,10 @@ class HttpRequestPlace {
         bool again = False;
         #! True if the client has ended the stream while a thread set the request up
         bool gone = False;
+        #! True for the messages of a WebSocket; set before the place is taken
+        bool messages = False;
+        #! True for an extended CONNECT request, which can start a WebSocket; set before the request waits
+        bool connect = False;
         #! True if a thread that reads the body of the answer gives the place back; only the thread that sends the
         #! answer uses this
         bool body_thread = False;
@@ -14114,6 +14177,8 @@ class HttpConnectionPlaces {
         Mutex lck();
         #! the requests with a place, by connection
         hash<string, int> taken;
+        #! those of them that the messages of WebSockets have
+        hash<string, int> messages;
         #! the requests that wait, by connection, in the order of arrival
         hash<string, hash<string, HttpRequestPlace>> waiting;
         #! the connections with a request with a place for which a log message was made
@@ -14132,17 +14197,50 @@ class HttpConnectionPlaces {
     /** @param conn the key of the connection
         @param max the most handler threads of the connection
         @param conn_obj the object that the key was made from
+        @param connect True for an extended CONNECT request
     */
-    *HttpRequestPlace take(string conn, int max, Socket conn_obj) {
+    *HttpRequestPlace take(string conn, int max, Socket conn_obj, bool connect = False) {
         HttpRequestPlace rv(self, conn, conn_obj, max);
         AutoLock al(lck);
         int n = taken{conn} ?? 0;
-        if (n >= max || waiting{conn}) {
+        if (!canStart(conn, max, connect)) {
             return;
         }
         taken{conn} = n + 1;
         rv.state = HttpRequestPlaceState::Taken;
         rv.number = n + 1;
+        return rv;
+    }
+
+    #! Returns True if a request that arrives can start; called with the lock held
+    /** The limit applies, with one exception: if only messages of WebSockets have places, one request can start in any
+        case.  WebSockets whose clients always send could stop the connection's requests for good otherwise.  This is
+        not for a CONNECT request, whose WebSocket could take a further place then: the number of threads would have
+        no limit.
+    */
+    private:internal bool canStart(string conn, int max, bool connect) {
+        int n = taken{conn} ?? 0;
+        return (n < max && !waiting{conn}) || (!connect && n == (messages{conn} ?? 0));
+    }
+
+    #! Returns a place for the messages of a WebSocket stream, also above the limit
+    /** They never wait: a WebSocket has one such place (a second one only for the moment in which the task that has
+        read its messages ends), and its request needed a free place itself, so the
+        threads of a connection remain limited, and a client that ends its WebSockets while their messages are
+        processed gets no further ones when the limit is reached
+
+        @param conn the key of the connection
+        @param max the most handler threads of the connection
+        @param conn_obj the object that the key was made from
+    */
+    HttpRequestPlace takeForMessages(string conn, int max, Socket conn_obj) {
+        HttpRequestPlace rv(self, conn, conn_obj, max);
+        rv.messages = True;
+        AutoLock al(lck);
+        rv.number = (taken{conn} ?? 0) + 1;
+        taken{conn} = rv.number;
+        messages{conn} = (messages{conn} ?? 0) + 1;
+        rv.state = HttpRequestPlaceState::Taken;
         return rv;
     }
 
@@ -14168,7 +14266,7 @@ class HttpConnectionPlaces {
                 if (closed) {
                     place.state = HttpRequestPlaceState::Ended;
                     refuse = True;
-                } else if (n < place.max && !waiting{conn}) {
+                } else if (canStart(conn, place.max, place.connect)) {
                     # a handler has returned meanwhile
                     taken{conn} = n + 1;
                     place.state = HttpRequestPlaceState::Taken;
@@ -14445,8 +14543,8 @@ class HttpConnectionPlaces {
         }
         logged{conn} = True;
         last_log = now;
-        return sprintf("connection %y has %d requests in their handlers: its next requests wait until one of them "
-            "ends (%s)", conn, n, limit);
+        return sprintf("connection %y uses %d handler threads: its next requests wait until enough of them have "
+            "ended (%s)", conn, n, limit);
     }
 
     private:internal removeWaiting(HttpRequestPlace place) {
@@ -14456,9 +14554,8 @@ class HttpConnectionPlaces {
         }
     }
 
-    #! Gives a place to the first request that waits; returns it if the caller must start it; called with the lock held
-    private:internal *HttpRequestPlace takeWaiting(string conn) {
-        HttpRequestPlace next = waiting{conn}.firstValue();
+    #! Gives a place to a request that waits; returns it if the caller must start it; called with the lock held
+    private:internal *HttpRequestPlace takeWaiting(HttpRequestPlace next) {
         removeWaiting(next);
         next.state = HttpRequestPlaceState::Taken;
         # the thread that sets a request up starts it
@@ -14469,8 +14566,22 @@ class HttpConnectionPlaces {
     private:internal *HttpRequestPlace releaseIntern(HttpRequestPlace place) {
         place.state = HttpRequestPlaceState::Ended;
         string conn = place.conn;
+        if (place.messages && !--messages{conn}) {
+            remove messages{conn};
+        }
         if (waiting{conn}) {
-            return takeWaiting(conn);
+            # with the messages of WebSocket streams, more places than the limit can be taken
+            if (taken{conn} <= place.max) {
+                return takeWaiting(waiting{conn}.firstValue());
+            }
+            # only messages have places: one request can start (see canStart())
+            if (!place.messages && taken{conn} - 1 == (messages{conn} ?? 0)) {
+                foreach HttpRequestPlace next in (waiting{conn}.iterator()) {
+                    if (!next.connect) {
+                        return takeWaiting(next);
+                    }
+                }
+            }
         }
         if (!--taken{conn}) {
             remove taken{conn};

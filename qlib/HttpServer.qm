@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.19
+%requires HttpServerAsyncIo >= 1.21
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.36";
+    version = "1.37";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,15 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_37 HttpServer 1.37
+    - the messages of WebSocket connections over HTTP/2 and HTTP/3 are processed on the threads of the handler pool
+      (with %WebSocketHandler 2.25 or later) and count against
+      @ref HttpServer::HttpServerOptionInfo::max_handler_threads "max_handler_threads", as those over HTTP/1.1 do; if
+      all threads are busy, a message or a close frame of a client waits for one
+    - a stop of the server waits for the handlers of WebSocket messages over HTTP/2 and HTTP/3 that run
+    - a listener can be stopped by a handler, for example of a WebSocket message, also if all other threads that
+      \c max_handler_threads allows are busy; before, the stop could wait without end
 
     @section http1_36 HttpServer 1.36
     - fixed an HTTP/1.x connection that was closed after a response that keeps it open, if the handler made the
@@ -1627,7 +1636,8 @@ public hashdecl HttpServerOptionInfo {
         requests of the connection wait until another one ends; no request is answered with an error.  The default is
         @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads" (128).
 
-        With \c max_handler_threads, set this option to a lower value, or one connection can take every thread.
+        With \c max_handler_threads, set this option to a lower value, or one connection can take every thread;
+        WebSockets can take a connection above it, by up to one more thread for each WebSocket that it has open.
 
         A listener can have a value of its own (@ref HttpListenerOptionInfo::max_connection_handler_threads).  See
         @ref httpserverasyncio_connection_threads for what counts, and for proxies and handlers that wait for
@@ -4175,6 +4185,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         list<hash<auto>> steps = ();
         if (asyncIo) {
             steps += {"action": "refusing new connections", "call": sub () { asyncIo.stopAccepting(lhash); }};
+        }
+        if (asyncIo) {
+            # as in stopConnections(): the ends of the connections run on the handler pool, also if this thread is the
+            # only one that max_handler_threads allows
+            steps += {
+                "action": "taking the thread of the stop out of the handler pool",
+                "call": sub () { asyncIo.detachHandlerThread(); },
+            };
         }
         steps += {"action": "stopping the dedicated socket handlers", "call": stop_handlers};
         if (asyncIo) {
@@ -10972,6 +10990,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sock_cx."header-info".ws_end_hold = ends.hold;
                         sock_cx."header-info".ws_accept_end = sub () { holder.accept(); };
                         sock_cx."header-info".ws_submit = getHandlerPoolSubmitter();
+                        sock_cx."header-info".ws_submit_messages = getStreamMessageSubmitter(s, listener,
+                            is_http3 ? cx."header-info".session_id : NOTHING);
                         # a handler of restricted code: the code of the stream's I/O that the request filter
                         # withheld, for the server's context of the stream (qore#9161)
                         if (request_helper.restricted_handler) {
@@ -11482,6 +11502,43 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 # no thread can be started (a thread limit): the end must still run, so it runs here
                 w();
+            }
+        };
+    }
+
+    #! Returns code that processes the messages of an HTTP/2 or HTTP/3 WebSocket stream on the handler pool
+    /** The code takes the call that processes them and the call that ends the stream without them, one of which runs on
+        the handler pool; it raises an exception if the pool takes no work, and neither call runs then.  Unlike the code
+        of getHandlerPoolSubmitter(), it never runs them in the calling thread, a callback worker that all the
+        connections of the process share.
+
+        @param sock the socket of the connection (HTTP/2) or of the listener (HTTP/3)
+        @param listener the listener of the connection
+        @param quic_session_id the connection's session ID (HTTP/3)
+    */
+    private:internal code<nothing(code<nothing()>, code<nothing()>)> getStreamMessageSubmitter(Socket sock,
+            HttpListenerInterface listener, *int quic_session_id) {
+        # opaque references: see getHandlerPoolSubmitter()
+        hash<auto> refs;
+        refs.ctrl @= asyncIo;
+        refs.target @= asyncTarget;
+        refs.sock @= sock;
+        refs.listener @= listener;
+        return sub (code<nothing()> body, code<nothing()> abort) {
+            *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = refs.ctrl;
+            *HttpServerAsyncIo::HttpAsyncTarget target = refs.target;
+            if (!ctrl || !target) {
+                throw "HTTP-SERVER-STOPPED", "the server has ended";
+            }
+            # without its socket object, which can have been deleted, the connection has no limit
+            *Socket conn_sock = refs.sock;
+            *HttpListenerInterface conn_listener = refs.listener;
+            try {
+                ctrl.submitStreamMessages(target, body, abort, conn_sock, conn_listener, quic_session_id);
+            } catch (hash<ExceptionInfo> ex) {
+                HttpServer::logWarnToListener(conn_listener, "no handler thread for the messages of a WebSocket; its "
+                    "stream is ended: %s", log_get_masked_exception_summary(ex));
+                rethrow;
             }
         };
     }
@@ -14354,6 +14411,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (draining) {
             stopPhase("drain-started");
         }
+        # a stop that runs on a thread of the handler pool waits for connections whose ends run on that pool: the thread
+        # no longer counts against max_handler_threads, or the ends could wait for it without end, as in the stop of
+        # the server (issue #7188)
+        serverCall("taking the thread of the stop out of the handler pool", "detachHandlerThread",
+            sub (HttpServer s) { s.detachHandlerThread(); }, silent);
         # the dedicated connections (WebSocket) are closed with their protocol's closing handshake, all at the same
         # time, and the streaming handlers are told to stop, with or without a drain: the dispatch of a dedicated
         # connection runs the handler's start(), which ends only when the handler stops, so the wait for the
@@ -14532,8 +14594,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Calls the server in the stop of the listener; an error is logged and the stop continues
-    /** The stop calls the server only through this method: to stop accepting, to remove the listener from the async
-        I/O controller and to notify the server of the stop (qore#7690, qore#7692).
+    /** The stop calls the server only through this method: to stop accepting, to take the thread of the stop out of
+        the handler pool, to remove the listener from the async I/O controller and to notify the server of the stop
+        (qore#7690, qore#7692).
 
         A server whose destructor runs in another thread refuses the call (OBJECT-ALREADY-DELETED, qore#7509): its
         destructor stops the server itself; \a on_refusal then runs instead of the call, and nothing is logged.  Only
