@@ -89,6 +89,7 @@ class BCAList;
 class QoreOperatorNode;
 class BarewordNode;
 class QoreFunction;
+class QoreTypeDeclRefs;
 
 //! Returns true if a variant with the given number of parameters can take a call with the given number of arguments
 //! at run time under strict arguments: it has no more arguments than parameters, or takes extra arguments (qore#6152)
@@ -3729,6 +3730,7 @@ public:
     // copy constructor (used by method functions when copied)
     DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false, bool preserve_pub = false)
         : name(old.name),
+            imported_decl_refs(old.imported_decl_refs),
             nn_count(old.nn_count),
             same_return_type(old.same_return_type),
             nn_same_return_type(old.nn_same_return_type),
@@ -4578,6 +4580,19 @@ public:
         return from_module.empty() ? nullptr : from_module.c_str();
     }
 
+    //! References the declarations that the signatures of the user variants name, for a function imported from
+    //! another Program
+    /** The types of the parameters, the return type, and the default types and bounds of the type parameters are
+        read, with the types nested in them.  The variants are those of the other Program, which releases its
+        declarations when it is deleted, while this function's Program goes on reading the signatures.  Called before
+        the function can be found in its Program.  The references are released with this function and the copies that
+        were made of it; they are references to declarations, never to a Program.  A builtin variant holds the
+        declarations that it names itself (BuiltinFunctionVariantBase::refMortalDecls()).
+
+        If std::bad_alloc is thrown, the function is unchanged
+    */
+    DLLLOCAL void refImportedDecls();
+
     //! returns the committed variants of the function (qore#6948)
     DLLLOCAL const VList& getVariantList() const {
         return vlist;
@@ -4596,6 +4611,12 @@ protected:
     DLLLOCAL void noteAncestor(const QoreFunction& ancestor);
 
     std::string name;
+
+    //! the declarations that the signatures of an imported function name (refImportedDecls()), or null; shared with
+    //! the copies of the function, whose variants are some or all of the same ones
+    /** Declared before the list of variants, so that the declarations are released after the variants
+    */
+    std::shared_ptr<const QoreTypeDeclRefs> imported_decl_refs;
 
     // list of function variants
     VList vlist;

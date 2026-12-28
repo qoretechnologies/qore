@@ -22280,6 +22280,15 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
 
         // Commit all pending variants to the committed list
         func->parseCommit();
+        // the commit resolves the signatures only until it finds two different return types: the defaults and bounds of
+        // the type parameters of the other variants are resolved before the function can be found, as an import of the
+        // function reads them (QoreFunction::refImportedDecls()); an error is reported as for the variants that the
+        // commit resolves
+        for (AbstractQoreFunctionVariant* v : func->getVariantList()) {
+            if (UserVariantBase* uvb = v->getUserVariantBase()) {
+                uvb->getUserSignature()->resolveTypes();
+            }
+        }
 
         // Add function to namespace
         ns_list[ns_idx]->func_list.add(func, ns_list[ns_idx]);
