@@ -4076,7 +4076,10 @@ public string sub format_safe_url_host(*string host) {
       is @ref True "True", all user information (including \c "user:password@") is replaced with \c "<masked>@".
     - Percent-encoded separators (\c "%3F", \c "%3B", \c "%23") in path segments are treated as path text and left
       unchanged, with one exception: a nested percent-encoded URL carrying user information in a path segment (such as
-      \c "/r/https%3A%2F%2Fuser%3Apass%40host") has its encoded user information replaced with \c "<masked>%40".
+      \c "/r/https%3A%2F%2Fuser%3Apass%40host") has its encoded user information replaced with \c "<masked>%40", also
+      if the URL is percent-encoded more than once.  The text is masked up to the last encoded \c "@" before an
+      unencoded \c "/", \c "?" or \c "#", because a password can have any other delimiter in its encoded form.
+      With an unencoded \c "&" or \c ";" before that \c "@", all text after the encoded \c "://" is masked.
     - Query (\c "?" and \c "&"), fragment (\c "#"), and path parameters (\c ";", such as \c ";jsessionid=..." or
       matrix parameters \c ";k=v"): every non-empty parameter value is replaced with \c "<masked>", keeping the
       parameter name (an empty value such as \c "?k=" is kept, and a value already equal to \c "<masked>" is
@@ -4177,10 +4180,14 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
             masked =~ s/(\/\/)(?!(?:(?!%(?:25)*3[Aa])[^\/?#])*:<masked>@)[^\/?#]*@/$1<masked>@/g;
             masked =~ s/^(?!(?:(?!%(?:25)*3[Aa])[^\/?#])*:<masked>@)[^\/?#]*@/<masked>@/;
         }
-        # Mask userinfo inside a nested percent-encoded URL in a path segment (e.g. /r/https%3A%2F%2Fa%3AV%40b), also
-        # with an encoded "/" in the password; an encoded path with an "@" is masked with it; a text without an "@"
-        # is skipped as a whole, so that the time stays linear
-        masked =~ s/((?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]++%3[Aa]%2[Ff]%2[Ff])(?:(?:(?:(?!%40|%3[Ff]|%23|[\/?#]).)*+%40)++|(?:(?!%3[Ff]|%23|[\/?#]).)*+(*SKIP)(*FAIL))/$1<masked>%40/g;
+        # Mask userinfo inside a nested percent-encoded URL in a path segment (e.g. /r/https%3A%2F%2Fa%3AV%40b), also if
+        # it is encoded more than once, up to the last encoded "@" before a raw "/", "?" or "#", as any other encoded
+        # delimiter can be a part of the password; an encoded path or query with an "@" is masked with it; a text
+        # without an "@" is skipped as a whole, so that the time stays linear
+        # with a "&" or ";" before the encoded "@", the text after the "@" can be a part of a parameter value, and so the
+        # rest is masked
+        masked =~ s/((?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]++%(?:25)*+3[Aa](?:%(?:25)*+2[Ff]){2})(?:[^\/?#&;]*+[&;](?:[^%\/?#]++|%(?!(?:25)*+40))*+%(?:25)*+40[\s\S]*+|[^\/?#]*+(*SKIP)(*FAIL))/$1<masked>/;
+        masked =~ s/((?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]++%(?:25)*+3[Aa](?:%(?:25)*+2[Ff]){2})(?:(?:(?:[^%\/?#]++|%(?!(?:25)*+40))*+(%(?:25)*+40))++|[^\/?#]*+(*SKIP)(*FAIL))/$1<masked>$2/g;
         # Mask every non-empty query (?, &), fragment (#), and path parameter (;) value, keeping parameter names;
         # all quantifiers are possessive so matching is strictly linear in the length of masked
         masked =~ s/([?&#;])((?:[^=?&#;]*+=)?+)(?!<masked>(?:[&#;]|$))(?=[^&#;])[^&#;]*+/$1$2<masked>/g;
