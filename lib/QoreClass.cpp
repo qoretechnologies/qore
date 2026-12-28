@@ -14811,15 +14811,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         if (w) {
             return qore_method_private::evalGivenArgs(*w, xsink, rc, self, args, class_ctx, pgm_ctx);
         }
-        // a member that holds a closure or a call reference is called with the argument list's values, which its
-        // parameters take over (issue #5958); a call through a call reference of another Program (pgm_ctx) is made
-        // as evalMethod() makes it
-        if (!pgm_ctx) {
-            QoreValue rv;
-            if (qore_class_eval_member_code_given_args(*this, self, nme, args, class_ctx, xsink, rv)) {
-                return rv;
-            }
-        }
+        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, !pgm_ctx);
     }
     // anything else is called as evalMethod() calls it
     return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
@@ -15078,6 +15070,18 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
     }
 
     return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, class_ctx, rc, xsink);
+}
+
+QoreValue qore_class_private::evalMissingMethod(QoreObject* self, const char* nme, QoreListNode* args,
+        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, bool given) const {
+    // A callable member can take over the argument values (qore#5958).
+    if (given) {
+        QoreValue rv;
+        if (qore_class_eval_member_code_given_args(*this, self, nme, args, class_ctx, xsink, rv)) {
+            return rv;
+        }
+    }
+    return qore_eval_missing_method<false>(*this, {}, self, nme, args, class_ctx, rc, xsink);
 }
 
 QoreValue qore_class_private::evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
