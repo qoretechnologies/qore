@@ -26,7 +26,7 @@ import unittest
 import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS as ALL_NIGHTLY_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, needs, NOT_JOBS, MACOS_TRIAL, NIGHTLY_JOBS as ALL_NIGHTLY_JOBS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 DOCKER_TEST = ROOT / "examples/test/docker_test"
@@ -138,7 +138,9 @@ class NightlyPipelineConfigTest(unittest.TestCase):
         self.assertLessEqual(NIGHTLY_JOBS | SHARED_JOBS, self.jobs)
         self.assertEqual(NIGHTLY_JOBS | SHARED_JOBS, self.pipeline(NIGHTLY))
         # tree-already-tested runs only for a push to develop
-        ordinary = self.jobs - ALL_NIGHTLY_JOBS
+        ordinary = self.jobs - ALL_NIGHTLY_JOBS - MACOS_TRIAL
+        self.assertEqual(self.jobs - ALL_NIGHTLY_JOBS - {"tree-already-tested"},
+                         self.pipeline(dict(BRANCH_PUSH, CI_COMMIT_BRANCH="batch/pr-ic-20261228")))
         self.assertEqual(ordinary, self.pipeline(PUSH))
         self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(BRANCH_PUSH))
         self.assertEqual(ordinary - {"tree-already-tested"}, self.pipeline(SCHEDULE))
