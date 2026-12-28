@@ -88,6 +88,8 @@ class HostHandler inherits RestHandler {
         hash<string, AbstractRestClass> found = {};
         #! code of the test that runs when a class is looked up that is not registered
         *code look;
+        #! the listener and the socket of the request, for code that dispatches another one
+        hash<auto> request = {};
     }
 
     private {
@@ -103,6 +105,8 @@ class HostHandler inherits RestHandler {
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data b) {
         *string second = hdr."x-second";
+        request = {"listener": listener, "socket": s, "handler": self};
+        on_exit request = {};
         hash<HttpResponseInfo> rv = RestHandler::handleRequest(listener, s, cx, hdr, b);
         if (second) {
             # another call of the same request, with another path
@@ -196,6 +200,23 @@ class StreamClass inherits AbstractRestClass {
         api.persist();
         api.inner(cx, ah);
         return get(cx, ah);
+    }
+}
+
+#! A REST class of the host that hands its requests to another class
+class HandingClass inherits StreamClass {
+    private {
+        AbstractRestClass other;
+    }
+
+    constructor(string class_name, Api api, code give, AbstractRestClass other)
+            : StreamClass(class_name, api, give) {
+        self.other = other;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh, Socket s,
+            *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
+        return other.handleRequest(listener, rh, s, cl, mn, cx, args);
     }
 }
 
@@ -300,6 +321,13 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
         foreach string how in ("method", "stream", "error", "lookup") {
             addTestCase("code that a class calls notes a stream handler itself: " + how, \notedTest(), how);
         }
+        foreach string whose in ("own", "host") {
+            foreach string from in ("method", "stream", "lookup") {
+                addTestCase(sprintf("another owner's code dispatches an object of its %s: %s", whose, from),
+                    \dispatchedTest(), (whose == "own", from));
+            }
+        }
+        addTestCase("a class that hands its requests to another class", \handedOnTest());
         addTestCase("a handler that dispatches a request twice", \twiceTest());
         addTestCase("the names in a path are compared as a whole", \namesTest());
         addTestCase("a class calls handleExternalRequest() for a stream of another owner", \externalTest());
@@ -741,9 +769,97 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
         }
     }
 
+    #! only the object chosen for the request returns the stream handler that opens a session
+    dispatchedTest(bool own, string from) {
+        hash<StreamSetup> env = start();
+        on_exit env.server.stop();
+        Api api = env.api;
+        Queue closed = api.closed;
+        Queue statuses();
+        AbstractRestClass c = owner("a").callFunction("make_own_stream_class", "own", api.get(),
+            sub () { closed.push(gettid()); });
+        push held, c;
+        # the host's object is the one chosen for the request until then
+        AbstractRestClass target = own ? c : (from == "lookup" ? env.handler : makeStreamClass("chosen", api));
+        code run = sub (hash<auto> cx, *hash<auto> ah) {
+            # the other owner's code gets the context without the server's objects
+            hash<auto> r = owner("a").callFunction("dispatch_stream", target, env.handler.request,
+                env.handler.getRestClassContext(cx), {"owner": "a"});
+            statuses.push(r.code);
+        };
+        Socket s = connect(env.port);
+        on_exit s.close();
+        *int tid = NOTHING;
+        switch (from) {
+            case "method": {
+                api.inner = run;
+                AbstractRestClass chosen = own ? makeStreamClass("chosen", api) : target;
+                env.handler.addClass(chosen);
+                hash<Answer> r = get(s, "chosen?action=beginInner");
+                checkAnswer(200, "chosen", r);
+                assertEq((200, "chosen", True), (r.status, r.name, r.persistent), "the class answers");
+                tid = r.tid;
+                break;
+            }
+            case "stream": {
+                *AbstractRestClass chosen = NOTHING;
+                bool nested = False;
+                code give = AbstractRestStreamRequestHandler sub (hash<auto> cx, *hash<auto> ah) {
+                    if (!nested) {
+                        nested = True;
+                        AbstractRestClass object_run = own ? c : chosen;
+                        hash<auto> r = owner("a").callFunction("dispatch_stream", object_run, env.handler.request,
+                            env.handler.getRestClassContext(cx), {"owner": "a"});
+                        statuses.push(r.code);
+                    }
+                    return makeStream(api, cx, ah);
+                };
+                chosen = makeStreamClass("nesting", api, give);
+                env.handler.addClass(chosen);
+                hash<Answer> r = post(s, "nesting?action=stream;owner=a");
+                checkAnswer(200, "stream", r);
+                assertEq((200, "stream"), (r.status, r.name), "the stream of the request answers");
+                tid = r.tid;
+                break;
+            }
+            case "lookup":
+                env.handler.look = sub (hash<auto> cx, *hash<auto> ah) {
+                    api.persist();
+                    run(cx, ah);
+                };
+                checkAnswer(404, "none", get(s, "none"));
+                break;
+        }
+        assertEq((1, 200), (statuses.size(), statuses.get(HangGuard)), "the stream that was dispatched has answered");
+        env.handler.look = NOTHING;
+        checkNotGranted(s, env, tid);
+    }
+
     #! checks the status and the text of an answer; the text is shown if they are not the expected ones
     private checkAnswer(int status, string text, hash<Answer> r) {
         assertEq((status, True), (r.status, r.body.find(text) != -1), sprintf("%y is answered: %y", text, r.body));
+    }
+
+    #! the stream of another owner is served, but the class that was chosen for the request did not return it
+    handedOnTest() {
+        hash<StreamSetup> env = start();
+        on_exit env.server.stop();
+        AbstractRestClass c = new HandingClass("handing", env.api, giving(env.api), makeStreamClass("inner", env.api));
+        push held, c;
+        env.handler.addClass(c);
+        {
+            Socket s = connect(env.port);
+            on_exit s.close();
+            hash<Answer> r = post(s, "handing?action=stream;owner=a");
+            assertEq((200, "stream"), (r.status, r.name), "the stream answers");
+            checkNotGranted(s, env, r.tid);
+        }
+        # a stream of the host is not another owner's
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "handing", "h");
+        checkThread(s, "h", "h", tid, True);
+        checkEnd(s, env, tid);
     }
 
     twiceTest() {

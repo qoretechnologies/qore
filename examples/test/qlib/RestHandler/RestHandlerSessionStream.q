@@ -109,3 +109,8 @@ AbstractRestClass sub make_own_stream_class(string class_name, hash<string, code
 AbstractHttpRequestHandler sub make_stream_handler(Queue closed, code give) {
     return new StreamRestHandler(closed, give);
 }
+
+#! dispatches a request for a stream on an object, as a REST handler does
+hash<auto> sub dispatch_stream(AbstractRestClass cls, hash<auto> request, hash<auto> cx, hash<auto> args) {
+    return cls.handleRequest(request.listener, request.handler, request.socket, NOTHING, "postStream", cx, args);
+}

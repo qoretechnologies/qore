@@ -8662,8 +8662,8 @@ class HttpSessionCodeRecord {
         bool in_session;
         #! the owners of the objects that serve the opening request
         hash<string, bool> noted = {};
-        #! True once a method of an object was about to be called: the objects of the request are chosen then
-        bool method_called = False;
+        #! how often a method of an object was about to be called: the objects of the request are chosen before that
+        int method_calls = 0;
         #! the second part of the key as noted for the opening request: empty without such a stream; no value before
         #! it was noted
         *string stream_key;
@@ -8708,14 +8708,14 @@ class HttpSessionCodeRecord {
         foreach string mark in (keys marks) {
             if (!noted{mark}) {
                 # code that a method calls does not make its owner an owner of the session
-                if (method_called) {
+                if (method_calls) {
                     undecided = True;
                 }
                 noted{mark} = True;
             }
         }
         if (method) {
-            method_called = True;
+            ++method_calls;
         }
         return True;
     }
@@ -8740,9 +8740,10 @@ class HttpSessionCodeRecord {
         }
         # the stream of an owner whose objects serve the request adds no owner
         string key = !exists mark || noted{mark} ? "" : mark + "@" + path;
-        # a stream of another owner counts only if nothing else was noted, whatever came first: code that a method
-        # calls can take the persistence from the request, but not choose the owner or the path of the session
-        if (exists stream_key && (key.val() || stream_key.val())) {
+        # a stream of another owner counts only if nothing else was noted, whatever came first, and only for the one
+        # method that is called for the request (see also getKey()): code that a method calls can take the persistence
+        # from the request, but not choose the owner or the path of the session
+        if ((exists stream_key && (key.val() || stream_key.val())) || (key.val() && method_calls != 1)) {
             undecided = True;
         }
         stream_key = key;
@@ -8751,7 +8752,8 @@ class HttpSessionCodeRecord {
 
     #! returns the key of the owners that opened the session; nothing if it cannot be decided, or in a session
     *string getKey() {
-        if (!in_session && !undecided) {
+        # a method called for another object after the stream was noted: it is not known which one served the request
+        if (!in_session && !undecided && (!stream_key.val() || method_calls == 1)) {
             return HttpSessionCodeRecord::makeKey(noted) + (stream_key.val() ? ";" + stream_key : "");
         }
     }
@@ -10251,6 +10253,10 @@ public class AbstractHttpRequestHandler {
         this path and for the paths below it are in the session, also those that ordinary methods serve, and each other
         request is served on a thread of its own.  If the handler itself returned the stream, the requests for its
         registered objects are the other requests.
+
+        This holds for a stream that the object chosen for the request returned itself.  If the object hands the request
+        to another object, or if another method is called in the same way while the request is served, a stream of
+        another owner is served, but its persistence is not granted.
 
         Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
         of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is

@@ -908,8 +908,10 @@ class RestSessionCall {
         string path = "";
         #! True if the first one of these names is that of a class registered with the handler
         bool registered = False;
-        #! True once a stream handler was returned for the request
+        #! True once the object chosen for the request has returned a stream handler for it
         bool has_stream = False;
+        #! how many lookups of a class are running: the object that serves the request is not chosen yet
+        int lookups = 0;
     }
 
     constructor(RestHandler handler, *AbstractRestSchemaValidator validator) {
@@ -919,6 +921,11 @@ class RestSessionCall {
 }
 
 thread_local *RestSessionCall rest_session_call;
+
+#! Returns the outermost request on the thread if a class is looked up for it now
+*RestSessionCall sub rest_get_lookup_call() {
+    return rest_request_depth == 1 ? rest_session_call : NOTHING;
+}
 
 #! Returns a name in the path of a request as it is compared for persistent sessions
 /** Not public: with a \c "/" before it, so that an empty name counts, and in hexadecimal, so that a name can have any
@@ -1827,13 +1834,21 @@ public namespace RestHandler {
     /** The method that returned the stream handler has run, so the client is not told to send the request again (see
         AbstractHttpRequestHandler::allowSessionStream())
 
+        The stream handler is that of the request only if the object chosen for the request returned it; that of any
+        other object, which code called for the request has dispatched, gets no persistence if it is another owner's
+
+        @param cls the object that returned the stream handler
         @param stream the stream handler, before any method of it is called
     */
-    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_stream(AbstractRestStreamRequestHandler stream) {
+    *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_stream(AbstractRestClass cls,
+            AbstractRestStreamRequestHandler stream) {
         if (rest_request_depth != 1 || !rest_session_call) {
             return;
         }
-        rest_session_call.has_stream = True;
+        if (!rest_session_call.lookups
+                && cls === (rest_session_call.classes.last() ?? rest_session_call.handler)) {
+            rest_session_call.has_stream = True;
+        }
         if (HttpServer::AbstractHttpRequestHandler::allowSessionStream(rest_session_call.handler, stream,
                 rest_session_call.path)) {
             return;
@@ -2182,8 +2197,9 @@ public namespace RestHandler {
         #! this method is called by the RestHandler class to match the right object with incoming requests
         /** @note a class that overrides this method and hands a request to another class than the one registered under
             the name in the path is responsible for keeping the classes of different owners apart: the thread of a
-            persistent session belongs to the registered class (see the note of subClass()).  A stream handler that a
-            method of the other class returns is compared as any other.
+            persistent session belongs to the registered class (see the note of subClass()).  A stream handler of
+            another owner that a method of the other class returns is served, but the persistence that it sets is not
+            granted; on the thread of a session it is compared as any other.
         */
         hash<HttpServer::HttpHandlerResponseInfo> handleRequest(HttpListenerInterface listener, RestHandler rh,
                 Socket s, *list<string> cl, string mn, hash<auto> cx, *hash<auto> args) {
@@ -2205,7 +2221,17 @@ public namespace RestHandler {
                 cx += {
                     "arg_path": cl,
                 };
-                *AbstractRestClass cls = subClass(cname, cx, args);
+                *AbstractRestClass cls;
+                {
+                    *RestSessionCall call = rest_get_lookup_call();
+                    if (call) {
+                        ++call.lookups;
+                    }
+                    on_exit if (call) {
+                        --call.lookups;
+                    }
+                    cls = subClass(cname, cx, args);
+                }
                 if (!cls) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
@@ -2484,7 +2510,7 @@ public namespace RestHandler {
                 rethrow;
             }
             # decided before any method of the stream handler is called, also streamError() below
-            if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_stream(rsh)) {
+            if (*hash<HttpHandlerResponseInfo> refused = rest_check_session_stream(self, rsh)) {
                 return refused;
             }
             try {
@@ -3614,7 +3640,17 @@ public namespace RestHandler {
             if (!cls.val()) {
                 rcls = self;
             } else {
-                *AbstractRestClass c = subClass(cls, cx, args);
+                *AbstractRestClass c;
+                {
+                    *RestSessionCall call = rest_get_lookup_call();
+                    if (call) {
+                        ++call.lookups;
+                    }
+                    on_exit if (call) {
+                        --call.lookups;
+                    }
+                    c = subClass(cls, cx, args);
+                }
                 if (!c) {
                     # issue #2994: if we are on the last class and there is no "action" argument; see if we can find
                     # an action method instead
