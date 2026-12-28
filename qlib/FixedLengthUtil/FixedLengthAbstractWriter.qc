@@ -160,9 +160,9 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
                         checkNumericInput(field, fh.type, value);
                     }
                     if (fmt)
-                        value = format_number(fmt, value);
+                        value = formatNumericValue(field, value, fmt);
                     else if (value.typeCode() != NT_STRING)
-                        value = string(value);
+                        value = getValueText(field, value, fh.length, enc);
                     break;
                 }
                 case "date": {
@@ -175,13 +175,14 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
                         case NT_STRING:
                             break;
                         default:
-                            value = string(value);
-                        break;
+                            value = getValueText(field, value, fh.length, enc);
+                            break;
                     }
+                    break;
                 }
                 default:
                     if (value.typeCode() != NT_STRING)
-                        value = string(value);
+                        value = getValueText(field, value, fh.length, enc);
                     break;
             }
 
@@ -256,6 +257,95 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
         if (!isNumericValue(type, value, fmt)) {
             throw "FIELD-INPUT-ERROR", sprintf("invalid %s value %y for field %y%s", type, value, field,
                 fmt ? sprintf(" with number format %y", fmt) : "");
+        }
+    }
+
+    #! Returns the text of a value that is not a string
+    /** The default text of a number can have fewer digits than its value (qore#10419)
+
+        @param field the name of the field
+        @param value the value
+        @param length the size of the field in bytes
+        @param enc the encoding of the output
+
+        @throw FIELD-INPUT-ERROR the value is an infinite or undefined number
+
+        @since FixedLengthUtil 1.10
+    */
+    private static string getValueText(string field, auto value, int length, string enc) {
+        string s = string(value);
+        switch (value.typeCode()) {
+            case NT_FLOAT:
+                checkFinite(field, value.infp() || value.nanp());
+                return float(s) == value && s.find("e") < 0 ? s : getFloatText(value, length, enc);
+            case NT_NUMBER:
+                checkFinite(field, value.infp() || value.nanp());
+                return number(s) == value
+                    ? s
+                    : DataProvider::getNumberText(value) ?? DataProvider::getExactNumberText(value);
+        }
+        return s;
+    }
+
+    #! Returns the text of a floating-point value that needs more than 9 digits or has an exponent with them
+    /** @param f the value
+        @param length the size of the field in bytes
+        @param enc the encoding of the output
+
+        @return a text that is read back as the same value, with an exponent only if there is no room without it, or
+        with more than 15 digits before the decimal point, or for values below 1e-15; if there is no room for it, the
+        first 15 digits, as the others are often the error of a calculation (0.1 + 0.2 is 0.30000000000000004)
+
+        @since FixedLengthUtil 1.10
+    */
+    private static string getFloatText(float f, int length, string enc) {
+        list<string> texts = getFloatTexts(f);
+        float rounded = float(sprintf("%.15g", f));
+        if (rounded != f) {
+            texts += getFloatTexts(rounded);
+        }
+        foreach string text in (texts) {
+            if (convert_encoding(text, enc).size() <= length) {
+                return text;
+            }
+        }
+        return texts[0];
+    }
+
+    #! Returns the texts that are read back as the given floating-point value, the preferred one first
+    private static list<string> getFloatTexts(float f) {
+        string s = DataProvider::getFloatText(f);
+        string plain = abs(f) >= 1e-15 && abs(f) < 1e15 ? DataProvider::getNumberText(f) : s;
+        return (plain =~ /[.e]/ ? plain : plain + ".0", plain, s);
+    }
+
+    #! Returns a value in a number format with all its digits
+    /** @param field the name of the field
+        @param value the value; a string must be a plain number
+        @param fmt the number format
+
+        @throw FIELD-INPUT-ERROR the value is an infinite or undefined number
+
+        @since FixedLengthUtil 1.10
+    */
+    private static string formatNumericValue(string field, auto value, string fmt) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return number(value).format(fmt);
+            case NT_INT:
+                return value.format(fmt);
+            case NT_FLOAT:
+            case NT_NUMBER:
+                checkFinite(field, value.infp() || value.nanp());
+                return value.format(fmt);
+        }
+        return format_number(fmt, value);
+    }
+
+    #! Throws \c FIELD-INPUT-ERROR for an infinite or undefined number
+    private static checkFinite(string field, bool err) {
+        if (err) {
+            throw "FIELD-INPUT-ERROR", sprintf("cannot write an infinite or undefined number to field %y", field);
         }
     }
 
