@@ -1559,6 +1559,11 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     // qore_aot_bind_constructor_variant())
     bool content_dependent = false;
     const QoreFunction* func = fe->getFunction();
+    // only a builtin variant is bound: the search would resolve the signatures of user variants, which the loader
+    // resolves once the declarations that they can name are committed (QoreFunction::resolveLoadedSignatures())
+    if (!func->hasBuiltin()) {
+        return;
+    }
     const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
         nullptr, nullptr, &content_dependent);
     if (xsink) {
@@ -1591,6 +1596,11 @@ static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNod
     // qore_aot_bind_constructor_variant())
     bool content_dependent = false;
     const QoreFunction* func = qore_method_private::get(*m)->getFunction();
+    // only a builtin variant is bound, its own or one of a parent class (see
+    // qore_aot_bind_default_function_call_variant())
+    if (!func->hasBuiltin() && func->hasOnlyOwnVariants()) {
+        return;
+    }
     const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
         nullptr, nullptr, &content_dependent);
     if (xsink) {
@@ -18577,6 +18587,12 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
         return false;
     }
 
+    // the signatures of the plain functions name declarations of the module and of its dependencies, which are all
+    // committed and indexed here, and their default values are set
+    if (!resolveLoadedFunctionSignatures(error)) {
+        return false;
+    }
+
     // the declarations would keep a type that accepts no value
     if (type_stack_refusals != qore_get_type_stack_refusals()) {
         error = "there is not enough stack left in this thread for the types of the code";
@@ -18586,6 +18602,24 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
     printd(2, "AOT: deserialized namespace tree: %d namespaces, %d classes\n",
         static_cast<int>(ns_list.size()), static_cast<int>(class_list.size()));
 
+    return true;
+}
+
+bool QoreAOTBinaryDeserializer::resolveLoadedFunctionSignatures(std::string& error) {
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
+    std::vector<std::pair<QoreFunction*, qore_ns_private*>> functions;
+    functions.swap(loaded_functions);
+    for (auto& i : functions) {
+        if (i.first->resolveLoadedSignatures(i.second)) {
+            std::string path;
+            i.second->getPath(path);
+            if (!path.empty()) {
+                path += "::";
+            }
+            error = "the signature of function '" + path + i.first->getName() + "()' cannot be resolved";
+            return false;
+        }
+    }
     return true;
 }
 
@@ -18732,6 +18766,8 @@ void QoreAOTBinaryMultiDeserializer::rebuildRootIndexesOnce() {
 }
 
 bool QoreAOTBinaryDeserializer::resolveAll(std::string& error) {
+    // the loader resolves the signatures of the binary's functions and methods
+    [[maybe_unused]] QoreAOTLoadSignatureResolveHelper resolve_helper;
     return resolveTypesAndMembers(error)
         && rebuildBaseClassSmlPhase(error)
         && importInheritedMembersPhase(error)
@@ -22172,6 +22208,10 @@ static bool readAndSetupVariantSignature(
         std::move(param_names), std::move(param_types), std::move(param_defaults),
         sig_has_ellipsis, classTypeInfo, reader.getLabel(),
         sig_first_line, sig_last_line, std::move(param_flags));
+#ifdef DEBUG
+    // the signature of a function or method: resolved by the loader (QoreAOTLoadSignatureResolveHelper)
+    sig->setAOTLoadResolve();
+#endif
 
     if (time_on_sub) {
         g_aot_dm_sig_setup_us += now_us_fn() - t_setup0;
@@ -22347,6 +22387,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
 
         // Add function to namespace
         ns_list[ns_idx]->func_list.add(func, ns_list[ns_idx]);
+        loaded_functions.emplace_back(func, ns_list[ns_idx]);
         if (func->hasUserPublic()) {
             ns_list[ns_idx]->markMayHaveUserExports();
         }

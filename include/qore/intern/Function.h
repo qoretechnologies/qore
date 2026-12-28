@@ -453,6 +453,22 @@ struct QoreNamedArgBinding {
     bool runtime_names = false;
 };
 
+//! marks the resolution of the signatures of an AOT binary by its loader in the current thread
+/** The Programs that import a module share the variants of its functions and methods, so the loader resolves their
+    signatures (QoreFunction::resolveLoadedSignatures(), QoreFunction::resolvePendingSignatures()) while it loads the
+    module; a debug build asserts that no other code resolves one
+*/
+class QoreAOTLoadSignatureResolveHelper {
+public:
+#ifdef DEBUG
+    DLLLOCAL QoreAOTLoadSignatureResolveHelper();
+    DLLLOCAL ~QoreAOTLoadSignatureResolveHelper();
+
+    //! returns true if the loader of an AOT binary resolves signatures in the current thread
+    DLLLOCAL static bool active();
+#endif
+};
+
 class UserSignatureTypeParamContextHelper {
 public:
     DLLLOCAL UserSignatureTypeParamContextHelper(const UserSignature* sig);
@@ -700,6 +716,12 @@ protected:
     type_vec_t type_param_default_types;
     type_vec_t type_param_bound_types;
 
+#ifdef DEBUG
+    //! set for the signature of a function or method read from an AOT binary: its loader resolves it (see
+    //! QoreAOTLoadSignatureResolveHelper)
+    bool aot_load_resolve = false;
+#endif
+
     const QoreProgramLocation* loc;
 
     DLLLOCAL int pushParam(BarewordNode* b, bool needs_types, bool bare_refs);
@@ -879,6 +901,13 @@ public:
         @return 0 for OK, -1 if an exception was raised; the result is the same on later calls
     */
     DLLLOCAL int resolveTypes();
+
+#ifdef DEBUG
+    //! marks the signature of a function or method read from an AOT binary, which its loader resolves
+    DLLLOCAL void setAOTLoadResolve() {
+        aot_load_resolve = true;
+    }
+#endif
 
     // documented in AbstractFunctionSignature
     DLLLOCAL virtual bool addAbstractSignatureKey(std::string& str) const {
@@ -3989,6 +4018,15 @@ public:
         is (see parseInit(); issue #5749)
     */
     DLLLOCAL void resolvePendingSignatures(qore_ns_private* ns = nullptr);
+
+    //! resolves the signatures of all variants of a plain function loaded from an AOT binary
+    /** Called by the AOT loader for each plain function that it creates, after the declarations that the signatures
+        can name are committed, with the function's namespace as the context, as resolvePendingSignatures() is: the
+        importers of the module share the variants, and so no importer completes a signature
+
+        @return 0 for OK, -1 if a signature cannot be resolved
+    */
+    DLLLOCAL int resolveLoadedSignatures(qore_ns_private* ns);
 
     DLLLOCAL AbstractFunctionSignature* getUniqueSignature() const {
         return vlist.singular() ? first()->getSignature() : 0;
