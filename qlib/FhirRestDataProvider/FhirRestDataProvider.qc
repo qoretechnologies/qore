@@ -80,7 +80,9 @@ public class FhirRestDataProvider inherits FhirRestDataProviderBase {
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
-            return NOTHING;
+            # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
+            load_module("RestClientDataProvider");
+            return create_object("RestClientDataProvider::RestClientDataProvider", fhir).getChildProvider(name);
         }
         return cls.newObject(fhir);
     }

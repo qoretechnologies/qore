@@ -70,7 +70,8 @@ class ServiceHandler inherits AbstractHttpRequestHandler {
         if (address =~ /^token\/?$/) {
             return answer({"access_token": "invented-token", "expires_in": 3600, "token_type": "Bearer"});
         }
-        if (hdr.method == "GET" && address =~ /^\.well-known\//) {
+        # the description of the service
+        if (hdr.method == "GET" && address =~ /^\.well-known\/|^fhir\/metadata$/) {
             return answers{address} ? answer(answers{address}) : <HttpResponseInfo>{"code": 404};
         }
         if (rpc =~ /^(initialize|notifications\/initialized|server\/discover)$/) {
@@ -122,11 +123,19 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 "path": "/v3",
                 "opts": {"oauth2_client_id": "app7", "oauth2_client_secret": "invented", "token": "invented"},
             },
-            "ElasticSearch": {"opts": {"username": "ada", "password": "invented"}},
-            "FHIR": {"path": "/fhir", "opts": {}},
+            # users run these servers themselves: the type for HTTPS is another one of the same connection
+            "ElasticSearch": {"scheme": "esrests", "opts": {"username": "ada", "password": "invented"}},
+            "FHIR": {"scheme": "fhirs", "path": "/fhir", "opts": {}},
             "Lemlist": {"path": "/api", "opts": {"apikey": "invented"}},
             # the location of the key file is added in createConnection()
             "VertexAI": {"opts": {"gcp_project_id": "p7", "gcp_region": "europe-west3"}},
+        };
+
+        #! The capability statement of the FHIR server
+        const FhirCapabilities = {
+            "resourceType": "CapabilityStatement",
+            "fhirVersion": "4.0.1",
+            "rest": ({"mode": "server", "resource": ({"type": "Patient"},)},),
         };
 
         #! The cases: application, action, options of the form, the answers, and the request that the service gets
@@ -168,7 +177,10 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             {
                 "app": "FHIR", "action": "read-resource",
                 "options": {"resource_type": "Patient", "id": "p7"},
-                "answers": {"fhir/Patient/p7": {"resourceType": "Patient", "id": "p7"}},
+                "answers": {
+                    "fhir/metadata": FhirCapabilities,
+                    "fhir/Patient/p7": {"resourceType": "Patient", "id": "p7"},
+                },
                 "method": "GET", "path": "fhir/Patient/p7",
                 "result": {"resourceType": "Patient", "id": "p7"},
             },
@@ -178,7 +190,10 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                     "resource_type": "Patient",
                     "resource": {"resourceType": "Patient", "name": ({"family": "Lovelace"},)},
                 },
-                "answers": {"fhir/Patient": {"resourceType": "Patient", "id": "p8"}},
+                "answers": {
+                    "fhir/metadata": FhirCapabilities,
+                    "fhir/Patient": {"resourceType": "Patient", "id": "p8"},
+                },
                 "method": "POST", "path": "fhir/Patient",
                 "body": {"resourceType": "Patient", "name": ({"family": "Lovelace"},)},
             },
