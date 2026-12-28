@@ -3727,8 +3727,14 @@ static void do_method_sigs(QoreString& csig, const hm_method_t& m, const char* m
 // process signature entries for class constants
 static void do_sig(QoreString& csig, ConstantList& clist) {
     ConstantListIterator cli(clist);
-    while (cli.next())
-        csig.sprintf("%s const %s %s\n", privpub(cli.getAccess()), cli.getName().c_str(), cli.getValue().getTypeName());
+    while (cli.next()) {
+        const ConstantEntry* ce = cli.getEntry();
+        // An earlier reference can already have replaced the initializer, for example a namespace-qualified
+        // call parsed as a static method call and resolved to a function call (qore#10212).
+        const char* type = ce->builtin ? cli.getValue().getTypeName()
+            : ce->initializer_kind.empty() ? QoreTypeInfo::getPath(ce->typeInfo.get()) : ce->initializer_kind.c_str();
+        csig.sprintf("%s const %s %s\n", privpub(cli.getAccess()), cli.getName().c_str(), type);
+    }
 }
 
 // Called before publication from source parsing, builtin member initialization, and AOT class commit.
@@ -4126,10 +4132,16 @@ int qore_class_private::initializeIntern() {
         do_method_sigs(csig, shm, "static");
     }
 
-    // the declared types of the static variables and members are resolved before they are added to the signature,
+    // the declared types of constants, static variables and members are resolved before making the signature,
     // which includes them: classes of other Programs that differ only in such a type are different types; the
     // initializers are initialized below, after the signature strings are made (qore#7457)
     if (!sys) {
+        ConstantListIterator cli(constlist);
+        while (cli.next()) {
+            if (cli.getEntry()->parseResolveSignatureType(cls)) {
+                err = -1;
+            }
+        }
         for (auto& i : vars.member_list) {
             DeclarationTypeParamScopeHelper type_param_scope(cls, "static variable", i.first);
             if (i.second && i.second->parseResolveDeclaredType() && !err) {
