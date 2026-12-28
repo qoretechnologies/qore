@@ -17,7 +17,7 @@
 #! Tests that native code releases the node of a large integer that an operator borrows
 /** An integer outside of the inline (48-bit) range of a value is held in a node.  Native code that gives such an
     integer to an operator that takes a reference of its own did not release the node that it had made for the operand
-    (qore#9946).
+    (qore#9946, qore#10095).
 */
 class BoxedIntOperandLeakTest inherits QUnit::Test {
     public {
@@ -42,6 +42,13 @@ class BoxedIntOperandLeakTest inherits QUnit::Test {
             "assign_global: 0",
             "exception: 0",
             "list_index: 0",
+            "hash_map_list: 0",
+            "hash_map_const_key: 0",
+            "hash_map_condition: 0",
+            "hash_map_big_key: 0",
+            "hash_map_typed: 0",
+            "hash_map_key_exception: 0",
+            "hash_map_value_exception: 0",
         );
     }
 
