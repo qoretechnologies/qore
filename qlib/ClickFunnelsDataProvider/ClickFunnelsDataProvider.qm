@@ -1488,6 +1488,8 @@ module ClickFunnelsDataProvider {
       never delivered an event before and did not say why
     - the action for new enrollments reaches its event; the slash in the event's name was taken as two steps of the
       action's path.  The name of the event, \c courses/enrollment.created, is the same as before
+    - a saved position belongs to the workspace, the form or the course of the event, so that an event with another one
+      starts anew instead of skipping the records that are older than the position
 
     @subsection clickfunnelsdataproviderv1_2 ClickFunnelsDataProvider v1.2
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

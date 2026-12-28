@@ -221,6 +221,12 @@ public class ClickFunnelsWatchNewFormSubmissionDataProvider inherits ClickFunnel
             : ClickFunnelsWatchDataProviderBase(rest, options) {
         form_id = options.form_id;
     }
+
+    #! Returns the form; its ID is unique, and the workspace only serves to look it up
+    private hash<auto> getWatchFilterIdentity() {
+        return {"form_id": form_id};
+    }
+
     string getName() { return EVENT_FORM_SUBMISSION_CREATED; }
     *string getDesc() { return "Watch for new form submissions in ClickFunnels"; }
 
@@ -270,6 +276,12 @@ public class ClickFunnelsWatchNewEnrollmentDataProvider inherits ClickFunnelsWat
             : ClickFunnelsWatchDataProviderBase(rest, options) {
         course_id = options.course_id;
     }
+
+    #! Returns the course; its ID is unique, and the workspace only serves to look it up
+    private hash<auto> getWatchFilterIdentity() {
+        return {"course_id": course_id};
+    }
+
     string getName() { return EnrollmentCreatedProviderName; }
     *string getDesc() { return "Watch for new course enrollments in ClickFunnels"; }
 

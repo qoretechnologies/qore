@@ -408,6 +408,9 @@ module CdsRestDataProvider {
       an action reach its event (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).
       The entity is required for \c new-custom-entity: the event could not read anything without it before either, but
       the action did not say so
+    - a saved position belongs to the condition of the event, and for \c new-custom-entity to the entity, so that an
+      event with another one starts anew instead of skipping the records that are older than the position.  The position
+      of an event with the default condition and a fixed entity stays valid
 
     @subsection cdsrestdataprovider_v2_10 CdsRestDataProvider v2.10
     - an update or a delete reads all pages of the search, and checks \c max_records and the key of each record,

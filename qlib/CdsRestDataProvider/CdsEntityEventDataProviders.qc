@@ -247,6 +247,18 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
         stopEventsIntern();
     }
 
+    #! Returns the configuration that defines which scan this provider follows
+    /** The condition selects the column that the position refers to, and so the records that come after it.  It is only
+        included if it is not the default one: an event with the default condition keeps the identity, and with it the
+        saved position, that it had before the condition was included.
+
+        @since CdsRestDataProvider 2.11
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        *hash<auto> rv = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
+        return condition == CdsWatchCreated ? rv : (rv ?? {}) + {"condition": condition};
+    }
+
     #! Returns the Dataverse column this event positions a record by
     private string getTimestampField() {
         return CdsConditionTimestampField{condition};
@@ -543,6 +555,15 @@ public class CdsCustomEntityWatchDataProvider inherits CdsEntityWatchDataProvide
     constructor(*CdsRestClient::CdsRestClientIo rest, *hash<auto> options)
             : CdsEntityWatchDataProviderBase(rest, options) {
         logical_name = options.entityName;
+    }
+
+    #! Returns the configuration that defines which scan this provider follows, including the entity
+    /** @since CdsRestDataProvider 2.11
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return (CdsEntityWatchDataProviderBase::getWatchStreamIdentityImpl() ?? {}) + {
+            "entityName": logical_name,
+        };
     }
 
     #! Returns the data provider name
