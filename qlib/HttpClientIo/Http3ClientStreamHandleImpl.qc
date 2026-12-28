@@ -391,6 +391,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             # Submit the streaming request — register the data_channel as the
             # completion action so each response chunk is pushed to it via
             # ChannelAction::trySend (pure C++ on I/O thread)
+            checkTls();
             cancelled = recordSubmittedStream(h3conn.submitRequestStreamingWithChannel(method, path, headers,
                 body, data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
@@ -484,6 +485,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         bool cancelled;
         try {
+            checkTls();
             cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {

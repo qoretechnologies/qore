@@ -359,7 +359,7 @@ public class PooledConnectionSandboxTest inherits QUnit::Test {
         foreach string protocol in (("h1", "h2")) {
             string label = "HttpClientIo " + protocol + " limit 1";
             RecordingManager mgr = getManager(protocol, {"max_connections_per_host": 1});
-            string key = sprintf("127.0.0.1:%d", port_a);
+            string key = sprintf("127.0.0.1:%d|tls", port_a);
             code<string(string)> request = string sub (string path) {
                 return mgr.request(url_a, "GET", "/" + path).body;
             };
@@ -471,7 +471,7 @@ public class PooledConnectionSandboxTest inherits QUnit::Test {
     leaseTest() {
         foreach string protocol in (("h1", "h2")) {
             RecordingManager mgr = getManager(protocol);
-            string key = sprintf("127.0.0.1:%d", port_a);
+            string key = sprintf("127.0.0.1:%d|tls", port_a);
             HttpClientIo::HttpClientConnection conn = mgr.leaseConnection(url_a);
             on_exit mgr.releaseConnection(conn);
             assertEq(1, mgr.getCount(key), protocol);

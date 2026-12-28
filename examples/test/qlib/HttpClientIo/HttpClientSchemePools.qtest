@@ -1,0 +1,377 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS and plain connections over HTTP/1.1 and HTTP/2 to loopback servers
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires json
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientSchemePoolsTest
+
+#! Records the requests, and answers with a redirect if the path asks for one
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the URL that "/redirect" leads to
+        *string location;
+    }
+
+    private {
+        Mutex m();
+        list<string> requests = ();
+    }
+
+    list<string> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            requests += sprintf("%s %s", cx.ssl ? "tls" : "plain", cx.url.path);
+        }
+        switch (cx.url.path) {
+            case "redirect":
+                return makeResponse(302, NOTHING, {"Location": location});
+            case "token":
+                return makeResponse(200, make_json({"access_token": "token-1", "token_type": "Bearer",
+                    "refresh_token": "refresh-1", "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.accept == MimeTypeSse) {
+            return makeResponse(200, "data: 1\n\n", {"Content-Type": MimeTypeSse});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A manager that takes the connection of the other scheme, as with a wrong pool key
+class WrongConnectionManager inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        bool wrong = False;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    private HttpClientIo::HttpClientConnection getConnection(hash<auto> url_info, reference<bool> from_pool,
+            *bool non_blocking, *reference<bool> unreserved, *int deadline,
+            *reference<bool> expired_before_wait) {
+        if (wrong) {
+            url_info.protocol = url_info.protocol == "https" ? "http" : "https";
+        }
+        return HttpClientConnectionManager::getConnection(url_info, \from_pool, non_blocking, \unreserved, deadline,
+            \expired_before_wait);
+    }
+}
+
+class HttpClientSchemePoolsTest inherits QUnit::Test {
+    private {
+        const Protocols = ("h1", "h2");
+
+        #! the requests through every way of the manager to make one: name -> closure
+        const Requests = {
+            "request()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                mgr.request(url, "GET", path);
+            },
+            "stream request()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                mgr.acquireStream(url).request("GET", path);
+            },
+            "submitAsync()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                mgr.acquireStream(url).submitAsync("GET", path).future.get(20s);
+            },
+            "submitAsyncNonBlocking()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                stream.getConnection().waitForReady(20s);
+                stream.submitAsyncNonBlocking("GET", path).future.get(20s);
+            },
+            "submitAsyncWithNotifier()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url,
+                    string path) {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                stream.getConnection().waitForReady(20s);
+                stream.submitAsyncWithNotifier("GET", path, NOTHING, NOTHING, new EventNotifier()).future.get(20s);
+            },
+            "startStreaming()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                stream.startStreaming("GET", path);
+                while (True) {
+                    auto data = stream.readData(20s);
+                    if (!exists data) {
+                        throw "TEST-ERROR", "the response did not end";
+                    }
+                    if (data.typeCode() == NT_HASH) {
+                        if (data.error) {
+                            throw data.error.err, data.error.desc;
+                        }
+                        if (data.end_stream) {
+                            break;
+                        }
+                    }
+                }
+            },
+            "startSseStreaming()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                Queue q = mgr.acquireStream(url).startSseStreaming("GET", path, {"Accept": MimeTypeSse});
+                while (True) {
+                    auto data = q.get(20s);
+                    if (!exists data) {
+                        break;
+                    }
+                    if (data.hasKey("err")) {
+                        throw data.err, data.desc;
+                    }
+                }
+            },
+            "leaseConnection()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url, string path) {
+                HttpClientIo::HttpClientConnection conn = mgr.leaseConnection(url);
+                on_exit mgr.releaseConnection(conn);
+                conn.waitForReady(20s);
+                conn.submitRequest("GET", path).future.get(20s);
+            },
+        };
+
+        #! only HTTP/3 connections send datagrams, and only if the server takes them; the connection is checked before
+        const DatagramRequest = {
+            "submitAsyncWithDatagram()": sub (HttpClientIo::HttpClientConnectionManager mgr, string url,
+                    string path) {
+                mgr.acquireStream(url).submitAsyncWithDatagram("POST", path, NOTHING, NOTHING, <00>).future.get(20s);
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("HttpClientSchemePools", "1.0") {
+        foreach string protocol in (Protocols) {
+            foreach bool tls in (False, True) {
+                string first = tls ? "https" : "http";
+                addTestCase(sprintf("%s: %s first", protocol, first), \orderTest(), (protocol, tls));
+                addTestCase(sprintf("%s: a redirect from %s", protocol, first), \redirectTest(), (protocol, tls));
+                addTestCase(sprintf("%s: the connection does not match an %s URL", protocol, first), \matchTest(),
+                    (protocol, tls));
+                addTestCase(sprintf("%s: a pinned connection for %s", protocol, first), \pinTest(), (protocol, tls));
+            }
+        }
+        addTestCase("h3: the connection does not match an http URL", \matchTest(), ("h3", True));
+        foreach string protocol in (("h1", "auto")) {
+            addTestCase(protocol + ": a token URL without TLS", \tokenTest(), protocol);
+        }
+        addTestCase("the pool keys", \keyTest());
+        addTestCase("the messages give no pool key", \messageTest());
+        set_return_value(main());
+    }
+
+    #! Returns the options of a manager
+    /** A target that verifies the server although the manager does not has a pool key of its own anyway, so a test of
+        the scheme alone verifies it
+    */
+    private static hash<HttpClientConnectionManagerOptions> getOptions(string protocol, bool verify = False) {
+        return <HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": !verify,
+            # a server that waits for the rest of a request does not end a connection of the other kind
+            "connect_timeout": 5000,
+            "request_timeout": 20000,
+            "max_request_retries": 0,
+        };
+    }
+
+    #! Calls the test code with a server that takes connections with or without TLS and its URLs with both schemes
+    private run(string protocol, bool tls, code test) {
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit delete srv;
+        RecordingHandler handler();
+        srv.setDefaultHandler("test", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"};
+        if (tls) {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        } else if (protocol == "h2") {
+            # HTTP/2 without TLS
+            opts.http_version = "h2c";
+        }
+        int port = protocol == "h3" ? srv.addQuicListener(opts).port : srv.addListener(opts).port;
+        # the URL that the server accepts, and the one with the other scheme
+        string good = sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port);
+        string other = sprintf("%s://127.0.0.1:%d", tls ? "http" : "https", port);
+        test(handler, good, other);
+    }
+
+    #! Returns the error of a request
+    private static *hash<ExceptionInfo> getError(code request) {
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    orderTest(string protocol, bool tls) {
+        string kind = tls ? "tls" : "plain";
+        run(protocol, tls, sub (RecordingHandler handler, string good, string other) {
+            HttpClientIo::HttpClientConnectionManager mgr(getOptions(protocol));
+            on_exit mgr.closeAll();
+            mgr.request(good, "GET", "/first");
+            # at the same time, as each one waits for a connection that cannot be made
+            Queue errors();
+            foreach string name in (keys Requests) {
+                background sub (string n) {
+                    *hash<ExceptionInfo> ex = getError(sub () { Requests{n}(mgr, other, "/other"); });
+                    errors.push({"name": n, "err": ex.err ?? "none"});
+                }(name);
+            }
+            for (int i = 0; i < Requests.size(); ++i) {
+                hash<auto> h = errors.get(60s);
+                # not one of the pool that did not match
+                assertFalse(h.err == "none" || h.err == "HTTPCLIENT-TLS-MISMATCH", sprintf("%y", h));
+            }
+            list<string> expected = (kind + " first",);
+            assertEq(expected, handler.getRequests());
+            # the connection of the first request is still used
+            foreach string name in (keys Requests) {
+                Requests{name}(mgr, good, "/second");
+                expected += kind + " second";
+                assertEq(expected, handler.getRequests(), name);
+            }
+            assertEq(1, mgr.getStats().per_host{HttpClientIo::HttpClientConnectionManager::getPoolKey(
+                parse_url(good))}.connections);
+        });
+    }
+
+    redirectTest(string protocol, bool tls) {
+        string kind = tls ? "tls" : "plain";
+        run(protocol, tls, sub (RecordingHandler handler, string good, string other) {
+            HttpClientIo::HttpClientConnectionManager mgr(getOptions(protocol, !tls));
+            on_exit mgr.closeAll();
+            handler.location = other + "/target";
+            assertTrue(exists getError(sub () { mgr.request(good, "GET", "/redirect"); }));
+            assertEq((kind + " redirect",), handler.getRequests());
+            handler.location = good + "/target";
+            assertEq(200, mgr.request(good, "GET", "/redirect").status_code);
+            assertEq((kind + " redirect", kind + " redirect", kind + " target"), handler.getRequests());
+        });
+    }
+
+    matchTest(string protocol, bool tls) {
+        string kind = tls ? "tls" : "plain";
+        hash<auto> requests = Requests + DatagramRequest;
+        foreach string name in (keys requests) {
+            run(protocol, tls, sub (RecordingHandler handler, string good, string other) {
+                WrongConnectionManager mgr(getOptions(protocol));
+                on_exit mgr.closeAll();
+                mgr.request(good, "GET", "/first");
+                mgr.wrong = True;
+                assertEq("HTTPCLIENT-TLS-MISMATCH",
+                    getError(sub () { requests{name}(mgr, other, "/other"); }).err, name);
+                assertEq((kind + " first",), handler.getRequests(), name);
+                # nothing is left of the refused request: an HTTP/1.1 connection takes only one at a time
+                mgr.wrong = False;
+                if (Requests{name}) {
+                    Requests{name}(mgr, good, "/second");
+                } else {
+                    mgr.request(good, "GET", "/second");
+                }
+                assertEq((kind + " first", kind + " second"), handler.getRequests(), name);
+                assertEq(1, mgr.getStats().per_host.firstValue().connections, name);
+            });
+        }
+    }
+
+    pinTest(string protocol, bool tls) {
+        string kind = tls ? "tls" : "plain";
+        run(protocol, tls, sub (RecordingHandler handler, string good, string other) {
+            HttpClientIo::HttpClientConnectionManager mgr(getOptions(protocol));
+            on_exit mgr.closeAll();
+            HttpClientIo::HttpClientConnection conn = mgr.leaseConnection(good);
+            on_exit mgr.releaseConnection(conn);
+            mgr.pinConnection(conn);
+            on_exit mgr.unpinConnection();
+            mgr.request(good, "GET", "/first");
+            assertTrue(exists getError(sub () { mgr.request(other, "GET", "/other"); }));
+            mgr.request(good, "GET", "/second");
+            assertEq((kind + " first", kind + " second"), handler.getRequests());
+        });
+    }
+
+    tokenTest(string protocol) {
+        run(protocol, False, sub (RecordingHandler handler, string good, string other) {
+            foreach bool async in (False, True) {
+                RestClientIo::RestClientIo client({
+                    "url": other,
+                    "data": "json",
+                    "protocol": protocol,
+                    "timeout": 5000,
+                    "oauth2_grant_type": "authorization_code",
+                    "oauth2_client_id": "client",
+                    "oauth2_client_secret": "secret",
+                    "oauth2_auth_url": good + "/auth",
+                    "oauth2_token_url": good + "/token",
+                    "token": "token-0",
+                    "oauth2_refresh_token": "refresh-0",
+                    "oauth2_token_expiry": now_us() - 1m,
+                    "skip_login": True,
+                });
+                int before = handler.getRequests().size();
+                assertTrue(exists getError(sub () {
+                    if (async) {
+                        client.restGetAsync("/api").get(20s);
+                    } else {
+                        client.restGet("/api");
+                    }
+                }));
+                # only the token request, whose URL has no TLS
+                list<string> requests = handler.getRequests();
+                assertEq(("plain token",), (map requests[$1], xrange(before, requests.size())));
+            }
+        });
+    }
+
+    keyTest() {
+        foreach hash<auto> i in ({"url": "http://a:80", "key": "a:80"}, {"url": "https://a:443", "key": "a:443|tls"},
+                {"url": "http://a:443", "key": "a:443"}, {"url": "https://a:80", "key": "a:80|tls"}) {
+            assertEq(i.key, HttpClientIo::HttpClientConnectionManager::getPoolKey(parse_url(i.url)), i.url);
+        }
+    }
+
+    #! An error names the host and the port of the URL, not the key of the pool
+    messageTest() {
+        Socket sock();
+        sock.bindINET("127.0.0.1", 0);
+        on_exit sock.close();
+        # bound and not listening: a connection is refused
+        int port = sock.getSocketInfo().port;
+        foreach string protocol in (("h1", "h2")) {
+            foreach string scheme in (("http", "https")) {
+                HttpClientIo::HttpClientConnectionManager mgr(getOptions(protocol));
+                on_exit mgr.closeAll();
+                *hash<ExceptionInfo> ex = getError(sub () {
+                    mgr.request(sprintf("%s://127.0.0.1:%d", scheme, port), "GET", "/");
+                });
+                assertRegex(sprintf("127\\.0\\.0\\.1:%d", port), ex.desc, protocol + " " + scheme);
+                assertNRegex("\\|", ex.desc, protocol + " " + scheme);
+            }
+        }
+
+        # the connection is accepted by the system and the TLS handshake gets no answer; the error of a race of the
+        # protocols ("auto") is made from the key of the pool
+        Socket silent();
+        silent.bindINET("127.0.0.1", 0);
+        silent.listen();
+        on_exit silent.close();
+        port = silent.getSocketInfo().port;
+        foreach string protocol in (("h1", "h2", "auto")) {
+            hash<HttpClientConnectionManagerOptions> opts = getOptions(protocol);
+            opts.connect_timeout = 200;
+            HttpClientIo::HttpClientConnectionManager mgr(opts);
+            on_exit mgr.closeAll();
+            *hash<ExceptionInfo> ex = getError(sub () {
+                mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/");
+            });
+            assertRegex(sprintf("127\\.0\\.0\\.1:%d", port), ex.desc, protocol + " without a TLS answer");
+            assertNRegex("\\|", ex.desc, protocol + " without a TLS answer");
+        }
+    }
+}

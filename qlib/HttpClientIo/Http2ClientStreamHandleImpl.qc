@@ -227,6 +227,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
+            checkTls();
             cancelled = recordSubmittedStream(h2conn.submitRequestStreaming(method, path, headers, body,
                 data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
@@ -319,6 +320,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         bool cancelled;
         try {
+            checkTls();
             cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {

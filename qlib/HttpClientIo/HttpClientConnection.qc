@@ -809,6 +809,31 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return close_reason;
     }
 
+    #! Returns @ref True if the connection is made with TLS to the server of the request
+    /** An \c http request that is sent through a proxy with TLS has no TLS connection to its server
+
+        @since HttpClientIo 1.43
+    */
+    bool usesTls() {
+        return url_info.protocol == "https";
+    }
+
+    #! Checks that the connection has TLS exactly if the URL of a request asks for it
+    /** @param required @ref True for an \c https URL
+
+        @throw HTTPCLIENT-TLS-MISMATCH the connection has TLS and the URL has the scheme \c http, or the other way
+        round
+
+        @since HttpClientIo 1.43
+    */
+    checkTls(bool required) {
+        if (usesTls() != required) {
+            throw "HTTPCLIENT-TLS-MISMATCH", sprintf("the URL of the request asks for a connection %s TLS, but this "
+                "one was made %s TLS; the request was not sent", required ? "with" : "without",
+                required ? "without" : "with");
+        }
+    }
+
     #! Returns connection info
     hash<HttpClientConnectionInfo> getConnectionInfo() {
         *string reason = getCloseReason();
@@ -822,7 +847,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             "max_concurrent_streams": max_concurrent_streams,
             "connection_id": connection_id,
             "protocol": getProtocol(),
-            "ssl": url_info.protocol == "https",
+            "ssl": usesTls(),
         };
     }
 
@@ -1138,9 +1163,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return leased;
     }
 
-    #! Returns the pool key ("host:port", with the suffix "|verified" for a connection that verifies the server
-    #! whatever the opt-out of its manager; see @ref HttpClientConnectionManager::getPoolKey()) this connection is
-    #! stored under, or @ref nothing
+    #! Returns the pool key that this connection is stored under (see @ref HttpClientConnectionManager::getPoolKey()),
+    #! or @ref nothing
     *string getPoolKey() {
         return pool_key;
     }

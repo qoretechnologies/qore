@@ -602,8 +602,9 @@ so the API surface is stable for P3.
 
 ### 7.5 Pool key format
 
-**Decision:** for direct connections, the pool key is `"host:port"`
-(matching the existing Qore manager).  For proxied connections, the
+**Decision:** for direct connections, the pool key has the host, the
+port and whether the connection has TLS: `"host:port"` for `http` and
+`"host:port|tls"` for `https` in the Qore manager.  For proxied connections, the
 key includes the proxy: `"proxy_host:proxy_port|target_host:target_port"`
 — this allows the same target to be cached separately when reached
 through different proxies (or directly).

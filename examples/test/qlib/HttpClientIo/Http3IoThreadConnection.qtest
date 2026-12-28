@@ -276,7 +276,7 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, api + ": " + ex.desc);
             }
-            assertEq((AF_INET,), mgr.getFailedFamilies(sprintf("127.0.0.1:%d", port)), api + ": the family is "
+            assertEq((AF_INET,), mgr.getFailedFamilies(sprintf("127.0.0.1:%d|tls", port)), api + ": the family is "
                 "recorded");
         }
     }
@@ -294,7 +294,7 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         RefusedUdpPort refused();
         on_exit refused.close();
         int port = refused.port;
-        string key = sprintf("127.0.0.1:%d", port);
+        string key = sprintf("127.0.0.1:%d|tls", port);
         RecordingManager mgr = getManager({"protocol": "h3", "max_request_retries": 0});
         on_exit mgr.closeAll();
         mgr.skipFailedResults();
@@ -310,7 +310,7 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         mgr.failConnection(key, conns[0], "QUIC-SEND-ERROR");
         assertEq((AF_INET,), mgr.getFailedFamilies(key), "a send error during the handshake");
 
-        key = sprintf("127.0.0.1:%d", quic_port);
+        key = sprintf("127.0.0.1:%d|tls", quic_port);
         RecordingManager mgr2 = getManager({"protocol": "h3"});
         on_exit mgr2.closeAll();
         assertEq("reached", get(mgr2, sprintf("https://127.0.0.1:%d", quic_port), "HTTP"));
@@ -328,7 +328,7 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         # the connections of the target of a redirect to another origin verify its server whatever the opt-out of the
         # manager, with the trust options of the manager (a trust store with the certificate of the servers here, as a
         # pin applies only to the origin of the request), and have a pool key of their own (qore#9124)
-        string key_b = sprintf("127.0.0.1:%d|verified", port_b);
+        string key_b = sprintf("127.0.0.1:%d|tls|verified", port_b);
         foreach string api in (Apis) {
             RecordingManager mgr = getManager({"protocol": "auto", "enable_http3": True,
                 "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem))});

@@ -151,7 +151,7 @@ Auto-selection fallback logic:
 1. Start HTTP/3 first and give it a short stagger window.
 2. Start HTTP/2 in parallel if HTTP/3 has not connected yet.
 3. Use the first ready connection and cancel the loser.
-4. Cache the successful protocol per host:port for subsequent connections.
+4. Cache the successful protocol per pool key (scheme, host and port) for subsequent connections.
 5. Periodically re-probe HTTP/3 for hosts that fell back.
 
 ### UNIX Domain Socket Targets
@@ -163,7 +163,7 @@ absolute socket path is the host of a `socket=` URL, e.g. `http://socket=%2Ftmp%
   `HttpClientConnectionManager::isUnixSocketTarget()` (port unset/0 and host starting with `/`) is the
   single predicate; every URL entry point parses through `parseRequestUrl()`, which keeps port `0` and
   defaults the scheme to `http` instead of applying the TCP default ports.
-- **Pooling:** the pool key is `getPoolKey()` = `host:port`, i.e. `<path>:0`, so all pool, protocol-cache,
+- **Pooling:** the pool key is `getPoolKey()` = `<path>:0`, so all pool, protocol-cache,
   race and eviction lookups use the same key for a socket.
 - **Transport:** plain HTTP/1.1 only.  `https` URLs and a proxy are rejected in `parseRequestUrl()`
   (`HTTPCLIENT-URL-ERROR` / `HTTPCLIENT-PROXY-ERROR`), a forced `h2`/`h3` protocol in `resolveProtocol()`

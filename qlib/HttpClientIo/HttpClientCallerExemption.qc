@@ -179,6 +179,11 @@ class HttpClientIoSocketAccess {
         stream.markReservationHeld(token);
     }
 
+    #! Sets if the connection of a new stream must have TLS, as the URL of its request says
+    static setTlsRequired(HttpClientStreamHandle stream, bool required) {
+        stream.setTlsRequired(token, required);
+    }
+
     #! Creates the status of a pooled connection for the code that waits for it (qore#7813)
     static HttpClientConnectionStatus newStatus(HttpClientConnection conn) {
         return new HttpClientConnectionStatus(token, conn);

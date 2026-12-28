@@ -138,6 +138,12 @@ public class HttpClientStreamHandle {
         */
         bool reservation_held = False;
 
+        #! If the connection must have TLS (@ref True) or must not (@ref False), as the URL of the request says
+        /** Set by the connection manager before the handle is handed out; see @ref checkTls().  Not set for a handle
+            that was created without the manager.
+        */
+        *bool tls_required;
+
         #! True once the stream gave up its reservation without having submitted a request; never cleared
         /** Set where the reservation is released while the stream has no stream ID (its wait for the connection
             expired, its start failed, it was cancelled): the stream does not hold its connection any more, which can
@@ -664,6 +670,33 @@ public class HttpClientStreamHandle {
     markReservationHeld(*object access) {
         HttpClientStreamHandle::checkModuleAccess(access);
         reservation_held = True;
+    }
+
+    #! Sets if the connection must have TLS, as the URL of the request says; for the code of this module
+    /** @param access the token of the module
+        @param required @ref True for an \c https URL
+
+        @throw PERMISSION-DENIED the caller is not the code of this module
+
+        @since HttpClientIo 1.43
+    */
+    setTlsRequired(*object access, bool required) {
+        HttpClientStreamHandle::checkModuleAccess(access);
+        tls_required = required;
+    }
+
+    #! Checks that the connection has TLS exactly if the URL of the request asks for it
+    /** Called right before a request is submitted, whatever connection the manager gave the stream
+
+        @throw HTTPCLIENT-TLS-MISMATCH the connection has TLS and the URL has the scheme \c http, or the other way
+        round; nothing was sent
+
+        @since HttpClientIo 1.43
+    */
+    private checkTls() {
+        if (exists tls_required) {
+            conn.checkTls(tls_required);
+        }
     }
 
     #! Clears the reservation-held flag; for the code of this module, when it released the stream's reservation itself
@@ -1481,6 +1514,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel()), also while the request waited for its
         connection to become ready, when the wait ended with the connection ready or expired; the stream's reservation
         is kept until the wait ends (a connection error that ends the wait is raised as it is)
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-STATE-ERROR the stream is in use (another request was made on it) or has ended; a stream whose
         request was not submitted (its wait for the connection expired, or its submit failed) can be used again
         @throw HTTPCLIENT-TIMEOUT if the request times out, also while it waits for its connection to become ready
@@ -1594,6 +1629,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         }
         hash<auto> submit_result;
         try {
+            checkTls();
             submit_result = conn.submitRequest(method, path, headers, body);
         } catch (hash<ExceptionInfo> ex) {
             # the connection's submit releases no reservation, also when it fails (qore#7309)
@@ -1686,6 +1722,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-REQUEST-ERROR if the request fails; the description gives the error of the request, and the
         argument is that of the error
         @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel())
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-STATE-ERROR the stream is in use (another request was made on it) or has ended
         @throw HTTPCLIENT-TIMEOUT if the request times out, also while it waits for its connection to become ready
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
@@ -1798,6 +1836,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         @return a Future that resolves to the raw response hash
 
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
@@ -1872,6 +1912,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         hash<auto> result;
         bool cancelled;
         try {
+            checkTls();
             result = submitAsyncImpl(method, path, headers, body);
             # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
@@ -1906,6 +1947,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-NOT-READY the connection is not ready, or it refused the request because it takes no
         request any more (for example after the server's GOAWAY); nothing was sent, and the caller acquires
         another connection; the argument says whether the connection ended (see @ref getNotReadyArg())
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
     */
     hash<auto> submitAsyncWithNotifier(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
@@ -1951,6 +1994,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         hash<auto> result;
         bool cancelled;
         try {
+            checkTls();
             result = submitAsyncWithNotifierImpl(method, path, headers, body, notifier);
             # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
@@ -1979,6 +2023,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
     */
     hash<auto> submitAsyncNonBlocking(string method, string path, *hash<auto> headers, *data body) {
         conn.checkRequestBody(method, headers, body);
@@ -2004,6 +2050,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         hash<auto> result;
         bool cancelled;
         try {
+            checkTls();
             result = submitAsyncImpl(method, path, headers, body);
             # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
@@ -2035,6 +2082,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         @return the stream ID assigned to this request
 
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-TIMEOUT if connection establishment timed out
         @throw HTTPCLIENT-CANCELLED if the stream was cancelled during connection setup
@@ -2090,6 +2139,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         hash<auto> result;
         bool cancelled;
         try {
+            checkTls();
             result = submitAsyncWithDatagramImpl(method, path, headers, body, datagram);
             # recordSubmittedStream() releases the reservation once after the submit, which releases none
             # (qore#7309); a datagram refused after the request was submitted is released once in the handler below
@@ -2519,6 +2569,8 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @return the stream ID
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not support streaming
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
@@ -2855,6 +2907,8 @@ while (exists (auto item = q.get())) {
         @return the Queue that will receive parsed SSE events
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not support SSE streaming
+        @throw HTTPCLIENT-TLS-MISMATCH the connection does not match the scheme of the URL of the request; nothing was
+        sent (an internal error)
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)

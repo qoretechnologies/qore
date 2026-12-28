@@ -21,6 +21,7 @@
 %requires DiscordRestClient
 %requires DiscordDataProvider
 %requires EmpathicBuildingDataProvider
+%requires ../../TestCertificates.qm
 %requires json
 
 %exec-class DerivedClientTokenStoreTest
@@ -117,6 +118,8 @@ class DerivedClientTokenStoreTest inherits QUnit::Test {
                 "connection": "DiscordRestClient::DiscordRestConnection",
                 "scheme": "discord",
                 "convert": "discord",
+                # the connection makes its requests with HTTPS
+                "tls": True,
             },
             "EmpathicBuilding": {
                 "connection": "RestClient::RestConnection",
@@ -189,6 +192,14 @@ sub request(object c) {
         server.setDefaultHandler("api", handler);
         int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
         string http_url = sprintf("http://127.0.0.1:%d", port);
+        int api_port = c.tls
+            ? server.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port
+            : port;
 
         hash<auto> opts = {
             "oauth2_grant_type": "authorization_code",
@@ -199,11 +210,13 @@ sub request(object c) {
             "token": "token-0",
             "oauth2_refresh_token": "refresh-0",
             "oauth2_token_expiry": now_us() - 1m,
-        } + (c.opts ?? {});
+        } + (c.opts ?? {}) + (c.tls
+            ? {"ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem))}
+            : NOTHING);
         AbstractConnection conn = cast<AbstractConnection>(create_object(c.connection, {
             "name": name,
             "desc": "test",
-            "url": sprintf("%s://127.0.0.1:%d", c.scheme, port),
+            "url": sprintf("%s://127.0.0.1:%d", c.scheme, api_port),
             "opts": opts,
         }));
         stored = opts;
