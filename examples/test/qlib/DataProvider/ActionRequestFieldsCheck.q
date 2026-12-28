@@ -51,6 +51,12 @@ class ActionRequestFieldsCheck {
         #! An address where nothing answers
         const NoServer = "127.0.0.1:1";
 
+        #! The value of a required option without an example
+        /** It is the path of a file for some actions, and must not depend on the current directory: "test", for example,
+            exists in the root of the repository
+        */
+        const NoValue = "/no-such-directory/no-such-file";
+
         #! The hosts of schemes whose data providers accept no other host
         /** Nothing is sent to them: the data providers make no request when they are created, and the sandbox denies
             all connections
@@ -483,7 +489,7 @@ class ActionRequestFieldsCheck {
             if (action.cls_mod) {
                 load_module(action.cls_mod);
             }
-            hash<auto> opts = map {$1.key: $1.value.example_value ?? "test"}, action.options.pairIterator(),
+            hash<auto> opts = map {$1.key: $1.value.example_value ?? NoValue}, action.options.pairIterator(),
                 $1.value.loc == "constructor" && $1.value.required && !exists $1.value.default_value;
             prov = opts ? Class::forName(action.cls).newObject(opts) : Class::forName(action.cls).newObject();
         }

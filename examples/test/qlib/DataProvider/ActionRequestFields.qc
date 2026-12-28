@@ -223,7 +223,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         };
 
         #! The modules of the listed actions of applications whose actions are in more than one module
-        /** An action is only judged with the results of its module
+        /** An action is expected only with its module; another module can load it as well, and it is judged then, too
         */
         const ModuleActions = {
             "FTP": {
@@ -724,18 +724,9 @@ class ActionRequestFieldsBase inherits QUnit::Test {
 
     actionsTest(list<string> batch) {
         list<hash<auto>> apps = checkModules(batch);
-        hash<auto> open_options = OpenTriggerOptions;
-        hash<auto> exceptions = Unchecked;
-        foreach hash<auto> app in (ModuleActions.pairIterator()) {
-            foreach hash<auto> i in (app.value.pairIterator()) {
-                if (!inlist(i.value, batch)) {
-                    remove open_options{app.key}{i.key};
-                    remove exceptions{app.key}{i.key};
-                }
-            }
-        }
-        hash<auto> result = ActionRequestFieldsBase::judge(apps, OpenActions, open_options, exceptions, OwnServers,
-            UnprovenActions);
+        hash<auto> result = ActionRequestFieldsBase::judge(apps, OpenActions,
+            ActionRequestFieldsBase::getExpected(OpenTriggerOptions, batch, apps),
+            ActionRequestFieldsBase::getExpected(Unchecked, batch, apps), OwnServers, UnprovenActions);
         map printf("%s\n", $1), result.lines;
         hash<string, int> count = result.count;
         printf("%d applications with %d actions: %d fit their form, %d have a form from their data provider, %d have "
@@ -745,6 +736,26 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         assertTrue(count.checked || count.errors || !count.apps,
             sprintf("actions whose request type has fields: %d", count.checked));
         map assertEq({}, result.failures{$1.key}, $1.value), Failures.pairIterator();
+    }
+
+    #! Returns the entries of a list whose actions must be in the results of the batch, or are there
+    /** @param entries entries by application and action, see ModuleActions
+        @param batch the modules that were checked
+        @param apps the results of the applications (see ActionRequestFieldsCheck.q)
+    */
+    static hash<auto> getExpected(hash<auto> entries, list<string> batch, list<hash<auto>> apps) {
+        hash<string, bool> found = {};
+        foreach hash<auto> info in (apps) {
+            map found{info.app + "/" + $1} = True, info.actions;
+        }
+        foreach hash<auto> app in (ModuleActions.pairIterator()) {
+            foreach hash<auto> i in (app.value.pairIterator()) {
+                if (!inlist(i.value, batch) && !found{app.key + "/" + i.key}) {
+                    remove entries{app.key}{i.key};
+                }
+            }
+        }
+        return entries;
     }
 
     #! Judges the results of the check
@@ -912,6 +923,16 @@ class ActionRequestFieldsBase inherits QUnit::Test {
         assertTrue(inlist("Test: not proven: a: why", result.lines));
         assertEq({"not_open": {"z": "does not exist"}}, failures(ActionRequestFieldsBase::judge((app,), open_actions,
             open_options, {}, {}, {"Test": {"z": "why"}})));
+
+        # the actions of an application in two modules: each is expected with its module, and wherever it is found
+        list<hash<auto>> ftp = ({"app": "FTP", "actions": ("ftp-file-event",)},);
+        assertEq(("ftp-file-event",), keys ActionRequestFieldsBase::getExpected(Unchecked, ("FtpPoller",), ftp).FTP);
+        ftp[0].actions += "get-file";
+        assertEq(("ftp-file-event", "get-file"),
+            sort(keys ActionRequestFieldsBase::getExpected(Unchecked, ("FtpPoller",), ftp).FTP));
+        assertEq(4, ActionRequestFieldsBase::getExpected(Unchecked, ("FtpPoller", "FtpClientDataProvider"), ()).FTP
+            .size());
+        assertEq(Unchecked.Gmail, ActionRequestFieldsBase::getExpected(Unchecked, (), ()).Gmail);
 
         # an exception that is none, and a connection without TLS
         assertEq({"no_exception": {"a": True}},
