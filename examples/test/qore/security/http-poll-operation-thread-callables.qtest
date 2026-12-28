@@ -205,7 +205,7 @@ string sub call(object op, string method, softlist<auto> args) {
             op.onStreamData("3");
             assertEq(0, listener.calls, i.key + ": not called");
             assertEq(2, host.calls, i.key + ": not replaced");
-            assertEq({"listeners": 1}, op.getStreamRegistrationInfo(), i.key + ": nothing registered");
+            assertEq({"listeners": 1, "peer_closed": 0}, op.getStreamRegistrationInfo(), i.key + ": nothing registered");
 
             # the listener of a Program that may control threads
             p = getProgram(i.value, False, i.key);
