@@ -228,6 +228,7 @@ public class VertexAiTest inherits QUnit::Test {
         addTestCase("embedder factory + round-trip",      \embedderTest());
         addTestCase("VertexAiRestConnection constructs",  \connectionTest());
         addTestCase("connections use HTTPS",              \connectionProtocolTest());
+        addTestCase("the text of the key file as an option", \keyOptionTest());
         addTestCase("location options are validated",     \locationOptionsTest());
         addTestCase("a model is processed only in its configured location", \modelLocationTest());
         addTestCase("a custom endpoint must serve the region", \endpointLocationTest());
@@ -830,6 +831,106 @@ public class VertexAiTest inherits QUnit::Test {
             new VertexAiRestClient::VertexAiRestConnection(config + {"url": "http://localhost:8080"}).real_url);
         # the location of the key file is not shown
         assertTrue(info.options.gcp_sa_json_path.sensitive);
+    }
+
+    private keyOptionTest() {
+        string key = ReadOnlyFile::readTextFile(sa_path);
+        hash<auto> key_info = parse_json(key);
+        # a part of the private key
+        string secret = key_info.private_key[200..230];
+
+        hash<ConnectionProvider::ConnectionSchemeInfo> info
+            = ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai");
+        assertTrue(info.options.gcp_sa_json.sensitive);
+        assertEq("string", info.options.gcp_sa_json.type);
+        # both descriptions say which one is used
+        assertRegex("this connection ignores `gcp_sa_json_path`", info.options.gcp_sa_json.desc);
+        assertRegex("ignored if `gcp_sa_json` is set", info.options.gcp_sa_json_path.desc);
+
+        hash<auto> config = {
+            "name": "vertex-test",
+            "desc": "test",
+            "url": "vertex-ai://us-central1-aiplatform.googleapis.com",
+            "opts": {"gcp_project_id": "fake-project", "gcp_sa_json": key},
+        };
+        VertexAiRestClient::VertexAiRestConnection conn(config);
+        # the shown data of the connection does not have the key
+        assertFalse(conn.getInfo().opts.hasKey("gcp_sa_json"));
+        assertFalse(sprintf("%N %s", conn.getInfo(), make_json(conn.getInfo())).find(secret) >= 0, "the key is shown");
+
+        # an empty value is no key
+        foreach *string value in (NOTHING, "") {
+            assertNothing(VertexAiRestClient::getServiceAccountKey({"gcp_sa_json": value}));
+            new VertexAiRestClient::VertexAiRestConnection(config + {"opts": config.opts + {"gcp_sa_json": value}});
+        }
+        assertEq(key, VertexAiRestClient::getServiceAccountKey({"gcp_sa_json": key}));
+
+        # another text is refused with the name of the option and without its value
+        foreach hash<auto> bad in (
+                {"value": key[0..(key.size() - 20)], "why": "valid JSON object"},
+                {"value": key_info.private_key, "why": "valid JSON object"},
+                {"value": make_json((key_info,)), "why": "valid JSON object"},
+                {"value": make_json(key_info + {"type": "external_account"}), "why": "service_account"},
+                {"value": make_json(key_info - "type"), "why": "service_account"},
+                {"value": make_json(key_info - "client_email"), "why": "client_email"},
+                {"value": make_json(key_info + {"private_key": ""}), "why": "private_key"},
+                {"value": make_json(key_info + {"client_email": 7}), "why": "client_email"},
+            ) {
+            foreach code create in (
+                    sub () {
+                        new VertexAiRestClient::VertexAiRestConnection(config + {"opts": config.opts
+                            + {"gcp_sa_json": bad.value}});
+                    },
+                    sub () {
+                        new VertexAiRestClient::VertexAiLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+                            "provider_options": {"gcp_project_id": "p", "gcp_sa_json": bad.value},
+                        });
+                    },
+                    sub () {
+                        new VertexAiRestClient::VertexAiEmbedder(<QoreRagUtils::EmbedderConfig>{
+                            "model": "text-embedding-005",
+                            "options": {"gcp_project_id": "p", "gcp_sa_json": bad.value},
+                        });
+                    }) {
+                try {
+                    create();
+                    fail(sprintf("a key that is no %s was accepted", bad.why));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("VERTEX-AI-CONFIG-ERROR", ex.err, bad.why);
+                    assertRegex("gcp_sa_json.*" + bad.why, ex.desc);
+                    assertFalse(ex.desc.find(secret) >= 0 || ex.desc.find("fake-project") >= 0, "the key is shown");
+                }
+            }
+        }
+        # the key as an object instead of a text
+        try {
+            new VertexAiRestClient::VertexAiRestConnection(config + {"opts": config.opts + {"gcp_sa_json": key_info}});
+            fail("an object was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(sprintf("%s: %s", ex.err, ex.desc).find(secret) >= 0, "the key is shown");
+            assertRegex("gcp_sa_json", ex.desc);
+        }
+
+        if (!fake_http) {
+            return;
+        }
+        # the provider and the embedder sign in with the key; the location is not used
+        GcpAuth::clearTokenCache();
+        hash<auto> opts = {"gcp_project_id": "fake-project", "gcp_sa_json": key, "gcp_sa_json_path": "/missing.json"};
+        VertexAiRestClient::VertexAiLlmProvider provider(<QoreLlmUtils::LlmBackendConfig>{
+            "url": "http://localhost:" + fake_port,
+            "provider_options": opts,
+        });
+        assertTrue(exists provider.complete("Be brief", "Hello"));
+        # the configuration that the provider shows does not have the key
+        assertFalse(sprintf("%N", provider.getConfig()).find(secret) >= 0, "the key is shown");
+        GcpAuth::clearTokenCache();
+        VertexAiRestClient::VertexAiEmbedder embedder(<QoreRagUtils::EmbedderConfig>{
+            "model": "text-embedding-005",
+            "url": "http://localhost:" + fake_port,
+            "options": opts,
+        });
+        assertGt(0, embedder.encode("Hello").size());
     }
 
     private locationOptionsTest() {

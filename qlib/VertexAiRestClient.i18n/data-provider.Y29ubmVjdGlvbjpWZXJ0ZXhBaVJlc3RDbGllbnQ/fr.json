@@ -3,17 +3,17 @@
   "locales": {
     "fr": {
       "messages": {
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.desc": {
-          "source": "A connection to Google Vertex AI for generative model access via regional REST endpoints. Authentication is via Application Default Credentials or an explicit service-account JSON key file.",
-          "message": "Une connexion à Google Vertex AI pour accéder aux modèles génératifs via des points d’entrée REST régionaux. L’authentification se fait via les identifiants par défaut de l’application ou un fichier JSON de compte de service explicite."
-        },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
           "source": "Google Vertex AI connection",
           "message": "Connexion Google Vertex AI"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The Vertex AI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-2.0-flash` (the default), `gemini-2.5-pro`",
-          "message": "Le modèle de conversation Vertex AI utilisé par les clients LLM lorsque cette connexion est sélectionnée pour la conversation.\n\nLes modèles de conversation forment une famille distincte des modèles d'encodage et ne peuvent pas être utilisés de manière interchangeable.\n\nValeurs d'exemple : `gemini-2.0-flash` (par défaut), `gemini-2.5-pro`"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.short_desc": {
+          "source": "A connection to Google Vertex AI",
+          "message": "Une connexion à Google Vertex AI"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.desc": {
+          "source": "A connection to Google Vertex AI for generative model access via regional REST endpoints. Authentication is via Application Default Credentials or an explicit service-account JSON key file.",
+          "message": "Une connexion à Google Vertex AI pour accéder aux modèles génératifs via des points d’entrée REST régionaux. L’authentification se fait via les identifiants par défaut de l’application ou un fichier JSON de compte de service explicite."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",
@@ -23,21 +23,9 @@
           "source": "Vertex AI chat model name",
           "message": "Nom du modèle de conversation Vertex AI"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
-          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
-          "message": "Noms de modèles associés à l'emplacement Vertex AI où leurs requêtes doivent être traitées, pour la résidence des données.\n\nUne requête pour un modèle listé est refusée si son emplacement n'est pas la `gcp_region` de la connexion, de sorte qu'un modèle n'est jamais traité hors de l'emplacement configuré pour lui ; utilisez une connexion par emplacement.\n\nExemple de valeur : `{\"gemini-2.5-pro\": \"europe-west4\"}`"
-        },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.display_name": {
-          "source": "Model locations",
-          "message": "Emplacements des modèles"
-        },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.short_desc": {
-          "source": "The location each listed model must be processed in",
-          "message": "L'emplacement où chaque modèle listé doit être traité"
-        },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.desc": {
-          "source": "The Vertex AI location that a custom connection URL, such as a private endpoint or a proxy, serves.\n\nIt must be the connection's `gcp_region`, so requests are processed in the location the connection names. Leave it unset when the connection uses the region's public endpoint.\n\nExample value: `europe-west4`",
-          "message": "L'emplacement Vertex AI desservi par une URL de connexion personnalisée, comme un point de terminaison privé ou un proxy.\n\nIl doit correspondre à la `gcp_region` de la connexion, afin que les requêtes soient traitées à l'emplacement indiqué par la connexion. Laissez-le vide lorsque la connexion utilise le point de terminaison public de la région.\n\nExemple de valeur : `europe-west4`"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
+          "source": "The Vertex AI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-2.0-flash` (the default), `gemini-2.5-pro`",
+          "message": "Le modèle de conversation Vertex AI utilisé par les clients LLM lorsque cette connexion est sélectionnée pour la conversation.\n\nLes modèles de conversation forment une famille distincte des modèles d'encodage et ne peuvent pas être utilisés de manière interchangeable.\n\nValeurs d'exemple : `gemini-2.0-flash` (par défaut), `gemini-2.5-pro`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.display_name": {
           "source": "Endpoint location",
@@ -47,9 +35,21 @@
           "source": "The location a custom connection URL serves",
           "message": "L'emplacement desservi par une URL de connexion personnalisée"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.desc": {
-          "source": "GCP project ID (required)",
-          "message": "ID du projet GCP (obligatoire)"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.desc": {
+          "source": "The Vertex AI location that a custom connection URL, such as a private endpoint or a proxy, serves.\n\nIt must be the connection's `gcp_region`, so requests are processed in the location the connection names. Leave it unset when the connection uses the region's public endpoint.\n\nExample value: `europe-west4`",
+          "message": "L'emplacement Vertex AI desservi par une URL de connexion personnalisée, comme un point de terminaison privé ou un proxy.\n\nIl doit correspondre à la `gcp_region` de la connexion, afin que les requêtes soient traitées à l'emplacement indiqué par la connexion. Laissez-le vide lorsque la connexion utilise le point de terminaison public de la région.\n\nExemple de valeur : `europe-west4`"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.display_name": {
+          "source": "Model locations",
+          "message": "Emplacements des modèles"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.short_desc": {
+          "source": "The location each listed model must be processed in",
+          "message": "L'emplacement où chaque modèle listé doit être traité"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
+          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
+          "message": "Noms de modèles associés à l'emplacement Vertex AI où leurs requêtes doivent être traitées, pour la résidence des données.\n\nUne requête pour un modèle listé est refusée si son emplacement n'est pas la `gcp_region` de la connexion, de sorte qu'un modèle n'est jamais traité hors de l'emplacement configuré pour lui ; utilisez une connexion par emplacement.\n\nExemple de valeur : `{\"gemini-2.5-pro\": \"europe-west4\"}`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
           "source": "GCP project ID",
@@ -59,9 +59,9 @@
           "source": "GCP project that owns the Vertex AI workload",
           "message": "Projet GCP propriétaire du travail Vertex AI"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.desc": {
-          "source": "Optional GCP billing/quota project; when set it is sent as the x-goog-user-project header so quota and billing are attributed to that project. Not required for the project-scoped Vertex endpoints, where the project in the URL path is authoritative",
-          "message": "Projet de facturation/quota GCP facultatif ; lorsqu'il est défini, il est envoyé dans l'en-tête x-goog-user-project afin que la facturation et le quota soient attribués à ce projet. Non requis pour les points d'accès Vertex au niveau du projet, où le projet dans le chemin d'URL est autoritaire"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.desc": {
+          "source": "GCP project ID (required)",
+          "message": "ID du projet GCP (obligatoire)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
           "source": "GCP quota project ID",
@@ -71,9 +71,9 @@
           "source": "Billing/quota project for the x-goog-user-project header",
           "message": "Projet de facturation ou de quota pour l'en-tête x-goog-user-project"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.desc": {
-          "source": "Vertex AI region (e.g. us-central1, europe-west4), multi-region (us or eu), or global location",
-          "message": "Région Vertex AI (par exemple us-central1, europe-west4), région multinationale (us ou eu) ou emplacement global"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.desc": {
+          "source": "Optional GCP billing/quota project; when set it is sent as the x-goog-user-project header so quota and billing are attributed to that project. Not required for the project-scoped Vertex endpoints, where the project in the URL path is authoritative",
+          "message": "Projet de facturation/quota GCP facultatif ; lorsqu'il est défini, il est envoyé dans l'en-tête x-goog-user-project afin que la facturation et le quota soient attribués à ce projet. Non requis pour les points d'accès Vertex au niveau du projet, où le projet dans le chemin d'URL est autoritaire"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.display_name": {
           "source": "GCP region",
@@ -83,9 +83,21 @@
           "source": "Vertex AI region",
           "message": "Région Vertex AI"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
-          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); when omitted, Application Default Credentials are used",
-          "message": "Emplacement d'un fichier JSON de compte de service GCP pour l'authentification JWT-bearer ; traité avec `FileLocationHandler::getTextFileFromLocation()`, il peut donc être un chemin simple ou n'importe quel schéma enregistré (ex : `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`) ; lorsqu'il est omis, les identifiants par défaut de l'application sont utilisés"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.desc": {
+          "source": "Vertex AI region (e.g. us-central1, europe-west4), multi-region (us or eu), or global location",
+          "message": "Région Vertex AI (par exemple us-central1, europe-west4), région multinationale (us ou eu) ou emplacement global"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.display_name": {
+          "source": "Service-account key",
+          "message": "Clé du compte de service"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.short_desc": {
+          "source": "The text of the service account's JSON key file",
+          "message": "Le texte du fichier de clé JSON du compte de service"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.desc": {
+          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\nIf this option is set, then this connection ignores `gcp_sa_json_path`.\n\nThe AI features of Qorus itself, such as AI routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
+          "message": "La clé d'un compte de service GCP : le texte complet du fichier de clé JSON que Google Cloud crée pour le compte de service, collé ici.\n\nSi cette option est définie, cette connexion ignore `gcp_sa_json_path`.\n\nLes fonctions d'IA de Qorus lui-même, comme les routes d'IA, ne lisent que l'emplacement de la clé : une connexion qui leur est destinée a besoin de `gcp_sa_json_path`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
           "source": "Service-account JSON location",
@@ -95,9 +107,9 @@
           "source": "Location of a service-account JSON key file",
           "message": "Emplacement du fichier clé JSON du service-account"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.short_desc": {
-          "source": "A connection to Google Vertex AI",
-          "message": "Une connexion à Google Vertex AI"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
+          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set; without both, Application Default Credentials are used.\n\nThe AI features of Qorus itself, such as AI routes, read the key only from this location",
+          "message": "Emplacement d'un fichier JSON de compte de service GCP pour l'authentification JWT-bearer ; traité avec `FileLocationHandler::getTextFileFromLocation()`, il peut donc s'agir d'un chemin simple ou de n'importe quel schéma enregistré (ex. : `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`) ; ignoré si `gcp_sa_json` est défini ; sans aucun des deux, les identifiants par défaut de l'application sont utilisés.\n\nLes fonctions d'IA de Qorus lui-même, comme les routes d'IA, lisent la clé uniquement à cet emplacement"
         }
       }
     }

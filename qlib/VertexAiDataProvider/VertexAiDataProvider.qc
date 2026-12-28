@@ -68,7 +68,7 @@ public class VertexAiDataProvider inherits VertexAiDataProviderCommon {
             return create_object("RestClientDataProvider::RestClientDataProvider", rest).getChildProvider(name);
         }
         # forward state via a fresh constructor call
-        return cls.newObject(rest, project_id, region, sa_json_path, scopes);
+        return cls.newObject(rest, project_id, region, sa_json_path, scopes, sa_json);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

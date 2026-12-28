@@ -43,9 +43,9 @@ public class VertexAiGenerateContentDataProvider inherits VertexAiDataProviderCo
     }
 
     constructor(RestClientIo::RestClientIo rest, string project_id,
-            *string region, *string sa_json_path, *list<string> scopes)
+            *string region, *string sa_json_path, *list<string> scopes, *string sa_json)
             : VertexAiDataProviderCommon(rest, project_id, region,
-                sa_json_path, scopes) {
+                sa_json_path, scopes, sa_json) {
     }
 
     constructor(*hash<auto> options) : VertexAiDataProviderCommon(options) {

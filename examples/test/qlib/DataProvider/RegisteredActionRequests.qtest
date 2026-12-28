@@ -215,6 +215,24 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
                 "result": {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
             },
             {
+                "app": "VertexAI", "action": "generate-content", "name": "the text of the key",
+                "key_text": True,
+                "options": {
+                    "model": "gemini-2.5-flash",
+                    "contents": ({"role": "user", "parts": ({"text": "Hello"},)},),
+                },
+                "answers": {
+                    "v1/projects/p7/locations/europe-west3/publishers/google/models/gemini-2.5-flash:generateContent":
+                        {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
+                },
+                "method": "POST",
+                "path": "v1/projects/p7/locations/europe-west3/publishers/google/models/"
+                    "gemini-2.5-flash:generateContent",
+                "authorization": "Bearer invented-token",
+                "body": {"contents": ({"role": "user", "parts": ({"text": "Hello"},)},)},
+                "result": {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hi"},)}},)},
+            },
+            {
                 "app": "ElasticSearch", "action": "create-document",
                 "options": {"index": "books", "title": "Notes"},
                 "answers": {
@@ -279,7 +297,10 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
     }
 
     #! Creates the connection of an application to the local server
-    private AbstractConnection createConnection(string app) {
+    /** @param app the name of the application
+        @param key_text @ref True for the text of the key file instead of its location
+    */
+    private AbstractConnection createConnection(string app, *bool key_text) {
         hash<auto> con = Connections{app};
         string scheme = con.scheme ?? DataProviderActionCatalog::getAppEx(app).scheme;
         hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
@@ -288,7 +309,8 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             "desc": "test",
             "url": regex_subst(server.url, "^https", scheme) + (con.path ?? ""),
             "opts": con.opts + {"ssl_ca_file": server.pki.ca_file}
-                + (info.options.gcp_sa_json_path ? {"gcp_sa_json_path": key_file} : NOTHING),
+                + (key_text ? {"gcp_sa_json": ReadOnlyFile::readTextFile(key_file)}
+                    : info.options.gcp_sa_json_path ? {"gcp_sa_json_path": key_file} : NOTHING),
         });
     }
 
@@ -303,7 +325,7 @@ public class RegisteredActionRequestsTest inherits QUnit::Test {
             assertEq((), keys (c.options - keys action.options), "options that the form does not have");
         }
 
-        AbstractConnection conn = createConnection(c.app);
+        AbstractConnection conn = createConnection(c.app, c.key_text);
         assertTrue(conn.hasDataProvider(), "the connection has a data provider");
         handler.requests = ();
         handler.answers = c.answers ?? {};

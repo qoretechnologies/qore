@@ -31,6 +31,8 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
         string last_path = "";
         string last_authorization = "";
         *hash<auto> last_body;
+        #! The path, headers, and body of each request
+        list<string> requests = ();
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
         if (TestConnectionCount::foreignTcpRequest(cx)) {
@@ -40,6 +42,7 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
         last_authorization = hdr."authorization" ?? "";
         string body_str = body ? (body.typeCode() == NT_BINARY
             ? body.toString("UTF-8") : body) : "";
+        requests += sprintf("%s %y %s", last_path, hdr, body_str);
         try { last_body = parse_json(body_str); } catch () {}
         # GCP token endpoint (used by GcpAuth) — accept with/without trailing /
         if (last_path =~ /\/token\/?$/) {
@@ -108,6 +111,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
             \authTest());
         addTestCase("child providers discoverable",       \childrenTest());
         addTestCase("the data provider of a connection",  \connectionTest());
+        addTestCase("a connection with the text of the key file", \connectionKeyTest());
 
         try { setupServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -390,6 +394,76 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         remove config.opts.gcp_project_id;
         VertexAiRestClient::VertexAiRestConnection incomplete(config);
         assertThrows("CONSTRUCTOR-ERROR", "gcp_project_id", \incomplete.getDataProvider());
+    }
+
+    #! The key itself can be given instead of the location of its file
+    private connectionKeyTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        string key = ReadOnlyFile::readTextFile(sa_path);
+        hash<auto> config = {
+            "name": "vertex-test",
+            "desc": "test",
+            "url": "http://localhost:" + port,
+            "opts": {
+                "gcp_project_id": "connection-project",
+                "gcp_sa_json": key,
+            },
+        };
+        hash<auto> req = {
+            "model": "gemini-2.0-flash",
+            "contents": ({"role": "user", "parts": ({"text": "ping"},)},),
+        };
+        # a line break at the end, as in the file, and a location that is ignored
+        foreach hash<auto> opts in ({}, {"gcp_sa_json": key + "\n"}, {"gcp_sa_json_path": sa_path + ".missing"}) {
+            GcpAuth::clearTokenCache();
+            handler.requests = ();
+            handler.last_authorization = "";
+            VertexAiRestClient::VertexAiRestConnection conn(config + {"opts": config.opts + opts});
+            auto resp = conn.getDataProvider().getChildProviderEx("generate-content").doRequest(req);
+            assertEq("Hello from Vertex DP", resp.candidates[0].content.parts[0].text);
+            assertEq("Bearer fake-vertex-token", handler.last_authorization);
+            # one request to the token address of the key, and the request of the action
+            assertEq(2, handler.requests.size());
+            assertRegex("^/token/? ", handler.requests[0]);
+            # the key signs the token request; it is in no request
+            foreach string secret in (getKeyParts()) {
+                foreach string request in (handler.requests) {
+                    assertFalse(request.find(secret) >= 0, "a part of the key in a request");
+                }
+            }
+        }
+
+        # the credentials are those of the connection, whichever option the caller gives
+        config.opts = {"gcp_project_id": "connection-project", "gcp_sa_json_path": sa_path};
+        GcpAuth::clearTokenCache();
+        handler.last_authorization = "";
+        new VertexAiRestClient::VertexAiRestConnection(config).getDataProvider({
+            "gcp_sa_json": replace(key, "/token", "/other"),
+        }).getChildProviderEx("generate-content").doRequest(req);
+        assertEq("Bearer fake-vertex-token", handler.last_authorization);
+
+        # the data provider refuses another text and does not show it
+        foreach string text in (key[0..200], "\"" + get_random_string() + "\"", make_json({"type": "authorized_user",
+                "refresh_token": "invented-secret"})) {
+            try {
+                new VertexAiDataProvider::VertexAiDataProvider({"gcp_project_id": "p", "gcp_sa_json": text});
+                fail("the text was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("VERTEX-AI-CONFIG-ERROR", ex.err);
+                assertRegex("gcp_sa_json", ex.desc);
+                assertFalse(ex.desc.find(text) >= 0 || ex.desc =~ /invented-secret|fake-project/, "the text is shown");
+            }
+        }
+        foreach string option in ("gcp_sa_json", "gcp_sa_json_path") {
+            assertTrue(VertexAiDataProvider::VertexAiDataProviderCommon::ConstructorOptions{option}.sensitive, option);
+        }
+    }
+
+    #! Returns parts of the private key as a request or a text could have them
+    private static list<string> getKeyParts() {
+        return map $1, (TestPrivateKey.split("\n")), $1.size() > 40;
     }
 
     private hash<auto> buildOptions() {

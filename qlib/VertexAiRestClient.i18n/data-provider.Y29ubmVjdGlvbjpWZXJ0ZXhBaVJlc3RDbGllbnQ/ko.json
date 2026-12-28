@@ -3,17 +3,17 @@
   "locales": {
     "ko": {
       "messages": {
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.desc": {
-          "source": "A connection to Google Vertex AI for generative model access via regional REST endpoints. Authentication is via Application Default Credentials or an explicit service-account JSON key file.",
-          "message": "지역별 REST 엔드포인트를 통해 생성형 모델에 접근하기 위한 Google Vertex AI 연결. 인증은 응용 프로그램 기본 자격 증명 또는 명시적인 서비스 계정 JSON 키 파일을 사용합니다."
-        },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.display_name": {
           "source": "Google Vertex AI connection",
           "message": "Google Vertex AI 연결"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The Vertex AI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-2.0-flash` (the default), `gemini-2.5-pro`",
-          "message": "이 연결이 채팅에 선택되었을 때 LLM 클라이언트가 사용하는 Vertex AI 채팅 모델입니다.\n\n채팅 모델은 임베딩 모델과 별개의 계열이며, 상호 교환 사용이 불가능합니다.\n\n예시 값: `gemini-2.0-flash` (기본값), `gemini-2.5-pro`"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.short_desc": {
+          "source": "A connection to Google Vertex AI",
+          "message": "Google Vertex AI에 대한 연결"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.desc": {
+          "source": "A connection to Google Vertex AI for generative model access via regional REST endpoints. Authentication is via Application Default Credentials or an explicit service-account JSON key file.",
+          "message": "지역별 REST 엔드포인트를 통해 생성형 모델에 접근하기 위한 Google Vertex AI 연결. 인증은 응용 프로그램 기본 자격 증명 또는 명시적인 서비스 계정 JSON 키 파일을 사용합니다."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",
@@ -23,21 +23,9 @@
           "source": "Vertex AI chat model name",
           "message": "Vertex AI 채팅 모델 이름"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
-          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
-          "message": "데이터 레지던시를 위해 모델 이름을 해당 요청이 처리되어야 하는 Vertex AI 위치에 매핑합니다.\n\n나열된 모델에 대한 요청은 그 위치가 연결의 `gcp_region`이 아니면 거부되므로, 모델이 설정된 위치 밖에서 처리되는 일은 없습니다. 위치마다 연결을 하나씩 사용하세요.\n\n예시 값: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
-        },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.display_name": {
-          "source": "Model locations",
-          "message": "모델 위치"
-        },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.short_desc": {
-          "source": "The location each listed model must be processed in",
-          "message": "나열된 각 모델이 처리되어야 하는 위치"
-        },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.desc": {
-          "source": "The Vertex AI location that a custom connection URL, such as a private endpoint or a proxy, serves.\n\nIt must be the connection's `gcp_region`, so requests are processed in the location the connection names. Leave it unset when the connection uses the region's public endpoint.\n\nExample value: `europe-west4`",
-          "message": "비공개 엔드포인트나 프록시 같은 사용자 지정 연결 URL이 제공하는 Vertex AI 위치입니다.\n\n요청이 연결에 지정된 위치에서 처리되도록 연결의 `gcp_region`과 같아야 합니다. 연결이 리전의 공개 엔드포인트를 사용하는 경우에는 설정하지 마세요.\n\n예시 값: `europe-west4`"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
+          "source": "The Vertex AI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-2.0-flash` (the default), `gemini-2.5-pro`",
+          "message": "이 연결이 채팅에 선택되었을 때 LLM 클라이언트가 사용하는 Vertex AI 채팅 모델입니다.\n\n채팅 모델은 임베딩 모델과 별개의 계열이며, 상호 교환 사용이 불가능합니다.\n\n예시 값: `gemini-2.0-flash` (기본값), `gemini-2.5-pro`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.display_name": {
           "source": "Endpoint location",
@@ -47,9 +35,21 @@
           "source": "The location a custom connection URL serves",
           "message": "사용자 지정 연결 URL이 제공하는 위치"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.desc": {
-          "source": "GCP project ID (required)",
-          "message": "GCP 프로젝트 ID (필수)"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.desc": {
+          "source": "The Vertex AI location that a custom connection URL, such as a private endpoint or a proxy, serves.\n\nIt must be the connection's `gcp_region`, so requests are processed in the location the connection names. Leave it unset when the connection uses the region's public endpoint.\n\nExample value: `europe-west4`",
+          "message": "비공개 엔드포인트나 프록시 같은 사용자 지정 연결 URL이 제공하는 Vertex AI 위치입니다.\n\n요청이 연결에 지정된 위치에서 처리되도록 연결의 `gcp_region`과 같아야 합니다. 연결이 리전의 공개 엔드포인트를 사용하는 경우에는 설정하지 마세요.\n\n예시 값: `europe-west4`"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.display_name": {
+          "source": "Model locations",
+          "message": "모델 위치"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.short_desc": {
+          "source": "The location each listed model must be processed in",
+          "message": "나열된 각 모델이 처리되어야 하는 위치"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.desc": {
+          "source": "Model names mapped to the Vertex AI location their requests must be processed in, for data residency.\n\nA request for a listed model is refused unless its location is the connection's `gcp_region`, so a model is never processed outside the location configured for it; use one connection per location.\n\nExample value: `{\"gemini-2.5-pro\": \"europe-west4\"}`",
+          "message": "데이터 레지던시를 위해 모델 이름을 해당 요청이 처리되어야 하는 Vertex AI 위치에 매핑합니다.\n\n나열된 모델에 대한 요청은 그 위치가 연결의 `gcp_region`이 아니면 거부되므로, 모델이 설정된 위치 밖에서 처리되는 일은 없습니다. 위치마다 연결을 하나씩 사용하세요.\n\n예시 값: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
           "source": "GCP project ID",
@@ -59,9 +59,9 @@
           "source": "GCP project that owns the Vertex AI workload",
           "message": "Vertex AI 작업을 소유한 GCP 프로젝트"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.desc": {
-          "source": "Optional GCP billing/quota project; when set it is sent as the x-goog-user-project header so quota and billing are attributed to that project. Not required for the project-scoped Vertex endpoints, where the project in the URL path is authoritative",
-          "message": "선택적 GCP 요금/할당량 프로젝트. 설정 시 x-goog-user-project 헤더로 전송되어 할당량과 요금이 해당 프로젝트에 부과됩니다. 프로젝트 범위의 Vertex 엔드포인트에서는 URL 경로에 있는 프로젝트가 권한을 갖습니다."
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.desc": {
+          "source": "GCP project ID (required)",
+          "message": "GCP 프로젝트 ID (필수)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
           "source": "GCP quota project ID",
@@ -71,9 +71,9 @@
           "source": "Billing/quota project for the x-goog-user-project header",
           "message": "x-goog-user-project 헤더용 청구/할당 프로젝트"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.desc": {
-          "source": "Vertex AI region (e.g. us-central1, europe-west4), multi-region (us or eu), or global location",
-          "message": "Vertex AI 지역 (예: us-central1, europe-west4), 다중 지역 (us 또는 eu), 또는 글로벌 위치"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.desc": {
+          "source": "Optional GCP billing/quota project; when set it is sent as the x-goog-user-project header so quota and billing are attributed to that project. Not required for the project-scoped Vertex endpoints, where the project in the URL path is authoritative",
+          "message": "선택적 GCP 요금/할당량 프로젝트. 설정 시 x-goog-user-project 헤더로 전송되어 할당량과 요금이 해당 프로젝트에 부과됩니다. 프로젝트 범위의 Vertex 엔드포인트에서는 URL 경로에 있는 프로젝트가 권한을 갖습니다."
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.display_name": {
           "source": "GCP region",
@@ -83,9 +83,21 @@
           "source": "Vertex AI region",
           "message": "Vertex AI 지역"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
-          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); when omitted, Application Default Credentials are used",
-          "message": "JWT 베어러 인증을 위한 GCP 서비스 계정 JSON 파일의 위치; `FileLocationHandler::getTextFileFromLocation()`로 처리되므로 경로 또는 등록된 스키마(예: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`)일 수 있음. 생략 시 애플리케이션 기본 자격 증명이 사용됨"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.desc": {
+          "source": "Vertex AI region (e.g. us-central1, europe-west4), multi-region (us or eu), or global location",
+          "message": "Vertex AI 지역 (예: us-central1, europe-west4), 다중 지역 (us 또는 eu), 또는 글로벌 위치"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.display_name": {
+          "source": "Service-account key",
+          "message": "서비스 계정 키"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.short_desc": {
+          "source": "The text of the service account's JSON key file",
+          "message": "서비스 계정 JSON 키 파일의 텍스트"
+        },
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.desc": {
+          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\nIf this option is set, then this connection ignores `gcp_sa_json_path`.\n\nThe AI features of Qorus itself, such as AI routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
+          "message": "GCP 서비스 계정의 키: Google Cloud가 서비스 계정용으로 만드는 JSON 키 파일의 전체 텍스트를 여기에 붙여넣습니다.\n\n이 옵션을 설정하면 이 연결은 `gcp_sa_json_path`를 무시합니다.\n\nAI 경로와 같은 Qorus 자체의 AI 기능은 키의 위치만 읽으므로 이러한 기능에 사용할 연결에는 `gcp_sa_json_path`가 필요합니다"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
           "source": "Service-account JSON location",
@@ -95,9 +107,9 @@
           "source": "Location of a service-account JSON key file",
           "message": "서비스 계정 JSON 키 파일의 위치"
         },
-        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.short_desc": {
-          "source": "A connection to Google Vertex AI",
-          "message": "Google Vertex AI에 대한 연결"
+        "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
+          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set; without both, Application Default Credentials are used.\n\nThe AI features of Qorus itself, such as AI routes, read the key only from this location",
+          "message": "JWT 베어러 인증을 위한 GCP 서비스 계정 JSON 파일의 위치; `FileLocationHandler::getTextFileFromLocation()`로 처리되므로 단순 경로 또는 등록된 모든 스키마(예: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`)일 수 있습니다. `gcp_sa_json`이 설정되어 있으면 무시되며, 둘 다 없으면 애플리케이션 기본 자격 증명이 사용됩니다.\n\nAI 경로와 같은 Qorus 자체의 AI 기능은 이 위치에서만 키를 읽습니다"
         }
       }
     }

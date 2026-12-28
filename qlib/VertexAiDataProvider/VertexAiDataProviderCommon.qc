@@ -50,6 +50,15 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                     "`https://{region}-aiplatform.googleapis.com`",
                 "default_value": DefaultRegion,
             },
+            "gcp_sa_json": <DataProviderOptionInfo>{
+                "display_name": "Service-account key",
+                "short_desc": "The text of the service account's JSON key file",
+                "type": AbstractDataProviderTypeMap."*string",
+                "desc": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud "
+                    "creates for the service account, pasted here.\n\nIf this option is set, then "
+                    "`gcp_sa_json_path` is ignored",
+                "sensitive": True,
+            },
             "gcp_sa_json_path": <DataProviderOptionInfo>{
                 "display_name": "Service-account JSON location",
                 "short_desc": "Location of a GCP service-account JSON key file",
@@ -59,10 +68,11 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "desc": "Location of a GCP service-account JSON key file, read via "
                     "the `FileLocationHandler` module "
                     "(a bare path or any registered scheme: `file://`, `http(s)://`, "
-                    "`sftp://`, ...); when omitted, Application Default Credentials "
+                    "`sftp://`, ...); ignored if `gcp_sa_json` is set; without both, Application Default Credentials "
                     "resolution runs (`GOOGLE_APPLICATION_CREDENTIALS` env var, "
                     "`~/.config/gcloud/application_default_credentials.json`, or the "
                     "GCE/GKE/Cloud-Run metadata server)",
+                "sensitive": True,
             },
             "gcp_scopes": <DataProviderOptionInfo>{
                 "display_name": "GCP OAuth2 scopes",
@@ -106,6 +116,8 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         *RestClientIo::RestClientIo rest;
         string project_id;
         string region = DefaultRegion;
+        #! The key of a service account; the location is not used then
+        *string sa_json;
         *string sa_json_path;
         list<string> scopes;
         #! The TLS options of the token exchange: the credential TLS options of the REST client
@@ -113,7 +125,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     }
 
     constructor(RestClientIo::RestClientIo rest, string project_id,
-            *string region, *string sa_json_path, *list<string> scopes) {
+            *string region, *string sa_json_path, *list<string> scopes, *string sa_json) {
         self.rest = rest;
         # with the pin of the client's connection manager, also of a shared one, which turns verification on
         # (qore#8723)
@@ -123,6 +135,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
             self.region = region;
         }
         self.sa_json_path = sa_json_path;
+        self.sa_json = sa_json;
         self.scopes = scopes ?? DefaultScopes;
     }
 
@@ -134,6 +147,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         }
         project_id = copts.gcp_project_id;
         region = copts.gcp_region ?? DefaultRegion;
+        sa_json = VertexAiRestClient::getServiceAccountKey(copts);
         sa_json_path = copts.gcp_sa_json_path;
         list<auto> raw_scopes = copts.gcp_scopes ?? DefaultScopes;
         scopes = ();
@@ -169,7 +183,9 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     private hash<auto> getAuthHeader() {
         # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
         # client, also of a client object given by the caller (qore#8724)
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
+        string token = sa_json.val()
+            ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, NOTHING, token_tls).access_token
+            : GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
         return {"Authorization": "Bearer " + token};
     }
 

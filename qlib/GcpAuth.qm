@@ -33,7 +33,7 @@
 %requires Util >= 3.13
 
 module GcpAuth {
-    version = "1.4";
+    version = "1.5";
     desc = "GCP service-account JWT-bearer and Application Default Credentials "
         "token broker for Vertex AI, GCP Vision, GCP Document AI, etc.; "
         "credential files are read as FileLocationHandler locations";
@@ -56,7 +56,9 @@ module GcpAuth {
     1. <b>Service-account JSON file</b> — sign an RS256 JWT with the SA private
        key, exchange at <tt>oauth2.googleapis.com/token</tt> using
        <tt>grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer</tt>.  See
-       @ref GcpAuth::getAccessTokenFromServiceAccountFile() "getAccessTokenFromServiceAccountFile()".
+       @ref GcpAuth::getAccessTokenFromServiceAccountFile() "getAccessTokenFromServiceAccountFile()", or
+       @ref GcpAuth::getAccessTokenInfoFromServiceAccountKey() "getAccessTokenInfoFromServiceAccountKey()" for the
+       text of the file.
 
     2. <b>Compute metadata server</b> — on GCE, GKE, Cloud Run, App Engine, and
        Cloud Functions, query
@@ -147,6 +149,10 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
     @endcode
 
     @section gcpauthrelnotes Release Notes
+
+    @subsection gcpauth_v1_5 GcpAuth v1.5
+    - added @ref GcpAuth::getAccessTokenInfoFromServiceAccountKey() "getAccessTokenInfoFromServiceAccountKey()", which
+      takes the text of a service account's key file, and @ref GcpAuth::checkServiceAccountKey() "checkServiceAccountKey()"
 
     @subsection gcpauth_v1_4 GcpAuth v1.4
     - token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -324,12 +330,70 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     return serviceAccountToken(sa_json_path, scopes, opts, trust).access_token;
 }
 
+#! Checks that a text is the JSON key of a service account
+/** For the options of connections and data providers that take the key itself
+
+    @param text the text of the key file, as Google Cloud creates it
+
+    @throw GCP-AUTH-ERROR the text is not the JSON key of a service account; the error does not include any part of the
+    text
+
+    @see getAccessTokenInfoFromServiceAccountKey()
+
+    @since GcpAuth 1.5
+*/
+public sub checkServiceAccountKey(string text) {
+    hash<auto> key = parseCredentialText(text);
+    if (key.type.typeCode() != NT_STRING || key.type != "service_account") {
+        throw "GCP-AUTH-ERROR", "the credentials are not the key of a service account: they must have the type "
+            "\"service_account\"";
+    }
+    foreach string field in ("private_key", "client_email") {
+        if (key{field}.typeCode() != NT_STRING || !key{field}.val()) {
+            throw "GCP-AUTH-ERROR", sprintf("service-account credentials require a nonempty %s", field);
+        }
+    }
+}
+
+#! Exchanges the key of a service account for an access token
+/** As getAccessTokenFromServiceAccountFile(), with the text of the key file instead of its location.  The key signs the
+    token request and is not sent; the request goes only to the \c token_uri of the key.
+
+    @param text the text of the key file, as Google Cloud creates it
+    @param scopes list of OAuth2 scopes
+    @param opts optional overrides; see getAccessTokenFromServiceAccountFile()
+    @param trust the trust options of the token request; see getAccessTokenFromServiceAccountFile()
+
+    @return the access token and the time when it expires
+
+    @throw GCP-AUTH-ERROR the text is not the JSON key of a service account, or the JWT signing or the token exchange
+    failed; the error does not include any part of the text
+
+    @par Example:
+    @code{.py}
+hash<GcpAccessTokenInfo> info = GcpAuth::getAccessTokenInfoFromServiceAccountKey(key_text,
+    ("https://www.googleapis.com/auth/cloud-platform",));
+    @endcode
+
+    @since GcpAuth 1.5
+*/
+public hash<GcpAccessTokenInfo> sub getAccessTokenInfoFromServiceAccountKey(string text, list<string> scopes,
+        *hash<auto> opts, *hash<auto> trust) {
+    checkServiceAccountKey(text);
+    return serviceAccountTextToken(text, scopes, opts, trust);
+}
+
 #! Gets a token for a service account; see getAccessTokenFromServiceAccountFile()
 hash<GcpAccessTokenInfo> sub serviceAccountToken(string sa_json_path, list<string> scopes, *hash<auto> opts,
         *hash<auto> trust) {
-    string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
-    string text = readCredentialText(sa_json_path);
+    return serviceAccountTextToken(readCredentialText(sa_json_path), scopes, opts, trust);
+}
+
+#! Gets a token with the text of a service account's key
+hash<GcpAccessTokenInfo> sub serviceAccountTextToken(string text, list<string> scopes, *hash<auto> opts,
+        *hash<auto> trust) {
+    string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     hash<auto> sa = parseCredentialText(text);
     string endpoint = sa.token_uri.typeCode() == NT_STRING && sa.token_uri.val() ? sa.token_uri : TokenUrl;
     # the token is cached for the TLS settings of its request (qore#9028)
