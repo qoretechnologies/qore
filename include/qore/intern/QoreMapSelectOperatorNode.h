@@ -130,6 +130,11 @@ public:
         return e[2];
     }
 
+    //! The iterator counts the elements or leaves it to its source; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return true;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const override;
 
@@ -277,7 +282,8 @@ protected:
     size_t index;
 
 public:
-    DLLLOCAL QoreFunctionalMapSelectOperator(const QoreMapSelectOperatorNode* m, FunctionalOperatorInterface* n_f) : map(m), f(n_f), index(0) {
+    DLLLOCAL QoreFunctionalMapSelectOperator(const QoreMapSelectOperatorNode* m, FunctionalOperatorInterface* n_f)
+            : map(m), f(n_f), index(0), counts(FunctionalOperator::mustCount(m->iterator_func)) {
     }
 
     DLLLOCAL ~QoreFunctionalMapSelectOperator() {
@@ -289,6 +295,11 @@ public:
     DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
         return map->expTypeInfo;
     }
+
+private:
+    //! counts the elements if the source does not
+    QoreElementCancelCheck cancel;
+    const bool counts;
 };
 
 #endif

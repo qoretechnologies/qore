@@ -807,8 +807,12 @@ exception: it works on a copy, so the list it was given is unchanged.
 
 Every execution mode checks at the same elements, but for the native folds:
 
-- AST: `QoreElementCancelCheck` (`FunctionalOperatorInterface.h`) in the functional iterators whose source is no
-  operator, and in the loops of the hash forms and of the folds;
+- AST: `QoreElementCancelCheck` (`FunctionalOperatorInterface.h`) in the functional iterators and in the loops of the
+  hash forms and of the folds.  An operator that takes its elements from another operator asks that one whether it
+  counts them (`FunctionalOperator::countsElements()`, a pure virtual function, so a new operator has to answer): `map`,
+  map/select, `select` and the lazy streaming operators do; a range (`a..b`), `keys`, the square brackets operators
+  (an index list, a slice, several selectors), `iterate` and the result of `first`, `any`, `all` and `count` do not, so
+  the operator that takes their elements counts (qore#10378);
 - IR: `QoreIROpcode::CheckCancelEvery` with the points `QoreIRCancelPoint::Map` to `TakeUntilElement`
   (`qore_ir_cancel_point_is_element_limit()`) at the head of the loop, before its test for the end; the specialized
   opcodes (`FoldlSumInt`, `MapScaleInt`, `SelectPositiveInt`, ...) run their loops in parts of 100 elements

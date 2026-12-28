@@ -471,8 +471,8 @@ QoreValue QoreFoldlOperatorNode::doFold(bool fwd, bool& needs_deref, ExceptionSi
         return QoreValue(joined.release());
     }
 
-    // the elements of a source that is an operator itself are counted there; the first one has been taken
-    bool counts = !(iterator_func && fwd);
+    // the elements of a source that counts them itself are counted there; the first one has been taken
+    const bool counts = !fwd || FunctionalOperator::mustCount(iterator_func);
     QoreElementCancelCheck cancel(1);
     while (true) {
         if (counts && cancel.check(xsink, QORE_FOLD_CANCEL_OP)) {
