@@ -572,6 +572,8 @@ Content-Length: 16
       the reason (see @ref resthandler_actions).
       <b>Declare the return type of every action</b>, for example \c hash<HttpHandlerResponseInfo>: a method that is
       declared without a return type returns @ref nothing and is no action
+    - code of a sandboxed %Program can add a class with @ref RestHandler::AbstractRestClass::addClass() "addClass()"
+      only to an object of its own, and only classes that were added with this method serve requests
 
     @section rh_1_21 RestHandler v1.21
     - a REST method that does not catch the \c HTTP-BODY-INCOMPLETE error of an HTTP/3 request body that ended early is
@@ -1855,7 +1857,7 @@ public namespace RestHandler {
         #! Returns the names of the classes added with @ref addClass() that are in service, in their order
         /** @return the names only, as the objects belong to the code that added them; an empty list if there are none
 
-            @since RestHandler 1.19
+            @since RestHandler 1.22
         */
         final list<string> registeredClassNames() {
             return (keys getServedClasses()) ?? ();
@@ -1865,7 +1867,7 @@ public namespace RestHandler {
         /** It is out of service if @ref class_hash does not have the same object any more: the name alone is not
             enough, as any code that holds the object can store another one there
 
-            @since RestHandler 1.19
+            @since RestHandler 1.22
         */
         private final *AbstractRestClass getServedClass(string name) {
             # NOTE: subClass() and addClass() have the same comparison: a change here must be made there too
@@ -1877,7 +1879,7 @@ public namespace RestHandler {
         /** Private, as the objects belong to the code that added them; a class that inherits this one can call it, also
             one of a sandboxed %Program, and gets no more than @ref class_hash has
 
-            @since RestHandler 1.19
+            @since RestHandler 1.22
         */
         private final *hash<string, AbstractRestClass> getServedClasses() {
             # the usual case: both have the same objects under the same names.  A class object that was deleted while it

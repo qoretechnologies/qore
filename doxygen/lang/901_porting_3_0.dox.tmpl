@@ -2495,6 +2495,11 @@
     that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
+    @par Sandboxed Code Adds REST Classes Only to Its Own Objects
+    Code of a sandboxed %Program can add a class with
+    @ref RestHandler::AbstractRestClass::addClass() "AbstractRestClass::addClass()" only to an object of its own, and
+    only classes that were added with this method serve requests, not those stored in \c class_hash directly.
+
     @section porting_3_0_building Building, Embedding and the C++ API
 
     @par OpenSSL 3.5 Is Required
