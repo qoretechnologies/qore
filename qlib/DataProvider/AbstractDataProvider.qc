@@ -7240,6 +7240,8 @@ if (provider.supportsRequestObservation()) {
 
         Each part is an expression: a field reference or a value that is the only conjunct of a part is kept in an
         \c "and" expression of one argument, so that a part is never read as a provider's own where hash.
+        A value is never left out: a missing value is in the pushdown part, as no record fits it, and a list stays one
+        argument, which a provider refuses if it cannot evaluate it as a condition.
 
         @par Example:
         @code{.py}
@@ -7285,14 +7287,16 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
                         ? {"pushdown": provider_ref, "client": NOTHING}
                         : {"pushdown": NOTHING, "client": arg};
                 } else {
-                    # non-expression conjunct (e.g. literal True): treat as pushdownable
-                    sub_split = {"pushdown": arg, "client": NOTHING};
+                    # a value (e.g. literal True) is given to the provider as it is written, also a list, which stays
+                    # one condition, and a missing value: the other conditions alone would find more records
+                    push push_args, arg;
+                    continue;
                 }
                 if (exists sub_split.pushdown) {
-                    push_args += sub_split.pushdown;
+                    push push_args, sub_split.pushdown;
                 }
                 if (exists sub_split.client) {
-                    client_args += sub_split.client;
+                    push client_args, sub_split.client;
                 }
             }
             return {
