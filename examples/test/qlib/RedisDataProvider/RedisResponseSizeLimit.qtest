@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -24,6 +25,8 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
             \testConnectionAndOptions());
         addTestCase("default options do not pre-allocate on stated 1 GiB bulk string or 1B array",
             \testDefaultOptionsNoPreallocation());
+        addTestCase("process-wide registered client usable from sandboxed code",
+            \testRegisteredClientInSandbox());
         set_return_value(main());
     }
 
@@ -300,5 +303,39 @@ public class RedisResponseSizeLimitTest inherits QUnit::Test {
         assertTrue(exists ex_stack, "depth beyond call stack throws");
         assertEq("STACK-LIMIT-EXCEEDED", ex_stack.err, "depth beyond call stack raises STACK-LIMIT-EXCEEDED");
         assertFalse(c_stack.isConnected(), "client disconnects after STACK-LIMIT-EXCEEDED");
+    }
+
+    testRegisteredClientInSandbox() {
+        # A client registered process-wide by the host may be used by sandboxed code, but not mutated by it;
+        # command() and pipeline() must therefore not write to members of RedisClient while decoding.
+        hash<auto> srv = startMockServer(sub (Socket cs) {
+            cs.recv(0, 5s);
+            cs.send("$2\r\nv1\r\n");
+            cs.recv(0, 5s);
+            cs.send("$2\r\nv2\r\n+OK\r\n");
+        });
+        on_exit srv.done.waitForZero(5s);
+
+        RedisClient client({"host": "127.0.0.1", "port": srv.port, "timeout": 5s, "max_response_size": 64});
+        on_exit client.disconnect();
+
+        SandboxManager::checkProcessWideRegistrationOf("test-redis-registered-client", client);
+
+        SandboxManager sm();
+        sm.setIsolationDomain("redis-registered-test");
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.setSandboxManager(sm);
+        p.parse("
+            auto sub run_cmd(auto c) {
+                return c.command('GET', 'k');
+            }
+            list<auto> sub run_pipe(auto c) {
+                return c.pipeline((('GET', 'k'), ('SET', 'k', 'v')));
+            }
+        ", "redis-sandbox-test");
+
+        assertEq("v1", p.callFunction("run_cmd", client), "registered client command() works in sandbox");
+        assertEq(("v2", "OK"), p.callFunction("run_pipe", client), "registered client pipeline() works in sandbox");
+        assertTrue(client.isConnected(), "registered client remains connected");
     }
 }
