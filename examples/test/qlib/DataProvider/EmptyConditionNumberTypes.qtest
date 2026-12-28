@@ -608,8 +608,7 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
             (num, "4 between '' and @c"),
             # only the value on the left side is compared with the field
             (num, "5 in ('', @c)"),
-            # not checked: no type is known, or no field is compared with a value
-            (num, "@other != ''"),
+            # not checked: no field is compared with a value
             (num, "@c != $local:x"),
             (num, "toString(@c) != ''"),
             (num, "@c =~ /^$/"),
@@ -617,6 +616,13 @@ public class EmptyConditionNumberTypesTest inherits QUnit::Test {
             ExpressionProvider dp(row[0]);
             assertEq(1, dp.updateRecords(Set, row[1]), row[1]);
             assertEq(1, dp.deleteRecords(row[1]), row[1]);
+        }
+
+        # a field that the record type does not have is refused as such
+        {
+            ExpressionProvider dp(num);
+            assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \dp.updateRecords(), (Set, "@other != ''"));
+            assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD", \dp.deleteRecords(), "@other != ''");
         }
 
         # a list on the left side of "in" is one value

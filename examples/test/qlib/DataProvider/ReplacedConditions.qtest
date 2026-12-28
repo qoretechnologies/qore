@@ -1,0 +1,932 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Conditions with operators that an application replaces with its own code: missing values stay unknown
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class ReplacedConditionsTest
+
+#! An argument that is evaluated when it is needed, at most once
+class DeferredArgument {
+    private:internal {
+        hash<auto> rec;
+        auto arg;
+        *hash<auto> tc;
+        bool done = False;
+        auto value;
+    }
+
+    constructor(hash<auto> rec, auto arg, *hash<auto> tc) {
+        self.rec = rec;
+        self.arg = arg;
+        self.tc = tc;
+    }
+
+    auto get() {
+        if (!done) {
+            value = AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+            done = True;
+        }
+        return value;
+    }
+
+    #! Returns the value; a missing one is refused, as for an argument with a type
+    auto getValue() {
+        auto rv = get();
+        if (!exists rv || rv === NULL) {
+            throw "EXPRESSION-TYPE-ERROR", "a value is required";
+        }
+        return rv;
+    }
+}
+
+class ReplacedConditionsTest inherits QUnit::Test {
+    private {
+        #! the names of the replaced operators whose code was called
+        list<string> calls = ();
+
+        const Registry = "dp-custom-expressions";
+
+        #! the records with a missing "n"
+        const Missing = {
+            "nothing": {"n": NOTHING, "qty": 7},
+            "null": {"n": NULL, "qty": 7},
+            "absent": {"qty": 7},
+        };
+
+        const Negated = {"T": "F", "F": "T", "U": "U"};
+    }
+
+    constructor() : Test("ReplacedConditions", "1.0") {
+        addTestCase("missing values", \missingValues());
+        addTestCase("evaluated for the value", \values());
+        addTestCase("other ways to evaluate", \otherWays());
+        addTestCase("arguments", \arguments());
+        addTestCase("values that look like expressions", \looksLikeExpression());
+        addTestCase("names", \names());
+        addTestCase("with a condition", \withCondition());
+        addTestCase("operators with a name of their own", \ownNames());
+        addTestCase("functions that need a value", \functions());
+        addTestCase("default values", \defaultValues());
+        addTestCase("operators that take no missing value", \strictOperators());
+        addTestCase("XML operators that take no missing value", \strictXmlOperators());
+        addTestCase("errors", \errorsOfResults());
+        addTestCase("lists in value and template", \listsInValues());
+        set_return_value(main());
+    }
+
+    private static hash<DataProviderExpression> op(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    private static hash<DataProviderFieldReference> field(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    private static hash<DataProviderExpression> no(hash<DataProviderExpression> exp) {
+        return ReplacedConditionsTest::op(DP_SEARCH_OP_NOT, (exp,));
+    }
+
+    private static string tri(*bool val) {
+        return exists val ? (val ? "T" : "F") : "U";
+    }
+
+    #! Returns the entry of a replaced operator: its code gets arguments that it evaluates when it needs them
+    private hash<auto> entry(string name, code eval) {
+        return {
+            "exp": AbstractDataProvider::GenericExpressionImplementations{name}."exp",
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                push calls, name;
+                return eval(map new DeferredArgument(rec, $1, tc), exp.args);
+            },
+        };
+    }
+
+    #! Returns the replaced operators
+    /** Two of them differ from those of the module, so that it shows whose code gave the result: the upper bound of
+        inRange is in the range, and starts-with ignores the case
+    */
+    private hash<auto> entries() {
+        return {
+            DP_SEARCH_OP_NOT: entry(DP_SEARCH_OP_NOT, bool sub (auto args) { return !args[0].get(); }),
+            DP_OP_AND: entry(DP_OP_AND, bool sub (auto args) { return args[0].get() && args[1].get(); }),
+            DP_OP_OR: entry(DP_OP_OR, bool sub (auto args) { return args[0].get() || args[1].get(); }),
+            DP_SEARCH_OP_BETWEEN: entry(DP_SEARCH_OP_BETWEEN, bool sub (auto args) {
+                return args[0].getValue() >= args[1].getValue() && args[0].getValue() <= args[2].getValue();
+            }),
+            DP_OP_RANGE: entry(DP_OP_RANGE, bool sub (auto args) {
+                return args[0].getValue() >= args[1].getValue() && args[0].getValue() <= args[2].getValue();
+            }),
+            DP_OP_STARTS_WITH: entry(DP_OP_STARTS_WITH, bool sub (auto args) {
+                return args[0].getValue().lwr().startsWith(args[1].getValue().lwr());
+            }),
+            DP_SEARCH_OP_IN: entry(DP_SEARCH_OP_IN, bool sub (auto args) {
+                return inlist(args[0].get(), args[1].getValue());
+            }),
+            DP_OP_LIST_CONTAINS: entry(DP_OP_LIST_CONTAINS, bool sub (auto args) {
+                return inlist(args[1].get(), args[0].getValue());
+            }),
+            DP_OP_TERNARY: entry(DP_OP_TERNARY, auto sub (auto args) {
+                return args[0].getValue() ? args[1].get() : args[2].get();
+            }),
+            DP_FUNC_SUBSTR: entry(DP_FUNC_SUBSTR, auto sub (auto args) {
+                return args[0].getValue().substr(args[1].getValue(), args[2].get() ?? 1);
+            }),
+        };
+    }
+
+    #! Runs a test with implementations in the registry of the application
+    private with(hash<auto> impls, code run) {
+        *hash<auto> before = get_app_registry(ReplacedConditionsTest::Registry);
+        on_exit set_app_registry(ReplacedConditionsTest::Registry, before);
+        set_app_registry(ReplacedConditionsTest::Registry, (before ?? {}) + impls);
+        run();
+    }
+
+    #! Checks the result of a condition and which of the replaced operators were called
+    private check(string expected, hash<auto> rec, auto exp, *softlist<string> called, string label) {
+        calls = ();
+        assertEq(expected, ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition(rec, exp)), label);
+        assertEq(called ?? (), calls, label + ": calls");
+    }
+
+    #! The conditions: with the result for a missing "n", and with a value of "n", its result and the calls for it
+    private list<hash<auto>> conditions() {
+        hash<DataProviderFieldReference> n = ReplacedConditionsTest::field("n");
+        hash<DataProviderFieldReference> qty = ReplacedConditionsTest::field("qty");
+        hash<DataProviderExpression> eq = ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (n, 5));
+        hash<DataProviderExpression> both = ReplacedConditionsTest::op(DP_OP_AND,
+            (eq, ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (qty, 7))));
+        hash<DataProviderExpression> zero = ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (qty, 0));
+        hash<DataProviderExpression> seven = ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (qty, 7));
+        hash<DataProviderExpression> between = ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN, (n, 1, 9));
+        hash<DataProviderExpression> range = ReplacedConditionsTest::op(DP_OP_RANGE, (n, 1, 5));
+        hash<DataProviderExpression> starts = ReplacedConditionsTest::op(DP_OP_STARTS_WITH, (n, "ab"));
+        hash<DataProviderExpression> isin = ReplacedConditionsTest::op(DP_SEARCH_OP_IN, (n, (5, 6)));
+        return (
+            {"label": "not ==", "exp": ReplacedConditionsTest::no(eq), "missing": "U", "n": 5, "result": "F"},
+            {"label": "not ==, another value", "exp": ReplacedConditionsTest::no(eq), "missing": "U", "n": 6,
+                "result": "T"},
+            {"label": "not not ==", "exp": ReplacedConditionsTest::no(ReplacedConditionsTest::no(eq)),
+                "missing": "U", "n": 5, "result": "T"},
+            {"label": "not (and, or)", "exp": ReplacedConditionsTest::no(ReplacedConditionsTest::op(DP_OP_OR,
+                (both, zero))), "missing": "U", "n": 5, "result": "F"},
+            {"label": "and with true", "exp": ReplacedConditionsTest::op(DP_OP_AND, (eq, seven)), "missing": "U",
+                "n": 5, "result": "T"},
+            {"label": "and with false", "exp": ReplacedConditionsTest::op(DP_OP_AND, (eq, zero)), "missing": "F",
+                "n": 5, "result": "F"},
+            {"label": "or with true", "exp": ReplacedConditionsTest::op(DP_OP_OR, (eq, seven)), "missing": "T",
+                "n": 6, "result": "T"},
+            {"label": "or with false", "exp": ReplacedConditionsTest::op(DP_OP_OR, (eq, zero)), "missing": "U",
+                "n": 6, "result": "F"},
+            {"label": "between", "exp": between, "missing": "U", "n": 5, "result": "T",
+                "calls": DP_SEARCH_OP_BETWEEN},
+            {"label": "not between", "exp": ReplacedConditionsTest::no(between), "missing": "U", "n": 5,
+                "result": "F", "calls": DP_SEARCH_OP_BETWEEN},
+            {"label": "not between, too large", "exp": ReplacedConditionsTest::no(between), "missing": "U", "n": 10,
+                "result": "T", "calls": DP_SEARCH_OP_BETWEEN},
+            {"label": "not between, too small", "exp": ReplacedConditionsTest::no(between), "missing": "U", "n": 0,
+                "result": "T"},
+            {"label": "between, no upper bound", "exp": ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN, (5, 1, n)),
+                "missing": "U", "n": 9, "result": "T", "calls": DP_SEARCH_OP_BETWEEN},
+            {"label": "between, the lower bound decides",
+                "exp": ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN, (5, 6, n)), "missing": "F", "n": 9,
+                "result": "F"},
+            {"label": "between, the upper bound decides",
+                "exp": ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN, (5, n, 4)), "missing": "F", "n": 1,
+                "result": "F", "calls": DP_SEARCH_OP_BETWEEN},
+            {"label": "inRange", "exp": range, "missing": "U", "n": 5, "result": "T", "calls": DP_OP_RANGE},
+            {"label": "not inRange", "exp": ReplacedConditionsTest::no(range), "missing": "U", "n": 5,
+                "result": "F", "calls": DP_OP_RANGE},
+            {"label": "not (inRange and between, or false)", "exp": ReplacedConditionsTest::no(
+                ReplacedConditionsTest::op(DP_OP_OR, (ReplacedConditionsTest::op(DP_OP_AND, (range, between)), zero))),
+                "missing": "U", "n": 5, "result": "F", "calls": (DP_OP_RANGE, DP_SEARCH_OP_BETWEEN)},
+            {"label": "starts-with", "exp": starts, "missing": "U", "n": "ABC", "result": "T",
+                "calls": DP_OP_STARTS_WITH},
+            {"label": "not starts-with", "exp": ReplacedConditionsTest::no(starts), "missing": "U", "n": "ABC",
+                "result": "F", "calls": DP_OP_STARTS_WITH},
+            {"label": "not in", "exp": ReplacedConditionsTest::no(isin), "missing": "U", "n": 5, "result": "F",
+                "calls": DP_SEARCH_OP_IN},
+            # with a value of "n", nothing is missing: the registered code is called and finds 7 in its second argument
+            {"label": "in, found", "exp": ReplacedConditionsTest::op(DP_SEARCH_OP_IN, (7, qty, n)), "missing": "T",
+                "n": (7, 8), "result": "T", "calls": DP_SEARCH_OP_IN},
+            {"label": "not in, not found", "exp": ReplacedConditionsTest::no(
+                ReplacedConditionsTest::op(DP_SEARCH_OP_IN, (5, (1, NOTHING)))), "missing": "U", "n": 5,
+                "result": "U"},
+            {"label": "in an empty list", "exp": ReplacedConditionsTest::op(DP_SEARCH_OP_IN, (n, ())),
+                "missing": "F", "n": 5, "result": "F", "calls": DP_SEARCH_OP_IN},
+            {"label": "not listContains", "exp": ReplacedConditionsTest::no(
+                ReplacedConditionsTest::op(DP_OP_LIST_CONTAINS, (n, 5))), "missing": "U", "n": (5, 6),
+                "result": "F", "calls": DP_OP_LIST_CONTAINS},
+        );
+    }
+
+    missingValues() {
+        with(entries(), sub () {
+            foreach hash<auto> c in (conditions()) {
+                foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                    check(c.missing, m.value, c."exp", NOTHING, c.label + ": " + m.key);
+                }
+                check(c.result, {"n": c.n, "qty": 7}, c."exp", c.calls, c.label + ": value");
+            }
+        });
+        # the module's own operators have the same results for a missing value
+        foreach hash<auto> c in (conditions()) {
+            foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                check(c.missing, m.value, c."exp", NOTHING, c.label + ": own, " + m.key);
+            }
+        }
+    }
+
+    values() {
+        # unknown is false; a field that the record does not have is an error there
+        with(entries(), sub () {
+            foreach hash<auto> c in (conditions()) {
+                foreach string key in ("nothing", "null") {
+                    calls = ();
+                    assertTrue(AbstractDataProvider::evalGenericExpression(ReplacedConditionsTest::Missing{key},
+                        c."exp") === (c.missing == "T"), c.label + ": " + key);
+                    assertEq((), calls, c.label + ": calls, " + key);
+                }
+                assertTrue(AbstractDataProvider::evalGenericExpression({"n": c.n, "qty": 7}, c."exp")
+                    === (c.result == "T"), c.label);
+            }
+            assertThrows("INVALID-OPERATION", "references invalid key", \AbstractDataProvider::evalGenericExpression(),
+                (ReplacedConditionsTest::Missing.absent, ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN,
+                    (ReplacedConditionsTest::field("n"), 1, 9))));
+        });
+    }
+
+    otherWays() {
+        with(entries(), sub () {
+            hash<DataProviderExpression> cond = ReplacedConditionsTest::no(ReplacedConditionsTest::op(
+                DP_SEARCH_OP_BETWEEN, (ReplacedConditionsTest::field("n"), 1, 9)));
+            list<hash<auto>> recs = ({"id": 1, "n": NOTHING}, {"id": 2, "n": NULL}, {"id": 3}, {"id": 4, "n": 5},
+                {"id": 5, "n": 10});
+            assertEq((5,), map $1.id, recs, AbstractDataProviderRecordIterator::matchGeneric($1, cond));
+            DefaultRecordIterator i(new ListHashIterator(recs), cond);
+            assertEq((5,), map $1.id, i);
+            assertEq("U", ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition(recs[0],
+                AbstractDataProvider::prepareExpression(cond))));
+            QoreFilterRecordsProcessor filter({"dpql_where": "!(@n == 5)"});
+            auto out = ();
+            foreach hash<auto> rec in (recs) {
+                filter.submit(sub (auto r) { push out, r.id; }, rec);
+            }
+            assertEq((5,), out);
+        });
+    }
+
+    arguments() {
+        list<string> log = ();
+        hash<DataProviderExpressionInfo> info = AbstractDataProvider::GenericExpressionImplementations{DP_EXPR_VALUE}
+            ."exp";
+        info.name = "test-log";
+        AbstractDataProvider::registerExpressionImplementation("test-log", {
+            "exp": info,
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> e, *hash<auto> tc) {
+                push log, e.args[0];
+                if (e.args[1] === "raise") {
+                    throw "TEST-ERROR", "raised by an argument";
+                }
+                return e.args[1];
+            },
+        });
+        on_exit AbstractDataProvider::removeExpressionImplementation("test-log");
+        with(entries(), sub () {
+            # each argument is evaluated once, from left to right, and only if it can matter
+            foreach list<auto> row in ((
+                (DP_SEARCH_OP_BETWEEN, (5, 1, 9), "T", "abc"),
+                (DP_SEARCH_OP_BETWEEN, (NOTHING, 1, 9), "U", "abc"),
+                (DP_SEARCH_OP_BETWEEN, (0, 1, "raise"), "F", "ab"),
+                (DP_OP_RANGE, (5, NOTHING, 4), "F", "abc"),
+                (DP_OP_STARTS_WITH, ("AB", "a"), "T", "ab"),
+                (DP_OP_STARTS_WITH, (NOTHING, "raise"), "U", "a"),
+                (DP_SEARCH_OP_IN, (5, (5, 6)), "T", "ab"),
+                (DP_OP_OR, (NOTHING, True, "raise"), "T", "ab"),
+                (DP_OP_AND, (NOTHING, False, "raise"), "F", "ab"),
+                (DP_SEARCH_OP_NOT, (NOTHING,), "U", "a"),
+                (DP_OP_TERNARY, (True, True, "raise"), "T", "ab"),
+                (DP_OP_TERNARY, (False, "raise", True), "T", "ac"),
+                (DP_OP_TERNARY, (NOTHING, "raise", True), "T", "ac"),
+                (DP_OP_TERNARY, (NULL, "raise", False), "F", "ac"),
+                (DP_OP_TERNARY, (NULL, "raise", NOTHING), "U", "ac"),
+                (DP_OP_TERNARY, (0, "raise", True), "T", "ac"),
+                (DP_FUNC_SUBSTR, ("abc", 1, 2), "T", "abc"),
+                (DP_FUNC_SUBSTR, ("abc", 1, NULL), "T", "abc"),
+                (DP_FUNC_SUBSTR, (NULL, "raise", "raise"), "U", "a"),
+            )) {
+                log = ();
+                hash<DataProviderExpression> exp = ReplacedConditionsTest::op(row[0],
+                    map ReplacedConditionsTest::op("test-log", ("abc"[$#], $1)), row[1]);
+                assertEq(row[2], ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition({}, exp)),
+                    sprintf("%s %y", row[0], row[1]));
+                assertEq(row[3], log.join(""), sprintf("%s %y: evaluated", row[0], row[1]));
+            }
+            # an argument whose value looks like an expression is evaluated once too
+            foreach auto value in ((ReplacedConditionsTest::op("test-log", ("x", 1)),
+                ReplacedConditionsTest::field("id"))) {
+                log = ();
+                with({DP_SEARCH_OP_EQ: entry(DP_SEARCH_OP_EQ, bool sub (auto args) {
+                    return args[0].get() === value && args[1].get() == 7;
+                })}, sub () {
+                    assertEq("T", ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition({"v": value},
+                        ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (ReplacedConditionsTest::field("v"),
+                        ReplacedConditionsTest::op("test-log", ("a", 7)))))), sprintf("%y", value));
+                });
+                assertEq(("a",), log, sprintf("%y: evaluated", value));
+            }
+            # an error in an argument is not changed
+            assertThrows("TEST-ERROR", "^raised by an argument$", \AbstractDataProvider::evalGenericCondition(),
+                ({}, ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN,
+                    (ReplacedConditionsTest::op("test-log", ("a", "raise")), 1, 9))));
+        });
+    }
+
+    looksLikeExpression() {
+        # a value of the record is given to the registered code as it is
+        auto seen = {};
+        with({DP_SEARCH_OP_EQ: {
+            "exp": AbstractDataProvider::GenericExpressionImplementations{DP_SEARCH_OP_EQ}."exp",
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                seen.a = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc);
+                seen.b = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[1], tc);
+                seen.rec = rec.id;
+                return True;
+            },
+        }}, sub () {
+            foreach hash<auto> i in ({
+                "expression": ReplacedConditionsTest::op(DP_OP_PLUS, (1, 2)),
+                "field reference": ReplacedConditionsTest::field("id"),
+                "template reference": <DataProviderTemplateReference>{"tmpl_context": "local", "tmpl_value": "x",
+                    "raw": "$local:x"},
+                "text": "$local:x",
+                "hash": {"exp": "+", "args": (1, 2)},
+                "list": (1, ReplacedConditionsTest::field("id")),
+            }.pairIterator()) {
+                hash<auto> rec = {"id": 3, "v": i.value};
+                assertEq("T", ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition(rec,
+                    ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (ReplacedConditionsTest::field("v"), 7)))), i.key);
+                assertTrue(seen.a === i.value, i.key);
+                assertEq(7, seen.b, i.key);
+                assertEq(3, seen.rec, i.key + ": record");
+            }
+            # a record whose values have one type
+            hash<string, hash<DataProviderFieldReference>> rec = {"v": ReplacedConditionsTest::field("v")};
+            assertEq("T", ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition(rec,
+                ReplacedConditionsTest::op(DP_SEARCH_OP_EQ, (ReplacedConditionsTest::field("v"), 7)))));
+            assertTrue(seen.a === rec.v);
+            # the question if there is a value is answered by the module
+            seen = {};
+            foreach auto no_value in ((NOTHING, NULL)) {
+                hash<DataProviderExpression> asks = ReplacedConditionsTest::op(DP_SEARCH_OP_EQ,
+                    (ReplacedConditionsTest::field("v"), no_value));
+                assertEq("T", ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition({}, asks)));
+                assertEq("F", ReplacedConditionsTest::tri(AbstractDataProvider::evalGenericCondition({"v": 1}, asks)));
+            }
+            assertEq({}, seen);
+        });
+    }
+
+    names() {
+        hash<auto> between = entry(DP_SEARCH_OP_BETWEEN, bool sub (auto args) { return True; });
+        hash<auto> contains = entry(DP_OP_CONTAINS, bool sub (auto args) {
+            return args[0].getValue().contains(args[1].getValue());
+        });
+        hash<auto> contains_any = entry(DP_OP_CONTAINS_ANY, bool sub (auto args) {
+            return any args[0].getValue().contains($1), args[1].getValue();
+        });
+        hash<auto> list_contains_any = entry(DP_OP_LIST_CONTAINS_ANY, bool sub (auto args) {
+            return any inlist($1, args[0].getValue()), args[1].getValue();
+        });
+        # names that only the application knows, for its own code for operators of the module
+        with({"INT-CONTAINS": contains, "int-contains": contains, "CONTAINS-STR": contains_any,
+            "CONTAINS-LIST": list_contains_any}, sub () {
+            foreach list<auto> row in ((
+                ("INT-CONTAINS", "b", "abc", DP_OP_CONTAINS),
+                ("int-contains", "b", "abc", DP_OP_CONTAINS),
+                ("CONTAINS-STR", ("x", "b"), "abc", DP_OP_CONTAINS_ANY),
+                ("CONTAINS-LIST", ("x", "b"), ("a", "b"), DP_OP_LIST_CONTAINS_ANY),
+            )) {
+                hash<DataProviderExpression> exp = ReplacedConditionsTest::no(ReplacedConditionsTest::op(row[0],
+                    (ReplacedConditionsTest::field("n"), row[1])));
+                foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                    check("U", m.value, exp, NOTHING, "not " + row[0] + ": " + m.key);
+                }
+                check("F", {"n": row[2]}, exp, row[3], "not " + row[0] + ": value");
+            }
+        });
+        # code with another meaning under a name of its own decides, unless an argument is missing
+        with({
+            "TEST-OUTSIDE": entry(DP_SEARCH_OP_BETWEEN, bool sub (auto args) {
+                return args[0].get() < args[1].get() || args[0].get() > args[2].get();
+            }),
+            "TEST-DIFFERENT": entry(DP_SEARCH_OP_EQ, bool sub (auto args) { return args[0].get() != args[1].get(); }),
+            "TEST-XOR": entry(DP_OP_OR, bool sub (auto args) {
+                return args[0].get() ? !args[1].get() : !!args[1].get();
+            }),
+            "TEST-IS-TRUE": entry(DP_SEARCH_OP_NOT, bool sub (auto args) { return !!args[0].get(); }),
+        }, sub () {
+            hash<DataProviderFieldReference> n = ReplacedConditionsTest::field("n");
+            foreach list<auto> row in ((
+                ("TEST-OUTSIDE", (n, 1, 9), 0, "T", "U", DP_SEARCH_OP_BETWEEN, NOTHING),
+                ("TEST-OUTSIDE", (n, 1, 9), 5, "F", "U", DP_SEARCH_OP_BETWEEN, NOTHING),
+                ("TEST-OUTSIDE", (5, n, 4), 1, "T", "U", DP_SEARCH_OP_BETWEEN, NOTHING),
+                ("TEST-DIFFERENT", (n, 5), 6, "T", "U", DP_SEARCH_OP_EQ, NOTHING),
+                ("TEST-DIFFERENT", (n, 5), 5, "F", "U", DP_SEARCH_OP_EQ, NOTHING),
+                ("TEST-DIFFERENT", (n, NULL), 5, "U", "U", NOTHING, NOTHING),
+                ("TEST-XOR", (n, True), True, "F", "U", DP_OP_OR, NOTHING),
+                ("TEST-XOR", (n, False), True, "T", "U", DP_OP_OR, NOTHING),
+                ("TEST-IS-TRUE", (n,), True, "T", "U", DP_SEARCH_OP_NOT, NOTHING),
+            )) {
+                hash<DataProviderExpression> exp = ReplacedConditionsTest::op(row[0], row[1]);
+                string label = sprintf("%s %y", row[0], row[1]);
+                check(row[3], {"n": row[2]}, exp, row[5], sprintf("%s, %y", label, row[2]));
+                foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                    check(row[4], m.value, exp, row[6], label + ": " + m.key);
+                    check(ReplacedConditionsTest::Negated{row[4]}, m.value, ReplacedConditionsTest::no(exp), row[6],
+                        "not " + label + ": " + m.key);
+                }
+            }
+        });
+        # a definition with another number of arguments is one of its own
+        auto other = between;
+        other."exp" = cast<hash<DataProviderExpressionInfo>>(other."exp" + {"args": other."exp".args[0..1]});
+        with({"TEST-BETWEEN": other}, sub () {
+            check("T", {}, ReplacedConditionsTest::op("TEST-BETWEEN", (ReplacedConditionsTest::field("n"), 1)),
+                DP_SEARCH_OP_BETWEEN, "other arguments");
+        });
+        # by an alias of the module, and by a name whose description is the one of an operator of the module
+        with({"BETWEEN": between, "TEST-BETWEEN": between}, sub () {
+            foreach string name in ("BETWEEN", "TEST-BETWEEN") {
+                hash<DataProviderExpression> exp = ReplacedConditionsTest::op(name,
+                    (ReplacedConditionsTest::field("n"), 1, 9));
+                check("U", {}, exp, NOTHING, name);
+                check("U", {}, ReplacedConditionsTest::no(exp), NOTHING, "not " + name);
+                check("T", {"n": 10}, exp, DP_SEARCH_OP_BETWEEN, name + ": value");
+            }
+            # the operator under its other name is the module's
+            check("F", {"n": 10}, ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN,
+                (ReplacedConditionsTest::field("n"), 1, 9)), NOTHING, "between");
+        });
+    }
+
+    withCondition() {
+        # code that knows unknown is called in place of the other, after the rules of the module
+        hash<auto> between = entry(DP_SEARCH_OP_BETWEEN, bool sub (auto args) { return args[0].get() > 0; }) + {
+            "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                push calls, "condition";
+                return exp.args[0] == 5 ? NOTHING : False;
+            },
+        };
+        with({DP_SEARCH_OP_BETWEEN: between}, sub () {
+            hash<DataProviderExpression> exp = ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN,
+                (ReplacedConditionsTest::field("n"), 1, 9));
+            check("U", {}, exp, NOTHING, "missing");
+            check("U", {"n": 5}, exp, "condition", "unknown");
+            check("U", {"n": 5}, ReplacedConditionsTest::no(exp), "condition", "not unknown");
+            check("F", {"n": 6}, exp, "condition", "false");
+            assertTrue(AbstractDataProvider::evalGenericExpression({"n": 5}, exp) === False);
+        });
+        # under a name of its own, only the registered condition decides
+        with({"TEST-BETWEEN": between}, sub () {
+            check("F", {}, ReplacedConditionsTest::op("TEST-BETWEEN", (ReplacedConditionsTest::field("n"), 1, 9)),
+                "condition", "another name");
+        });
+        # it evaluates its arguments with the context that it gets; a field that the record does not have is missing
+        with({"TEST-BETWEEN": between + {
+            "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                auto value = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc);
+                if (!exists value || value === NULL) {
+                    return;
+                }
+                return value > 1;
+            },
+        }}, sub () {
+            hash<DataProviderExpression> exp = ReplacedConditionsTest::op("TEST-BETWEEN",
+                (ReplacedConditionsTest::field("n"), 1, 9));
+            foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                check("U", m.value, ReplacedConditionsTest::no(exp), NOTHING, "context: " + m.key);
+            }
+            check("F", {"n": 5}, ReplacedConditionsTest::no(exp), NOTHING, "context: value");
+            # for its value, "impl" is called, which evaluates the field without the context of a condition
+            assertThrows("INVALID-OPERATION", "references invalid key", \AbstractDataProvider::evalGenericExpression(),
+                ({}, exp));
+        });
+    }
+
+    functions() {
+        # functions that give another result than those of the module, so that it shows whose code was called
+        auto seen = ();
+        code get = auto sub (string name, code eval) {
+            return {
+                "exp": AbstractDataProvider::GenericExpressionImplementations{name}."exp",
+                "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    push calls, name;
+                    auto args = map AbstractDataProvider::evalGenericExpressionValue(rec, $1, tc), exp.args;
+                    push seen, args[0];
+                    return eval(args);
+                },
+            };
+        };
+        hash<auto> impls = {
+            DP_OP_TO_BOOL: get(DP_OP_TO_BOOL, auto sub (auto args) { return True; }),
+            DP_OP_TO_INT: get(DP_OP_TO_INT, auto sub (auto args) { return 7; }),
+            DP_OP_LENGTH: get(DP_OP_LENGTH, auto sub (auto args) { return 7; }),
+            DP_OP_PLUS: get(DP_OP_PLUS, auto sub (auto args) { return 7; }),
+            DP_OP_TO_UPPER: get(DP_OP_TO_UPPER, auto sub (auto args) { return "7"; }),
+            DP_OP_MULT: get(DP_OP_MULT, auto sub (auto args) { return 7; }),
+            DP_FUNC_INDEX: get(DP_FUNC_INDEX, auto sub (auto args) { return 7; }),
+        };
+        with(impls, sub () {
+            foreach hash<auto> i in ({
+                DP_OP_TO_BOOL: (), DP_OP_TO_INT: (), DP_OP_LENGTH: (), DP_OP_PLUS: (1, 2),
+                DP_OP_MULT: (2,), DP_OP_TO_UPPER: (), DP_FUNC_INDEX: (0,),
+            }.pairIterator()) {
+                hash<DataProviderExpression> call = ReplacedConditionsTest::op(i.key,
+                    list(ReplacedConditionsTest::field("n")) + i.value);
+                hash<DataProviderExpression> exp = i.key == DP_OP_TO_BOOL ? call : ReplacedConditionsTest::op(
+                    DP_SEARCH_OP_EQ, (call, i.key == DP_OP_TO_UPPER ? "7" : 7));
+                foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                    check("U", m.value, exp, NOTHING, i.key + ": " + m.key);
+                    check("U", m.value, ReplacedConditionsTest::no(exp), NOTHING, "not " + i.key + ": " + m.key);
+                }
+                check("T", {"n": "3"}, exp, i.key, i.key + ": value");
+                # outside of a condition, the registered code gets the missing value
+                calls = ();
+                AbstractDataProvider::evalGenericExpression({"n": NOTHING}, call);
+                assertEq((i.key,), calls, i.key + ": outside of a condition");
+            }
+            # data that looks like an expression is given as it is
+            foreach auto value in ((ReplacedConditionsTest::op(DP_OP_PLUS, (1, 2)),
+                ReplacedConditionsTest::field("id"), "$local:x", "@id")) {
+                seen = ();
+                check("T", {"id": 3, "n": value}, ReplacedConditionsTest::op(DP_SEARCH_OP_EQ,
+                    (ReplacedConditionsTest::op(DP_OP_TO_INT, (ReplacedConditionsTest::field("n"),)), 7)),
+                    DP_OP_TO_INT, sprintf("literal %y", value));
+                assertTrue(seen[0] === value, sprintf("literal %y", value));
+            }
+        });
+    }
+
+    defaultValues() {
+        # a default value is for an argument that is left out, not for one that is written and has no value
+        hash<auto> impls = {
+            DP_OP_CONTAINS: entry(DP_OP_CONTAINS, bool sub (auto args) {
+                return args[0].get().contains(args[1] ? args[1].getValue() : "b");
+            }),
+            DP_FUNC_SUBSTR: entry(DP_FUNC_SUBSTR, auto sub (auto args) {
+                return args[0].get().substr(args[1] ? args[1].getValue() : 1);
+            }),
+        };
+        with(impls, sub () {
+            foreach hash<auto> i in ({
+                DP_OP_CONTAINS: auto sub (list<auto> args) {
+                    return ReplacedConditionsTest::op(DP_OP_CONTAINS, args);
+                },
+                DP_FUNC_SUBSTR: auto sub (list<auto> args) {
+                    return ReplacedConditionsTest::op(DP_SEARCH_OP_EQ,
+                        (ReplacedConditionsTest::op(DP_FUNC_SUBSTR, args), "bc"));
+                },
+            }.pairIterator()) {
+                check("F", {}, ReplacedConditionsTest::no(i.value(("abc",))), i.key, "not " + i.key + ": left out");
+                foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                    check("U", m.value, ReplacedConditionsTest::no(i.value(("abc",
+                        ReplacedConditionsTest::field("n")))), NOTHING, "not " + i.key + ": " + m.key);
+                }
+            }
+        });
+    }
+
+    #! The operators with their arguments and the results that are expected, written by hand
+    /** The first letter is the result with all arguments, the others the one without a value for each argument: \c T is
+        true, \c F false and \c U unknown.  An argument without which the result is true or false is an option or is
+        not needed; \c any has the positions of the arguments that the code takes in each form.
+    */
+    private hash<string, hash<auto>> strictTable() {
+        string secret = "secret_key12345!";
+        return {
+            DP_FUNC_SUBSTR: {"args": ("abc", 1, 1), "result": "TUUT"},
+            DP_OP_TO_UPPER: {"args": ("abc",), "result": "TU"},
+            DP_OP_TO_LOWER: {"args": ("abc",), "result": "TU"},
+            "unaccent": {"args": ("abc",), "result": "TU"},
+            "replace": {"args": ("abc", "b", "x", 0, -1), "result": "TUUUTT"},
+            "regex-subst": {"args": ("abc", "b", "x"), "result": "TUUU"},
+            "width": {"args": ("abc",), "result": "TU"},
+            "encoding": {"args": ("abc",), "result": "TU"},
+            "split_regex": {"args": ("a,b", ","), "result": "TUU"},
+            "split_quoted": {"args": ("a,b", ",", "'", True), "result": "TUUTT"},
+            "join": {"args": (("a", "b"), ","), "result": "TUU"},
+            DP_OP_STARTS_WITH: {"args": ("abc", "a", False), "result": "TUUT"},
+            DP_OP_ENDS_WITH: {"args": ("abc", "c", False), "result": "TUUT"},
+            DP_OP_CONTAINS: {"args": ("abc", "b", False), "result": "TUUT"},
+            DP_OP_CONTAINS_ANY: {"args": ("abc", ("b", "x"), False), "result": "TUUU"},
+            DP_OP_REGEX_MATCH: {"args": ("abc", "b"), "result": "TUU"},
+            DP_OP_REGEX_NMATCH: {"args": ("abc", "x"), "result": "TUU"},
+            DP_SEARCH_OP_REGEX: {"args": ("abc", "b"), "result": "TUU"},
+            "encode_url": {"args": ("a b", True), "result": "TUT"},
+            "decode_url": {"args": ("a%20b",), "result": "TU"},
+            "parse_hex": {"args": ("6162",), "result": "TU"},
+            "parse_base64": {"args": ("YWI=",), "result": "TU"},
+            "parse_base64_url": {"args": ("YWI",), "result": "TU"},
+            "parse_base64_to_string": {"args": ("YWI=", "UTF-8"), "result": "TUT"},
+            "parse_base64_url_to_string": {"args": ("YWI", "UTF-8"), "result": "TUT"},
+            "to-hex": {"args": ("ab",), "result": "TU"},
+            "to-base64": {"args": ("ab", 76), "result": "TUT"},
+            "to-base64-url": {"args": ("ab",), "result": "TU"},
+            "digest": {"args": ("ab", "sha256"), "result": "TUU"},
+            "hmac": {"args": ("ab", "sha256", secret), "result": "TUUU"},
+            "encrypt": {"args": ("ab", "blowfish", secret), "result": "TUUU"},
+            "decrypt": {"args": (parse_hex_string(AbstractDataProvider::evalGenericExpression({},
+                ReplacedConditionsTest::op("encrypt", ("ab", "blowfish", secret)))), "blowfish", secret),
+                "result": "TUUU"},
+            DP_OP_SIZE: {"args": ("abc",), "result": "TU"},
+            DP_OP_LENGTH: {"args": ("abc",), "result": "TU"},
+            "format_date": {"args": (2026-01-02Z, "YYYY"), "result": "TUU"},
+            DP_FUNC_FORMAT_NUMBER: {"args": (1234, ",", ".", 2), "result": "TUTTT"},
+            DP_OP_TO_BOOL: {"args": (1,), "result": "TU"},
+            DP_OP_TO_FLOAT: {"args": (1,), "result": "TU"},
+            DP_OP_TO_INT: {"args": ("1",), "result": "TU"},
+            DP_OP_TO_NUMBER: {"args": (1,), "result": "TU"},
+            DP_OP_TO_STRING: {"args": (1, "UTF-8"), "result": "TUT"},
+            DP_OP_HAS_VALUE: {"args": (1,), "result": "TF", "any": (0,)},
+            DP_SEARCH_OP_NOT: {"args": (False,), "result": "TU", "own": True},
+            DP_OP_AND: {"args": (True, True), "result": "TUU", "own": True},
+            DP_OP_OR: {"args": (False, True), "result": "TTU", "own": True},
+            DP_SEARCH_OP_BETWEEN: {"args": (2, 1, 3), "result": "TUUU"},
+            DP_OP_RANGE: {"args": (2, 1, 3), "result": "TUUU"},
+            DP_OP_LIST_CONTAINS: {"args": ((1, 2), 1), "result": "TUU"},
+            DP_OP_LIST_CONTAINS_ANY: {"args": ((1, 2), (2, 3)), "result": "TUU"},
+            DP_OP_FIND_IN: {"args": (1, (1, 2), "a"), "result": "TUUU", "any": (1,)},
+            DP_OP_TERNARY: {"args": (True, 1, 2), "result": "TTUT", "any": (1, 2)},
+            DP_EXPR_VALUE: {"args": (1,), "result": "TU", "any": (0,)},
+            DP_FUNC_INDEX: {"args": ((1, 2), 0), "result": "TUU"},
+            DP_FUNC_SLICE: {"args": ((1, 2), 0), "result": "TUU"},
+            DP_FUNC_KEY: {"args": ({"a": 1}, "a"), "result": "TUU"},
+            DP_FUNC_MAKE_JSON: {"args": (1,), "result": "TU"},
+            DP_FUNC_MAKE_YAML: {"args": (1,), "result": "TU"},
+            "parse_json": {"args": ("1",), "result": "TU"},
+            "parse_yaml": {"args": ("1",), "result": "TU"},
+        };
+    }
+
+    #! Returns an operator of the module that refuses a missing value for each argument that is not an option
+    /** An option without a value has its default, but @ref null is refused, as for an argument with a type */
+    private static hash<auto> strictEntry(string name, hash<auto> own, hash<auto> row, code called) {
+        return {
+            "exp": own."exp",
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                called(name);
+                list<auto> values = ();
+                foreach auto arg in (exp.args) {
+                    auto value = AbstractDataProvider::evalGenericExpressionValue(rec, arg, tc);
+                    bool option = row.result[$# + 1] == "T";
+                    if (!inlist($#, row.any) && (value === NULL || (!exists value && !option))) {
+                        throw "EXPRESSION-TYPE-ERROR", sprintf("%s: argument %d needs a value", name, $#);
+                    }
+                    push values, value;
+                }
+                return own.impl({}, <DataProviderExpression>{"exp": name, "args": values});
+            },
+        };
+    }
+
+    #! Checks a table with the operators of the module and with operators that refuse a missing value
+    private checkStrict(hash<string, hash<auto>> table) {
+        hash<auto> known = AbstractDataProvider::GenericExpressionImplementations
+            + AbstractDataProvider::getExtraExpressionImplementations();
+        code called = sub (string name) { push calls, name; };
+        hash<auto> impls = map {$1.key: ReplacedConditionsTest::strictEntry($1.key, known{$1.key}, $1.value, called)},
+            table.pairIterator();
+        checkTable(table, False);
+        with(impls, sub () { checkTable(table, True); });
+    }
+
+    #! The module has these operators only with the optional xml module
+    strictXmlOperators() {
+        *hash<auto> extra = AbstractDataProvider::getExtraExpressionImplementations();
+        if (!extra{DP_FUNC_MAKE_XML}) {
+            testSkip("the xml module is not available");
+        }
+        checkStrict({
+            DP_FUNC_MAKE_XML: {"args": ({"a": 1},), "result": "TU"},
+            "parse_xml": {"args": ("<a>1</a>",), "result": "TU"},
+        });
+    }
+
+    strictOperators() {
+        checkStrict(strictTable());
+        # the last argument of contains-any is an option without a value only if this is written
+        with({DP_OP_CONTAINS_ANY: entry(DP_OP_CONTAINS_ANY, bool sub (auto args) {
+            auto option = args[2].get();
+            if (option === NULL) {
+                throw "EXPRESSION-TYPE-ERROR", "null is no option";
+            }
+            return option ? args[0].getValue().upr().contains(args[1].getValue().upr())
+                : args[0].getValue().contains(args[1].getValue());
+        })}, sub () {
+            foreach auto no_value in ((NOTHING, NULL)) {
+                foreach hash<auto> i in ({"T": "b", "F": "B"}.pairIterator()) {
+                    hash<DataProviderExpression> exp = ReplacedConditionsTest::op(DP_OP_CONTAINS_ANY,
+                        ("abc", i.value, no_value));
+                    string label = sprintf("contains-any %y, written %y", i.value, no_value);
+                    check(i.key, {}, exp, DP_OP_CONTAINS_ANY, label);
+                    check(ReplacedConditionsTest::Negated{i.key}, {}, ReplacedConditionsTest::no(exp),
+                        DP_OP_CONTAINS_ANY, "not " + label);
+                }
+            }
+            hash<DataProviderExpression> exp = ReplacedConditionsTest::op(DP_OP_CONTAINS_ANY,
+                ("abc", "B", ReplacedConditionsTest::field("n")));
+            check("T", {"n": True}, exp, DP_OP_CONTAINS_ANY, "contains-any with the option");
+            check("F", {"n": False}, exp, DP_OP_CONTAINS_ANY, "contains-any without the option");
+            foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                check("U", m.value, exp, NOTHING, "contains-any: " + m.key);
+                check("U", m.value, ReplacedConditionsTest::no(exp), NOTHING, "not contains-any: " + m.key);
+            }
+        });
+    }
+
+    #! Checks each row of the table with the operators of the module or with the ones of the application
+    private checkTable(hash<string, hash<auto>> table, bool replaced) {
+        string kind = replaced ? "replaced" : "own";
+        foreach hash<auto> i in (table.pairIterator()) {
+            hash<auto> row = i.value;
+            assertEq(row.args.size() + 1, row.result.size(), i.key + ": a result for each argument");
+            check(row.result[0], {}, ReplacedConditionsTest::op(i.key, row.args),
+                replaced && !row.own ? i.key : NOTHING, sprintf("%s, %s", i.key, kind));
+            foreach auto arg in (row.args) {
+                int pos = $#;
+                string expected = row.result[pos + 1];
+                hash<DataProviderExpression> exp = ReplacedConditionsTest::op(i.key,
+                    (map $# == pos ? ReplacedConditionsTest::field("n") : $1, row.args));
+                foreach hash<auto> m in (ReplacedConditionsTest::Missing.pairIterator()) {
+                    string label = sprintf("%s, %s, argument %d: %s", i.key, kind, pos, m.key);
+                    assertEq(expected, ReplacedConditionsTest::tri(
+                        AbstractDataProvider::evalGenericCondition(m.value, exp)), label);
+                    assertEq(ReplacedConditionsTest::Negated{expected}, ReplacedConditionsTest::tri(
+                        AbstractDataProvider::evalGenericCondition(m.value, ReplacedConditionsTest::no(exp))),
+                        "not " + label);
+                }
+            }
+        }
+    }
+
+    ownNames() {
+        hash<DataProviderExpressionInfo> info = AbstractDataProvider::GenericExpressionImplementations{
+            DP_SEARCH_OP_BETWEEN}."exp";
+        info.name = "test-own";
+        info.return_type = AbstractDataProviderTypeMap."*bool";
+        foreach hash<auto> i in ({"U": NOTHING, "T": True, "F": False}.pairIterator()) {
+            hash<auto> own = {
+                "exp": info,
+                "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    push calls, "test-own";
+                    return rec.result;
+                },
+            };
+            hash<DataProviderExpression> exp = ReplacedConditionsTest::op("test-own",
+                (ReplacedConditionsTest::field("n"), 1, 9));
+            hash<auto> rec = {"result": i.value};
+            string negated = ReplacedConditionsTest::Negated{i.key};
+            with({"test-own": own}, sub () {
+                # its result counts also with a missing argument
+                check(i.key, rec, exp, "test-own", "own " + i.key);
+                check(negated, rec, ReplacedConditionsTest::no(exp), "test-own", "not own " + i.key);
+            });
+            with({"test-own": own + {
+                "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    push calls, "condition";
+                    return rec.result;
+                },
+            }}, sub () {
+                check(i.key, rec, exp, "condition", "own condition " + i.key);
+                check(negated, rec, ReplacedConditionsTest::no(exp), "condition", "not own condition " + i.key);
+            });
+        }
+    }
+
+    errorsOfResults() {
+        with({DP_SEARCH_OP_BETWEEN: entry(DP_SEARCH_OP_BETWEEN, auto sub (auto args) { return {"a": 1}; })}, sub () {
+            hash<DataProviderExpression> exp = ReplacedConditionsTest::op(DP_SEARCH_OP_BETWEEN, (5, 1, 9));
+            # the result has the type of the operator, however it is evaluated
+            foreach code eval in ((\AbstractDataProvider::evalGenericCondition(),
+                \AbstractDataProvider::evalGenericExpression())) {
+                assertThrows("TYPE-VALUE-ERROR",
+                    "^error in return value type \"bool\" for \"between\" expression: ", eval, ({}, exp));
+            }
+        });
+        # the number of the arguments is still for the registered code to check
+        with(entries(), sub () {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "requires 1 argument",
+                \AbstractDataProvider::evalGenericCondition(), ({}, ReplacedConditionsTest::op(DP_SEARCH_OP_NOT, ())));
+        });
+    }
+
+    #! What is not a condition is refused in "value" and "template" before the code of the application is called
+    listsInValues() {
+        # each entry returns its argument, as an application does that evaluates "value" with its own code
+        code make = hash<auto> sub (string label, string definition, bool condition) {
+            hash<auto> rv = {};
+            rv."exp" = AbstractDataProvider::GenericExpressionImplementations{definition}."exp";
+            rv.impl = auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                push calls, label;
+                return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc);
+            };
+            if (condition) {
+                rv.condition = *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    push calls, label;
+                    auto val = AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[0], tc);
+                    return exists val && val !== NULL ? (val ? True : False) : NOTHING;
+                };
+            }
+            return rv;
+        };
+        hash<DataProviderExpression> eq = ReplacedConditionsTest::op(DP_SEARCH_OP_EQ,
+            (ReplacedConditionsTest::field("n"), 5));
+        hash<auto> rec = {"n": 5, "tags": (1, 2), "gone": NOTHING};
+        # the operator that is used, the name of its definition, if it is registered, and if it has a condition
+        foreach list<auto> row in ((
+            (DP_EXPR_VALUE, DP_EXPR_VALUE, False, False),
+            (DP_EXPR_TEMPLATE, DP_EXPR_TEMPLATE, False, False),
+            (DP_EXPR_VALUE, DP_EXPR_VALUE, True, False),
+            (DP_EXPR_TEMPLATE, DP_EXPR_TEMPLATE, True, False),
+            ("VALUE", DP_EXPR_VALUE, True, False),
+            ("TEMPLATE", DP_EXPR_TEMPLATE, True, False),
+            (DP_EXPR_VALUE, DP_EXPR_VALUE, True, True),
+            ("VALUE", DP_EXPR_VALUE, True, True),
+        )) {
+            string name = row[0];
+            string label = sprintf("%y", row);
+            softlist<string> called = row[2] ? name : ();
+            with(row[2] ? {(name): make(name, row[1], row[3])} : {}, sub () {
+                # refused alone and as an operand, and no registered code is called
+                foreach hash<auto> bad in ((
+                    {"arg": (1, 2), "text": "^a list cannot be evaluated"},
+                    {"arg": (eq,), "text": "^a list cannot be evaluated"},
+                    {"arg": {"n": 5}, "text": "^a hash that is not an expression"},
+                )) {
+                    hash<DataProviderExpression> exp = ReplacedConditionsTest::op(name, (bad.arg,));
+                    foreach hash<DataProviderExpression> cond in ((
+                        exp,
+                        ReplacedConditionsTest::op(DP_OP_AND, (eq, exp)),
+                        ReplacedConditionsTest::op(DP_OP_OR, (ReplacedConditionsTest::no(eq), exp)),
+                        ReplacedConditionsTest::no(exp),
+                        ReplacedConditionsTest::op(DP_EXPR_VALUE, (exp,)),
+                    )) {
+                        # an outer registered "value" with its own condition gets the inner expression
+                        if (row[3] && name == DP_EXPR_VALUE && cond.args[0] === exp && cond.exp == DP_EXPR_VALUE) {
+                            continue;
+                        }
+                        calls = ();
+                        assertThrows("INVALID-OPERATION", bad.text, \AbstractDataProvider::evalGenericCondition(),
+                            (rec, cond), sprintf("%s: %y", label, cond));
+                        assertEq((), calls, sprintf("%s: %y: calls", label, cond));
+                    }
+                }
+                # any other argument gets to the registered code
+                foreach list<auto> good in ((
+                    (True, "T"),
+                    (False, "F"),
+                    ((), "F"),
+                    (NOTHING, "U"),
+                    (ReplacedConditionsTest::field("tags"), "T"),
+                    (ReplacedConditionsTest::field("n"), "T"),
+                    (ReplacedConditionsTest::field("gone"), "U"),
+                )) {
+                    check(good[1], rec, ReplacedConditionsTest::op(name, (good[0],)), called,
+                        sprintf("%s: %y", label, good[0]));
+                }
+                # as an operand of a comparison it is a value, so a list in it is not refused
+                foreach list<auto> operand in (((5, "T"), (7, "F"), (NOTHING, "U"))) {
+                    check(operand[1], {"n": operand[0]}, ReplacedConditionsTest::op(DP_SEARCH_OP_IN,
+                        (ReplacedConditionsTest::field("n"), ReplacedConditionsTest::op(name, ((5, 6),)))), called,
+                        sprintf("%s: %y in a list", label, operand[0]));
+                }
+                # a condition in it stays one
+                if (!row[3]) {
+                    check("T", rec, ReplacedConditionsTest::op(name, (eq,)), NOTHING, label + ": condition");
+                    check("U", {}, ReplacedConditionsTest::no(ReplacedConditionsTest::op(name, (eq,))), NOTHING,
+                        label + ": condition without a value");
+                }
+                # outside a condition, the value of the expression is the list
+                if (row[2]) {
+                    assertEq((1, 2), AbstractDataProvider::evalGenericExpression(rec,
+                        ReplacedConditionsTest::op(name, ((1, 2),))), label + ": evaluated for the value");
+                }
+            });
+        }
+        # an operator with the definition of "value" but two arguments is not "value": its code gets the list
+        hash<auto> two = make("test-two", DP_EXPR_VALUE, False);
+        hash<DataProviderExpressionInfo> info = two."exp";
+        push info.args, info.args[0];
+        with({"test-two": {"exp": info, "impl": two.impl}}, sub () {
+            check("T", rec, ReplacedConditionsTest::op("test-two", ((1, 2), 1)), "test-two", "two arguments");
+        });
+    }
+}

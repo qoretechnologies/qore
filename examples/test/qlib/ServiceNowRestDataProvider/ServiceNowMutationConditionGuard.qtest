@@ -738,8 +738,8 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
             {"label": "dotted ref caller_id.nofield", "cond": expr(QUERY_OP_EQ, "caller_id.nofield", "Acme")},
             {"label": "dotted string category.foo", "cond": expr(QUERY_OP_EQ, "category.foo", "net")},
             {"label": "dotted sys_id.foo", "cond": expr(QUERY_OP_EQ, "sys_id.foo", ID1)},
-            {"label": "unknown field", "cond": expr(QUERY_OP_EQ, "no_such_field", "x")},
-            {"label": "field trailing LF", "cond": expr(QUERY_OP_EQ, "category\n", "net")},
+            {"label": "unknown field", "cond": expr(QUERY_OP_EQ, "no_such_field", "x"), "err": "INVALID-FIELD"},
+            {"label": "field trailing LF", "cond": expr(QUERY_OP_EQ, "category\n", "net"), "err": "INVALID-FIELD"},
             # Empty IN, multi-value IN, and empty AND
             {"label": "empty IN", "cond": expr(QUERY_OP_IN, "category", ())},
             {"label": "multi-value IN (3 values)", "cond": expr(QUERY_OP_IN, "category", ("net", "app", "db"))},
@@ -748,9 +748,10 @@ public class ServiceNowMutationConditionGuardTest inherits QUnit::Test {
 
         foreach hash<auto> r in (refused) {
             handler.resetRecords(makeDataset());
-            assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \tbl.updateRecords(), ({"category": "x"}, r.cond),
+            string err = r.err ?? "WHERE-ERROR";
+            assertThrows("UPDATE-RECORDS-ERROR", err, \tbl.updateRecords(), ({"category": "x"}, r.cond),
                 r.label + " update refused");
-            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \tbl.deleteRecords(), (r.cond,),
+            assertThrows("DELETE-RECORDS-ERROR", err, \tbl.deleteRecords(), (r.cond,),
                 r.label + " delete refused");
             assertEq(0, handler.requests.size(), r.label + " sends 0 HTTP requests");
             assertEq(all_ids, sort(keys handler.records), r.label + " keeps all records");

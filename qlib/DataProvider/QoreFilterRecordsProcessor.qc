@@ -153,7 +153,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
         if (record.typeCode() == NT_HASH && record.firstValue().typeCode() == NT_LIST) {
             return filterBulk(record);
         }
-        return AbstractDataProvider::evalGenericExpression(record, where_expr) ? record : NOTHING;
+        return AbstractDataProvider::evalGenericCondition(record, where_expr) ? record : NOTHING;
     }
 
     #! Processes data in an explicitly negotiated shape
@@ -183,7 +183,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
             case DataProviderShape::HashOfLists:
                 return filterBulk(records);
             case DataProviderShape::RowRecords:
-                return AbstractDataProvider::evalGenericExpression(records, where_expr) ? records : NOTHING;
+                return AbstractDataProvider::evalGenericCondition(records, where_expr) ? records : NOTHING;
         }
         return processRecordImpl(records);
     }
@@ -200,7 +200,7 @@ public class QoreFilterRecordsProcessor inherits AbstractDataProvider {
         HashListIterator it(records);
         int idx = 0;
         while (it.next()) {
-            if (AbstractDataProvider::evalGenericExpression(it.getValue(), where_expr)) {
+            if (AbstractDataProvider::evalConditionPart(it.getValue(), where_expr)) {
                 push passing, idx;
             }
             ++idx;

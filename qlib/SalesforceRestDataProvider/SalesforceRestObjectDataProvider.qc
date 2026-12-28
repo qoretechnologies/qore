@@ -196,6 +196,11 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         return name;
     }
 
+    #! Accepts a path of more than one key, which names a field of a related object
+    bool searchAcceptsForeignPath(list<string> path) {
+        return path.size() > 1 || searchAcceptsForeignField(path[0]);
+    }
+
     #! Returns the data provider description
     *string getDesc() {
         return sprintf("Salesforce data provider for URL `%s` and sobject `%s`; supports a table-like record-based "

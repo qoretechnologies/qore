@@ -377,7 +377,8 @@ public class DataProviderConditionTest inherits QUnit::Test {
                 MemoryProvider p((Row + {c.f: val},));
                 string label = sprintf("%s: %y", c.f, val);
                 assertEq(0, p.deleteRecords({c.f: c.low}), label);
-                assertEq(1, p.deleteRecords({c.f: dp_op_ne(c.low)}), label);
+                # a missing value is neither equal nor not equal; empty text is a value
+                assertEq(val === "" ? 1 : 0, p.deleteRecords({c.f: dp_op_ne(c.low)}), label);
                 assertEq(0, p.deleteRecords({c.f: dp_op_in(c.low, c.high)}), label);
             }
         }
@@ -750,7 +751,9 @@ public class DataProviderConditionTest inherits QUnit::Test {
         foreach list<auto> row in (rows) {
             MemoryProvider p((Row + {"any": row[0]},));
             assertEq(row[2], p.deleteRecords({"any": row[1]}), sprintf("%y", row));
-            assertEq(1 - row[2], p.deleteRecords({"any": dp_op_ne(row[1])}), sprintf("!= %y", row));
+            # a missing value is neither equal nor not equal
+            assertEq(exists row[0] && row[0] !== NULL ? 1 - row[2] : 0, p.deleteRecords({"any": dp_op_ne(row[1])}),
+                sprintf("!= %y", row));
         }
         # any other value is neither equal nor not equal to a boolean: a change of all or of no records is refused
         foreach auto val in ((5, -1, 2.5, 0.5, 2n, "yes", "1", "TRUE", "", 2026-01-01, <01>, (True,), {"x": True})) {
