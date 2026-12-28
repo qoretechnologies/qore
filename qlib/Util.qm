@@ -4177,8 +4177,10 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
             masked =~ s/(\/\/)(?!(?:(?!%(?:25)*3[Aa])[^\/?#])*:<masked>@)[^\/?#]*@/$1<masked>@/g;
             masked =~ s/^(?!(?:(?!%(?:25)*3[Aa])[^\/?#])*:<masked>@)[^\/?#]*@/<masked>@/;
         }
-        # Mask userinfo inside a nested percent-encoded URL in a path segment (e.g. /r/https%3A%2F%2Fa%3AV%40b)
-        masked =~ s/([A-Za-z][A-Za-z0-9+.-]*%3[Aa]%2[Ff]%2[Ff])(?:(?!%2[Ff]|%3[Ff]|%23|[\/?#]).)*%40/$1<masked>%40/g;
+        # Mask userinfo inside a nested percent-encoded URL in a path segment (e.g. /r/https%3A%2F%2Fa%3AV%40b), also
+        # with an encoded "/" in the password; an encoded path with an "@" is masked with it; a text without an "@"
+        # is skipped as a whole, so that the time stays linear
+        masked =~ s/((?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]++%3[Aa]%2[Ff]%2[Ff])(?:(?:(?:(?!%40|%3[Ff]|%23|[\/?#]).)*+%40)++|(?:(?!%3[Ff]|%23|[\/?#]).)*+(*SKIP)(*FAIL))/$1<masked>%40/g;
         # Mask every non-empty query (?, &), fragment (#), and path parameter (;) value, keeping parameter names;
         # all quantifiers are possessive so matching is strictly linear in the length of masked
         masked =~ s/([?&#;])((?:[^=?&#;]*+=)?+)(?!<masked>(?:[&#;]|$))(?=[^&#;])[^&#;]*+/$1$2<masked>/g;
