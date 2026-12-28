@@ -808,7 +808,7 @@ public class MissingValuesTest inherits QUnit::Test {
             }
         }
         assertThrows("INVALID-OPERATION", texts.list, \AbstractDataProvider::evalGenericCondition(),
-            (Rec, DataProvider::parseDpqlExpression("[1, 2]")));
+            (Rec, DataProvider::parseDpqlExpression("(1, 2)")));
         # a list as a value outside of a condition stays as it is
         assertEq((1, 2), AbstractDataProvider::evalGenericExpression(Rec, op(DP_EXPR_VALUE, ((1, 2),))));
 
