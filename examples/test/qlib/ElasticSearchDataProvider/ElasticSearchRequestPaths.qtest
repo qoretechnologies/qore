@@ -69,6 +69,7 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
         addTestCase("indexes", \indexesTest());
         addTestCase("the arguments and the body of a search", \searchFieldsTest());
         addTestCase("the operations of a bulk request", \bulkOperationsTest());
+        addTestCase("the pages of a scrolling search", \scrollTest());
         addTestCase("pipelines", \pipelinesTest());
         addTestCase("table", \tableTest());
         addTestCase("names that are no path segment", \refusedTest());
@@ -271,6 +272,23 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
                 sprintf("%y", i.op));
         }
         assertEq(count, rest.paths.size());
+    }
+
+    #! The search is cleared only if the form says so: the value of the field is a text
+    scrollTest() {
+        ElasticSearchScrollSearchDataProvider scroll(rest);
+        foreach auto clear in (NOTHING, False, "false") {
+            assertEq("POST _search/scroll", request(scroll, {"scroll_id": "s1", "scroll": "2m", "clear": clear}),
+                sprintf("%y", clear));
+            assertEq({"scroll": "2m", "scroll_id": "s1"}, rest.last_body);
+        }
+        foreach auto clear in (True, "true") {
+            assertEq("DELETE _search/scroll", request(scroll, {"scroll_id": "s1", "clear": clear}),
+                sprintf("%y", clear));
+        }
+        # the first request of a search has nothing to clear
+        assertEq("POST idx/_search?scroll=1m&size=5", request(scroll, {"index": "idx", "size": 5, "clear": False}));
+        assertEq({}, rest.last_body ?? {});
     }
 
     pipelinesTest() {
