@@ -31,7 +31,7 @@
 %requires HttpUtil
 
 module HttpStreamClient {
-    version = "1.0.2";
+    version = "1.0.3";
     desc = "user module for HTTP streaming support";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -105,6 +105,10 @@ stream.close();
     - initial release
 
     @section httpstreamclient_relnotes HttpStreamClient Release History
+
+    @subsection httpstreamclient_v1_0_3 Version 1.0.3
+    - a body with the content encoding \c "lz4" that is read as a whole must have the LZ4 frame format, as a body that is
+      read in parts
 
     @subsection httpstreamclient_v1_0_2 Version 1.0.2
     - closing or destroying an @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" no longer closes the
