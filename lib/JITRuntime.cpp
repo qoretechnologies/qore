@@ -4078,12 +4078,28 @@ extern "C" DLLEXPORT uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value,
 #ifdef DEBUG
 extern "C" DLLEXPORT void qore_rt_dbg_check_fast_entry_param(const QoreTypeInfo* ti, uint64_t value) {
     QoreValue v = fromBits(value);
-    // no value and a value that a type takes as no value have checks of their own
-    if (v.isNothing() || v.needsEval() || v.getType() == NT_REFERENCE || QoreTypeInfo::isDeadValue(v)) {
+    const qore_type_t t = v.getType();
+    // no value and a value that a type takes as no value have checks of their own; the binding of a weak reference to a
+    // list or a hash checks the container that it designates
+    if (v.isNothing() || v.needsEval() || t == NT_REFERENCE || t == NT_WEAKREF_LIST || t == NT_WEAKREF_HASH
+            || QoreTypeInfo::isDeadValue(v)) {
         return;
     }
-    assert(QoreTypeInfo::acceptsInputUnchecked(ti, v.getTypeInfo())
-        && "a call without a check of its arguments gave a parameter a value of another type");
+    // the element types are compared, as the binding compares them to take a list or a hash as it is
+    // (QoreTypeSpec::acceptInputComplexListImpl(), acceptInputComplexHashImpl()): the value given to a parameter of the
+    // type *list<T>, softlist<T>, *softlist<T> or *hash<string, T> has the type list<T> or hash<string, T>, which has
+    // other accept specs than the type of the parameter
+    bool unchanged = false;
+    if (t == NT_LIST) {
+        const QoreTypeInfo* element = QoreTypeInfo::getReturnComplexListOrNothing(ti);
+        unchanged = element
+            && QoreTypeInfo::acceptsInputUnchecked(element, v.get<const QoreListNode>()->getValueTypeInfo());
+    } else if (t == NT_HASH) {
+        const QoreTypeInfo* element = QoreTypeInfo::getReturnComplexHashOrNothing(ti);
+        unchanged = element
+            && QoreTypeInfo::acceptsInputUnchecked(element, v.get<const QoreHashNode>()->getValueTypeInfo());
+    }
+    assert(unchanged && "a call without a check of its arguments gave a parameter a value of another type");
 }
 #endif
 
