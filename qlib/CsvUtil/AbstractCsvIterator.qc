@@ -999,15 +999,16 @@ while (i.next()) {
             verified: the split drops it, and a line without it has the wrong count (qore#10409)
         */
         private list<*string> getLineAndSplit() {
+            if (!checkElementCounts) {
+                return lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+            }
             list<*string> l = lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
-            if (checkElementCounts) {
-                if (lineIterator.getValue().substr(separator_offset) == separator && endsWithSeparator()) {
-                    push l, "";
-                }
-                if (unnamed_column && l.size() == unnamed_column && !l.last().empty()) {
-                    throw errname, sprintf("The last column on line %d has a value, but no name in the header (record: "
-                        "%s)", lineNumber(), DataProvider::AbstractDataProvider::getErrorValue(l));
-                }
+            if (lineIterator.getValue().substr(separator_offset) == separator && endsWithSeparator()) {
+                push l, "";
+            }
+            if (unnamed_column && l.size() == unnamed_column && !l.last().empty()) {
+                throw errname, sprintf("The last column on line %d has a value, but no name in the header (record: %s)",
+                    lineNumber(), DataProvider::AbstractDataProvider::getErrorValue(l));
             }
             return l;
         }
