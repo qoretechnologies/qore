@@ -189,7 +189,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
         if (!api_rest) {
             RestClientIo::RestClientIo c = cast<SalesforceRestClient::SalesforceRestClientIo>(rest).getApiClient();
             api_rest = c;
-            syncLazyClientLogger(c, rest);
+            syncLazyClientLogger(c, rest, True);
         }
         return api_rest;
     }

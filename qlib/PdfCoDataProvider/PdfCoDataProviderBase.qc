@@ -288,7 +288,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         # the copy keeps the configuration of the v1 client, including the API key, and shares its connection manager
         PdfCoRestClient::PdfCoRestClientIo v2 = cast<PdfCoRestClient::PdfCoRestClientIo>(rest.copyWithUrl(v2_url));
         rest_v2 = v2;
-        syncLazyClientLogger(v2, rest);
+        syncLazyClientLogger(v2, rest, True);
         return v2;
     }
 

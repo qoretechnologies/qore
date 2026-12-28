@@ -442,6 +442,8 @@ public class LoggerProviderSetLoggerForwardingTest inherits QUnit::Test {
         addTestCase("lazy clients (PdfCo, Salesforce, Unstructured, CustomerIo) sync logger", \lazyClientsTest());
         addTestCase("lazy client created during setLogger() set and clear (Salesforce, PdfCo, CustomerIo, Unstructured)",
             \lazyClientCreatedDuringSetLoggerTest());
+        addTestCase("lent provider lazy client first call from sandbox (Salesforce, CustomerIo, Unstructured, PdfCo)",
+            \lentLazyClientFirstCallTest());
         addTestCase("atomic rollback on failure (Mews, Salesforce, RestSchemaActionDataProvider)",
             \atomicRollbackTest());
         set_return_value(main());
@@ -1038,6 +1040,221 @@ object sub provider_%s() {
             assertTrue(loggerOf(sf_dp) === log_b, "post-step refusal: provider has B from initial atomic step");
             assertTrue(sf_rest.getLogger() === log_b, "post-step refusal: rest has B from initial atomic step");
             assertTrue(bad_api.getLogger() === log_a, "post-step refusal: rejected lazy client keeps A");
+        }
+    }
+
+    #! Unwraps RestrictedLogger if present to compare the underlying LoggerInterface
+    private *LoggerInterface unwrapLogger(*LoggerInterface l) {
+        if (l instanceof RestrictedLogger) {
+            return cast<NormalMember>(Class::forName("Qore::Logger::RestrictedLogger").getMember("logger")).getValue(l);
+        }
+        return l;
+    }
+
+    lentLazyClientFirstCallTest() {
+        Logger host_log("host-prov", LoggerLevel::getLevelInfo());
+        Logger api_log("host-api", LoggerLevel::getLevelInfo());
+        Logger log_1("prov-1", LoggerLevel::getLevelInfo());
+        Logger log_2("prov-2", LoggerLevel::getLevelInfo());
+
+        # Governed sandbox Program that exercises lent host providers directly
+        Program sb(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        SandboxManager sm();
+        sb.setSandboxManager(sm);
+        sb.parse("
+%modern
+object sub call_sf(object p) { return p.exposeApiRest(); }
+object sub call_cio(object p) { return p.getTrackRestClient(); }
+sub call_cio_v2(object p) { p.doTrackV2Post(\"/x\", {}); }
+object sub call_unstr(object p) { return p.getPlatformClient(); }
+object sub call_pdfco(object p) { return p.exposeV2(); }
+", "lent-lazy-sandbox");
+        sb.run();
+
+        # 1a. Salesforce: host provider (with host_log) + cached host api_client (with api_log) lent to sandbox
+        {
+            SalesforceRestClient::SalesforceRestClientIo host_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            host_api.setLogger(api_log);
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, host_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(host_log);
+
+            object got = sb.callFunction("call_sf", sf_dp);
+            assertTrue(got === host_api, "Salesforce lent (with prov_log): first call from sandbox returns cached api");
+            assertTrue(host_api.getLogger() === api_log,
+                "Salesforce lent (with prov_log): host api_client keeps its logger");
+        }
+
+        # 1b. Salesforce: host provider (without logger) + cached host api_client (with api_log) lent to sandbox
+        {
+            SalesforceRestClient::SalesforceRestClientIo host_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            host_api.setLogger(api_log);
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, host_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+
+            object got = sb.callFunction("call_sf", sf_dp);
+            assertTrue(got === host_api, "Salesforce lent (no prov_log): first call from sandbox returns cached api");
+            assertTrue(host_api.getLogger() === api_log,
+                "Salesforce lent (no prov_log): host api_client keeps its logger");
+        }
+
+        # 1c. Salesforce: two host providers sharing one SalesforceRestClientIo; provider 1 resolves api_client first,
+        #     provider 2 has another logger and is lent to sandbox
+        {
+            SalesforceRestClient::SalesforceRestClientIo shared_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient shared_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, shared_api);
+            TestSalesforceProvider prov1(shared_rest);
+            prov1.setLogger(log_1);
+            assertTrue(prov1.exposeApiRest() === shared_api, "Salesforce shared: prov1 resolves api_client");
+            assertTrue(shared_api.getLogger() === log_1, "Salesforce shared: shared_api has log_1 from prov1");
+
+            TestSalesforceProvider prov2(shared_rest);
+            prov2.setLogger(log_2);
+            # prov2.setLogger() updated shared_rest to log_2, while shared_api still belongs to host with log_1
+            assertTrue(shared_api.getLogger() === log_1, "Salesforce shared: shared_api still has log_1 before sandbox call");
+
+            object got = sb.callFunction("call_sf", prov2);
+            assertTrue(got === shared_api, "Salesforce shared: first sandbox call on prov2 succeeds");
+            assertTrue(shared_api.getLogger() === log_1,
+                "Salesforce shared: shared_api keeps log_1 after sandbox call on prov2");
+        }
+
+        # 2a. CustomerIo: host provider (no logger) + host App API client with logger, lent to sandbox
+        {
+            CustomerIoRestClient::CustomerIoRestClientIo rc({"app_api_key": "k"});
+            rc.setLogger(api_log);
+            TestCustomerIoProvider cio_dp(rc);
+            cio_dp.setTrackApiCredentials("site", "tkey", "us");
+
+            object tc = sb.callFunction("call_cio", cio_dp);
+            assertTrue(exists tc, "CustomerIo lent (app_log only): first getTrackRestClient() from sandbox succeeds");
+            assertTrue(rc.getLogger() === api_log, "CustomerIo lent (app_log only): host App API client keeps api_log");
+            assertNothing(cast<RestClientIo::RestClientIo>(tc).getLogger(),
+                "CustomerIo lent (app_log only): track client keeps NOTHING when mayGiveLoggerTo() is False");
+
+            # doTrackV2Post() builds a fresh Track v2 client via getTrackV2RestClient(); with the guard it skips
+            # setLoggerOf() instead of failing with SANDBOX-OBJECT-ACCESS-ERROR, reaching the sandbox network policy
+            assertThrows("NETWORK-ACCESS-DENIED", \sb.callFunction(), ("call_cio_v2", cio_dp));
+            assertTrue(rc.getLogger() === api_log,
+                "CustomerIo lent (app_log only): host App API client still keeps api_log after doTrackV2Post()");
+        }
+
+        # 2b. CustomerIo: host provider WITH host_log lent to sandbox -> fresh track client gets RestrictedLogger(host_log)
+        {
+            CustomerIoRestClient::CustomerIoRestClientIo rc({"app_api_key": "k"});
+            TestCustomerIoProvider cio_dp(rc);
+            cio_dp.setTrackApiCredentials("site", "tkey", "us");
+            cio_dp.setLogger(host_log);
+
+            object tc = sb.callFunction("call_cio", cio_dp);
+            assertTrue(unwrapLogger(cast<RestClientIo::RestClientIo>(tc).getLogger()) === host_log,
+                "CustomerIo lent (with prov_log): fresh track client inherits host_log");
+        }
+
+        # 3a. Unstructured: host provider (no logger) + host partition client with logger, lent to sandbox
+        {
+            UnstructuredDataProvider::UnstructuredDataProvider un_dp({
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            object un_rest = cast<NormalMember>(
+                Class::forName("UnstructuredDataProvider::UnstructuredDataProvider").getMember("rest")).getValue(un_dp);
+            cast<RestClientIo::RestClientIo>(un_rest).setLogger(api_log);
+
+            object pc = sb.callFunction("call_unstr", un_dp);
+            assertTrue(exists pc, "Unstructured lent (rest_log only): first getPlatformClient() from sandbox succeeds");
+            assertTrue(cast<RestClientIo::RestClientIo>(un_rest).getLogger() === api_log,
+                "Unstructured lent (rest_log only): host partition client keeps api_log");
+            assertNothing(cast<RestClientIo::RestClientIo>(pc).getLogger(),
+                "Unstructured lent (rest_log only): platform client keeps NOTHING when mayGiveLoggerTo() is False");
+        }
+
+        # 3b. Unstructured: host provider WITH host_log lent to sandbox -> fresh platform client gets RestrictedLogger(host_log)
+        {
+            UnstructuredDataProvider::UnstructuredDataProvider un_dp({
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            un_dp.setLogger(host_log);
+
+            object pc = sb.callFunction("call_unstr", un_dp);
+            assertTrue(unwrapLogger(cast<RestClientIo::RestClientIo>(pc).getLogger()) === host_log,
+                "Unstructured lent (with prov_log): fresh platform client inherits host_log");
+        }
+
+        # 4. PdfCo: host provider (no logger) + host v1 client with logger, lent to sandbox
+        {
+            PdfCoRestClient::PdfCoRestClientIo pc_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+            pc_rest.setLogger(api_log);
+            TestPdfCoProvider pc_dp(pc_rest);
+
+            object v2 = sb.callFunction("call_pdfco", pc_dp);
+            assertTrue(exists v2, "PdfCo lent (v1_log only): first getRestClientV2() from sandbox succeeds");
+            assertTrue(pc_rest.getLogger() === api_log, "PdfCo lent (v1_log only): host v1 client keeps api_log");
+        }
+
+        # 5. Post-setLogger() step keeps raising SANDBOX-OBJECT-ACCESS-ERROR when a host-owned lazy client appears
+        #    during a sandbox's setLogger() call on its own provider
+        {
+            SalesforceRestClient::SalesforceRestClientIo host_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            host_api.setLogger(api_log);
+
+            Program sb2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            SandboxManager sm2();
+            sb2.setSandboxManager(sm2);
+            sb2.parse("
+%modern
+%requires Logger
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+sub run_post_step_refusal(code make_prov, object host_api) {
+    object prov = make_prov(host_api);
+    Logger sb_log(\"sb\", LoggerLevel::getLevelInfo());
+    prov.setLogger(sb_log);
+}
+", "post-step-sandbox");
+            sb2.run();
+
+            # Create the provider and its mock rest client inside the sandboxed call context so both are sandbox-owned,
+            # while host_api remains host-owned; the hook publishes host_api during setLoggerAndGiveTo()
+            code make_prov = object sub (SalesforceRestClient::SalesforceRestClientIo hapi) {
+                MockSalesforceClient sfc({
+                    "url": "http://127.0.0.1:1",
+                    "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+                }, hapi);
+                TestSalesforceProvider dp(sfc);
+                sfc.hook = sub () {
+                    dp.exposeApiRest();
+                };
+                return dp;
+            };
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \sb2.callFunction(),
+                ("run_post_step_refusal", make_prov, host_api));
+            assertTrue(host_api.getLogger() === api_log,
+                "post-step refusal: host-owned api_client keeps api_log when setLogger() post-step refuses");
         }
     }
 

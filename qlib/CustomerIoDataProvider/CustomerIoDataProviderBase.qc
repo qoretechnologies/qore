@@ -311,7 +311,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 "url_path_mask_source": rest,
             } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
             track_rest = tc;
-            syncLazyClientLogger(tc, rest);
+            syncLazyClientLogger(tc, rest, True);
             return tc;
         }
         return track_rest;
@@ -383,9 +383,9 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             "data": "json",
             "url_path_mask_source": rest,
         } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
-        # the logger of the provider, else that of the App API client (qore#9623)
+        # the logger of the provider, else that of the App API client (qore#9623, qore#10282)
         *LoggerInterface l = getTrackLogger();
-        if (l) {
+        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(v2, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(v2, l, self);
         }
         return v2;

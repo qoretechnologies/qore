@@ -439,7 +439,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
             UnstructuredRestClient::UnstructuredPlatformRestClientIo p =
                 new UnstructuredRestClient::UnstructuredPlatformRestClientIo(opts);
             platform_rest = p;
-            syncLazyClientLogger(p, rest);
+            syncLazyClientLogger(p, rest, True);
             return p;
         }
         return platform_rest;

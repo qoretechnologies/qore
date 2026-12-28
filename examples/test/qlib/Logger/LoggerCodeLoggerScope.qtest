@@ -2196,16 +2196,21 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
             });
             fwd.setLogger(prov_log);
             sdp_log = loggerOf(sdp);
+            int before = others{kind}.callFunction("reported_calls", rest).size();
+            assertTrue(before > 0, kind + ": setup call reached the misreporting client");
+            Logger attempt("next");
             err = NOTHING;
             try {
                 HostGiver g();
-                g.give(new Logger("next"), (fwd, new ErrorWrapper()));
+                g.give(attempt, (fwd, new ErrorWrapper()));
             } catch (hash<ExceptionInfo> ex) {
                 err = ex.err;
             }
             assertEq("REFUSED", err, kind + ": direct forwarder error of the failed change");
             list<auto> calls = others{kind}.callFunction("reported_calls", rest);
-            assertTrue(calls.size() > 0, kind + ": direct forwarder reached the misreporting client");
+            assertTrue(calls.size() > before, kind + ": direct forwarder reached the misreporting client");
+            assertTrue(baseLogger(calls[before]) === attempt,
+                kind + ": direct forwarder passed the attempted logger to the misreporting client");
             foreach auto l in (calls) {
                 assertFalse(baseLogger(l) === claim, kind + ": the client is never given the logger that it reports");
             }
