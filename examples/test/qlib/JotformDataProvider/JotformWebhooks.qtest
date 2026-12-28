@@ -1,0 +1,264 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires JotformRestClient
+%requires JotformDataProvider
+%requires Logger
+%requires RestHandler
+%requires json
+
+%exec-class JotformWebhooksTest
+
+#! The JotForm API, with one form and its webhooks and submissions
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the addresses of the webhooks of the form
+        list<string> hooks = ();
+        #! the submissions that the account has
+        hash<auto> submissions;
+        #! the path of each request, with its method
+        list<string> requests = ();
+        #! True if the webhooks are returned as a hash, as they are while there are gaps in the list
+        bool as_hash = True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string path = (hdr.path =~ x/^\/?([^?]*)/)[0];
+        requests += hdr.method + " " + path;
+        if (path == "form/" + JotformWebhooksTest::Form) {
+            return makeReply(200, {"id": JotformWebhooksTest::Form, "title": "Contact form"});
+        }
+        if (path == "form/" + JotformWebhooksTest::Form + "/webhooks") {
+            if (hdr.method == "POST") {
+                # only a form field is accepted
+                *string address = hdr."content-type" =~ /^application\/x-www-form-urlencoded/
+                    ? decode_url((body.toString() =~ x/^webhookURL=(.+)$/)[0])
+                    : NOTHING;
+                if (!address) {
+                    return makeReply(400, "webhookURL is required");
+                }
+                hooks += address;
+            }
+            return makeReply(200, as_hash ? (map {$#.toString(): $1}, hooks) : hooks);
+        }
+        if (exists (*string id = (path =~ x/^form\/[0-9]+\/webhooks\/([0-9]+)$/)[0])) {
+            splice hooks, id.toInt(), 1;
+            return makeReply(200, {});
+        }
+        if (exists (*string id = (path =~ x/^submission\/([0-9]+)$/)[0])) {
+            return submissions{id} ? makeReply(200, submissions{id}) : makeReply(404, "not found");
+        }
+        return makeReply(404, "not found");
+    }
+
+    private hash<HttpResponseInfo> makeReply(int code, auto content) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                "responseCode": code,
+                "message": code == 200 ? "success" : content,
+                "content": code == 200 ? content : "",
+            }),
+        };
+    }
+}
+
+#! The webhook, in a REST handler like the one of an integration server: a form becomes a hash
+class WebhookClass inherits AbstractRestClass {
+    public {
+        *hash<auto> config;
+    }
+
+    string name() {
+        return "hook";
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        config.callback(cx.body);
+        return RestHandler::makeResponse(200, "ok");
+    }
+}
+
+#! Keeps the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! The triggers of forms: the registration of the webhook, and what is taken from a delivery
+class JotformWebhooksTest inherits QUnit::Test {
+    public {
+        const Form = "251234567890123";
+        const Submission = "6246813579000012345";
+    }
+
+    private {
+        const Address = "https://hooks.example.invalid/7f3a9c random/part?a=1&b=2";
+        const OtherAddress = "https://other.example.invalid/hook";
+
+        HttpServer api_server(<HttpServerOptionInfo>{});
+        HttpServer webhook_server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        WebhookClass webhook();
+        string api_url;
+        HTTPClient sender;
+
+        DelayedObservable provider;
+        EventCounter observer;
+        MemoryAppender log;
+    }
+
+    constructor() : Test("JotformWebhooks test", "1.0") {
+        api_url = start(api_server, api);
+        RestHandler handler();
+        handler.addClass(webhook);
+        sender = new HTTPClient({"url": start(webhook_server, handler), "timeout": 30s, "connect_timeout": 30s});
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            webhook.config = asked;
+            return {"url": Address};
+        }, sub (hash<auto> info) {
+            remove webhook.config;
+        });
+        foreach string name in ((EVENT_NEW_SUBMISSION, EVENT_NEW_PAYMENT)) {
+            addTestCase(name + ": the registration of the webhook", \registrationTest(), (name,));
+            addTestCase(name + ": the webhook that is deleted is the trigger's own", \deletionTest(), (name,));
+        }
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        api_server.stop();
+        webhook_server.stop();
+    }
+
+    tearDown() {
+        if (provider) {
+            provider.stopEvents();
+            delete provider;
+        }
+        remove observer;
+        remove log;
+    }
+
+    registrationTest(string name) {
+        makeTrigger(name);
+        assertEq((OtherAddress, Address), api.hooks);
+        assertTrue(exists webhook.config);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+        # nothing is left to delete
+        int size = api.requests.size();
+        provider.stopEvents();
+        assertEq(size, api.requests.size());
+
+        # the API returns the webhooks as a list or as a hash
+        api.as_hash = False;
+        on_exit api.as_hash = True;
+        provider.observersReady();
+        assertEq((OtherAddress, Address), api.hooks);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+
+        # a registration that is refused leaves no webhook
+        DelayedObservable other = getProvider(name, "1");
+        assertThrows("REST-RESPONSE-ERROR", \other.observersReady());
+        assertNothing(webhook.config);
+    }
+
+    deletionTest(string name) {
+        makeTrigger(name);
+        # the place of the trigger's webhook changes when another one is deleted
+        api.hooks = (Address, "https://third.example.invalid/hook");
+        provider.stopEvents();
+        assertEq(("https://third.example.invalid/hook",), api.hooks);
+
+        provider.observersReady();
+        # somebody else has deleted it
+        api.hooks = (OtherAddress,);
+        provider.stopEvents();
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+        assertRegex("no longer has the webhook", log.text);
+    }
+
+
+    private makeTrigger(string name) {
+        api.hooks = (OtherAddress,);
+        hash<auto> answers = {
+            "3": {"name": "name", "type": "control_fullname", "answer": {"first": "Ada", "last": "Lovelace"}},
+            "7": {
+                "name": "myProducts",
+                "type": "control_paypal",
+                "answer": {
+                    "paymentArray": "{\"product\":[\"Book\"],\"currency\":\"EUR\",\"total\":\"12.50\","
+                        "\"transactionid\":\"TX-1\"}",
+                },
+            },
+        };
+        api.submissions = {
+            Submission: {
+                "id": Submission,
+                "form_id": Form,
+                "ip": "192.0.2.7",
+                "created_at": "2026-12-28 21:00:00",
+                "status": "ACTIVE",
+                "answers": answers,
+            },
+            "2": {"id": "2", "form_id": "2", "answers": answers + {"4": {"answer": "secret answer"}}},
+            "4": {"id": "2", "form_id": Form, "answers": answers},
+        };
+        provider = getProvider(name, Form);
+        log = new MemoryAppender();
+        Logger logger("jotform", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        cast<AbstractDataProvider>(provider).setLogger(logger);
+        observer = new EventCounter();
+        provider.registerObserver(observer);
+        provider.observersReady();
+    }
+
+    private DelayedObservable getProvider(string name, string form) {
+        JotformRestClientIo client({"apikey": "invented-key", "url": api_url});
+        return name == EVENT_NEW_PAYMENT
+            ? new JotformPaymentEventDataProvider(client, {"formID": form})
+            : new JotformSubmissionEventDataProvider(client, {"formID": form});
+    }
+
+    private string start(HttpServer server, AbstractHttpRequestHandler handler) {
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+}

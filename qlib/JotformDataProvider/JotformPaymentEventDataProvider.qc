@@ -29,7 +29,7 @@ public namespace JotformDataProvider {
 /** Note: JotForm webhooks only fire for payments made through the form UI, not for
     API-created submissions. This is a platform limitation.
 */
-public class JotformPaymentEventDataProvider inherits JotformDataProviderBase, DataProvider::DelayedObservable {
+public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataProvider {
     public {
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
@@ -53,21 +53,12 @@ public class JotformPaymentEventDataProvider inherits JotformDataProviderBase, D
     }
 
     private {
-        #! Form ID to watch
-        *string formID;
-
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! JotForm webhook ID for cleanup
-        *string jotform_webhook_id;
-
         #! Payment event data type
         static JotformPaymentWebhookEventDataType paymentEventDataType();
     }
 
     #! Creates the object from constructor options
-    constructor(*hash<auto> options) : JotformDataProviderBase(options) {
+    constructor(*hash<auto> options) : JotformWebhookEventDataProvider(options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (copts.formID) {
             formID = copts.formID.value ?? copts.formID;
@@ -75,16 +66,12 @@ public class JotformPaymentEventDataProvider inherits JotformDataProviderBase, D
     }
 
     #! Creates the object with a REST client
-    constructor(JotformRestClient::JotformRestClientIo rest, *hash<auto> options) : JotformDataProviderBase(rest) {
+    constructor(JotformRestClient::JotformRestClientIo rest, *hash<auto> options)
+            : JotformWebhookEventDataProvider(rest) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", LocalOptions, options);
         if (copts.formID) {
             formID = copts.formID.value ?? copts.formID;
         }
-    }
-
-    #! Stops observing and deletes the object
-    destructor() {
-        stopEventsIntern();
     }
 
     #! Returns the data provider name
@@ -95,54 +82,6 @@ public class JotformPaymentEventDataProvider inherits JotformDataProviderBase, D
     #! Returns the data provider description
     *string getDesc() {
         return "JotForm payment event data provider - triggers when a payment is received on a form";
-    }
-
-    #! Called when all observers have been added to the object
-    observersReady() {
-        # Get formID from context if not provided in constructor
-        if (!formID) {
-            *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
-            if (ctx.formID) {
-                formID = ctx.formID;
-            }
-        }
-        if (!formID) {
-            throw "JOTFORM-ERROR", "formID is required to watch for payments";
-        }
-
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
-
-        # Register webhook with JotForm
-        # Note: JotForm uses the same webhook endpoint for all events, including payments
-        try {
-            hash<auto> response = doPost(sprintf("/form/%s/webhooks", formID), {
-                "webhookURL": webhook_info.url,
-            });
-
-            # JotForm returns the webhook ID in the content
-            if (response.content) {
-                jotform_webhook_id = response.content;
-            }
-
-            log(LoggerLevel::INFO, "JotformPaymentEventDataProvider: registered webhook %y for form %s",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), formID);
-        } catch (hash<ExceptionInfo> ex) {
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
-        }
-    }
-
-    #! Called to stop generating events
-    stopEvents() {
-        stopEventsIntern();
     }
 
     #! Returns a hash of all supported event types
@@ -179,28 +118,6 @@ public class JotformPaymentEventDataProvider inherits JotformDataProviderBase, D
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
-    }
-
-    #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from JotForm first
-        if (jotform_webhook_id && formID) {
-            try {
-                doDelete(sprintf("/form/%s/webhooks/%s", formID, jotform_webhook_id));
-                log(LoggerLevel::INFO, "JotformPaymentEventDataProvider: deleted JotForm webhook %s",
-                    jotform_webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "JotformPaymentEventDataProvider: error deleting JotForm webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove jotform_webhook_id;
-        }
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
     }
 
     #! Handle incoming webhook events from JotForm
