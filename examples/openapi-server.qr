@@ -1,14 +1,18 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-#! @file openapi-server.qr example REST server and client that share an OpenAPI 3 description
+#! @file openapi-server.qr example REST server whose OpenAPI 3 description is made from the comments in its code
 
 /*  openapi-server.qr
 
-    A small shop with a REST API that is described with OpenAPI 3.  The server checks every request against the
-    description before the shop's code is called, and every response before it is sent, so the code has no checks of its
-    own.  The client reads the description from the server and checks its requests before it sends them.
+    A small shop with a REST API.  Each method that answers a request has its part of the OpenAPI 3 description in the
+    comment above it, so whoever changes the method has the description in front of them.  When the program starts, it
+    makes the whole description from these comments.  The server checks every request against it before the shop's
+    code is called, and the responses that it describes before they are sent.  A client reads the description from the
+    server and checks its requests before it sends them.
 
-    Without an argument, the program starts the server, makes four calls, shows what happens to them, and ends:
+    The shop also has three mistakes on purpose, which show what happens when code and description differ.
+
+    Without an argument, the program starts the server, makes its calls, shows what happens to them, and ends:
 
         qore openapi-server.qr
 
@@ -17,10 +21,14 @@
         qore openapi-server.qr 8080
 
         json='Content-Type: application/json'
-        curl 127.0.0.1:8080/openapi.yaml
+        curl 127.0.0.1:8080/openapi.json
         curl 127.0.0.1:8080/orders -H "$json" -d '{"region": "EU", "amount": 120}'
         curl 127.0.0.1:8080/orders/1
         curl 127.0.0.1:8080/orders -H "$json" -d '{"region": "Mars", "amount": 120}'
+
+    The description can also be written to a file, without the limits that this program adds:
+
+        qore-openapi3-gen --title "The shop" --output shop.yaml openapi-server.qr
 
     Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -49,43 +57,6 @@
 %requires RestHandler
 %requires json
 
-# the description: in a larger program it is a file of its own, read with OpenApi3Loader::fromFile()
-const ShopApi = "openapi: 3.0.3
-info: {title: The shop, version: '1.0'}
-paths:
-  /orders:
-    post:
-      summary: Creates an order
-      requestBody:
-        required: true
-        content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}
-      responses:
-        '201':
-          description: The order created
-          content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}
-  /orders/{id}:
-    get:
-      summary: Gets an order
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: integer}}
-      responses:
-        '200':
-          description: The order
-          content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}
-        '404':
-          description: There is no such order
-          content: {application/json: {schema: {type: string}}}
-components:
-  schemas:
-    Order:
-      type: object
-      required: [region, amount]
-      properties:
-        id: {type: integer, readOnly: true}
-        region: {type: string, enum: [EU, US]}
-        amount: {type: integer, minimum: 1}
-";
-
 #! All orders: /orders
 class OrdersClass inherits AbstractRestClass {
     private {
@@ -96,11 +67,36 @@ class OrdersClass inherits AbstractRestClass {
         return "orders";
     }
 
+    /** @REST POST /orders
+        @SCHEMA
+        @summary Creates an order
+        @params
+        - region (string): where the order goes
+        - amount (int): the value of the order
+        @return (hash<Order>): the order created
+        - id (int): the number of the order
+        - region (string): where the order goes
+        - amount (int): the value of the order
+        @content_type application/json
+        @ENDSCHEMA
+    */
     # called only for a body that fits the description; synchronized, as each request has a thread of its own
     synchronized hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
         int id = orders.size() + 1;
         orders{id} = {"id": id} + cx.body{"region", "amount"};
         return RestHandler::makeResponse(201, orders{id});
+    }
+
+    /** @REST GET /orders
+        @SCHEMA
+        @summary Lists all orders
+        @return (list<hash<Order>>): the orders
+        @content_type application/json
+        @ENDSCHEMA
+    */
+    # mistake 1: somebody added the currency here, but not to the comment that describes an order
+    synchronized hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, (map $1 + {"currency": "EUR"}, orders.iterator()));
     }
 
     # gives the object for /orders/<id>; without one the client gets a 404 response
@@ -123,28 +119,86 @@ class OrderClass inherits AbstractRestClass {
         return "order";
     }
 
+    /** @REST GET /orders/{id}
+        @SCHEMA
+        @summary Gets an order
+        @params
+        - P id (int): the number of the order
+        @return (hash<Order>): the order
+        @error (404, string): there is no such order
+        @content_type application/json
+        @ENDSCHEMA
+    */
     hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
         return RestHandler::makeResponse(200, order);
     }
+
+    /** @REST DELETE /orders/{id}
+        @SCHEMA
+        @summary Deletes an order
+        @params
+        - P id (int): the number of the order
+        @ENDSCHEMA
+    */
+    # mistake 2: the comment is there, but nobody has written the method del()
+}
+
+#! The number of orders per region: /stats
+class StatsClass inherits AbstractRestClass {
+    string name() {
+        return "stats";
+    }
+
+    # mistake 3: the method is there, but it has no comment, so the description doesn't have it
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"EU": 1});
+    }
+}
+
+#! Makes the description of the shop from the comments in this file
+hash<auto> sub describe_shop() {
+    OpenApi3SchemaGenerator generator({"title": "The shop", "version": "1.0"});
+    foreach hash<RestMethodInfo> method in (OpenApi3SchemaTokenizer::parseSourceFile(get_script_path())) {
+        generator.addMethod(method.path, method);
+    }
+    hash<auto> api = parse_json(generator.toJson());
+    # the comments give names and types; the limits are added here: the shop delivers to two regions, and an order has a
+    # value of at least 1
+    foreach string type in (keys api.paths."/orders".post.requestBody.content) {
+        api.paths."/orders".post.requestBody.content{type}.schema.properties.region += {"enum": ("EU", "US")};
+        api.paths."/orders".post.requestBody.content{type}.schema.properties.amount += {"minimum": 1};
+    }
+    return api;
 }
 
 #! Makes a call and shows the answer
 sub call(string title, RestClientIo client, string method, string path, *hash<auto> body) {
     printf("\n%s\n    %s %s%s\n", title, method, path, body ? " " + make_json(body) : "");
-    hash<RestResponseInfo> response = client.restDoRequest(method, path, body);
-    printf("    %d %s\n", response.status_code, response.response_body_raw.toString());
+    try {
+        hash<RestResponseInfo> response = client.restDoRequest(method, path, body);
+        printf("    %d %s\n", response.status_code, response.response_body_raw.toString());
+    } catch (hash<ExceptionInfo> ex) {
+        # the client checks responses too: an error in one would mean that the request was sent
+        if (ex.err != "SCHEMA-VALIDATION-ERROR" || ex.desc =~ /response body/) {
+            rethrow;
+        }
+        printf("    not sent: %s: %s\n", ex.err, ex.desc);
+    }
 }
 
+string description = make_json(describe_shop());
+
 # the description is all that the handler needs to check requests and responses
-RestHandler handler(NOTHING, OpenApi3Loader::fromString(ShopApi));
+RestHandler handler(NOTHING, OpenApi3Loader::fromString(description));
 handler.addClass(new OrdersClass());
+handler.addClass(new StatsClass());
 
 HttpServer server(<HttpServerOptionInfo>{});
 server.setDefaultHandler("shop", handler);
 # anyone who writes a client can get the description from the server
-server.addFastRoute("/openapi.yaml", {
+server.addFastRoute("/openapi.json", {
     "public": True,
-    "response": {"code": 200, "body": ShopApi, "content_type": "application/yaml"},
+    "response": {"code": 200, "body": description, "content_type": "application/json"},
 });
 
 # port 0: any free port
@@ -157,21 +211,21 @@ if (ARGV) {
 }
 on_exit server.stop();
 
-RestClientIo client({"url": url, "openapi3": url + "/openapi.yaml"});
+# this client knows the description, and checks what it sends
+RestClientIo client({"url": url, "openapi3": url + "/openapi.json"});
 call("an order that fits the description", client, "POST", "/orders", {"region": "EU", "amount": 120});
 call("the shop has it", client, "GET", "/orders/1");
-try {
-    call("a region that the description does not have: the client refuses it", client, "POST", "/orders",
-        {"region": "Mars", "amount": 120});
-} catch (hash<ExceptionInfo> ex) {
-    # the client checks responses too: an error in one would mean that the order was sent
-    if (ex.err != "SCHEMA-VALIDATION-ERROR" || ex.desc =~ /response body/) {
-        rethrow;
-    }
-    printf("    not sent: %s: %s\n", ex.err, ex.desc);
-}
+call("a region that the description does not have: the client refuses it", client, "POST", "/orders",
+    {"region": "Mars", "amount": 120});
 
-# a client that does not know the description, like curl; it returns error responses like the others
-RestClientIo plain({"url": url, "data": "json", "error_passthru": True});
-call("an amount below the minimum, from a client without the description: the server refuses it", plain, "POST",
-    "/orders", {"region": "EU", "amount": 0});
+# this one does not know it, like curl; it returns error responses like the others
+RestClientIo plain({
+    "url": url,
+    "data": "json",
+    "headers": {"Accept": "application/json"},
+    "error_passthru": True,
+});
+call("an amount below the minimum: the server refuses it", plain, "POST", "/orders", {"region": "EU", "amount": 0});
+call("mistake 1, a response that does not fit: the server does not send it", plain, "GET", "/orders");
+call("mistake 2, described but not written: the server has no method for it", plain, "DELETE", "/orders/1");
+call("mistake 3, written but not described: the server does not call it", plain, "GET", "/stats");
