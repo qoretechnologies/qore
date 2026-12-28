@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires OpenApi3
+%requires RestClientIo
+%requires RestSchemaActions
+%requires json
+%exec-class RestSchemaStoppedChecksTest
+
+#! A type that raises an error when it is used, without any limit or interrupt
+class RaisingType inherits QoreStringDataType {
+    public {
+        #! the code of the error that a check raises, if any
+        static auto check_error;
+        #! the code of the error that the use of the type in an action raises, if any
+        static auto build_error;
+        #! the number of checks that raise the error; the others accept the value
+        static int count = 0;
+        #! the number of checks that accept the value before that
+        static int skip = 0;
+    }
+
+    constructor() : QoreStringDataType() {
+    }
+
+    auto acceptsValue(auto value) {
+        if (exists check_error && count > 0) {
+            if (skip > 0) {
+                --skip;
+                return value;
+            }
+            --count;
+            throw check_error, "raised by the type";
+        }
+        return value;
+    }
+
+    AbstractDataProviderType getOrNothingType() {
+        if (exists build_error) {
+            throw build_error, "raised by the type";
+        }
+        return self;
+    }
+}
+
+#! Gives access to the check of the choices that an overlay offers
+class ChoiceCheck inherits RestSchemaActionOperation {
+    constructor(OpenApi3Schema schema, hash<RestSchemaActionInfo> info) : RestSchemaActionOperation(schema, info) {
+    }
+
+    static check(AbstractDataProviderType type) {
+        RestSchemaActionOperation::checkOverlayChoices(type, ("a",), "allowed_values");
+    }
+}
+
+#! A check that a stop of the thread ended is no error of the schema, and is not kept for the next reader
+/** The errors are raised by a type of the test, so that they reach each place without a time limit or an interrupt.
+    The checks of a host name, of a response of JSON records and of a fixed option of reference data call no code that a
+    test can replace, so they are not tested here.
+*/
+class RestSchemaStoppedChecksTest inherits QUnit::Test {
+    public {
+        const Action = "create-widget";
+
+        #! the errors that belong to the thread that got them
+        const ReaderErrors = ("SANDBOX-TIMEOUT", "PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "SANDBOX-MEMORY-LIMIT",
+            "SANDBOX-ERROR", "STACK-LIMIT-EXCEEDED", "INVALID-FUNCTION-ACCESS", "SHARED-INIT-CYCLE",
+            "SANDBOX-REGISTRATION-BUSY");
+
+        #! errors that refuse the value, also one whose code is no string
+        const Refusals = ("TYPE-VALUE-ERROR", "RUNTIME-TYPE-ERROR", "TEST-ERROR", 1);
+
+        #! the application of the next-reader test
+        static string app;
+        #! how many times its actions were registered
+        static int runs = 0;
+    }
+
+    constructor() : Test("REST schema stopped checks", "1.0", \ARGV) {
+        addTestCase("the check of the choices of an overlay", \choicesTest());
+        addTestCase("the next reader gets the actions", \nextReaderTest());
+        addTestCase("the comparison of two schemas", \driftTest());
+        addTestCase("the check of a request with a value in wire form", \requestTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        RestSchemaStoppedChecksTest::reset();
+    }
+
+    choicesTest() {
+        on_exit RestSchemaStoppedChecksTest::reset();
+        RaisingType type();
+        foreach auto err in (ReaderErrors) {
+            RestSchemaStoppedChecksTest::raiseInCheck(err);
+            assertThrows(err, "^raised by the type$", \ChoiceCheck::check(), type, err);
+        }
+        foreach auto err in (Refusals) {
+            RestSchemaStoppedChecksTest::raiseInCheck(err);
+            assertThrows("REST-SCHEMA-ACTION-ERROR",
+                sprintf("allowed_values offers \"a\", which the schema does not accept \\(%s: raised by the type\\)",
+                    err),
+                \ChoiceCheck::check(), type, sprintf("%y", err));
+        }
+        RestSchemaStoppedChecksTest::reset();
+        ChoiceCheck::check(type);
+    }
+
+    nextReaderTest() {
+        on_exit RestSchemaStoppedChecksTest::reset();
+        foreach string err in (ReaderErrors) {
+            RestSchemaStoppedChecksTest::registerTestApp();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            RestSchemaStoppedChecksTest::raiseInCheck(err);
+            assertThrows(err, "raised by the type", \DataProviderActionCatalog::getActionsEx(), app,
+                err + ": first reader");
+            assertEq((Action,), map $1.action, DataProviderActionCatalog::getActionsEx(app), err + ": next reader");
+            assertEq(2, runs, err + ": registrations");
+            assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), err + ": failures");
+        }
+
+        # an error of the schema is kept, as before: the application has no actions for any reader
+        RestSchemaStoppedChecksTest::registerTestApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        RestSchemaStoppedChecksTest::raiseInCheck("TYPE-VALUE-ERROR");
+        foreach int i in (xrange(1, 2)) {
+            assertThrows("APP-ERROR", \DataProviderActionCatalog::getActionsEx(), app, "reader " + i);
+        }
+        assertEq(1, runs, "a schema error is not tried again");
+        assertEq(("REST-SCHEMA-ACTION-ERROR",),
+            map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)));
+    }
+
+    driftTest() {
+        on_exit RestSchemaStoppedChecksTest::reset();
+        OpenApi3Schema schema = RestSchemaStoppedChecksTest::getSchema("createWidget");
+        # with another operationId, the operation is built again without the check of the operationId
+        foreach string id in ("createWidget", "makeWidget") {
+            RestSchemaActionSet aset(schema, (RestSchemaStoppedChecksTest::getInfo("createWidget"),));
+            OpenApi3Schema next = RestSchemaStoppedChecksTest::getSchema(id);
+            assertEq(id == "createWidget" ? () : (RSD_OPERATION_RENAMED,),
+                map $1.kind, RestSchemaDrift::compare(aset, next), id);
+            foreach string err in (ReaderErrors) {
+                RaisingType::build_error = err;
+                assertThrows(err, "raised by the type", \RestSchemaDrift::compare(), (aset, next), id + ": " + err);
+            }
+            RaisingType::build_error = "TEST-ERROR";
+            assertEq((RSD_OPERATION_REMOVED,), map $1.kind, RestSchemaDrift::compare(aset, next), id);
+            RestSchemaStoppedChecksTest::reset();
+        }
+    }
+
+    requestTest() {
+        on_exit RestSchemaStoppedChecksTest::reset();
+        RestSchemaActionSet aset(RestSchemaStoppedChecksTest::getSchema("createWidget"),
+            (RestSchemaStoppedChecksTest::getInfo("createWidget"),));
+        # nothing listens there, and no request is made: the check comes first
+        RestClientIo client({"url": "http://127.0.0.1:1"});
+        RestSchemaActionDataProvider provider(aset, aset.getOperationEx(Action), client);
+        hash<auto> req = {"status": "a", "code": <RestSchemaRawValue>{"value": "b"}};
+        foreach string err in (ReaderErrors) {
+            # the data is checked twice: when the type of the request is read, and before the request is made; the
+            # hash type keeps the code of an error that ended the check, and reports the others as refusals
+            RestSchemaStoppedChecksTest::raiseInCheck(err, 1);
+            bool ended = AbstractDataProviderType::isCheckEnded(err);
+            assertThrows(ended ? err : "INVALID-REQUEST", "raised by the type", \provider.doRequest(), req, err);
+        }
+        RestSchemaStoppedChecksTest::raiseInCheck("TYPE-VALUE-ERROR", 1);
+        assertThrows("INVALID-REQUEST", "TYPE-VALUE-ERROR.*raised by the type", \provider.doRequest(), req);
+    }
+
+    #! Registers the actions of the application; the first check of the choices raises the error that is set
+    static registerActions() {
+        ++runs;
+        ChoiceCheck::check(new RaisingType());
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": Action,
+            "path": "/" + Action,
+            "display_name": Action,
+            "short_desc": Action,
+            "desc": Action,
+            "action_code": DPAT_API,
+        });
+    }
+
+    private static registerTestApp() {
+        app = "RestSchemaStoppedChecks_" + get_random_string(8);
+        runs = 0;
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "stopped check test",
+            "desc": "stopped check test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, \RestSchemaStoppedChecksTest::registerActions());
+    }
+
+    private static raiseInCheck(auto err, int skip = 0) {
+        RaisingType::check_error = err;
+        RaisingType::count = 1;
+        RaisingType::skip = skip;
+    }
+
+    static reset() {
+        RaisingType::check_error = NOTHING;
+        RaisingType::build_error = NOTHING;
+        RaisingType::count = 0;
+        RaisingType::skip = 0;
+    }
+
+    private static hash<RestSchemaActionInfo> getInfo(string operation_id) {
+        return <RestSchemaActionInfo>{
+            "action": Action,
+            "method": "POST",
+            "path": "/widgets",
+            "operation_id": operation_id,
+            "display_name": "Create Widget",
+            "short_desc": "Creates a widget",
+            "desc": "Creates a widget",
+            "fields": {
+                "status": <RestSchemaFieldOverlayInfo>{"type": new RaisingType()},
+            },
+        };
+    }
+
+    private static OpenApi3Schema getSchema(string operation_id) {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3", "info": {"title": "Stopped checks", "version": "1"},
+            "paths": {"/widgets": {"post": {
+                "operationId": operation_id,
+                "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+                    "status": {"type": "string"},
+                    "code": {"type": "string"},
+                }}}}},
+                "responses": {"204": {"description": "Created"}},
+            }}},
+        }), True);
+    }
+}

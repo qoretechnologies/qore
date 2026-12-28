@@ -138,7 +138,8 @@ public class RestSchemaDrift {
 
         @note An operation that fails to resolve at all against the candidate schema is reported as
         @ref RSD_OPERATION_REMOVED "removed" rather than throwing, so that one broken operation does not
-        hide the rest of the report.
+        hide the rest of the report.  An error that ends the work of the thread, such as a time limit, an interrupt or
+        a cancellation, says nothing about the operation and is raised.
     */
     static list<hash<RestSchemaDriftInfo>> compare(RestSchemaActionSet action_set,
             AbstractRestSchemaValidator new_schema) {
@@ -156,6 +157,10 @@ public class RestSchemaDrift {
             try {
                 new_op = new RestSchemaActionOperation(new_schema, info, host_source);
             } catch (hash<ExceptionInfo> ex) {
+                # the operation was not built to its end, which does not say that it was removed
+                if (is_reader_failure(ex.err)) {
+                    rethrow;
+                }
                 # an operationId change is drift in its own right, not a failure to resolve, so it is
                 # retried without the check to see whether the operation is otherwise still there
                 if (info.operation_id.val()) {
@@ -174,6 +179,9 @@ public class RestSchemaDrift {
                             "compatible": False,
                         };
                     } catch (hash<ExceptionInfo> ex2) {
+                        if (is_reader_failure(ex2.err)) {
+                            rethrow;
+                        }
                         rv += RestSchemaDrift::removed(action, info, ex2.desc);
                         continue;
                     }

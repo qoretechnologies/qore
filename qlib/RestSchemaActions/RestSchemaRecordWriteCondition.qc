@@ -312,8 +312,10 @@ class RestSchemaRecordWriteCondition {
             rv = AbstractDataProvider::evalGenericExpressionValue({}, value, template_context);
         } catch (hash<ExceptionInfo> ex) {
             # the error is raised by code that has the value, so nothing of it is given on; a sandbox or security policy
-            # denial keeps its code
-            throw RestSchemaRecordWriteCondition::isDenial(ex.err) ? ex.err : "TEMPLATE-RESOLUTION-ERROR",
+            # denial and an error that ended the work of the thread keep their code
+            throw RestSchemaRecordWriteCondition::isDenial(ex.err) || is_reader_failure(ex.err)
+                ? ex.err
+                : "TEMPLATE-RESOLUTION-ERROR",
                 "a template reference in the condition of an update or a delete cannot be resolved";
         }
         RestSchemaRecordWriteCondition::checkResolved(rv);

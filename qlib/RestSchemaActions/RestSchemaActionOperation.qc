@@ -898,6 +898,9 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             try {
                 records += (parse_json(line),);
             } catch (hash<ExceptionInfo> ex) {
+                if (is_reader_failure(ex.err)) {
+                    rethrow;
+                }
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y received a newline-delimited JSON response "
                     "whose line %d is not valid JSON: %s: %s", action, line_no, ex.err, ex.desc);
             }
@@ -1930,6 +1933,10 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             try {
                 type.acceptsValue(value);
             } catch (hash<ExceptionInfo> ex) {
+                # the check did not end: a schema error would be kept for the next readers
+                if (is_reader_failure(ex.err)) {
+                    rethrow;
+                }
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("%s offers %y, which the schema does not accept (%s: "
                     "%s); an action may offer a narrower choice than the API, never a wider one", key, value,
                     ex.err, ex.desc);
