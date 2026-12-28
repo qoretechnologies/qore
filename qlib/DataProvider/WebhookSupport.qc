@@ -486,7 +486,8 @@ public class WebhookDelivery {
         }
         auto parsed;
         try {
-            parsed = parse_json(body.toString(), json_peer_parse_options());
+            # JSON is always UTF-8; the encoding of a string comes from the content type of the request, if it has one
+            parsed = parse_json(binary(body).toString("UTF-8"), json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             # only a body that is not valid is refused: a cancelled thread, for example, stops here
             if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {

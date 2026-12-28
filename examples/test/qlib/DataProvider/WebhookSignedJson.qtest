@@ -55,6 +55,14 @@ class WebhookSignedJsonTest inherits QUnit::Test {
         request = {"hdr": {"sig": WebhookSignature::sign(secret, "{}")}, "body": "{}"};
         assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));
         assertRegex("empty JSON object", refusal);
+        # JSON is UTF-8, whatever encoding the infrastructure gave the body
+        binary utf8 = binary("{\"a\": \"\u00e4\u20ac\"}");
+        foreach auto value in ((utf8, utf8.toString("ISO-8859-1"), utf8.toString("UTF-8"))) {
+            request = {"hdr": {"sig": WebhookSignature::sign(secret, utf8)}, "body": value};
+            *hash<auto> h = WebhookDelivery::getSignedJson(request, secret, "sig", \refusal);
+            assertEq("\u00e4\u20ac", h.a);
+            assertEq("UTF-8", h.a.encoding());
+        }
         # bytes that are no text
         binary raw = <7b2261223a2022ff227d>;
         request = {"hdr": {"sig": WebhookSignature::sign(secret, raw)}, "body": raw};

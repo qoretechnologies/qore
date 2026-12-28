@@ -33,6 +33,9 @@ public namespace WooCommerceDataProvider {
 
     Each webhook is registered with a new secret, which WooCommerce signs each delivery with; a delivery without the
     right signature is refused and logged.
+
+    @note WooCommerce does not sign the time of a delivery, so a delivery that is sent again unchanged while the trigger
+    runs is another event; use the ID and the modification date in the event to recognize it.
 */
 public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBase, DataProvider::DelayedObservable {
     public {
