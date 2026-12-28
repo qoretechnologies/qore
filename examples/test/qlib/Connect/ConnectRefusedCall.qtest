@@ -93,6 +93,7 @@ class ConnectRefusedCallTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("ConnectRefusedCall", "1.0", \ARGV) {
+        addTestCase("unary gateway and rate limit errors without a body", \gatewayTest());
         foreach string protocol in (Protocols) {
             foreach int status in (201, 204, 401, 404, 503) {
                 # a client streaming call over HTTP/1.1 is not checked here
@@ -146,6 +147,20 @@ class ConnectRefusedCallTest inherits QUnit::Test {
         rv.writesDone();
         handler.gate.push(True);
         return rv;
+    }
+
+    gatewayTest() {
+        ConnectClient client = getClient("h1");
+        on_exit client.shutdown();
+        foreach int status in (502, 504, 429) {
+            try {
+                client.call("s" + status, "M", {});
+                fail("expected an error for " + status);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECT-ERROR", ex.err);
+                assertEq("unavailable", ex.arg.code, string(status));
+            }
+        }
     }
 
     #! read() raises the error of the status, and finish() returns it, also without a read before

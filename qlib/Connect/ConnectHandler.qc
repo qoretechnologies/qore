@@ -799,7 +799,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Check deadline after handler returns
         if (deadline && now_us() > deadline) {
-            return makeErrorResponse(408, CONNECT_ERROR_DEADLINE_EXCEEDED, "deadline exceeded");
+            return makeErrorResponse(ConnectError::httpStatusForError(CONNECT_ERROR_DEADLINE_EXCEEDED),
+                CONNECT_ERROR_DEADLINE_EXCEEDED, "deadline exceeded");
         }
 
         # Serialize response

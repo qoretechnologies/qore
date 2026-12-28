@@ -246,15 +246,15 @@ hash<ConnectCallResult> result = stream.finish();
     The Connect protocol defines 16 error codes (matching gRPC semantics):
 
     |!Code|!HTTP Status
-    | \c canceled | 408
+    | \c canceled | 499
     | \c unknown | 500
     | \c invalid_argument | 400
-    | \c deadline_exceeded | 408
+    | \c deadline_exceeded | 504
     | \c not_found | 404
     | \c already_exists | 409
     | \c permission_denied | 403
     | \c resource_exhausted | 429
-    | \c failed_precondition | 412
+    | \c failed_precondition | 400
     | \c aborted | 409
     | \c out_of_range | 400
     | \c unimplemented | 501
@@ -262,6 +262,17 @@ hash<ConnectCallResult> result = stream.finish();
     | \c unavailable | 503
     | \c data_loss | 500
     | \c unauthenticated | 401
+
+    When a response has no usable Connect error, the client infers the code from the HTTP status
+    according to the <a href="https://connectrpc.com/docs/protocol/#http-to-error-code">Connect protocol</a>.
+
+    |!HTTP Status|!Inferred Code
+    |400|\c internal
+    |401|\c unauthenticated
+    |403|\c permission_denied
+    |404|\c unimplemented
+    |429, 502, 503, 504|\c unavailable
+    |All others|\c unknown
 
     For unary RPCs, errors are returned as JSON bodies with an HTTP error status.
     For streaming RPCs, errors are carried in the EndStreamResponse frame of a response with the HTTP status 200; a
