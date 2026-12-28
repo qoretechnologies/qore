@@ -267,6 +267,8 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             "thread cancel, iterator without a position: THREAD-CANCELLED",
             "thread cancel, nested loop: THREAD-CANCELLED",
             "thread cancel, body that never calls anything: THREAD-CANCELLED",
+            "over 255 loops, 99: 355",
+            "over 255 loops, 100: " + stopped + Map,
         ), (select out.split("\n"), $1 && $1 !~ /^time limit, sums/), mode);
         # the end of the time falls in the fold, or in the loop around it
         assertRegex("^time limit, sums: SANDBOX-TIMEOUT: (fold operator expression|while loop): the sandbox CPU "

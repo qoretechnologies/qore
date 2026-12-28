@@ -6328,6 +6328,8 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
             auto& insts = b->instructions;
             for (size_t i = 0; i < insts.size(); ++i) {
                 if (func.interpreter_fused_element_limits.size() >= 255) {
+                    // Further fusible loops keep interpreter_gives_call_args == 0 and run the unfused CheckCancelEvery
+                    // check as before.
                     break;
                 }
                 QoreIRInstruction* check = insts[i].get();
@@ -23934,7 +23936,7 @@ load_local_done:
                 }
                 [[fallthrough]];
             case QoreIROpcode::AddInt:
-                if (inst->interpreter_gives_call_args) [[unlikely]] {
+                if (inst->opcode == QoreIROpcode::AddInt && inst->interpreter_gives_call_args) [[unlikely]] {
                     ++ip;
                     break;
                 }

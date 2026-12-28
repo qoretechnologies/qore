@@ -120,7 +120,8 @@ foreach *SandboxManager m in ((NOTHING, sm)) {
     out("time limit, no-call map over a long range", auto sub () { return q.callFunction("t_nocall_range_map", 2000000000); });
     out("time limit, no-call fold over a long range", auto sub () { return q.callFunction("t_nocall_range_fold", 2000000000); });
 }
-# thread cancellation on loops over an iterator without a position, a nested loop, and a body with no calls (qore#10249)
+# thread cancellation on loops over an iterator without a position, a nested loop, and a body with no calls:
+# these rows pass through the cancellation checks of foreach, not through the fused element-limit checks (qore#10249)
 foreach hash<auto> row in ((
     {"label": "thread cancel, iterator without a position", "fn": "t_cancel_nopos_iter"},
     {"label": "thread cancel, nested loop", "fn": "t_cancel_nested"},
@@ -140,4 +141,22 @@ foreach hash<auto> row in ((
     waiting.waitForZero();
     cancel_thread(tid);
     printf("%s: %s\n", row.label, done.get());
+}
+# more than 255 fusible loops in one function: from the 256th on, the unfused CheckCancelEvery check runs as before
+{
+    string src = "%modern\nint sub over_255(list<auto> u) {\n    list<auto> s = (1,);\n    int r = 0;\n";
+    for (int i = 0; i < 256; ++i) {
+        src += "    r += (map $1 + 1, s).size();\n";
+    }
+    src += "    r += (map $1 + 1, u).size();\n    return r;\n}\n";
+    Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+    q.setExecMode(p.getExecMode());
+    q.setSandboxManager(sm);
+    q.parse(src, "over255");
+    list<auto> u99 = l[0..98];
+    list<auto> u100 = l[0..99];
+    sm.requestInterrupt();
+    on_exit sm.clearInterrupt();
+    out("over 255 loops, 99", auto sub () { return q.callFunction("over_255", u99); });
+    out("over 255 loops, 100", auto sub () { return q.callFunction("over_255", u100); });
 }
