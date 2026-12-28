@@ -4083,13 +4083,14 @@ public string sub format_safe_url_host(*string host) {
       unchanged).  Because a path parameter value extends to the next \c "&", \c "#", \c ";" or end of string, any
       subsequent path segment or query after a path parameter is masked with it (for example,
       \c "/a;jsessionid=SECRET/b?x=1" becomes \c "/a;jsessionid=<masked>").
-    - Options in braces, as in a file location (such as \c "https://host/x{timeout=5s,headers=...}"), also after a
-      query, a fragment or a path parameter, before white space at the end, and without the closing brace: the
-      names are kept and the values are replaced with \c "<masked>", except the simple values of options that hold no
-      login, such as \c "timeout" and \c "encoding".  After a value that is not a simple one or a string in double
-      quotes, the rest of the options is masked.  If the options have a \c "@", \c "<masked>" is returned, as the
-      brace can be a part of a password.  Text in braces without a \c "=", as in \c "/users/{id}", is no list of options
-      and is kept.
+    - Options in braces, as in a file location (such as \c "https://host/x{timeout=5s,headers=...}"), also before white
+      space at the end, and without the closing brace: the names are kept and the values are replaced with
+      \c "<masked>", except the simple values of options that hold no login, such as \c "timeout" and \c "encoding".
+      After a value that is not a simple one or a string in double quotes, the rest of the options is masked.  After a
+      query, a fragment or a path parameter, all options are replaced with \c "{<masked>}", as the brace can be a part
+      of the value before it.  If the options have a \c "@", also a percent-encoded one, or directly follow the host or
+      port, or if the text is no valid URL without them, \c "<masked>" is returned, as the brace can be a part of a
+      password.  Text in braces without a \c "=", as in \c "/users/{id}", is no list of options and is kept.
 
     @par Example:
     @code{.py}
@@ -4120,27 +4121,36 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
     if (!url.isEncodingValid()) {
         return "<masked>";
     }
-    # the options of a file location can follow a query, a fragment or a path parameter, too, and white space such as a
-    # line feed can follow them.  They start at the first brace that the name of an option with "=" follows.  If the
-    # text ends with a brace, they are read from its first brace on: they start there if that one has a "=" of its own.
-    # With an "@" after it, the brace can be a part of a password
+    # The options of a file location can follow a query, a fragment or a path parameter, too, and white space such as a
+    # line feed can follow them.  They are read from the first brace to a closing brace at the end; text is taken as
+    # options here if a "=" follows the first brace and the text ends with a closing brace, or if a brace is not closed
+    # before a "=".  The brace can also be a part of a secret: of a password, with an "@" after it, also an encoded one,
+    # or in the place of the host and port; after a query, a fragment or a path parameter, of the value before it.  The
+    # name of an option would then show a part of the secret, and so in doubt more is masked, never less than without
+    # the rule for options
     try {
         string text = regex_subst(url, "\\}\\s++\\z", "}");
-        int brace = text.find("{");
-        if (brace >= 0) {
-            *string opts = regex_extract(text, "(\\{\\s*+[\"']?+[A-Za-z_][A-Za-z0-9_-]*+[\"']?+\\s*+=.*+)",
-                RE_DotAll)[0];
-            if (text[text.length() - 1] == "}") {
-                int equals = text.find("=", brace);
-                if (equals >= 0 && (!opts || equals < text.length() - opts.length())) {
-                    opts = text.substr(brace);
-                }
+        int start = text.find("{");
+        if (start >= 0) {
+            if (text =~ /\{<masked>\}\z/ && text.find("=", start) < 0) {
+                # this function was applied before
+                start = text.length() - 10;
+            } else if (!(text[text.length() - 1] == "}" ? text.find("=", start) >= 0 : text =~ /\{[^{}=]*+=/)) {
+                start = -1;
             }
-            if (opts) {
-                return opts.find("@") >= 0
-                    ? "<masked>"
-                    : mask_diagnostic_url(text.substr(0, text.length() - opts.length()), mask_userinfo)
-                        + mask_location_options(opts);
+            if (start >= 0) {
+                string location = text.substr(0, start);
+                string opts = text.substr(start);
+                # a text that is masked as a whole without the rule for options is masked with it, too; only the start
+                # of a long one is checked, as the time for that is not linear
+                if (opts =~ /@|%(?:25)*+40/ || location =~ /\A[^\/?#:]*+(?::|(?::)?\/\/)[^\/?#]*+\z/
+                        || get_masked_url(text.substr(0, 2000)) == "<masked>") {
+                    return "<masked>";
+                }
+                string masked = mask_diagnostic_url(location, mask_userinfo);
+                return masked == "<masked>"
+                    ? masked
+                    : masked + (location =~ /[?#;]/ ? "{<masked>}" : mask_location_options(opts));
             }
         }
     } catch () {
@@ -4151,6 +4161,10 @@ public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
         return "<masked>";
     }
     try {
+        # with an encoded ":", the user name is masked, and a "&" or ";" in it no longer masks the text after the "@"
+        if (masked =~ /%(?:25)*+3[Aa]/ && masked =~ /(?:\A|\/\/)[^\/?#&;]*+[&;][^\/?#]*:<masked>@/) {
+            return "<masked>";
+        }
         if (mask_userinfo) {
             # Mask all userinfo in authority (//...@) or schemeless authority before any /, ?, #
             masked =~ s/(\/\/)[^\/?#]*@/$1<masked>@/g;
