@@ -11537,7 +11537,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ctrl.submitStreamMessages(target, body, abort, conn_sock, conn_listener, quic_session_id);
             } catch (hash<ExceptionInfo> ex) {
                 HttpServer::logWarnToListener(conn_listener, "no handler thread for the messages of a WebSocket; its "
-                    "stream is ended: %s", log_get_masked_exception_summary(ex));
+                    "stream is ended if no other thread processes them: %s", log_get_masked_exception_summary(ex));
                 rethrow;
             }
         };

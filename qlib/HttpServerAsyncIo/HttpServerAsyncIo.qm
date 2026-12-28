@@ -235,7 +235,9 @@ module HttpServerAsyncIo {
       WebSocket that was open; requests then wait until the number is below the limit again, but one request at a time
       is handled in any case, unless it opens a WebSocket.  The threads that report the end of a WebSocket to its
       handler are not counted.
-    - A WebSocket keeps its thread while messages of its client wait.
+    - A WebSocket whose client sends without a pause does not keep its thread: after 100 ms the messages that still wait
+      go behind the other work that waits for a thread of the handler pool.  A single message is never interrupted.  If
+      the pool takes no work, as when it stops, the thread goes on with the messages.
     - When the server stops, the requests that wait are still started until the drain ends (see
       @ref HttpServer::HttpServer::stop()).  The stream of one that is not handled is then reset with
       \c REFUSED_STREAM (HTTP/2) or \c H3_REQUEST_REJECTED (HTTP/3), which tells the client that it can send the
@@ -272,6 +274,8 @@ module HttpServerAsyncIo {
     - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::submitStreamMessages() "submitStreamMessages()", with
       which the server has the messages of an HTTP/2 or HTTP/3 WebSocket processed on the handler pool; they count
       among the handler threads of their connection (see @ref httpserverasyncio_connection_threads)
+    - the thread that processes the messages of an HTTP/1.1 WebSocket is given back after 100 ms if more messages wait;
+      they go behind the other work that waits for a thread of the handler pool
 
     @subsection httpserverasyncio_v1_20 Version 1.20
     - the poll operations refuse the listener of an HTTP/2 stream and the controller and target of a completion with a

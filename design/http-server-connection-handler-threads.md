@@ -30,6 +30,14 @@ makes a second release do nothing.
   WebSocket could take one more place each time, and nothing would limit the threads. A message that waits for a thread
   of the pool is no idle time (`hasUnreadFrames()` in `WebSocketStreamProcessor::handleHeartbeatTimer()`). The end of a
   WebSocket (`connectionClosed()`) is not counted.
+- **Turns of a WebSocket.** A thread processes the frames of a stream for 100 ms at most (`TurnTime`), and a message
+  that runs then to its end. If frames wait after that, `WebSocketStreamProcessor::handOver()` submits the rest of the
+  work again, behind what waits for the pool: a client that sends without a pause would keep the thread for good, and a
+  few such WebSockets all threads of `max_handler_threads`. The claim on the stream (`processing`) goes to the new
+  task, so no other thread reads a frame in between and the order stays. The new task takes its place before the old
+  one is released, so the number is one too high for a moment. If the pool takes no task, the thread goes on and tries
+  again after a second (`TurnRetryTime`). HTTP/1.1 WebSockets, whose frames run on the pool as well but take no place,
+  have the same turns in `HttpWebSocketPollOperation::endTurn()`.
 - **One thread at a time.** A place that becomes free, a reset, a stop and a new persistent session can all come while
   a request is prepared for the wait (`HttpConnectionPlaces::setUp()`). The request is `busy` then: another thread only
   changes its state, and the thread that prepares it starts or ends it afterwards. Otherwise the handler could have
