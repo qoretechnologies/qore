@@ -6875,6 +6875,11 @@ static const QoreTypeInfo* get_value_type_intern(const QoreTypeInfo* typeInfo) {
         return qore_get_complex_code_type(cti->getReturnType(), cti->getParamTypes(), cti->hasVarArgs());
     }
 
+    // *enum<E>; a union, which can also have an enum as its first type, is handled above
+    if (const QoreEnumDecl* ed = QoreTypeInfo::getReturnEnum(typeInfo)) {
+        return ed->getTypeInfo();
+    }
+
     // issue #2791: when performing type folding, do not set to type "any" but rather use "auto"
     return autoTypeInfo;
 }
@@ -6886,13 +6891,6 @@ const QoreTypeInfo* get_value_type(const QoreTypeInfo* typeInfo) {
 const QoreTypeInfo* get_or_nothing_base_type(const QoreTypeInfo* typeInfo) {
     if (!QoreTypeInfo::hasType(typeInfo) || !type_accepts_nothing_for_conversion(typeInfo)) {
         return typeInfo;
-    }
-    // get_value_type_intern() does not resolve enum types
-    {
-        const QoreEnumDecl* ed = QoreTypeInfo::getReturnEnum(typeInfo);
-        if (ed && ed->getTypeInfo(true) == typeInfo) {
-            return ed->getTypeInfo();
-        }
     }
     const QoreTypeInfo* vti = get_value_type_intern(typeInfo);
     // the type is *T only if T is a type without NOTHING whose or-nothing type is the type given; types such as
@@ -6999,6 +6997,10 @@ const QoreTypeInfo* get_or_nothing_type(const QoreTypeInfo* typeInfo) {
 
     if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(typeInfo)) {
         return qore_get_complex_code_or_nothing_type(cti->getReturnType(), cti->getParamTypes(), cti->hasVarArgs());
+    }
+
+    if (const QoreEnumDecl* ed = QoreTypeInfo::getUniqueReturnEnum(typeInfo)) {
+        return ed->getTypeInfo(true);
     }
 
     // issue #2791: when performing type folding, do not set to type "any" but rather use "auto"
