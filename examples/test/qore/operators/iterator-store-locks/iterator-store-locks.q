@@ -295,15 +295,20 @@ sub s_of_weak_hash_plus(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h 
 sub s_of_weak_hash_union(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t.hw += h; }
 sub s_of_weak_hash_object(Target t, It i) { hash<auto> g = {"b": i}; hash<auto> h = {}; h.a := g; t += {"hh": h}; }
 # hashes and lists with more levels or entries than a quick look at a value reads
-sub s_deep(Target t, It i) { t.h5 = {"a": {"b": {"c": {"d": {"e": i}}}}}; }
+#! gives a hash with no type of its values: a literal that is assigned directly takes the type of the target, and reads
+#! the iterator before the store
+hash<auto> sub untyped(hash<auto> h) { return h; }
+sub s_deep(Target t, It i) { t.h5 = untyped({"a": {"b": {"c": {"d": {"e": i}}}}}); }
 sub s_deep_plus(Target t, It i) { t.h5 += {"a": {"b": {"c": {"d": {"e": i}}}}}; }
 hash<auto> sub many(It i) { return (map {"k" + $1: (4,)}, xrange(600)) + {"a": i}; }
 sub s_many(Target t, It i) { t.h = many(i); }
 sub s_many_plus(Target t, It i) { t.h += many(i); }
 sub s_many_elements(Target t, It i) { t.ll = (map (4,), xrange(600)) + (i,); }
-# a list with more entries than a quick look reads, in another container
-sub s_many_nested(Target t, It i) { t.hl = {"a": (map (4,), xrange(600)) + (i,)}; }
+# a list and a hash with more entries than the quick look at a value reads, in another container
+sub s_many_nested(Target t, It i) { t.hl = untyped({"a": (map (4,), xrange(600)) + (i,)}); }
 sub s_many_nested_plus(Target t, It i) { t.hl += {"a": (map (4,), xrange(600)) + (i,)}; }
+sub s_many_nested_keys(Target t, It i) { t.hh = untyped({"a": many(i)}); }
+sub s_many_nested_keys_plus(Target t, It i) { t.hh += {"a": many(i)}; }
 sub s_softlist(Target t, It i) { t.sl = (4, i); }
 sub s_softlist_push(Target t, It i) { push t.sl, i; }
 sub s_decl_in_hash(Target t, It i) { t.dh = {"a": {"l": i}}; }
@@ -407,6 +412,10 @@ const Forms = {
         auto sub (Target t) { return (t.hl.a[600], t.hl.a.lsize()); }, (L, 601)),
     "many elements of a nested list +=": (\s_many_nested_plus(),
         auto sub (Target t) { return (t.hl.a[600], t.hl.a.lsize()); }, (L, 601)),
+    "many keys of a nested hash": (\s_many_nested_keys(),
+        auto sub (Target t) { return (t.hh.a.a, elements t.hh.a); }, (L, 601)),
+    "many keys of a nested hash +=": (\s_many_nested_keys_plus(),
+        auto sub (Target t) { return (t.hh.a.a, elements t.hh.a); }, (L, 601)),
     "hash of a hashdecl": (\s_decl_in_hash(), auto sub (Target t) { return t.dh.a.l; }, L),
     "splice of a hash": (\s_splice_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
     "extract of a hash": (\s_extract_nested(), auto sub (Target t) { return t.lh; }, ({"b": (4,)}, {"a": L})),
