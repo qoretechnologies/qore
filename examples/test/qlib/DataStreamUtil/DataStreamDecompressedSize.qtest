@@ -564,7 +564,7 @@ class DataStreamDecompressedSizeTest inherits QUnit::Test {
         # stream, which is not required by default
         foreach hash<auto> i in (
             {"name": "ds_get_recv", "rest": ()},
-            {"name": "connect_get_recv", "rest": (False,)},
+            {"name": "connect_get_recv", "rest": (False, NOTHING)},
         ) {
             list<auto> args = Function::forName("DataStreamUtil::" + i.name).getVariants()[0].getDefaultArgs();
             list<auto> expected = (DataStreamDefaultMaxDecodedSize, 0) + i.rest;

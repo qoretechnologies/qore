@@ -338,7 +338,6 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         assertEq("TEST-ERROR", parse_yaml(stream.getErrorResponse().body).err, "the first error");
     }
 
-    # the status is that of the first error, whatever comes after it
     private string remoteError(TestStream stream) {
         binary body = stream.getErrorResponse().body;
         assertEq(CONNECT_FLAG_END_STREAM, body[0]);
@@ -351,6 +350,7 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         return "";
     }
 
+    # the status is that of the first error, whatever comes after it
     firstErrorTest() {
         foreach hash<auto> i in ((
             {"hdr": ConnectHeader, "refused": frame(message(RefusedValue)), "unreadable": frame(unreadable()),

@@ -164,6 +164,7 @@ private nothing recvDataImpl(auto data) {
     @section datastreamrequesthandlerrelnotes Release Notes
 
     @subsection datastreamrequesthandler_v1_6 DataStreamRequestHandler v1.6
+    - To refuse a Connect request with an error end record, return a non-200 status and a body with strings \c err and \c desc.
     - interactive Connect streams now emit an error \c EndStreamResponse frame when receiving a client message fails
       (preserving the first error if sending also fails after rollback), and non-streaming Connect responses from
       @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getResponseHeaderMessage()
@@ -508,6 +509,29 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessage() {
         hash<HttpServer::HttpHandlerResponseInfo> h = AbstractRestStreamRequestHandler::getResponseHeaderMessage();
         if (connect_mode && exists h.body && h.body.typeCode() != NT_BINARY) {
+            if (h.code != 200) {
+                if (!h.hdr) {
+                    h.hdr = {};
+                }
+                remove h.hdr."content-type";
+                if (h.body.typeCode() == NT_HASH && h.body.err.typeCode() == NT_STRING
+                        && h.body.desc.typeCode() == NT_STRING) {
+                    # Only an argument explicitly returned in the response is public.
+                    hash<auto> info = h.body{"err", "desc", "arg"};
+                    info.status_code = h.code;
+                    h.code = 200;
+                    h.body = connectErrorBody("internal", info);
+                    h.hdr."Content-Type" = ConnectStreamMimeTypeYaml;
+                } else if (h.body.typeCode() == NT_HASH || h.body.typeCode() == NT_LIST) {
+                    h.body = make_yaml(h.body);
+                    h.hdr."Content-Type" = MimeTypeYaml;
+                } else {
+                    h.body = string(h.body);
+                    h.hdr."Content-Type" = "text/plain";
+                }
+                h.raw_response = True;
+                return h;
+            }
             # Serialize the body: hash/list → YAML, other types (strings, etc.) → raw bytes
             binary payload;
             if (h.body.typeCode() == NT_HASH || h.body.typeCode() == NT_LIST) {
@@ -530,6 +554,15 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             h.raw_response = True;
         }
         return h;
+    }
+
+    private:internal static binary connectErrorBody(string code, hash<auto> info) {
+        binary detail = binary(make_yaml(info));
+        string json = make_json({
+            "error": {"code": code, "message": sprintf("%s: %s", info.err, info.desc)},
+            "metadata": {"qore-error-bin": (detail.toBase64(),)},
+        });
+        return connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM);
     }
 
     #! Reports the end of a request body to the stream, or an error if the body is not complete
@@ -569,7 +602,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     *hash<auto> getErrorResponse() {
         if (connect_mode && (ex || send_error)) {
             # The standard error is readable by any Connect peer. Keep the DataStream exception
-            # in binary trailing metadata so a Qore client can also recover its name and argument.
+            # in binary trailing metadata so a Qore client can also recover its name and description.
             bool large = ex && (ex.err == "DATASTREAM-RECORD-SIZE-ERROR" || ex.err == "CONNECT-MESSAGE-SIZE-ERROR");
             # A later exception from recvDataDoneImpl() must not replace the error of the sender.
             bool sender_failed = send_error.val() && !large;
@@ -578,14 +611,9 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             # Keep the same public fields as before. The exception argument is private to the server.
             hash<auto> info = !sender_failed ? ex{"err", "desc"}
                 : {"err": "DATASTREAM-ERROR", "desc": "sender reported an error"};
-            binary detail = binary(make_yaml(info));
-            string json = make_json({
-                "error": {"code": code, "message": sprintf("%s: %s", info.err, info.desc)},
-                "metadata": {"qore-error-bin": (detail.toBase64(),)},
-            });
             return {
                 "code": 200,
-                "body": connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM),
+                "body": connectErrorBody(code, info),
                 "hdr": {"Content-Type": ConnectStreamMimeTypeYaml},
                 "raw_response": True,
                 "close": True,
