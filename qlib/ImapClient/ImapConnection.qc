@@ -205,6 +205,34 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         return "imap";
     }
 
+    #! returns @ref True as this connection returns a data provider with the @ref getDataProvider() method
+    bool hasDataProvider() {
+        return True;
+    }
+
+    #! returns a data provider object for this connection
+    /** No connection is made: the client connects when the first request needs it
+
+        @param constructor_options any additional constructor options for the data provider
+
+        @return a \c ImapClientDataProvider object for this connection
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # to avoid circular dependencies, this object loads the ImapClientDataProvider module and creates the data
+        # provider object dynamically
+        # the data provider is created from the connection's members: for restricted code that was lent the connection,
+        # from its creator's members, and with options that cannot change the target (qore#7327)
+        getLentDataProviderSource(constructor_options);
+        load_module("ImapClientDataProvider");
+        return create_object("ImapClientDataProvider::ImapClientDataProvider", getAsync(False));
+    }
+
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_observers = True;
+    }
+
     #! returns @ref True, since this connection type supports the polling API
     bool supportsPollingApi() {
         return True;

@@ -382,6 +382,8 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
         addTestCase("action catalog registration", \actionCatalogTests());
         addTestCase("watch provider options", \watchOptionTests());
         addTestCase("action paths resolve", \actionPathResolutionTests());
+        addTestCase("the data provider of a connection", \connectionTests());
+        addTestCase("the data provider of a connection that restricted code was lent", \lentConnectionTests());
         addTestCase("event provider contract", \eventProviderTests());
         addTestCase("watch failure and logging semantics", \watchSemanticsTests());
         addTestCase("watch checkpoint semantics", \watchCheckpointTests());
@@ -706,6 +708,61 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
         foreach string name in (("set-flags", "move-messages")) {
             assertTrue(exists by_action{name}.options.uids,
                 sprintf("action %y takes message UIDs", name));
+        }
+    }
+
+    #! Every action of the application starts at the data provider of a connection, which does not connect itself
+    connectionTests() {
+        MockImapDpServer server(binary(TestBody));
+        server.start();
+        on_exit server.wait();
+
+        ImapConnection conn({
+            "name": "test",
+            "desc": "test",
+            "url": server.getUrl(),
+            "opts": {"username": "user@test.com", "password": "secret"},
+        });
+        assertTrue(conn.hasDataProvider());
+        AbstractDataProvider prov = conn.getDataProvider();
+        assertEq("ImapClientDataProvider", prov.className());
+        on_exit cast<ImapClientDataProvider>(prov).getImapClient().disconnect();
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("IMAP");
+        assertEq(9, actions.size());
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            AbstractDataProvider p = prov.getChildProviderPath(action.path);
+            assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : p.supportsRequest(),
+                action.action);
+        }
+        assertEq((), server.getReceivedCommands(), "no command is sent for it");
+        assertEq((101, 102), prov.getChildProviderPath("/search").doRequest({
+            "mailbox": "INBOX",
+            "criteria": "UNSEEN",
+        }).uids);
+        assertNothing(server.getServerError());
+    }
+
+    #! Code that is restricted from the network and was lent a connection gets its data provider, but no other target
+    lentConnectionTests() {
+        ImapConnection conn({
+            "name": "test",
+            "desc": "test",
+            "url": "imap://127.0.0.1:1",
+            "opts": {"username": "user@test.com", "password": "secret"},
+        });
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.parse("string sub try_provider(object conn, *hash<auto> opts) {
+    try {
+        return conn.getDataProvider(opts).className();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+", "imap-lent-connection");
+        assertEq("ImapClientDataProvider", p.callFunction("try_provider", conn));
+        foreach hash<auto> opts in ({"url": "imap://127.0.0.1:2"}, {"username": "other"}, {"password": "other"}) {
+            assertRegex("^PERMISSION-DENIED: .*data provider option", p.callFunction("try_provider", conn, opts),
+                (keys opts)[0]);
         }
     }
 
