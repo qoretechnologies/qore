@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# the cloud clients that are loaded here find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ConnectionProvider
+%requires DataProvider
+%requires FsUtil
+%requires QUnit
+
+%exec-class ConnectionModuleTypeIdsTest
+
+#! No data provider type ID is assigned when a module that registers connection schemes is loaded (qore issue 10390)
+/** An application sets the start of the process-wide sequence of the type IDs after it has loaded its connection
+    modules, which is refused as soon as an ID has been assigned: a connection module creates no data type, and loads
+    no module that does, when it is loaded.
+*/
+class ConnectionModuleTypeIdsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConnectionModuleTypeIds", "1.0", \ARGV) {
+        addTestCase("connection modules assign no type ID", \modulesTest());
+        set_return_value(main());
+    }
+
+    modulesTest() {
+        # the modules of this repository that register schemes
+        string qlib = normalize_dir(get_script_dir()) + "/../../../../qlib";
+        list<string> modules = sort(select keys (map {$1: True}, ConnectionSchemeCache::SchemeMap.iterator()),
+            is_file(qlib + "/" + $1 + ".qm") || is_dir(qlib + "/" + $1));
+        assertTrue(modules.contains("RestClient"), "the list has the modules of the repository");
+
+        # the start of the sequence can be set again as long as no ID has been assigned
+        DataProviderTypeEntry::setEpheremalIdStart(-1);
+        foreach string mod in (modules) {
+            load_module(mod);
+            try {
+                DataProviderTypeEntry::setEpheremalIdStart(-1);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("loading the %s module assigns type IDs: %s: %s", mod, ex.err, ex.desc));
+            }
+        }
+
+        # the check sees the IDs of a module that creates data types when it is loaded
+        load_module("FtpPollerUtil");
+        assertThrows("TYPE-ID-ERROR", \DataProviderTypeEntry::setEpheremalIdStart(), -1);
+    }
+}
