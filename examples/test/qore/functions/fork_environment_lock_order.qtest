@@ -76,8 +76,14 @@ class ForkEnvironmentLockOrderTest inherits QUnit::Test {
         pipe.write.close();
         assertGt(0, pid, "fork() succeeded");
         string report;
-        while (*binary data = pipe.read.readBinary(4096)) {
-            report += data.toString();
+        try {
+            while (*binary data = pipe.read.readBinary(4096, 60s)) {
+                report += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
+            kill(pid, SIGKILL);
+            rethrow;
         }
         assertEq("child", report, "the child ran");
 

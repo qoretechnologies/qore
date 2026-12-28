@@ -286,7 +286,13 @@ if (Option::HAVE_FORK) {
     }
     p.write.close();
     # the child closes its end of the pipe when it exits: read to the end
-    results."fork-child" = p.read.read(-1) ?? "none";
+    try {
+        results."fork-child" = p.read.read(-1, 60s) ?? "none";
+    } catch (hash<ExceptionInfo> ex) {
+        # a child that hangs is ended, and the test fails instead of waiting for it
+        kill(pid, SIGKILL);
+        rethrow;
+    }
 %ifdef QoreDebug
     # reaped here; without the debug hook, it is reaped when this process ends
     results."fork-child-exit" = call_function("dbg_waitpid", pid);

@@ -181,7 +181,13 @@ if (!pid) {
     exit(0);
 }
 pipe.write.close();
-while (pipe.read.readBinary(4096)) {
+try {
+    while (pipe.read.readBinary(4096, 60s)) {
+    }
+} catch (hash<ExceptionInfo> ex) {
+    # a child that hangs is ended, and the test fails instead of waiting for it
+    kill(pid, SIGKILL);
+    rethrow;
 }
 ");
         assertEq(0, r.rc, r.output);

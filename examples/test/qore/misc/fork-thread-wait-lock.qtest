@@ -64,8 +64,14 @@ class ForkThreadWaitLockTest inherits QUnit::Test {
         assertGt(0, pid);
         string result;
         # the read ends when the child has exited and closed its end of the pipe
-        while (*binary data = pipe.read.readBinary(4096)) {
-            result += data.toString();
+        try {
+            while (*binary data = pipe.read.readBinary(4096, 60s)) {
+                result += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
+            kill(pid, SIGKILL);
+            rethrow;
         }
         assertEq("0", result, "the child read the file");
     }
