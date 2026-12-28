@@ -6314,7 +6314,7 @@ std::shared_ptr<qore_socket_private::DescriptorHold> qore_socket_private::Descri
     return std::shared_ptr<DescriptorHold>(new DescriptorHold(priv, priv.shared_fd), Deleter());
 }
 
-std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void()> wake) {
+std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void()> wake, bool open) {
     struct Registration {
         qore_socket_private& sock;
         std::shared_ptr<std::function<void()>> wake;
@@ -6335,7 +6335,7 @@ std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void
 
     auto hold = std::make_shared<Registration>(*this, std::move(wake));
     CloseLockHelper cl(*this);
-    if (sock != QORE_INVALID_SOCKET) {
+    if ((sock != QORE_INVALID_SOCKET) != open) {
         return nullptr;
     }
 #ifdef DEBUG

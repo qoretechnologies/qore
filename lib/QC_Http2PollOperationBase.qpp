@@ -921,7 +921,31 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     // Feed the data that the session has already before the registration can be seen: from then on the frame state is
     // used under op_lock only, and nothing follows the end of the stream.  Data that comes later is still in the
     // session when the I/O thread applies the registration.
+    //
+    // The transport takes the stream's data only as fast as the handler takes its messages: from here on, the stream
+    // credit of the data is granted by the frame state's hook as the messages are taken (and in advance for a message
+    // in progress, within the connection's budget).  The data buffered before was credited when it arrived, so it is
+    // fed before the hook is installed.
     ExceptionSink xsink;
+    if (session) {
+        size_t credited = session->setStreamCreditByHook(stream_id);
+        while (credited) {
+            SimpleRefHolder<BinaryNode> data(session->takeStreamData(stream_id, credited, &xsink, false));
+            xsink.clear();
+            if (!data || data->empty()) {
+                break;
+            }
+            credited -= std::min(credited, data->size());
+            frame_state->feedData(data->getPtr(), data->size());
+        }
+        frame_state->setConsumeHook(std::make_shared<HttpStreamConsumeHook<Http2Session, int32_t>>(
+            session->weak_from_this(), stream_id, sock->getIoIdentityHash(), session->getWebSocketAdvanceBudget()));
+        // the messages that wait for the handler are bounded too: their number, by the stream's window; the drain
+        // resumes the frame state when the handler has taken a message, which wakes the I/O thread
+        frame_state->setMessageBound(session->getSettings().initial_window_size
+            / WebSocketStreamFrameState::WaitingMessageCost,
+            std::make_shared<HttpStreamQueueRoomListener>(sock->getIoIdentityHash()));
+    }
     while (session) {
         bool credit_due;
         SimpleRefHolder<BinaryNode> data(session->takeStreamData(stream_id, 0, &xsink, true, &credit_due));
@@ -972,6 +996,11 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
 void Http2PollOperationPriv::setStreamWebSocketMessageLimit(int32_t stream_id, size_t size) {
     // Registrations move from the pending queue to the active map in continuePoll(), under these locks in order.
     AutoLocker op(op_lock);
+    // the connection's budget is twice the largest message limit of its streams (op_lock, then the session's lock,
+    // then the budget's, as in drainStreamQueues())
+    if (session) {
+        session->getWebSocketAdvanceBudget()->noteLimit(size ? size : WS_DEFAULT_MAX_FRAME_SIZE);
+    }
     AutoLocker pending(sq_lock);
     for (auto it = pending_stream_registrations.rbegin(); it != pending_stream_registrations.rend(); ++it) {
         if (it->first == stream_id && it->second.frame_state) {
@@ -1212,6 +1241,10 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
                 ++drain_count;
             }
         }
+        // a frame state whose decoding waited for the handler to take a message goes on if the queue has room
+        if (info.frame_state && info.frame_state->isPaused()) {
+            drain_count += info.frame_state->resume();
+        }
         const size_t max_value = !info.frame_state && info.queue->getMax() > 0 ? H2_QUEUE_VALUE_SIZE : 0;
         while (!full) {
             BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, max_value,
@@ -1322,6 +1355,14 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
             // connection) ends with an error, so its consumer cannot take the part it received for the complete
             // one.  The operation's session tells which it is, also when another thread has closed the
             // socket since the data was taken
+            // A WebSocket stream that the client ended while decoding waits for its handler to take a message keeps
+            // its registration: the frames that wait are decoded as the handler takes messages (above), with the
+            // bound on their number, and the end follows the last of them.  Those of a stream that was reset, or
+            // whose connection ended, are dropped with the registration (endStream())
+            if (info.frame_state && info.frame_state->isPaused() && sock->isOpen()
+                    && !qore_socket_object_private(sock).isHttp2StreamResetForAsyncPoll(stream_id)) {
+                continue;
+            }
             endStream(stream_id, info, sock->isOpen() ? "the stream was closed" : "the connection was closed");
             // Also mark as data-ready so the handler wakes up for the sentinel
             if (std::find(data_ready_streams.begin(), data_ready_streams.end(),

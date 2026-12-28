@@ -456,6 +456,15 @@ public:
         addRoomListenerImpl(b, listener);
     }
 
+    //! Returns true if the queue holds fewer than @p limit values; otherwise the room listeners are told when it does
+    //! (internal)
+    /** @since %Qore 3.0.1
+    */
+    DLLLOCAL static bool armRoomBelowImpl(QoreQueue* b, size_t limit);
+    DLLLOCAL bool armRoomBelow(size_t limit) {
+        return armRoomBelowImpl(b, limit);
+    }
+
     //! Removes a room listener (internal)
     /** @since %Qore 3.0
     */

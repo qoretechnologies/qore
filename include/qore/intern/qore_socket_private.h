@@ -2483,7 +2483,7 @@ struct qore_socket_private : public QoreReferenceCounter {
     };
 
     using CloseWakes = std::vector<std::shared_ptr<std::function<void()>>>;
-    //! Waits on a socket without a descriptor (e.g. during DNS resolution), protected by close_m.
+    //! Waits on a socket without a descriptor (e.g. during DNS resolution), or for no event; protected by close_m.
     CloseWakes generation_wakes;
 #ifdef DEBUG
     //! A single allocation failure in the registration of this socket's next generation wake.
@@ -2499,7 +2499,13 @@ struct qore_socket_private : public QoreReferenceCounter {
 
     //! Registers a one-shot wake for the next close if the socket still has no descriptor.
     //! Releasing the returned hold unregisters it.
-    DLLLOCAL std::shared_ptr<void> holdGenerationWake(std::function<void()> wake);
+    /** @param wake the function that the close runs
+        @param open if true, the wake is registered only if the socket has a descriptor instead; the hold does not keep
+        the descriptor open
+
+        @return the hold, or nullptr if the socket is not in the state given
+    */
+    DLLLOCAL std::shared_ptr<void> holdGenerationWake(std::function<void()> wake, bool open = false);
 
     //! the wakes that a close that gave the descriptor up while it was held runs once @ref close_m is released
     CloseWakes pending_close_wakes;

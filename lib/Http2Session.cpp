@@ -485,7 +485,7 @@ Http2Session::~Http2Session() {
     }
     // the credit deferred for streams still open when the session ends is settled with them (issue #5820)
     for (auto& i : deferred_stream_credit) {
-        qore_dbg_stream_credit_stats.settled.fetch_add(i.second, std::memory_order_relaxed);
+        qore_dbg_stream_credit_settled(i.second);
     }
 #endif
     // No io_uring cleanup needed here — PendingRead holds a weak_ptr<Http2Session>,
@@ -1518,6 +1518,229 @@ void qore_http_stream_wake_socket(const std::string& sock_hash) {
 }
 
 namespace {
+//! the wake-ups deferred on this thread (HttpStreamWakeDeferral)
+struct HttpStreamWakeDeferralState {
+    int depth = 0;
+    //! the socket of the outermost deferral, whose wake-ups are dropped, if any
+    const std::string* own_hash = nullptr;
+    //! set if the outermost deferral was made in a callback: every wake-up is dropped
+    bool in_callback = false;
+    std::vector<std::string> hashes;
+};
+thread_local HttpStreamWakeDeferralState http_stream_wake_deferral;
+}
+
+HttpStreamWakeDeferral::HttpStreamWakeDeferral(const std::string* own_hash, bool in_callback)
+        : outer(!http_stream_wake_deferral.depth) {
+    if (outer) {
+        http_stream_wake_deferral.own_hash = own_hash;
+        http_stream_wake_deferral.in_callback = in_callback;
+    }
+    ++http_stream_wake_deferral.depth;
+}
+
+HttpStreamWakeDeferral::~HttpStreamWakeDeferral() {
+    assert(http_stream_wake_deferral.depth > 0);
+    if (--http_stream_wake_deferral.depth || !outer) {
+        return;
+    }
+    std::vector<std::string> hashes;
+    hashes.swap(http_stream_wake_deferral.hashes);
+    http_stream_wake_deferral.own_hash = nullptr;
+    http_stream_wake_deferral.in_callback = false;
+    for (const std::string& h : hashes) {
+        try {
+            qore_http_stream_wake_socket(h);
+        } catch (...) {
+            // the credit is sent with the next event on the connection
+            assert(false);
+        }
+    }
+}
+
+bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
+    HttpStreamWakeDeferralState& st = http_stream_wake_deferral;
+    if (!st.depth) {
+        return false;
+    }
+    // the I/O thread sends the credit of its own socket itself when the deferral ends
+    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash) && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
+        st.hashes.push_back(sock_hash);
+    }
+    return true;
+}
+
+void HttpStreamAdvanceBudget::noteLimit(size_t limit) {
+    size_t b = limit > SIZE_MAX / 2 ? SIZE_MAX : limit * 2;
+    std::lock_guard<std::mutex> lg(m);
+    if (b > budget) {
+        budget = b;
+    }
+}
+
+void HttpStreamAdvanceBudget::addClient() {
+    std::lock_guard<std::mutex> lg(m);
+    in_progress.reserve(clients + 1);
+    ++clients;
+}
+
+bool HttpStreamAdvanceBudget::request(const std::shared_ptr<Client>& client, size_t bytes) {
+    std::lock_guard<std::mutex> lg(m);
+    // the messages in progress, in the order of their first request; the entries of clients that are gone are
+    // removed on the way (a client being destroyed gives its advance back with removeClient())
+    Entry* entry = nullptr;
+    bool oldest = false;
+    bool first = true;
+    for (auto i = in_progress.begin(); i != in_progress.end();) {
+        if (i->client == client.get()) {
+            entry = &*i;
+            oldest = first;
+            break;
+        }
+        if (i->ref.expired()) {
+            if (i->waiting) {
+                --waiting;
+            }
+            i = in_progress.erase(i);
+            continue;
+        }
+        first = false;
+        ++i;
+    }
+    if (!entry) {
+        // there is room for each client added (addClient()), so this does not allocate
+        assert(in_progress.size() < in_progress.capacity());
+        oldest = in_progress.empty();
+        in_progress.emplace_back(client.get(), client);
+        entry = &in_progress.back();
+    }
+    // the oldest message always advances, up to its message limit (the frame state refuses a larger message)
+    if (oldest || (advanced <= budget && bytes <= budget - advanced)) {
+        advanced += bytes;
+#ifdef DEBUG
+        qore_dbg_ws_advanced(static_cast<int64_t>(bytes));
+#endif
+        if (entry->waiting) {
+            entry->waiting = false;
+            --waiting;
+        }
+        return true;
+    }
+    if (!entry->waiting) {
+        entry->waiting = true;
+        ++waiting;
+    }
+    return false;
+}
+
+void HttpStreamAdvanceBudget::endMessage(const Client* client) {
+    bool ask;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        // the next oldest message may advance above the budget now
+        ask = removeLocked(client) && markWaitingLocked();
+    }
+    if (ask) {
+        retry();
+    }
+}
+
+void HttpStreamAdvanceBudget::release(size_t bytes) {
+    bool ask;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        assert(bytes <= advanced);
+#ifdef DEBUG
+        qore_dbg_ws_advanced(-static_cast<int64_t>(std::min(bytes, advanced)));
+#endif
+        advanced -= std::min(bytes, advanced);
+        ask = markWaitingLocked();
+    }
+    if (ask) {
+        retry();
+    }
+}
+
+void HttpStreamAdvanceBudget::endClient(const Client* client, size_t bytes) {
+    bool ask;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        assert(bytes <= advanced);
+#ifdef DEBUG
+        qore_dbg_ws_advanced(-static_cast<int64_t>(std::min(bytes, advanced)));
+#endif
+        advanced -= std::min(bytes, advanced);
+        removeLocked(client);
+        ask = markWaitingLocked();
+    }
+    if (ask) {
+        retry();
+    }
+}
+
+void HttpStreamAdvanceBudget::removeClient(const Client* client, size_t bytes) {
+    {
+        std::lock_guard<std::mutex> lg(m);
+        assert(clients);
+        --clients;
+    }
+    endClient(client, bytes);
+}
+
+bool HttpStreamAdvanceBudget::markWaitingLocked() {
+    if (!waiting) {
+        return false;
+    }
+    for (Entry& e : in_progress) {
+        if (e.waiting) {
+            e.ask = true;
+        }
+    }
+    return true;
+}
+
+bool HttpStreamAdvanceBudget::removeLocked(const Client* client) {
+    // the client is found by its address, as its weak reference has expired when it is being destroyed
+    bool first = true;
+    for (auto i = in_progress.begin(); i != in_progress.end(); ++i) {
+        if (i->client == client) {
+            if (i->waiting) {
+                --waiting;
+            }
+            in_progress.erase(i);
+            return first;
+        }
+        if (!i->ref.expired()) {
+            first = false;
+        }
+    }
+    return false;
+}
+
+void HttpStreamAdvanceBudget::retry() {
+    // one client at a time, without the lock: a client asked takes the lock again (request()); a client marked by
+    // another call meanwhile is asked by this loop or by that call's
+    while (true) {
+        std::shared_ptr<Client> c;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            for (Entry& e : in_progress) {
+                if (e.ask) {
+                    e.ask = false;
+                    if ((c = e.ref.lock())) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (!c) {
+            return;
+        }
+        c->retryAdvance();
+    }
+}
+
+namespace {
 //! the item data that QueueItemConsumeHook::measure() took on this thread, to be reported by consumed()
 thread_local std::vector<std::pair<std::shared_ptr<QoreConsumeHook>, size_t>> queue_item_credit;
 }
@@ -1594,6 +1817,36 @@ void Http2Session::setStreamCreditOnConsume(int32_t stream_id) {
     }
 }
 
+size_t Http2Session::setStreamCreditByHook(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    Http2StreamInfo* stream = getStream(stream_id);
+    if (!stream) {
+        return 0;
+    }
+    // the data received from now on has its stream credit deferred (onDataChunkRecvCallback()).  The data buffered
+    // that was credited when it arrived comes first: that which arrived before the deferral began; the stream credit
+    // of the rest is deferred (from the request of a WebSocket stream on), and the hook grants it
+    size_t held = stream->body.size();
+    size_t deferred = 0;
+    if (stream->credit_on_consume) {
+        auto i = deferred_stream_credit.find(stream_id);
+        if (i != deferred_stream_credit.end()) {
+            deferred = std::min(held, i->second);
+        }
+    }
+    stream->credit_on_consume = true;
+    stream->credit_by_hook = true;
+    return held - deferred;
+}
+
+std::shared_ptr<HttpStreamAdvanceBudget> Http2Session::getWebSocketAdvanceBudget() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (!ws_advance_budget) {
+        ws_advance_budget = std::make_shared<HttpStreamAdvanceBudget>(WS_DEFAULT_MAX_FRAME_SIZE);
+    }
+    return ws_advance_budget;
+}
+
 bool Http2Session::failStream(int32_t stream_id, const char* err, const std::string& desc) {
     std::lock_guard<std::recursive_mutex> lg(m);
     Http2StreamInfo* stream = getStream(stream_id);
@@ -1632,7 +1885,7 @@ size_t Http2Session::creditConsumedStreamData(int32_t stream_id, size_t len) {
         deferred_stream_credit.erase(i);
     }
 #ifdef DEBUG
-    qore_dbg_stream_credit_stats.credited.fetch_add(take, std::memory_order_relaxed);
+    qore_dbg_stream_credit_credited(take);
 #endif
     // a stream that has closed takes no stream credit; nghttp2 refuses it, which is not an error here
     if (session) {
@@ -2165,8 +2418,9 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
     it->second->body.erase(it->second->body.begin(), it->second->body.begin() + take);
     // a caller that hands the data to its consumer directly (not through a Channel or Queue with a consume hook)
     // has it consumed now: its deferred stream credit is granted (issue #5820); the I/O thread sends the update
-    if (credit_deferred && it->second->credit_on_consume && creditConsumedStreamData(stream_id, take)
-            && credit_due) {
+    // the data of a stream whose frame state's hook grants the credit is credited by the hook (setStreamCreditByHook())
+    if (credit_deferred && it->second->credit_on_consume && !it->second->credit_by_hook
+            && creditConsumedStreamData(stream_id, take) && credit_due) {
         *credit_due = true;
     }
     // the last data of a closed tunnel whose dispatch has returned: nothing needs its record any more (qore#7770);
@@ -3665,7 +3919,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
         auto dit = h2->deferred_stream_credit.find(stream_id);
         if (dit != h2->deferred_stream_credit.end()) {
 #ifdef DEBUG
-            qore_dbg_stream_credit_stats.settled.fetch_add(dit->second, std::memory_order_relaxed);
+            qore_dbg_stream_credit_settled(dit->second);
 #endif
             h2->deferred_stream_credit.erase(dit);
         }
@@ -4155,6 +4409,13 @@ int Http2Session::onHeaderCallback(nghttp2_session* session, const nghttp2_frame
         stream->connect_protocol = header_value;
         if (header_value == "websocket") {
             stream->stream_type = Http2StreamType::WebSocket;
+            // a server defers the stream credit of a WebSocket stream's data from its request on: the data that
+            // arrives before the handler registers the stream (while it waits for a handler thread, for example) is
+            // then bounded by the stream's window, and its credit is granted as the handler takes the messages made
+            // from it (setStreamCreditByHook()), or by the take of a consumer without a hook (takeStreamData())
+            if (h2->is_server) {
+                stream->credit_on_consume = true;
+            }
         }
         if (http2DebugEnabled()) {
             fprintf(stderr,

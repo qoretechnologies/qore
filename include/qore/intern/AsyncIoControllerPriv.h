@@ -3168,6 +3168,11 @@ private:
         std::unordered_map<uint64_t, QoreObject*> registered_sockets;
         //! Descriptorless waits on native sockets, indexed by operation ID (qore#7371).
         std::unordered_map<uint64_t, std::shared_ptr<void>> generation_holds;
+        //! The close wakes of operations that wait for no event of their open native socket, by operation ID
+        /** Such an operation waits only for a wake or a timer. Its wait does not register the descriptor, whose hold
+            would have the wake for a close that bypasses the controller (see holdOpenSocketWake()).
+        */
+        std::unordered_map<uint64_t, std::shared_ptr<void>> open_socket_holds;
         //! The hash each operation in @ref registered_sockets is registered under
         /** Recorded with the registration, because the object cannot be asked when the registration is removed: a
             deleted object has no private data, and without the hash the registration of its descriptor would stay
@@ -4528,6 +4533,19 @@ private:
     DLLLOCAL WaitRegistration updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
         ExceptionSink* xsink);
+
+    //! Has a close of the open native socket wake an operation that waits for no event of the socket
+    /** A close that bypasses the controller wakes an operation that waits for events through the hold of the registered
+        descriptor; one that waits only for a wake or a timer has a wake on the socket itself. The wake of the last
+        registration is released.
+
+        @return 0 for OK, -1 if memory could not be allocated
+    */
+    DLLLOCAL int holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
+        const std::string& sock_hash, ExceptionSink* xsink);
+
+    //! Returns the native socket that the object waits for, or nullptr if it has none (an EventNotifier, a File)
+    DLLLOCAL static struct qore_socket_private* getNativePollSocket(AbstractPollableIoObjectBase* pollable);
 
     //! Changes the event loop registration of the object for the operation; see updateEventLoopRegistration()
     DLLLOCAL void updateEventLoopRegistrationIntern(IoThreadContext& t, uint64_t op_id, int ev_flags,

@@ -61,6 +61,7 @@ constexpr int QUIC_MAX_RECV_BATCH = 16;
 // not loss-detected, so the peer's retransmission timer drives recovery then.
 #include "qore/intern/QuicPollTimeout.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreIoClassesOps.h"
@@ -3442,6 +3443,9 @@ void SocketQuicServerPollOperation::reportSessionClose(int64_t session_id, QuicS
 }
 
 QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) {
+    // the I/O thread writes what the sessions have to send at the end of the cycle: the stream credit that the
+    // consume hooks of the WebSocket frame states grant meanwhile needs no wake-up (HttpStreamWakeDeferral)
+    HttpStreamWakeDeferral wake_deferral(&sock->getIoIdentityHash());
     AutoLocker al(sock->priv->m);
 
     if (!sock->priv->socket->priv->isOpen()) {
@@ -3574,6 +3578,11 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                 for (auto& entry : sessions_) {
                     if (entry.second->hasPendingConnectStreamQueues()) {
                         entry.second->drainConnectStreamQueues();
+                    }
+                    // the WebSocket frame states whose decoding waited for the handler to take a message go on; their
+                    // stream credit is sent in the pass below
+                    if (entry.second->hasConnectStreamFrameStatesToResume()) {
+                        entry.second->resumeConnectStreamFrameStates();
                     }
                 }
 
