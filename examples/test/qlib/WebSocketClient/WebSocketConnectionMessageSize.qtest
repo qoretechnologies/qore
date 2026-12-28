@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+%requires WebSocketClient
+%requires WebSocketHandler
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketConnectionMessageSizeTest
+
+const Limit = 2048;
+
+class TestWsObserver inherits DataProvider::Observer {
+    public {
+        Queue data_q();
+        Queue closed_q();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_WS_DATA) {
+            data_q.push(data_.data);
+        } else if (event_id == EVENT_WS_CLOSED) {
+            closed_q.push(data_);
+        }
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {}
+    gotMessage(string msg) {
+        send(msg);
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    constructor() : WebSocketHandler(NOTHING, {"max_message_size": 0}) {}
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+public class WebSocketConnectionMessageSizeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int ws_port;
+        int wss_port;
+    }
+
+    constructor() : QUnit::Test("WebSocketConnectionMessageSizeTest", "1.0", \ARGV) {
+        addTestCase("connection scheme and option validation", \optionValidationTest());
+        addTestCase("ws connection max_message_size boundary and post-refusal state", \wsBoundaryTest());
+        addTestCase("wss connection max_message_size boundary and post-refusal state", \wssBoundaryTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer();
+        server.setDefaultHandler("default", new EchoHandler());
+        ws_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "http_version": "1.1",
+        }).port;
+        wss_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "http_version": "1.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    optionValidationTest() {
+        hash<ConnectionSchemeInfo> scheme = WebSocketConnectionObject::ConnectionScheme;
+        assertTrue(scheme.options.hasKey("max_message_size"), "ConnectionScheme exposes max_message_size");
+        assertEq("int", scheme.options.max_message_size.type, "max_message_size type is int");
+        assertEq(0, scheme.options.max_message_size.default_value, "max_message_size default is 0");
+
+        # Zero (default) is accepted
+        WebSocketConnectionObject conn_zero("ws-zero", "test", sprintf("ws://127.0.0.1:%d/", ws_port), {}, {
+            "max_message_size": 0,
+        });
+        assertEq(0, conn_zero.opts.max_message_size);
+
+        # Negative values are rejected by both constructor overloads
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new WebSocketConnectionObject("ws-neg", "test", sprintf("ws://127.0.0.1:%d/", ws_port), {}, {
+                "max_message_size": -1,
+            });
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new WebSocketConnectionObject({
+                "name": "ws-neg-cfg",
+                "desc": "test",
+                "url": sprintf("ws://127.0.0.1:%d/", ws_port),
+                "opts": {
+                    "max_message_size": -10,
+                },
+            });
+        });
+        # Invalid type is rejected
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new WebSocketConnectionObject("ws-bad-type", "test", sprintf("ws://127.0.0.1:%d/", ws_port), {}, {
+                "max_message_size": "invalid",
+            });
+        });
+    }
+
+    wsBoundaryTest() {
+        runBoundaryTest("ws", sprintf("ws://127.0.0.1:%d/", ws_port), {
+            "max_message_size": Limit,
+        });
+    }
+
+    wssBoundaryTest() {
+        runBoundaryTest("wss", sprintf("wss://127.0.0.1:%d/", wss_port), {
+            "max_message_size": Limit,
+            "ssl_verify_cert": False,
+        });
+    }
+
+    private runBoundaryTest(string label, string url, hash<auto> opts) {
+        WebSocketConnectionObject conn("ws-" + label, "test", url, {}, opts);
+        WebSocketClientWithSerialization client = cast<WebSocketClientWithSerialization>(conn.get(False));
+        on_exit {
+            if (client) {
+                delete client;
+            }
+        }
+
+        TestWsObserver obs();
+        client.registerObserver(obs);
+        client.observersReady();
+
+        # Exact limit succeeds
+        string at_limit = strmul("a", Limit);
+        client.send(at_limit);
+        assertEq(at_limit, obs.data_q.get(15s), label + ": message at max_message_size succeeds");
+
+        # One byte over limit is refused with 1009 (WSCC_MessageTooBig)
+        client.send(at_limit + "b");
+        hash<auto> close_ev = obs.closed_q.get(15s);
+        assertEq(WSCC_MessageTooBig, close_ev.close_code, label + ": close event has code 1009");
+        assertEq(WSCC_MessageTooBig, client.getCloseCode(), label + ": close code is 1009");
+        assertFalse(client.isOpen(), label + ": client is closed after refusal");
+
+        delete client;
+
+        # The connection object remains usable for a new client after a refusal
+        WebSocketClientWithSerialization client2 = cast<WebSocketClientWithSerialization>(conn.get(False));
+        on_exit delete client2;
+        TestWsObserver obs2();
+        client2.registerObserver(obs2);
+        client2.observersReady();
+        client2.send("hello");
+        assertEq("hello", obs2.data_q.get(15s), label + ": fresh client from connection works after refusal");
+    }
+}

@@ -8965,6 +8965,15 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                         "AsyncSocketIoController, and False is ignored",
                     "default_value": True,
                 },
+                "max_message_size": <ConnectionOptionInfo>{
+                    "display_name": "Maximum message size",
+                    "short_desc": "Maximum incoming WebSocket message size in bytes",
+                    "type": "int",
+                    "desc": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also "
+                        "applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the "
+                        "built-in 16 MiB frame limit and the extension's decompression limit",
+                    "default_value": 0,
+                },
             },
         });
     }
@@ -8984,6 +8993,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             : AbstractConnectionWithInfo(name, description, url, attributes, options) {
         # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkMaxMessageSizeOption();
     }
 
     #! creates the WebSocketConnectionObject connection object
@@ -9007,6 +9017,15 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
         # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkMaxMessageSizeOption();
+    }
+
+    #! Validates the \c max_message_size connection option
+    private checkMaxMessageSizeOption() {
+        if (exists opts.max_message_size && opts.max_message_size < 0) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: max_message_size option must not be negative; "
+                "got %d", name, opts.max_message_size);
+        }
     }
 
     #! returns \c "ws"
