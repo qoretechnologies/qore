@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module LemlistRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Lemlist REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -84,6 +84,9 @@ printf("Campaigns: %Y\n", result.body);
     @endcode
 
     @section lemlistrestclientrelnotes Release Notes
+
+    @subsection lemlistrestclientv1_2 LemlistRestClient v1.2
+    - a \c lemlist connection returns the data provider for Lemlist
 
     @subsection lemlistrestclientv1_1 LemlistRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -350,6 +353,18 @@ public class LemlistRestConnection inherits RestClient::RestConnection {
     #! Returns the app name for this connection
     *string getAppName() {
         return "Lemlist";
+    }
+
+    #! returns a data provider object for this connection
+    /** @param constructor_options any additional constructor options for the data provider
+
+        @return a \c LemlistDataProvider object for this connection
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # to avoid circular dependencies, this object loads the LemlistDataProvider module and creates the data
+        # provider object dynamically
+        load_module("LemlistDataProvider");
+        return create_object("LemlistDataProvider::LemlistDataProvider", getAsync());
     }
 
     #! Returns connection options with apikey translated to username/password for HTTP Basic Auth

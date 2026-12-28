@@ -456,6 +456,23 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         assertTrue(conn.hasDataProvider());
         assertEq("Lemlist", conn.getAppName());
         assertEq("lemlist", conn.getType());
+
+        # every action of the application starts at the data provider of the connection
+        AbstractDataProvider prov = conn.getDataProvider();
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
+            LemlistDataProvider::AppName);
+        assertEq(29, actions.size());
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            AbstractDataProvider p = prov.getChildProviderPath(action.path);
+            assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : (action.action_code == DPAT_API
+                ? p.supportsRequest() : p.supportsRead()), action.action);
+        }
+        # the paths of the generic data provider, which the connection returned before, are accepted and not offered
+        assertFalse(inlist("get", prov.getChildProviderNames()));
+        foreach string name in ("call", "delete", "get", "head", "options", "patch", "post", "put") {
+            assertEq(name, prov.getChildProviderEx(name).getName());
+        }
+        assertNothing(prov.getChildProvider("other"));
     }
 
     #! Requests against a local server

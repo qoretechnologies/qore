@@ -111,6 +111,9 @@ public class LemlistDataProvider inherits LemlistDataProviderBase {
         if (cls) {
             return cls.newObject(rest);
         }
+        # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
+        load_module("RestClientDataProvider");
+        return create_object("RestClientDataProvider::RestClientDataProvider", rest).getChildProvider(name);
     }
 
     #! Returns static provider info
