@@ -319,9 +319,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "new-file": ("poll_interval", "path", "recursive", "max_tracked_entries"),
                 "new-folder": ("poll_interval", "path", "recursive", "max_tracked_entries"),
             },
-            "Filesystem": {
-                "file-received": ("mask", "poll_interval", "regex", "reopt", "minage", "sort_desc", "sort_type"),
-            },
             "FreshBooks": {
                 "client-created": ("account_id", "poll_interval"),
                 "estimate-created": ("account_id", "poll_interval"),

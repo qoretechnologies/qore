@@ -60,6 +60,15 @@ class ActionRequestFieldsCheck {
             "bfl": "api.bfl.ai",
         };
 
+        #! Values for options of triggers that accept only some values without giving a list of them
+        /** A refused value would hide the effect of all other options of the trigger
+        */
+        const TriggerValues = {
+            "Filesystem": {
+                "file-received": {"sort_type": ("name", "date")},
+            },
+        };
+
         #! The logins of schemes that take them from the address
         const Logins = {
             "imap": "test:test@",
@@ -316,7 +325,7 @@ class ActionRequestFieldsCheck {
     private static AbstractDataProvider getTrigger(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials, hash<auto> values) {
         DataProviderDataContextHelper dch(values);
-        AbstractDataProvider prov = getProvider(app, action, credentials);
+        AbstractDataProvider prov = getProvider(app, action, credentials, values);
         if (StartedTriggers{app.name} && prov instanceof DelayedObservable) {
             try {
                 cast<DelayedObservable>(prov).observersReady();
@@ -332,7 +341,10 @@ class ActionRequestFieldsCheck {
 
     #! Returns a description of the data provider of a trigger with all its members, line by line
     /** The members are read without the sandbox, which hides them.  An error describes a trigger, too: the text says
-        which value is refused
+        which value is refused.
+
+        So the check shows that the value of an option reaches the data provider, not that the trigger uses it for
+        the right thing; the test of the module has to show this
     */
     private hash<string, bool> describeTrigger(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             list<string> credentials, hash<auto> values) {
@@ -361,7 +373,7 @@ class ActionRequestFieldsCheck {
         hash<string, list<auto>> values = {};
         foreach hash<auto> i in (action.options.pairIterator()) {
             if (!inlist(i.key, path_options)) {
-                values{i.key} = getTriggerValues(i.key, i.value);
+                values{i.key} = TriggerValues{app.name}{action.action}{i.key} ?? getTriggerValues(i.key, i.value);
             }
         }
         hash<auto> form = {};
@@ -434,11 +446,26 @@ class ActionRequestFieldsCheck {
         return getRecordResult(app, action, credentials, prov);
     }
 
+    #! Returns the values of a form that a connection gets to make the data provider of a trigger with a subtype
+    /** An application passes the values of the options that both the form and the subtype of the connection have; all
+        other triggers read their options from the context when they are made
+    */
+    private static *hash<auto> getSubtypeOptions(AbstractConnection conn, hash<DataProviderActionInfo> action,
+            *hash<auto> values) {
+        if (action.action_code != DPAT_EVENT || !action.subtype) {
+            return NOTHING;
+        }
+        *hash<auto> known = conn.getDataProviderSubtypes(){action.subtype};
+        return map {$1.key: $1.value}, values.pairIterator(), known.hasKey($1.key) && action.options.hasKey($1.key);
+    }
+
     #! Creates the data provider of the action as an application does it
     /** The connection must have the type that the application is registered with, and a data provider
+
+        @param values the values of the form, only for a trigger
     */
     private static AbstractDataProvider getProvider(hash<DataProviderAppInfo> app,
-            hash<DataProviderActionInfo> action, list<string> credentials) {
+            hash<DataProviderActionInfo> action, list<string> credentials, *hash<auto> values) {
         AbstractDataProvider prov;
         if (app.scheme) {
             AbstractConnection conn = createConnection(app.scheme, credentials);
@@ -449,7 +476,7 @@ class ActionRequestFieldsCheck {
             if (!conn.hasDataProvider()) {
                 throw "NO-DATA-PROVIDER", sprintf("connections of type %y have no data provider", conn.getType());
             }
-            prov = conn.getDataProvider(action.subtype);
+            prov = conn.getDataProvider(action.subtype, getSubtypeOptions(conn, action, values));
         } else {
             if (action.cls_mod) {
                 load_module(action.cls_mod);
