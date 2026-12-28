@@ -1564,7 +1564,7 @@ class PipelineQueue {
                 }
 
                 if (do_flush) {
-                    if (!queue_abort && !shared.abort_flag) {
+                    if (!flushAborted()) {
                         flushIntern(True);
                     }
                     do_flush = False;
@@ -1847,6 +1847,11 @@ class PipelineQueue {
         batch_count = 0;
     }
 
+    #! A different queue can fail while a processor runs without the pipeline lock
+    private bool flushAborted() {
+        return queue_abort || shared.abort_flag;
+    }
+
     #! Flushes the elements of the queue
     /** @param unlocked @ref True if the processors are flushed without the pipeline lock (in the queue's thread, so
         that the queues flush at the same time, qore#9476), @ref False if the lock is kept (a synchronous pipeline
@@ -1870,6 +1875,10 @@ class PipelineQueue {
 
         try {
             for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
+                # The previous processor has returned and the queue holds the lock again.
+                if (flushAborted()) {
+                    break;
+                }
                 # the flushed records, after the processors that follow the flushed element
                 softlist<auto> data_recs;
                 {
@@ -1914,6 +1923,10 @@ class PipelineQueue {
                         flush_results);
                     # iterate subsequent processor elements in the queue
                     for (int i = elem_index + 1; i < proc_count; ++i) {
+                        # Check once per downstream processor, outside the per-record loop.
+                        if (flushAborted()) {
+                            break;
+                        }
                         softlist<auto> new_recs;
                         AbstractDataProcessor elem2 = cast<AbstractDataProcessor>(elems[i]);
                         error_elem = i;
@@ -1947,7 +1960,7 @@ class PipelineQueue {
                     error_elem = -1;
 
                     # Invoke output callback for terminal flushed output records
-                    if (output_callback && proc_count == elem_count && data_recs) {
+                    if (output_callback && proc_count == elem_count && data_recs && !flushAborted()) {
                         emitOutputRecords(data_recs);
                     }
                 }
@@ -1961,7 +1974,7 @@ class PipelineQueue {
 
                 # submit the flushed records to the child queues; the pipeline can have been stopped while the
                 # processors ran without the lock, and the records are then dropped, as the records in the queues are
-                if (proc_count < elem_count && data_recs && !queue_stop && !queue_abort) {
+                if (proc_count < elem_count && data_recs && !queue_stop && !flushAborted()) {
                     list<auto> children = elems[proc_count];
                     try {
                         foreach auto data_elem in (data_recs) {
@@ -1972,7 +1985,7 @@ class PipelineQueue {
                         # queue (or abort()): they are dropped, and the refusal is not an error of its own (qore#9477); the
                         # flush of the queue's later processors ends, as their records would be refused too; the
                         # pipeline's abort flag is checked as in runIntern()
-                        if (ex.err != "PIPELINE-SUBMISSION-ABORTED" || !(queue_abort || shared.abort_flag)) {
+                        if (ex.err != "PIPELINE-SUBMISSION-ABORTED" || !flushAborted()) {
                             rethrow;
                         }
                         break;
@@ -1980,7 +1993,7 @@ class PipelineQueue {
                 }
             }
 
-            if (proc_count < elem_count) {
+            if (proc_count < elem_count && !flushAborted()) {
                 # the last element is the list of child queues: propagate the flush to them
                 # Signal each child queue to flush in its own worker thread, ensuring
                 # thread-affine resources (e.g. OutputStreamWrapper) are accessed from the
@@ -2869,6 +2882,15 @@ public class PipelineMetricsCollector {
     end when waitDone() or abort() ends the run, so that a pipeline that is not processing data, also one in a global
     variable, does not keep the program from ending, which waits for its threads before it releases its global
     variables.  A run that is not ended keeps its threads until the pipeline is destroyed.
+
+    On success, waitDone() flushes each processor. After a processing error or abort(), the pipeline stops starting
+    new flushes and calls @ref AbstractDataProcessor::discardPending() "discardPending()" on each processor once
+    the workers have stopped. A flush already in progress can finish. Processors that buffer output must implement
+    @ref AbstractDataProcessor::discardPendingImpl() "discardPendingImpl()" to clear it before the next run.
+
+    The pipeline cannot take back blocks a writer has already sent. Those writes stand unless the transaction
+    containing them is rolled back. For example, if a writer sends blocks of 1,000 records and processing fails on
+    record 2,501, the writer discards the 500 pending records. The first 2,000 have already been sent.
 
     @note Pipeline data can be of any type
 */

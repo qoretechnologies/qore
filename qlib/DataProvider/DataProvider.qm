@@ -2517,7 +2517,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" that fails or is aborted no longer flushes its
       processors: what a processor still holds is discarded with the new method
       @ref DataProvider::AbstractDataProcessor::discardPending() "AbstractDataProcessor::discardPending()", which calls
-      @ref DataProvider::AbstractDataProcessor::discardPendingImpl() "discardPendingImpl()".  The abort of a pipeline
+      @ref DataProvider::AbstractDataProcessor::discardPendingImpl() "discardPendingImpl()". The pipeline cannot take
+      back blocks already sent by a writer. Those writes stand unless their transaction is rolled back.
+      The abort of a pipeline
       that processes its data synchronously returns; it waited without end if a processor needed a flush
       (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
     - the rollback of a failed module load removes what the module registered for an application and its actions, and

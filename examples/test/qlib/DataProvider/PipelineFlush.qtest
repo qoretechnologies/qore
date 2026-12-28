@@ -1,0 +1,338 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the queues of a pipeline process their records in threads of their own at the same time
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%exec-class PipelineFlushTest
+
+# A timeout is a failed rendezvous, never the signal to proceed.
+sub receive(Queue q) {
+    if (!q.get(20s)) {
+        throw "RENDEZVOUS-TIMEOUT", "missing signal";
+    }
+}
+
+class FlushStep inherits AbstractDataProcessor {
+    public {
+        int calls = 0;
+        int seen = 0;
+        bool bulk = False;
+        int discarded = 0;
+        *code on_record;
+        *code on_flush;
+    }
+
+    private submitImpl(code enqueue, auto rec) {
+        ++seen;
+        if (on_record) {
+            on_record(rec);
+        }
+        enqueue(rec);
+    }
+
+    private flushImpl(code enqueue) {
+        ++calls;
+        if (on_flush) {
+            on_flush(enqueue);
+        }
+    }
+
+    private discardPendingImpl() {
+        ++discarded;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return bulk;
+    }
+}
+
+# A writer that sends full blocks immediately and only sends a short block on a successful flush.
+class BlockWriter inherits AbstractDataProcessor {
+    public {
+        list<int> pending = ();
+        list<int> written = ();
+        int calls = 0;
+        int dropped = 0;
+        Queue ready();
+    }
+
+    private submitImpl(code enqueue, auto rec) {
+        push pending, rec.id;
+        if (pending.size() == 1000) {
+            written += pending;
+            pending = ();
+        }
+        if (rec.id == 1) {
+            ready.push(True);
+        }
+    }
+
+    private *list<auto> flushRecordsImpl() {
+        ++calls;
+        written += pending;
+        pending = ();
+        return NOTHING;
+    }
+
+    private discardPendingImpl() {
+        dropped += pending.size();
+        pending = ();
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+public class PipelineFlushTest inherits QUnit::Test {
+    constructor() : Test("PipelineFlush", "1.0") {
+        foreach bool sync in ((False, True)) {
+            string mode = sprintf(" (synchronous %y)", sync);
+            foreach string scenario in (("parent", "branch", "flush", "success")) {
+                addTestCase("fan-out and independent writer: " + scenario + mode, \fanout(), (sync, scenario));
+            }
+            addTestCase("first flush fails" + mode, \flushError(), (sync, False));
+            addTestCase("flushed record fails" + mode, \flushError(), (sync, True));
+            addTestCase("record callback fails" + mode, \callbackError(), (sync, False));
+            addTestCase("bulk callback fails" + mode, \callbackError(), (sync, True));
+            addTestCase("error on the last record and reuse" + mode, \late(), (sync, 3, 3));
+            addTestCase("error before the last record" + mode, \late(), (sync, 3, 4));
+            addTestCase("sent blocks survive an error" + mode, \late(), (sync, 2501, 2600));
+            addTestCase("abort with a pending record" + mode, \abortPending(), (sync,));
+            addTestCase("a sibling fails during flush" + mode, \duringFlush(), (sync, False));
+            addTestCase("a child fails during its parent's flush" + mode, \duringFlush(), (sync, True));
+        }
+        set_return_value(main());
+    }
+
+    private failed(DataProviderPipeline p) {
+        try {
+            p.waitDone();
+            fail("expected a pipeline failure");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PIPELINE-FAILED", ex.err);
+            assertEq(("FIRST",), map $1.err, ex.arg);
+        }
+    }
+
+    late(bool sync, int bad, int total) {
+        Queue submitted();
+        FlushStep step();
+        step.on_record = sub (auto rec) {
+            if (rec.id == bad) {
+                if (!sync && total == bad + 1) {
+                    receive(submitted);
+                }
+                throw "FIRST", "bad record";
+            }
+        };
+        BlockWriter writer();
+        DataProviderPipeline p(<PipelineOptionInfo>{"name": "blocks", "synchronous": sync});
+        p.append(step);
+        p.append(writer);
+        for (int i = 1; i <= total; ++i) {
+            try {
+                p.submit({"id": i});
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(True, i > bad);
+                assertEq("PIPELINE-SUBMISSION-ABORTED", ex.err);
+                break;
+            }
+        }
+        submitted.push(True);
+        failed(p);
+        int sent = bad == 2501 ? 2000 : 0;
+        assertEq(sent, writer.written.size());
+        assertEq(bad - 1 - sent, writer.dropped);
+        assertEq(0, writer.calls);
+        assertEq(0, step.calls);
+        p.reset();
+        p.submit({"id": 9000});
+        p.waitDone();
+        assertEq(1, step.calls);
+        assertEq(1, writer.calls);
+        assertEq(sent + 1, writer.written.size());
+        assertEq(9000, writer.written.last());
+    }
+
+    abortPending(bool sync) {
+        DataProviderPipeline p(<PipelineOptionInfo>{"name": "abort", "synchronous": sync});
+        BlockWriter writer();
+        p.append(writer);
+        p.submit({"id": 1});
+        receive(writer.ready);
+        p.abort();
+        assertEq(1, writer.dropped);
+        assertEq(0, writer.calls);
+        assertEq(0, writer.written.size());
+    }
+
+    # Fan-out always uses workers. The error log runs after the abort flag has been set.
+    duringFlush(bool sync, bool parent) {
+        Queue started();
+        Queue reported();
+        DataProviderPipeline p(<PipelineOptionInfo>{
+            "name": "overlap", "synchronous": sync,
+            "error_log": sub (string fmt, ...) { reported.push(True); },
+        });
+        FlushStep held();
+        held.on_flush = sub (code enqueue) {
+            started.push(True);
+            receive(reported);
+            enqueue({"id": 2});
+        };
+        FlushStep later();
+        FlushStep bad();
+        code raise = sub (auto arg) {
+            receive(started);
+            throw "FIRST", "branch error";
+        };
+        int a = parent ? 0 : p.appendQueue(0);
+        # A parent waits for all submitted records before starting its flush. Send the
+        # trigger from an earlier flush so the child can fail during the next one.
+        if (parent) {
+            FlushStep trigger();
+            trigger.on_flush = sub (code enqueue) { enqueue({"id": 3}); };
+            p.append(a, trigger);
+        }
+        p.append(a, held);
+        p.append(a, later);
+        int b = p.appendQueue(0);
+        if (parent) {
+            bad.on_record = sub (auto rec) {
+                if (rec.id == 3) {
+                    raise(rec);
+                }
+            };
+        } else {
+            bad.on_flush = raise;
+        }
+        p.append(b, bad);
+        p.submit({"id": 1});
+        failed(p);
+        assertEq(1, held.calls);
+        assertEq(parent ? 2 : 1, later.seen);
+        assertEq(0, later.calls);
+        assertEq(1, later.discarded);
+    }
+
+    # Keep a second pipeline open with a pending write while the first one fails.
+    fanout(bool sync, string scenario) {
+        DataProviderPipeline other(<PipelineOptionInfo>{"name": "other", "synchronous": sync});
+        BlockWriter writer();
+        other.append(writer);
+        other.submit({"id": 1});
+        receive(writer.ready);
+        DataProviderPipeline p(<PipelineOptionInfo>{"name": "tree", "synchronous": sync});
+        FlushStep root();
+        FlushStep left();
+        FlushStep right();
+        code raise = sub (auto arg) { throw "FIRST", "tree failure"; };
+        switch (scenario) {
+            case "parent": root.on_record = raise; break;
+            case "branch": left.on_record = raise; break;
+            case "flush": root.on_flush = raise; break;
+        }
+        p.append(root);
+        p.append(p.appendQueue(0), left);
+        p.append(p.appendQueue(0), right);
+        p.submit({"id": 1});
+        if (scenario == "success") {
+            p.waitDone();
+            assertEq(1, root.calls);
+            assertEq(1, left.calls);
+            assertEq(1, right.calls);
+        } else {
+            failed(p);
+            assertEq(scenario == "flush" ? 1 : 0, root.calls);
+            assertEq(0, left.calls);
+            assertEq(0, right.calls);
+            assertEq(1, left.discarded);
+            assertEq(1, right.discarded);
+        }
+        other.waitDone();
+        assertEq((1,), writer.written);
+        assertEq(1, writer.calls);
+    }
+
+    # The first processor either throws directly or emits a record that the next one rejects.
+    flushError(bool sync, bool emit) {
+        DataProviderPipeline p(<PipelineOptionInfo>{"name": "flush", "synchronous": sync});
+        FlushStep first();
+        first.on_flush = sub (code enqueue) {
+            if (!emit) {
+                throw "FIRST", "flush failed";
+            }
+            enqueue({"id": 2});
+        };
+        FlushStep second();
+        second.on_record = sub (auto rec) {
+            if (rec.id == 2) {
+                throw "FIRST", "flushed record failed";
+            }
+        };
+        BlockWriter writer();
+        p.append(first);
+        p.append(second);
+        p.append(writer);
+        p.submit({"id": 1});
+        failed(p);
+        assertEq(1, first.calls);
+        assertEq(emit ? 2 : 1, second.seen);
+        assertEq(0, second.calls);
+        assertEq(0, writer.calls);
+        assertEq(1, writer.dropped);
+    }
+
+    callbackError(bool sync, bool bulk) {
+        list<int> ids = ();
+        DataProviderPipeline p(<PipelineOptionInfo>{
+            "name": "callback", "synchronous": sync,
+            "output_callback": sub (auto rec) {
+                push ids, rec.id;
+                if (rec.id == 2) {
+                    throw "FIRST", "callback failed";
+                }
+            },
+        });
+        FlushStep step();
+        step.bulk = bulk;
+        p.append(step);
+        if (bulk) {
+            p.submit({"id": (1, 2, 3)});
+        } else {
+            p.submit({"id": 1});
+            p.submit({"id": 2});
+        }
+        failed(p);
+        assertEq(bulk ? 1 : 2, step.seen);
+        assertEq((1, 2), ids);
+        assertEq(0, step.calls);
+        assertEq(1, step.discarded);
+    }
+}
