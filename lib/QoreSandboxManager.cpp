@@ -11602,7 +11602,8 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
             // a lock that another thread holds: the publication waits for none (qore#6945), or for none of private
             // data (qore#9880)
             xsink->raiseException("SANDBOX-REGISTRATION-BUSY", "cannot %s: busy: %s; the publication waits for no "
-                "lock of internal data, nothing was marked as shared, and it can be made again once the lock is released", what,
+                "lock of internal data, nothing was marked as shared, and it can be made again once the lock is "
+                "released", what,
                 desc.c_str());
             return;
         case 8:
