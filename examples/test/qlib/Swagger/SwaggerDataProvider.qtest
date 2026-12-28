@@ -37,11 +37,23 @@ class RateLimitHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Answers with the message body that it got
+class EchoHandler inherits AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, make_json({
+            "method": hdr.method,
+            "type": hdr."content-type",
+            "hex": (body.typeCode() == NT_STRING ? binary(body) : body ?? binary()).toHex(),
+        }), {"Content-Type": MimeTypeJson});
+    }
+}
+
 public class SwaggerDataProviderTest inherits QUnit::Test {
     constructor() : Test("SwaggerDataProviderTest", "1.0") {
         addTestCase("compat test", \compatTest());
         addTestCase("swagger data provider test", \testSwaggerDataProvider());
         addTestCase("error arg preservation test", \errorArgPreservationTest());
+        addTestCase("raw message body", \rawBodyTest());
         set_return_value(main());
     }
 
@@ -144,6 +156,48 @@ public class SwaggerDataProviderTest inherits QUnit::Test {
             # replaced with the empty local "info" hash)
             assertEq(429, ex.arg.status_code ?? ex.arg."response-code");
             assertRegex("429", ex.desc);
+        }
+    }
+
+    #! A file is sent as it is, with the content type of the operation
+    rawBodyTest() {
+        HttpServer http(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_exit http.stop();
+        EchoHandler handler();
+        http.setDefaultHandler("echo", handler);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        TmpFile file("swagger-data-provider-test-", "yaml");
+        file.file.write(make_yaml({
+            "swagger": "2.0",
+            "info": {"title": "test", "version": "1.0"},
+            "paths": {
+                "/documents/{id}": {
+                    "put": {
+                        "consumes": ("application/pdf",),
+                        "produces": (MimeTypeJson,),
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "type": "string"},
+                            {
+                                "name": "content",
+                                "in": "body",
+                                "required": True,
+                                "schema": {"type": "string", "format": "binary"},
+                            },
+                        ),
+                        "responses": {"200": {"description": "done", "schema": {"type": "object"}}},
+                    },
+                },
+            },
+        }));
+        SwaggerDataProvider provider({
+            "schema": file.path,
+            "url": sprintf("http://127.0.0.1:%d", port),
+        });
+        AbstractDataProvider dp = provider.getChildProviderPath("documents/{id}/PUT");
+        foreach binary content in (<255044462d00ff>, binary()) {
+            hash<auto> response = dp.doRequest({"body": content}, {"path_vars": {"id": "1"}}).body;
+            assertEq({"method": "PUT", "type": "application/pdf", "hex": content.toHex()}, response);
         }
     }
 
