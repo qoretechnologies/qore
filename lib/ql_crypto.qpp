@@ -759,8 +759,8 @@ const DigestMap = qore(init_digest_map_hash());
     @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library, so cipher names not included as keys
     in this hash may also be recognized as aliases for known ciphers
 
-    @note The keys are names of the OpenSSL library in lower case; \c "aes128", \c "aes192" and \c "aes256" describe the
-    CBC mode here, but are short names for the GCM mode in the encryption functions (see @ref cipher_names)
+    @note The keys are the short names of %Qore and one name of the OpenSSL library in lower case for each cipher (see
+    @ref cipher_names)
 
     @since %Qore 1.4
 */
@@ -852,9 +852,9 @@ binary decrypted = decrypt_to_binary("chacha20-poly1305", encrypted, key, nonce,
     |\c "desede3", \c "desede3-cfb", \c "desede3-ofb"|three-key triple DES in CBC, CFB and OFB mode|unknown
 
     @ref Qore::get_cipher_info() "get_cipher_info()" returns the information about the algorithm that the functions use
-    for a name.  The keys of @ref Qore::CipherMap "CipherMap" and of the result of
-    @ref Qore::get_crypto_info() "get_crypto_info()" are names of OpenSSL in lower case: their entry \c "aes256"
-    describes AES-256 in CBC mode, and those of \c "aes128" and \c "aes192" the CBC mode as well.
+    for a name.  @ref Qore::CipherMap "CipherMap" and the result of @ref Qore::get_crypto_info() "get_crypto_info()"
+    have the same information for each algorithm under one of its OpenSSL names in lower case, and under the short
+    names.
 
     @section encryption_streams Encryption in Streams
 
@@ -3652,9 +3652,8 @@ hash<auto> h = get_crypto_info();
     - \c aead: @ref True if the algorithm has authentication: it accepts AAD, makes a tag (MAC) when data is encrypted
       and requires the tag to decrypt the data (see @ref authenticated_encryption); @ref False if it takes neither
 
-    @note The keys are names of the OpenSSL library in lower case; \c "aes128", \c "aes192" and \c "aes256" describe the
-    CBC mode here, but are short names for the GCM mode in the encryption functions: use
-    @ref Qore::get_cipher_info() "get_cipher_info()" for the algorithm that a name stands for (see @ref cipher_names)
+    @note The keys are the short names of %Qore and one name of the OpenSSL library in lower case for each algorithm;
+    each value is that of @ref Qore::get_cipher_info() "get_cipher_info()" for the key (see @ref cipher_names)
 
     @see
     - @ref Qore::decrypt_to_binary()

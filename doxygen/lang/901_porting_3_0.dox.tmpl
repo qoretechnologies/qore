@@ -614,6 +614,12 @@
     records.  Data that an earlier version encrypted with a CBC cipher and these arguments, which had no effect, is
     decrypted without them (see @ref authenticated_encryption).
 
+    @par The Entries aes128, aes192 and aes256 of CipherMap Describe the GCM Mode
+    In @ref Qore::CipherMap "CipherMap" and the result of @ref Qore::get_crypto_info() "get_crypto_info()", \c "aes128",
+    \c "aes192" and \c "aes256" describe the GCM mode, which the encryption functions use for these names; the CBC mode,
+    which they described before, has the entries \c "aes-128-cbc", \c "aes-192-cbc" and \c "aes-256-cbc", and the other
+    short names are listed as well (see @ref cipher_names).
+
     @par Compression Functions Return a Valid Empty Stream for Empty Input
     @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
     data, as @ref Qore::bzip2() "bzip2()" does, instead of an empty binary. Decompressing an empty binary that an
