@@ -146,6 +146,8 @@ class HookClient inherits RestClient::RestClient {
         *code hook;
         #! called by doRequest()
         *code request_hook;
+        #! called by preprocessRequestBody()
+        *code body_hook;
     }
 
     constructor(hash<auto> opts) : RestClient(opts, True) {
@@ -169,6 +171,9 @@ class HookClient inherits RestClient::RestClient {
 
     auto preprocessRequestBody(auto request_body) {
         note("preprocessRequestBody");
+        if (*code f = remove body_hook) {
+            f();
+        }
         return request_body;
     }
 
@@ -222,6 +227,35 @@ class LoginClient inherits HookClient {
             RestClient::doRequest("GET", "/big");
         }
         return HookClient::doRequest(m, path, body, \info, decode_errors, hdr);
+    }
+}
+
+#! Calls code during a token request that it makes before the request
+class TokenHookClient inherits HookClient {
+    public {
+        *code token_hook;
+    }
+
+    constructor(hash<auto> opts, *code token_hook) : HookClient(opts) {
+        self.token_hook = token_hook;
+    }
+
+    hash<auto> doRequest(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True,
+            *hash<auto> hdr) {
+        {
+            int max_redirects = enterTokenRequest();
+            on_exit exitTokenRequest(max_redirects);
+            if (*code f = remove token_hook) {
+                f(self);
+            }
+        }
+        return HookClient::doRequest(m, path, body, \info, decode_errors, hdr);
+    }
+
+    #! Makes a token request that does not wait for one of another thread
+    tokenRequest() {
+        int max_redirects = enterNonBlockingTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
     }
 }
 
@@ -382,6 +416,8 @@ public class RestClientResponseLimitOverridesTest inherits QUnit::Test {
         addTestCase("RestClientIo: a limited request within another request", \ioNestedTest());
         addTestCase("a subclass that gives the limit as an argument", \argumentTest());
         addTestCase("a client that is deleted while a limited request is prepared", \deletedClientTest());
+        addTestCase("a client that is deleted during its token request", \deletedInTokenRequestTest());
+        addTestCase("a thread that is cancelled during a token request", \cancelledInTokenRequestTest());
         addTestCase("DataStreamClient: frames and records that are not part of the body", \dataStreamFramesTest());
         addTestCase("DataStreamClient: a body that is too large is not waited for", \dataStreamWithheldTest());
         set_return_value(main());
@@ -458,6 +494,17 @@ public class RestClientResponseLimitOverridesTest inherits QUnit::Test {
         # the same headers are signed as without a limit
         assertEq((reqs[1].hdr.authorization =~ x/SignedHeaders=([^,]+)/)[0],
             (reqs[0].hdr.authorization =~ x/SignedHeaders=([^,]+)/)[0], "the signed headers");
+        # and two requests signed for the same second have the same signature
+        for (int i = 0; i < 20; ++i) {
+            client.doRequestWithResponseLimit("POST", "/small", {"a": 1}, Limit);
+            client.doRequest("POST", "/small", {"a": 1});
+            reqs = handler.take();
+            if (reqs[0].hdr."x-amz-date" == reqs[1].hdr."x-amz-date") {
+                break;
+            }
+        }
+        assertEq(reqs[1].hdr."x-amz-date", reqs[0].hdr."x-amz-date", "signed for the same second");
+        assertEq(reqs[1].hdr.authorization, reqs[0].hdr.authorization, "the signature");
         checkLimit("a larger response", sub () {
             client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
         });
@@ -739,6 +786,83 @@ public class RestClientResponseLimitOverridesTest inherits QUnit::Test {
         });
         # the thread's next request, of another client, has no limit
         assertEq(BigSize, (new HookClient(getOptions())).get("/big").body.text.size(), "the next request");
+    }
+
+    #! A thread that is cancelled during a token request leaves the client as it was
+    cancelledInTokenRequestTest() {
+        Queue tids();
+        Queue never();
+        TokenHookClient client(getOptions(), sub (TokenHookClient c) {
+            tids.push(gettid());
+            never.get(1m);
+        });
+        int max_redirects = client.getMaxRedirects();
+        assertGt(0, max_redirects);
+        *string err;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                client.doRequestWithResponseLimit("GET", "/small", NOTHING, Limit);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        cancel_thread(tids.get(1m));
+        assertEq(0, done.waitForZero(1m));
+        assertEq("THREAD-CANCELLED", err);
+        assertEq(max_redirects, client.getMaxRedirects(), "the redirect limit");
+        # raises an exception if the other thread kept the lock
+        client.tokenRequest();
+        assertEq(BigSize, client.get("/big").body.text.size(), "the next request");
+    }
+
+    #! A client that is deleted during its token request cannot take back the entry for this request itself
+    deletedInTokenRequestTest() {
+        foreach bool limited in ((False, True)) {
+            string label = limited ? "a limited request" : "a request without a limit";
+            code del = sub () {
+                TokenHookClient other(getOptions(), sub (TokenHookClient c) {
+                    # the client is deleted, and the lock that it holds during a token request with it
+                    assertThrows("LOCK-ERROR", sub () { delete c; });
+                });
+                assertThrows("OBJECT-ALREADY-DELETED", sub () {
+                    if (limited) {
+                        other.doRequestWithResponseLimit("GET", "/small", NOTHING, 100);
+                    } else {
+                        other.get("/small");
+                    }
+                });
+            };
+            # in an override of doRequest() of a client with a limit
+            HookClient client(getOptions());
+            client.request_hook = del;
+            checkLimit(label + " in doRequest()", sub () {
+                client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            assertEq(("doRequest: " + Limit, "preprocessRequestBody: ", "sendAndDecodeResponse: " + Limit,
+                "signRequest: "), client.takeCalls(), label + ": the limit");
+            # in a method that is called while the request is prepared
+            client.body_hook = del;
+            checkLimit(label + " in preprocessRequestBody()", sub () {
+                client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            # in a method that is called without the limit
+            client.hook = sub (HookClient c) {
+                del();
+                assertEq(BigSize, c.get("/big").body.text.size(), label + ": no limit there");
+            };
+            checkLimit(label + " in signRequest()", sub () {
+                client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            # in a token request of a client with a limit
+            TokenHookClient token_client(getOptions(), sub (TokenHookClient c) { del(); });
+            checkLimit(label + " in a token request", sub () {
+                token_client.doRequestWithResponseLimit("GET", "/big", NOTHING, Limit);
+            });
+            # nothing is left on the thread
+            assertEq(BigSize, client.get("/big").body.text.size(), label + ": the next request");
+        }
     }
 
     dataStreamFramesTest() {
