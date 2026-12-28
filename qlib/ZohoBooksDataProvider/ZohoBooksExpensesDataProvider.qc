@@ -43,9 +43,13 @@ public class ZohoBooksCreateExpenseDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "create-expense", "desc": "Creates an expense", "type": "ZohoBooksCreateExpenseDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "create-expense"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksCreateExpenseRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksExpenseDataType(); }
-    private auto doRequestImpl(auto req, *hash<auto> request_options) { return doPost("/expenses", req).expense; }
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/expenses", req, org_id);
+        return response.expense;
+    }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
 
@@ -53,12 +57,13 @@ public class ZohoBooksUpdateExpenseDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "update-expense", "desc": "Updates an expense", "type": "ZohoBooksUpdateExpenseDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "update-expense"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksUpdateExpenseRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksExpenseDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.expense_id ?? request_options.expense_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "expense_id required";
-        return doPut(sprintf("/expenses/%s", id), req).expense;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("expense_id", (remove req.expense_id) ?? request_options.expense_id, "update");
+        hash<auto> response = doPut("/expenses/" + id, req, org_id);
+        return response.expense;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -67,12 +72,16 @@ public class ZohoBooksGetExpenseDataProvider inherits ZohoBooksDataProviderBase 
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-expense", "desc": "Gets an expense", "type": "ZohoBooksGetExpenseDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-expense"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetExpenseRequest", "expense_id", "Expense ID",
+            "The expense to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksExpenseDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.expense_id ?? request_options.expense_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "expense_id required";
-        return doGet(sprintf("/expenses/%s", id)).expense;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("expense_id", req.expense_id ?? request_options.expense_id, "get");
+        hash<auto> response = doGet("/expenses/" + id, NOTHING, org_id);
+        return response.expense;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

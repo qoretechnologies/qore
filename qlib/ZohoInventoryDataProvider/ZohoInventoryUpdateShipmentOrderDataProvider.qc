@@ -77,7 +77,7 @@ public class ZohoInventoryUpdateShipmentOrderDataProvider inherits ZohoInventory
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryShipmentOrderUpdateDataType();
+        return new ZohoInventoryUpdateShipmentOrderRequestDataType();
     }
 
     #! Returns the response type
@@ -87,14 +87,21 @@ public class ZohoInventoryUpdateShipmentOrderDataProvider inherits ZohoInventory
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.shipment_id ?? request_options.shipment_id ?? shipment_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "shipment_id is required for update operation";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("shipment_id",
+            (remove req.shipment_id) ?? request_options.shipment_id ?? shipment_id,
+            "update");
+        # the API takes these IDs in the address
+        list<string> args = ();
+        if (*list<auto> packages = remove req.package_ids) {
+            args += "package_ids=" + (foldl $1 + "," + $2, (map getPathId("package_ids", $1, "update"), packages));
         }
-        hash<auto> body = req - "shipment_id";
-        hash<auto> response = doPut(sprintf("/shipmentorders/%s", id), body, org_id);
-        return response.shipment_order;
+        if (exists req.salesorder_id) {
+            args += "salesorder_id=" + getPathId("salesorder_id", remove req.salesorder_id, "update");
+        }
+        string path = "/shipmentorders/" + id + (args ? "?" + args.join("&") : "");
+        hash<auto> response = doPut(path, req, org_id);
+        return getAnsweredRecord(response, "shipment_order");
     }
 
     #! Returns static provider info
