@@ -3472,8 +3472,8 @@
           "message": "Cifra los datos"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string",
-          "message": "Devuelve datos cifrados como una cadena hexadecimal"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as AES-256, a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Devuelve datos cifrados como una cadena hexadecimal; con un algoritmo autenticado como AES-256, se añade una etiqueta al final y, si no se indica un vector de inicialización, un nonce aleatorio al principio"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Descifra los datos"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data",
-          "message": "Devuelve datos binarios descifrados"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Devuelve datos binarios descifrados; con un algoritmo autenticado como AES-256, el valor debe contener la etiqueta y, si no se indica un vector de inicialización, el nonce que añadió el cifrado"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

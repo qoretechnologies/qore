@@ -2434,6 +2434,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_64 DataProvider v3.64
+    - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
+      expressions \c encrypt and \c decrypt use: with an authenticated cipher such as \c "aes256", the value ends with a
+      16-byte tag that is checked when it is decrypted, and starts with a random nonce if no initialization vector is
+      given
     - the @ref DataProvider::AbstractDataProviderType::getSoftType() "soft type" of a string, binary, date, number,
       boolean or byte type made optional with
       @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
