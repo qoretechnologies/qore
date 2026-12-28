@@ -30,6 +30,9 @@ public namespace InstantlyDataProvider {
 
     Instantly webhooks are registered via POST /webhooks and deliver events via HTTP POST.
     The webhook payload contains the event data directly.
+
+    Instantly does not sign its deliveries, but sends the headers that a webhook was registered with in each one.  Each
+    webhook gets a header with a new secret; a delivery without it is dropped.
 */
 public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -42,6 +45,9 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
                 "desc": "The Instantly campaign ID to monitor for events. If not specified, watches all campaigns.",
             },
         };
+
+        #! The header with the secret of the webhook
+        const SecretHeader = "X-Qore-Webhook-Secret";
     }
 
     private {
@@ -50,6 +56,9 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
 
         #! Webhook info returned from DataProviderWebhook::createWebhook()
         *hash<auto> webhook_info;
+
+        #! The secret of the current webhook, which each delivery has in a header
+        *string webhook_secret;
 
         #! Instantly webhook ID (returned when creating webhook)
         *string webhook_id;
@@ -92,13 +101,18 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SecretHeader.lwr(),),
         });
 
         # Register webhook with Instantly
         try {
+            webhook_secret = DataProvider::WebhookDelivery::makeSecret();
             hash<auto> body = {
                 "webhook_url": webhook_info.url,
                 "event_type": getWebhookEventType(),
+                "headers": {
+                    SecretHeader: webhook_secret,
+                },
             };
 
             # Optionally filter by campaign
@@ -112,11 +126,12 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
             log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
+            remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
         }
     }
 
@@ -191,6 +206,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
             }
             remove webhook_id;
         }
+        remove webhook_secret;
 
         if (webhook_info) {
             DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
@@ -199,17 +215,24 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
     }
 
     #! Handle incoming webhook events from Instantly
-    /** @note Instantly's webhook API does not currently support payload signing or signature verification.
-        Webhook endpoints should be protected by keeping the URL secret and/or using network-level controls.
+    /** Uses the content of the delivery only if it has the secret of the webhook in its header
     */
-    private handleWebhookEvent(hash<auto> payload) {
+    private final handleWebhookEvent(hash<auto> request) {
         string event_type = getEventType();
+        string refusal;
+        *hash<auto> payload = DataProvider::WebhookDelivery::getJsonWithSecret(request, webhook_secret, SecretHeader,
+            \refusal);
+        if (!payload) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s; if all deliveries are dropped, restart the "
+                "trigger, which registers a new webhook with a new secret", self.className(), event_type, refusal);
+            return;
+        }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify the event type matches
-        string received_type = payload.event_type ?? "";
-        if (received_type && received_type != getWebhookEventType()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
+        auto received_type = payload.event_type;
+        if (received_type.val() && received_type !== getWebhookEventType()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y (expecting %s)",
                 received_type, getWebhookEventType());
             return;
         }
