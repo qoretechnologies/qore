@@ -19,6 +19,26 @@
 
 %exec-class ApplicationDeliveryTest
 
+#! Data of a delivery whose release takes as long as the test wants
+class HeldData {
+    private {
+        Counter released;
+        Counter go;
+    }
+
+    constructor(Counter released, Counter go) {
+        self.released = released;
+        self.go = go;
+    }
+
+    destructor() {
+        released.dec();
+        go.waitForZero();
+    }
+}
+
+thread_local *HeldData held_data;
+
 #! Tests of the class that runs the deliveries of an application on threads of its own
 class ApplicationDeliveryTest inherits QUnit::Test {
     public {
@@ -103,6 +123,8 @@ sub call(code c) {
         addTestCase("the order of deliveries and the limit", \orderTest());
         addTestCase("a delivery is taken back", \cancelTest());
         addTestCase("the pool is kept while a delivery runs", \keepTest());
+        addTestCase("the last object is deleted while the data of a delivery is released", \releaseTest());
+        addTestCase("the threads of an application that deletes its last object again and again", \renewTest());
         addTestCase("the threads that deliver", \threadTest());
         addTestCase("objects are not copied", \copyTest());
         addTestCase("an exception of a delivery", \exceptionTest());
@@ -115,6 +137,7 @@ sub call(code c) {
         addTestCase("the end of the process", \endTest());
         addTestCase("deliveries that follow each other at the end of the process", \endChainTest());
         addTestCase("a delivery of a destructor at the end of the process", \endDestructorTest());
+        addTestCase("threads that are released at the end of the process", \endReleaseTest());
         set_return_value(main());
     }
 
@@ -129,9 +152,11 @@ sub call(code c) {
     }
 
     private run(string name) {
+        # before the test goes on, which makes a new counter for the next deliveries that are held
+        Counter held = hold;
         begun.push(name);
         if (name =~ /^held/) {
-            hold.waitForZero(HangGuard);
+            held.waitForZero(HangGuard);
         }
     }
 
@@ -141,7 +166,8 @@ sub call(code c) {
 
     #! Uses all threads of the application
     private fill(Program p, int n = Limit) {
-        hold.inc();
+        # a new counter: a thread that wakes up late would wait again for one that is used again
+        hold = new Counter(1);
         map assertNothing(submit(p, "held" + $1)), xrange(0, n);
         hash<string, bool> h = map {begun.get(HangGuard): True}, xrange(0, n);
         assertEq(n, h.size());
@@ -192,6 +218,70 @@ sub call(code c) {
         assertEq(0, begun.size(), "the threads in use still count");
         hold.dec();
         assertEq("new", begun.get(HangGuard));
+    }
+
+    releaseTest() {
+        # the data of a delivery is released after the delivery has ended: the thread that deletes the last object
+        # does not wait for it
+        Counter released(2);
+        Counter go(1);
+        ApplicationDelivery d();
+        for (int i = 0; i < 2; ++i) {
+            d.submit(sub () { held_data = new HeldData(released, go); }, sub () {});
+        }
+        assertEq(0, released.waitForZero(HangGuard), "both deliveries have ended");
+        Counter deleted(1);
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            delete d;
+            deleted.dec();
+        }();
+        int rc = deleted.waitForZero(HangGuard);
+        # a new object works meanwhile
+        ApplicationDelivery d1();
+        d1.submit(sub () { begun.push("new"); }, sub () {});
+        string str = begun.get(HangGuard);
+        go.dec();
+        ended.waitForZero();
+        assertEq(0, rc, "the deletion does not wait");
+        assertEq("new", str);
+    }
+
+    renewTest() {
+        # the data of each delivery holds its thread: the application has no more than the threads of two pools
+        int max = AsyncSocketIo::ApplicationDelivery::MaxThreads;
+        Counter go(1);
+        # also if the case fails: the module waits for its threads when it is unloaded
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        Counter released(max);
+        code<nothing()> hold = sub () {
+            held_data = new HeldData(released, go);
+        };
+        ApplicationDelivery first();
+        map first.submit(hold, sub () {}), xrange(0, max);
+        # each delivery has ended when its data is released: the threads are ended with the object
+        assertEq(0, released.waitForZero(HangGuard));
+        delete first;
+
+        # the next threads are not ended before the first ones, also if the application has no object meanwhile
+        for (int i = 0; i < max; ++i) {
+            ApplicationDelivery d();
+            released.inc();
+            d.submit(hold, sub () {});
+            assertEq(0, released.waitForZero(HangGuard));
+            delete d;
+        }
+        list<DeliveryTicket> waiting = ();
+        for (int i = 0; i < 20; ++i) {
+            ApplicationDelivery d();
+            waiting += d.submit(sub () {}, sub () {});
+            delete d;
+        }
+        assertEq(20, (select waiting, $1.cancel()).size(), "the other deliveries have no thread");
+        go.dec();
     }
 
     copyTest() {
@@ -420,6 +510,31 @@ public class Holder {
         static Source source();
     }
 }"));
+    }
+
+    endReleaseTest() {
+        # the last object is deleted while the data of a delivery is released: the end of the process waits for it
+        assertEq("main del data", runWithModule("Held::start(); print(\" del\"); Held::end();",
+            "public class Held {
+    public {
+        static Counter go(1);
+    }
+    destructor() {
+        go.waitForZero();
+        print(\" data\");
+        flush();
+    }
+    static start() {
+        Counter ended(1);
+        ApplicationDelivery d();
+        d.submit(sub () { data = new Held(); ended.dec(); }, sub () {});
+        ended.waitForZero();
+    }
+    static end() {
+        go.dec();
+    }
+}
+thread_local *Held data;"));
     }
 
     forkTest() {

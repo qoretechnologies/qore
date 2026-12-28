@@ -46,7 +46,9 @@ public namespace AsyncSocketIo {
     limit for all applications together.  Deliveries above the limit wait and are started in the order in which they
     were submitted.  A thread without work ends after @ref IdleTime.  The pool is made with the first delivery, and
     is kept as long as the application has an object of this class or a delivery that has not ended: an application
-    that deletes its event sources and makes new ones while its callbacks run gets no further threads.
+    that deletes its event sources and makes new ones while its callbacks run gets no further threads.  The threads of
+    a pool that is not used any more are ended without a wait of the code that deletes the last object: they can still
+    release data of the last deliveries.  Until they have ended, the application can have a second pool, but no third.
 
     A delivery runs in the context of the code that submitted it, with its sandbox and its restrictions; the threads
     do not count against the thread limit of the sandbox.
@@ -206,6 +208,8 @@ class DeliveryPool {
         int max;
         #! Made with the first delivery
         *ThreadPool threads;
+        #! True while a thread ends the threads that the application needed no more; there is one such thread at most
+        bool ending = False;
         #! The number of AsyncSocketIo::ApplicationDelivery objects
         int clients = 0;
         #! The number of deliveries that have not ended
@@ -226,6 +230,7 @@ class DeliveryPool {
         if (generation != get_fork_generation()) {
             generation = get_fork_generation();
             remove threads;
+            ending = False;
             tasks = waiting = 0;
         }
     }
@@ -242,6 +247,12 @@ class DeliveryPools {
         static Mutex m();
         #! The pools by the key of the application
         static hash<string, DeliveryPool> pools;
+        #! True when the cleanup of the modules has begun at the end of the process
+        static bool stopping = False;
+        #! The threads that run @ref endThreads()
+        static Counter enders();
+        #! The process that the threads in @ref enders belong to
+        static int enders_generation = get_fork_generation();
         #! Calls a method of this class outside of the caller's sandbox
         static *code trusted_call = DeliveryPools::initTrustedCall();
         #! The threads without work that a pool keeps for @ref AsyncSocketIo::ApplicationDelivery::IdleTime
@@ -310,12 +321,33 @@ class DeliveryPools {
             }
             map $1.stopWait(), l;
         } while (clock_getmicros_monotonic() < end_us);
+        # no new one is started any more; they use the data of the module
+        DeliveryPools::getEnders().waitForZero();
+    }
+
+    #! Returns the counter of the threads that run @ref endThreads() in this process
+    private:internal static Counter getEnders() {
+        AutoLock al(m);
+        return DeliveryPools::getEndersIntern();
+    }
+
+    #! As @ref getEnders(); called with the lock held
+    private:internal static Counter getEndersIntern() {
+        if (enders_generation != get_fork_generation()) {
+            enders_generation = get_fork_generation();
+            enders = new Counter();
+        }
+        return enders;
     }
 
     #! Returns the threads of all pools, which get new ones with the next delivery
+    /** From then on, a thread that closes the last client of an application ends the threads itself: a thread that is
+        started later could run after the data of the module has been destroyed
+    */
     private:internal static list<ThreadPool> takeThreads() {
         list<ThreadPool> l = ();
         AutoLock al(m);
+        stopping = True;
         foreach DeliveryPool pool in (pools.iterator()) {
             pool.checkProcess();
             if (*ThreadPool threads = remove pool.threads) {
@@ -371,23 +403,78 @@ class DeliveryPools {
         return pool;
     }
 
-    #! Changes the counts of a pool, and releases a pool that is not used any more
+    #! Changes the counts of a pool, and has the threads of a pool that is not used any more ended
     /** Also in a cancelled thread, which gets no lock
+
+        The calling thread does not wait for the threads: they can still run code of the application, as the data of a
+        delivery is released after the delivery has ended.  The calling thread can be one that serves the whole process
+        or another application, or it can hold a lock that this code needs.  See @ref endThreads()
     */
     private:internal static change(DeliveryPool pool, code<nothing()> count) {
-        # released without the lock: the threads of the pool are ended then
+        # ended here, without the lock, only if no other thread can do it
         *ThreadPool unused;
         defer_thread_cancel(sub () {
             AutoLock al(m);
             pool.checkProcess();
             count();
-            if (!pool.clients && !pool.tasks) {
-                unused = remove pool.threads;
-                if (pools{pool.key} === pool) {
-                    remove pools{pool.key};
+            # the thread that ends the threads looks at the pool again
+            if (pool.clients || pool.tasks || pool.ending) {
+                return;
+            }
+            *ThreadPool threads = remove pool.threads;
+            if (threads && !stopping) {
+                Counter running = DeliveryPools::getEndersIntern();
+                running.inc();
+                pool.ending = True;
+                try {
+                    background DeliveryPools::endThreads(pool, threads, running);
+                    return;
+                } catch (hash<ExceptionInfo> ex) {
+                    # no thread could be started
+                    pool.ending = False;
+                    running.dec();
                 }
             }
+            unused = threads;
+            DeliveryPools::removePool(pool);
         });
+    }
+
+    #! Removes a pool that is not used any more from the registry; called with the lock held
+    private:internal static removePool(DeliveryPool pool) {
+        if (pools{pool.key} === pool) {
+            remove pools{pool.key};
+        }
+    }
+
+    #! Ends the threads of an application that has no client and no delivery, in a thread of its own
+    /** The application can have new clients meanwhile, which get new threads.  These are ended only after the others,
+        by this thread: so the application has the threads of two pools at most, however often it closes its last client
+        while its code holds the old threads
+    */
+    private:internal static endThreads(DeliveryPool pool, ThreadPool threads, Counter running) {
+        on_exit running.dec();
+        on_error {
+            # the next threads of the application are ended by another thread then
+            AutoLock al(m);
+            pool.ending = False;
+        }
+        *ThreadPool current = threads;
+        remove threads;
+        while (current) {
+            current.stop();
+            remove current;
+            AutoLock al(m);
+            if (!pool.clients && !pool.tasks) {
+                current = remove pool.threads;
+            }
+            if (!current) {
+                pool.ending = False;
+                if (!pool.clients && !pool.tasks) {
+                    DeliveryPools::removePool(pool);
+                }
+            }
+        }
     }
 
     private:internal static submitIntern(DeliveryPool pool, AsyncSocketIo::DeliveryTicket ticket, *CallContext ctx,

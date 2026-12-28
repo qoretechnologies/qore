@@ -159,6 +159,12 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
   - The registry keeps the pool as long as the application has an object of the class or a delivery that has not ended.
     A pool released with the last object would let an application that makes new clients while its callbacks run exceed
     its limit.
+  - The threads of a pool that is not used any more are ended by a thread of the module (`endThreads()`): the thread
+    data of a delivery is released after the delivery has ended, and the code that deletes the last object (a callback
+    worker, or a thread that holds a lock) must not wait for a destructor of the application.  There is one such thread
+    for an application: a second pool made meanwhile is ended after the first, so an application that holds its old
+    threads has those of two pools at most.  At the end of the process, `stop()` waits for these threads, and pools
+    released later are ended by the releasing thread, as the static data of the module is destroyed then.
   - The registry changes a pool through a capability of the module (`SandboxManager::createTrustedBuildCall()`): the
     threads do not count against the thread limit of the sandbox whose client happens to be first.  Each change runs
     in `defer_thread_cancel()`, as the capability does not lift the caller's limits: its time limit and interruption
