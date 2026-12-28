@@ -691,9 +691,9 @@ list<auto> sub values() { return (new hash<%%pH%d<int>>(),); }\n", levels, level
     #! the lists made by mk() accept the values of a Program parsed again from the same source, and no other ones
     private assertAccepts(list<auto> kept, string p, string src = Src) {
         Program again = parse(src, p);
-        list<auto> values = again.callFunction("values");
+        auto values = again.callFunction("values");
         Program other = parse(src, prefix());
-        list<auto> others = other.callFunction("values");
+        auto others = other.callFunction("values");
         for (int i = 0; i < kept.size(); ++i) {
             list<auto> l = kept[i];
             l += values[i];
@@ -701,6 +701,9 @@ list<auto> sub values() { return (new hash<%%pH%d<int>>(),); }\n", levels, level
             assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> n = kept[i]; n += others[i]; });
             assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> n = kept[i]; n += "string"; });
         }
+        # the values are released before their Programs
+        remove values;
+        remove others;
     }
 
     #! returns the lists that mk() makes, typed with the declarations of a deleted Program
