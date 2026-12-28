@@ -87,10 +87,20 @@ DLLLOCAL QoreArithParseResult qore_arith_parse_result_type(QoreArithParseOp op, 
 */
 DLLLOCAL bool qore_arith_container_rule_matches(const QoreTypeInfo* rule_ti, const QoreTypeInfo* arith_ti);
 
+//! Returns true if \a v is a variable or a member, which can have no value whatever its declared type
+/** A variable that is not assigned, a class member, a static class variable, and a member of a hash or hashdecl have no
+    value until they are assigned one; a hash literal takes the type of such a value when the code runs
+    (QoreParseHashNode.cpp)
+
+    @param v the expression, before or after its parse initialization
+*/
+DLLLOCAL bool qore_parse_hash_literal_value_may_be_nothing(const QoreValue& v);
+
 //! Returns true if the operator +, - or * can give no value although its result type does not accept NOTHING
 /** The operators give no value only for two operands without a value.  Their result type accepts that if the types of
     both operands do; an operand such as foldl over an empty list can have no value although its type does not show it
-    (QoreOperatorNode::mayGiveNothing()).
+    (QoreOperatorNode::mayGiveNothing()), and with such an operand the other one can be a variable or a member that has
+    no value (qore_parse_hash_literal_value_may_be_nothing()).  Without such an operand the result type is as declared.
 
     @param left the left operand after its parse initialization
     @param lti the type of the left operand

@@ -39,6 +39,7 @@
 #include "qore/intern/StaticClassVarRefNode.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreAmbientDateLiteral.h"
+#include "qore/intern/QoreArithmeticParseType.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
 //! Returns false if the type of a value surely names no user declaration
@@ -106,7 +107,7 @@ QoreParseHashNode* QoreParseHashNode::copyBackground(const QoreParseHashNode& ol
     return node;
 }
 
-static bool qore_parse_hash_literal_value_may_be_nothing(const QoreValue& v) {
+bool qore_parse_hash_literal_value_may_be_nothing(const QoreValue& v) {
     if (v.getType() == NT_VARREF) {
         const VarRefNode* vr = v.get<const VarRefNode>();
         qore_var_t vt = vr->getType();
