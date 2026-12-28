@@ -2490,6 +2490,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a discovery does not report the applications and actions that a module registered for later as missing
       if its initialization failed; see
       @ref DataProvider::DataProviderActionCatalog::beginDiscovery() "DataProviderActionCatalog::beginDiscovery()"
+    - @ref DataProvider::DataProviderPresentation::buildSourceCatalogs() "DataProviderPresentation::buildSourceCatalogs()"
+      gives the messages of all types that the options of an action reach, in whatever order the options are: if types
+      refer to each other, some messages were missing, depending on the order
+      (<a href="https://github.com/qoretechnologies/qore/issues/10347">issue 10347</a>)
 
     @section dataprovider_v3_63 DataProvider v3.63
     - the removal of an application, by the rollback of a failed module load or with
