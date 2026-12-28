@@ -1,6 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
 # the cloud clients that are loaded here find credentials by themselves: removed unless live calls are enabled
 %requires ../../LiveProviderTest.qm
 
