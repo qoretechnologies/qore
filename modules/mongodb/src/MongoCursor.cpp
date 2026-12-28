@@ -78,7 +78,7 @@ bool QoreMongoCursor::more(ExceptionSink* xsink) const {
     return mongoc_cursor_more(cursor);
 }
 
-QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
+QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink, int64 max_bytes) {
     // every call of the driver holds the client's lock, also against close() in another thread
     // (qoretechnologies/qore#9298)
     QoreMongoDriverCall driver_call(driverLock(), xsink);
@@ -101,7 +101,18 @@ QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
 
     const bson_t* doc;
+    int64 remaining = max_bytes;
     while (mongoc_cursor_next(cursor, &doc)) {
+        // Count the original BSON before allocating a Qore record. Never return a partial list.
+        if (max_bytes > 0) {
+            if (doc->len > remaining) {
+                xsink->raiseException("MONGODB-RESULT-LIMIT",
+                    "query result exceeds max_result_bytes (%lld BSON bytes)",
+                    static_cast<long long>(max_bytes));
+                return nullptr;
+            }
+            remaining -= doc->len;
+        }
         QoreHashNode* h = bson_to_qore_hash(doc, xsink);
         if (*xsink) {
             return nullptr;

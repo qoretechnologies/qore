@@ -30,6 +30,7 @@ public class MongoDbFindDataProvider inherits DataProvider::AbstractDataProvider
         const ProviderInfo = <DataProviderInfo>{
             "type": "MongoDbFindDataProvider",
             "supports_request": True,
+            "request_options": ResultOptions,
             "supports_children": False,
             "constructor_options": NOTHING,
         };
@@ -96,6 +97,7 @@ public class MongoDbFindDataProvider inherits DataProvider::AbstractDataProvider
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        int max_bytes = result_byte_limit(request_options);
         hash<auto> opts;
         if (req.limit) {
             opts.limit = req.limit;
@@ -111,7 +113,8 @@ public class MongoDbFindDataProvider inherits DataProvider::AbstractDataProvider
         }
 
         MongoCursor<hash<auto>> cursor = coll.find(req.filter ?? {}, opts);
-        list<hash<auto>> docs = cursor.toList();
+        on_exit cursor.close();
+        list<hash<auto>> docs = cursor.toList(max_bytes);
 
         return {
             "documents": docs,

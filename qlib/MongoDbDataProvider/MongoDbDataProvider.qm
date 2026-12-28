@@ -337,5 +337,29 @@ while (iter.next()) {
 */
 
 public namespace MongoDbDataProvider {
+#! Options for requests that return all documents together
+/** Find, aggregate and vector search return at most 64 MiB of BSON by default. Pass \c max_result_bytes in the
+    request options to set another limit or zero for no limit. The limit counts the sum of the BSON document lengths before conversion,
+    which differs from the memory occupied by the Qore values. A larger result raises \c MONGODB-RESULT-LIMIT
+    without returning a partial list. Use the collection's record iterator to read large queries incrementally.
+*/
+const ResultOptions = {
+    "max_result_bytes": <DataProviderOptionInfo>{
+        "display_name": "Maximum result bytes",
+        "short_desc": "Maximum total size of the BSON documents in bytes",
+        "desc": "Maximum total size of the BSON documents in bytes (default 64 MiB, zero for no limit). A larger result raises "
+            "MONGODB-RESULT-LIMIT.",
+        "type": AbstractDataProviderTypeMap."int",
+    },
+};
+
+int sub result_byte_limit(*hash<auto> opts) {
+    int limit = opts.max_result_bytes ?? (64 * 1024 * 1024);
+    if (limit < 0) {
+        throw "MONGODB-RESULT-LIMIT", "max_result_bytes must be nonnegative";
+    }
+    return limit;
+}
+
 public const MongoDbLogo = File::readTextFile(get_script_dir() + "/mongodb-logo.svg");
 }
