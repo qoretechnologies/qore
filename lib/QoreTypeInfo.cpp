@@ -18207,3 +18207,12 @@ bool qore_arith_container_rule_matches(const QoreTypeInfo* rule_ti, const QoreTy
     }
     return false;
 }
+
+bool qore_arith_may_give_nothing(const QoreValue& left, const QoreTypeInfo* lti, const QoreValue& right,
+        const QoreTypeInfo* rti) {
+    const bool left_hidden = qore_operator_may_give_nothing(left);
+    const bool right_hidden = qore_operator_may_give_nothing(right);
+    return (left_hidden || right_hidden)
+        && (left_hidden || QoreTypeInfo::parseReturns(lti, NT_NOTHING) != QTI_NOT_EQUAL)
+        && (right_hidden || QoreTypeInfo::parseReturns(rti, NT_NOTHING) != QTI_NOT_EQUAL);
+}

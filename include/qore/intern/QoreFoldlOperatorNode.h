@@ -118,7 +118,7 @@ public:
     /** That type is the type of the fold expression.  A list or an iterator can be empty, and the operator then has no
         value; a single value is given back
     */
-    DLLLOCAL bool mayGiveNothing() const {
+    DLLLOCAL virtual bool mayGiveNothing() const override {
         return !single_source;
     }
 

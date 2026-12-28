@@ -87,4 +87,17 @@ DLLLOCAL QoreArithParseResult qore_arith_parse_result_type(QoreArithParseOp op, 
 */
 DLLLOCAL bool qore_arith_container_rule_matches(const QoreTypeInfo* rule_ti, const QoreTypeInfo* arith_ti);
 
+//! Returns true if the operator +, - or * can give no value although its result type does not accept NOTHING
+/** The operators give no value only for two operands without a value.  Their result type accepts that if the types of
+    both operands do; an operand such as foldl over an empty list can have no value although its type does not show it
+    (QoreOperatorNode::mayGiveNothing()).
+
+    @param left the left operand after its parse initialization
+    @param lti the type of the left operand
+    @param right the right operand after its parse initialization
+    @param rti the type of the right operand
+*/
+DLLLOCAL bool qore_arith_may_give_nothing(const QoreValue& left, const QoreTypeInfo* lti, const QoreValue& right,
+        const QoreTypeInfo* rti);
+
 #endif

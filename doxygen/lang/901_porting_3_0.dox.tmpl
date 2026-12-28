@@ -547,7 +547,8 @@
     @par A Hash Literal with a Value from foldl or foldr Has an "or Nothing" Value Type
     As these operators give no value for an empty list, a call with such a literal now selects a variant with
     a <tt>hash&lt;string, *int&gt;</tt> parameter before one with a <tt>hash&lt;string, int&gt;</tt> parameter (see
-    @ref hash_complex_types_literals "the types of hash literals").
+    @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
+    <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
 
     @section porting_3_0_strings Strings, Encodings and Formatting
 
