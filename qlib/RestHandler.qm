@@ -1455,6 +1455,18 @@ public namespace RestHandler {
             return cls && class_hash{name} === cls ? cls : NOTHING;
         }
 
+        #! Returns True if the object was added to a REST class with @ref addClass() under the given name
+        /** For the code of @ref RestHandler, which cannot call a private method of a REST class that is no handler.  It
+            tells only that, and gives out no object, as any class that inherits this one can call it for any REST class
+
+            @param cls the REST class that can have the other one
+            @param name the name of the other one
+            @param sub_class the object that @ref class_hash of \a cls has under the name
+        */
+        private static bool isAddedClass(AbstractRestClass cls, string name, AbstractRestClass sub_class) {
+            return cls.rest_classes{name} === sub_class;
+        }
+
         #! Returns the classes that were added with @ref addClass() and are in service
         /** Private, as the objects belong to the code that added them; a class that inherits this one can call it, also
             one of a sandboxed %Program, and gets no more than @ref class_hash has
@@ -3149,7 +3161,9 @@ public namespace RestHandler {
         }
 
         #! Returns the registered subclass of a REST class; no code of the class runs
-        /** @throw REST-ERROR the class is of a restricted %Program and has no \c class_hash member that can be read
+        /** A class that is stored in \c class_hash directly does not serve requests, so it does not count here either
+
+            @throw REST-ERROR the class is of a restricted %Program and has no \c class_hash member that can be read
             without running a \c memberGate() method of the class
         */
         private:internal static *AbstractRestClass getRegisteredClass(AbstractRestClass cls, string name) {
@@ -3157,7 +3171,9 @@ public namespace RestHandler {
                 throw "REST-ERROR", sprintf("the REST class of class %y has no list of its classes",
                     get_class_name(cls));
             }
-            return cls.class_hash{name};
+            # the public list has the object; it counts only if the class of the lists says that it was added
+            *AbstractRestClass sub_class = cls.class_hash{name};
+            return sub_class && AbstractRestClass::isAddedClass(cls, name, sub_class) ? sub_class : NOTHING;
         }
 
         #! Returns a key for the restricted Programs of the REST classes on the path of a request

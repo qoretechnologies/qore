@@ -323,6 +323,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         addTestCase("the schema validator of a restricted Program", \restrictedValidatorTest());
         addTestCase("the schema validator of a restricted Program on a handler without classes", \classlessTest());
         addTestCase("a restricted handler with its own schema validator", \ownValidatorTest());
+        addTestCase("a class that is stored in class_hash directly", \storedClassTest());
         addTestCase("a class without its class list", \gatedTest());
         addTestCase("the end request of the session on the path of another owner's class", \endRequestTest());
         addTestCase("the session is closed after a request of another owner, and the wait for its end returns",
@@ -600,6 +601,20 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         }
         c.disconnect();
         assertEq(tid, env.api.closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    #! a class that was not added with addClass() does not serve: the class that subClassImpl() returns answers, and the
+    #! owner of that one decides about the thread
+    storedClassTest() {
+        hash<OwnerSetup> env = start();
+        on_exit env.server.stop();
+        AbstractRestClass dyn = env.handler.class_hash.dyn;
+        dyn.class_hash.found = env.owners[1].callFunction("make_class", "stored", env.api.get());
+        foreach auto row in (("h", True), ("a", False)) {
+            HTTPClient c = client(env.port);
+            on_exit c.disconnect();
+            checkSession(c, env.api, row[0], "dyn/found", row[1]);
+        }
     }
 
     endRequestTest() {
