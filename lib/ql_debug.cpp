@@ -59851,8 +59851,8 @@ static QoreValue f_dbg_ws_frame_state_stats(const QoreListNode* params, RuntimeC
     later)
 */
 static QoreValue f_dbg_ws_message_cost(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    int64 count = HARD_QORE_VALUE_INT(params, 0);
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
     if (count < 1) {
         xsink->raiseException("DEBUG-ERROR", "the count must be positive; got " QLLD, count);
         return QoreValue();

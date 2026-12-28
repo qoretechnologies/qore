@@ -43,9 +43,9 @@ protected:
     // pointer to optimized versions depending on arguments found at parse-time
     eval_t pfunc = nullptr;
 
-    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         return parseInitIntern(op_str.c_str(), val, parse_context);
     }
 
@@ -59,7 +59,7 @@ public:
             : QoreBinaryOperatorNode<>(loc, left, right) {
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
@@ -75,7 +75,7 @@ public:
         return pfunc == &QoreDivisionOperatorNode::floatDivision;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         return copyBackgroundExplicit<QoreDivisionOperatorNode>(xsink);
     }
 

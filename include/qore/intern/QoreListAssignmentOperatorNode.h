@@ -53,15 +53,15 @@ protected:
     DLLLOCAL QoreValue evalStoresSlow(ValueEvalOptimizedRefHolder& new_value, bool& needs_deref,
             ExceptionSink* xsink) const;
     DLLLOCAL int parseInitIntern(QoreParseContext& parse_context);
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
 public:
     DLLLOCAL QoreListAssignmentOperatorNode(const QoreProgramLocation* loc, QoreValue left, QoreValue right)
             : QoreBinaryLValueOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreListAssignmentOperatorNode>(xsink);
     }
 };

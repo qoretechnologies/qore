@@ -40,7 +40,7 @@ public:
             : QoreBoolBinaryOperatorNode(loc, left, right) {
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const override {
         return copyBackgroundExplicit<QoreLogicalLessThanOperatorNode>(xsink);
     }
 
@@ -55,7 +55,7 @@ public:
         return pfunc != nullptr;
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
@@ -66,9 +66,9 @@ protected:
     eval_t pfunc = nullptr;
     const QoreTypeInfo* typeInfo = boolTypeInfo;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {
         return parseInitIntern(op_str.c_str(), val, parse_context);
     }
 
