@@ -354,7 +354,8 @@ qore_ci_stack_capture_request() {
         case "$4" in
             gdb)
                 DEBUGINFOD_URLS= timeout -s KILL "$2" gdb -nx -batch -iex "set auto-load off" \
-                    -iex "set debuginfod enabled off" -p "$1" -ex "info proc status" -ex "thread apply all bt" \
+                    -iex "set debuginfod enabled off" -p "$1" -ex "info proc status" \
+                    -ex "thread 1" -ex "bt" -ex "thread apply all bt" \
                     < /dev/null > "${_qore_ci_sc_output}" 2>&1
                 ;;
             eu-stack)
