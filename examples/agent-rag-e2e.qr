@@ -90,6 +90,8 @@ class AgentRagE2E {
         if (!chunks) {
             stop("The page has no text.");
         }
+        # a part says more with its heading, which the chunker gives separately
+        chunks = map $1 + {"content": ($1.metadata.section ? $1.metadata.section + "\n\n" : "") + $1.content}, chunks;
         printf("Chunker: %d chunks\n", chunks.size());
 
         # Step 4: Cohere makes a vector from each part
