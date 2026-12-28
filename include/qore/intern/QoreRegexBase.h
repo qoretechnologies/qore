@@ -393,6 +393,9 @@ public:
     //! Maximum pattern byte length eligible for the per-thread runtime regex cache (qore#10340)
     static constexpr size_t RUNTIME_CACHE_MAX_PATTERN_LEN = 1024;
 
+    //! Maximum compiled footprint (PCRE2_INFO_SIZE + PCRE2_INFO_JITSIZE) eligible to stay in the cache (qore#10340)
+    static constexpr size_t RUNTIME_CACHE_MAX_COMPILED_SIZE = 32768;
+
     //! Controls PCRE2 JIT compilation strategy for runtime regex compilation (qore#9534)
     enum class JitPolicy : uint8_t {
         Upfront,   //!< Compile JIT upfront (default for reusable regexes and long one-shot matches)
@@ -497,10 +500,14 @@ public:
     DLLLOCAL static bool patternRequiresUpfrontJit(const char* pattern, size_t len);
 
     //! Looks up or compiles a runtime regex in the bounded per-thread LRU cache (qore#10340)
-    /** Keyed by the exact UTF-8 pattern bytes and the exact PCRE2 compile-option bitmask passed to
-        \c pcre2_compile().  Defers JIT compilation on the first use of short subjects (< @ref ONESHOT_JIT_THRESHOLD)
-        unless @ref patternRequiresUpfrontJit() requires upfront JIT, and promotes to JIT on the second hit or on a
-        long subject.  Under \c QORE_PCRE2_NO_JIT / Valgrind, caches the non-JIT compiled code and skips JIT cleanly.
+    /** Keyed by the exact UTF-8 pattern bytes and the base PCRE2 compile-option bitmask (which uniquely determines
+        the exact \c pcre2_compile() flags).  Defers JIT compilation on the first use of short subjects
+        (< @ref ONESHOT_JIT_THRESHOLD) unless @ref patternRequiresUpfrontJit() requires upfront JIT, and promotes to
+        JIT on the second hit or on a long subject.  Entries whose compiled footprint
+        (\c PCRE2_INFO_SIZE + \c PCRE2_INFO_JITSIZE) exceeds @ref RUNTIME_CACHE_MAX_COMPILED_SIZE are not kept in
+        the cache (and are dropped if deferred JIT pushes them over the cap).  Patterns are compiled without the
+        cache while the process ends.  Under \c QORE_PCRE2_NO_JIT / Valgrind, caches the non-JIT compiled code and
+        skips JIT cleanly.
     */
     DLLLOCAL static std::shared_ptr<CachedPcre2Entry> getCachedRegex(const char* pattern, size_t len,
             int opts, size_t subject_len, ExceptionSink* xsink);

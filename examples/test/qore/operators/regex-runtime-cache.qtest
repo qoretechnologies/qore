@@ -16,6 +16,8 @@ class RegexRuntimeCacheTest inherits QUnit::Test {
         addTestCase("deferred JIT on 1st short use, promoted on 2nd hit or long subject", \testDeferredAndPromotion());
         addTestCase("all runtime regex functions and string methods work with cache", \testAllRuntimeFunctions());
         addTestCase("bounded LRU eviction (>32 patterns) and re-entrant callback safety", \testEvictionAndReentrancy());
+        addTestCase("compiled size cap (32 KiB code + JIT) and named capture hits", \testCompiledSizeCap());
+        addTestCase("two Programs (one in a sandbox) sharing a pattern on one thread", \testTwoProgramsSandbox());
         addTestCase("error handling (invalid pattern, invalid options, lazy limit fallback)", \testErrorHandling());
         addTestCase("multithreaded independent caches and clean thread exit", \testMultithreaded());
         addTestCase("compile-time regex literals unchanged", \testCompileTimeLiterals());
@@ -181,6 +183,54 @@ class RegexRuntimeCacheTest inherits QUnit::Test {
             return "(" + m.match + ")";
         }, RE_Global);
         assertEq("(10) (20) (30) (40)", out, "re-entrant callback evicting cache entries stays safe");
+    }
+
+    testCompiledSizeCap() {
+        # Short pattern text (19 bytes) whose compiled code + JIT exceeds the 32 KiB per-entry cap (~150 KiB):
+        # must still work on first hit (deferred JIT), second hit (JIT promotion + eviction), and long subject
+        # (upfront JIT, not inserted) without failing or leaking.
+        string big_pat = "(?:[a-z]\\w*){0,500}";
+        assertTrue(regex("abc123", big_pat), "large compiled pattern matches on 1st call");
+        assertTrue(regex("xyz789", big_pat), "large compiled pattern matches on 2nd call (deferred JIT + drop)");
+        assertTrue(regex("def456", big_pat), "large compiled pattern matches on 3rd call");
+        string long_subj = strmul("a", 300);
+        assertTrue(regex(long_subj, big_pat), "large compiled pattern matches long subject (upfront JIT, not kept)");
+        assertEq("OK", regex_subst("abc123", big_pat, "OK"), "large compiled pattern works in regex_subst()");
+
+        # Named capture pattern hits (exercises cache lookup before qore_pcre2_pattern_can_jit())
+        string named_pat = "(?<k>[a-z]+)=(?<v>\\d+)";
+        for (int i = 0; i < 5; ++i) {
+            assertTrue(regex(sprintf("key=%d", i), named_pat));
+            assertEq({"k": "key", "v": string(i)}, regex_extract_named(sprintf("key=%d", i), named_pat));
+        }
+    }
+
+    testTwoProgramsSandbox() {
+        # Two Programs (one with a SandboxManager, one without) sharing a pattern on the same thread
+        string pat = "^([a-z]+)_(\\d+)$";
+        Program p_plain(PO_NEW_STYLE);
+        p_plain.parse("
+%modern
+bool sub check(string s, string p) { return regex(s, p); }
+string sub sub_it(string s, string p) { return regex_subst(s, p, \"$2:$1\"); }
+", "plain");
+
+        Program p_sandbox(PO_NEW_STYLE);
+        SandboxManager sm();
+        p_sandbox.setSandboxManager(sm);
+        p_sandbox.parse("
+%modern
+bool sub check(string s, string p) { return regex(s, p); }
+string sub sub_it(string s, string p) { return regex_subst(s, p, \"$2:$1\"); }
+", "sandboxed");
+
+        for (int i = 0; i < 4; ++i) {
+            string subj = sprintf("item_%d", i);
+            assertTrue(p_plain.callFunction("check", subj, pat));
+            assertTrue(p_sandbox.callFunction("check", subj, pat));
+            assertEq(sprintf("%d:item", i), p_plain.callFunction("sub_it", subj, pat));
+            assertEq(sprintf("%d:item", i), p_sandbox.callFunction("sub_it", subj, pat));
+        }
     }
 
     testErrorHandling() {
