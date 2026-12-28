@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.49
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
@@ -279,6 +279,9 @@ module RestSchemaActions {
     for costs a little client-side work and nothing else.  Declaring a rule exact is a statement about the
     API, and it is the one way this machinery can under-return.
 
+    An update or a delete compares each record that was found once more with the whole condition before anything is
+    written, whatever the rules declare; see @ref restschemarecordfilter_write
+
     @section restschemaactions_records_native What Native Search Means
 
     @ref DataProvider::DataProviderBaseInfo::supports_native_search "supports_native_search" is declared only by
@@ -387,6 +390,30 @@ module RestSchemaActions {
     A search whose predicate is the identity and nothing else is answered by reading that one record.  A
     predicate that also asks something more is not, because answering only the identity half would return -
     or write to - a record the caller did not match.
+
+    An update or a delete whose condition is the identity and nothing else is sent directly.  The record is read
+    first only in two cases:
+    - the table sets @ref RestSchemaActions::RestSchemaRecordTableInfo::check_write_identity "check_write_identity"
+    - the caller gives one of the table's
+      @ref RestSchemaActions::RestSchemaRecordTableInfo::search_options "search_options" whose value is compared with
+      the record, such as a state
+
+    The record in the answer must then have the identity that was asked for, in every part of a composite one.
+    Otherwise nothing is written, and an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR,
+    with the name of the table and of the field.
+
+    |!Answer of the Service|!Result
+    |the record with the identity; the number 5 and the text \c "5" are the same|written if it fits the options
+    |another record, or a record without a value in the identity field|refused
+    |a list|the element with the identity is used; refused if there is none or more than one
+    |a map keyed by identity, or by the first part of a composite one|the record under the key is used, also if it has \
+        no value for this part; refused if it has another one, or if any other part is missing or different
+    |status 404, or an empty answer|there is no such record: nothing is written, and no error is raised
+
+    If the service answers with another form or another letter case of the identity, such as the ID of a project for its
+    path, the update or the delete is refused and nothing is written; use the identity as the record has it.
+
+    @since RestSchemaActions 1.12 the identity of a record that is read before an update or a delete is checked
 
     @section restschemaactions_records_actions A Table Is Reached by an Action
 

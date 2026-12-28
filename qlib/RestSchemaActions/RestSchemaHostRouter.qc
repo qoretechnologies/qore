@@ -250,6 +250,9 @@ public class RestSchemaHostRouter {
             raw = trim(host);
             printable = raw !~ /[^\x21-\x7e]/;
         } catch (hash<ExceptionInfo> ex) {
+            if (is_reader_failure(ex.err)) {
+                rethrow;
+            }
         }
         if (printable && !raw.val()) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to an empty host", src.name);
@@ -270,6 +273,9 @@ public class RestSchemaHostRouter {
         try {
             info = parse_url(url);
         } catch (hash<ExceptionInfo> ex) {
+            if (is_reader_failure(ex.err)) {
+                rethrow;
+            }
             # the host that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that is not a usable host or "
@@ -317,6 +323,9 @@ public class RestSchemaHostRouter {
         try {
             again = parse_url(rv, QURL_MODE_STRICT);
         } catch (hash<ExceptionInfo> ex) {
+            if (is_reader_failure(ex.err)) {
+                rethrow;
+            }
         }
         if (!again || again.protocol.lwr() != src.scheme.lwr() || again.host !== info.host
                 || again.port !== info.port || (again.path ?? "") !== (parts[1] ?? "") || exists again.username

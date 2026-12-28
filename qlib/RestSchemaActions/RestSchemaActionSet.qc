@@ -791,6 +791,10 @@ DataProviderActionCatalog::getActions("Stripe");
                 try {
                     lop.checkOptionValue(o.key, o.value);
                 } catch (hash<ExceptionInfo> ex) {
+                    # the check did not end: a schema error would be kept for the next readers
+                    if (is_reader_failure(ex.err)) {
+                        rethrow;
+                    }
                     throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %s in option %y to action "
                         "%y, which its schema rejects: %s: %s", i.key, DataProvider::AbstractDataProvider::getErrorValue(o.value), o.key, rd.action,
                         ex.err, ex.desc);

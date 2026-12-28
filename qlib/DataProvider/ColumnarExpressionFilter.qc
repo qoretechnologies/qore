@@ -1471,10 +1471,8 @@ public class ColumnarExpressionFilter {
 
     #! Evaluates a scalar LIKE predicate
     private static bool evalLikePredicateValue(auto raw, auto pattern, auto ignore_case, bool negated) {
-        string re = regex_subst(pattern, "([.^$+?{}\\[\\]|()\\\\])", "\\\\$1", RE_Global);
-        re = regex_subst(re, "%", ".*", RE_Global);
-        re = regex_subst(re, "_", ".", RE_Global);
-        return evalRegexPredicateValue(raw, "^" + re + "$", ignore_case ? ("i",) : (), negated);
+        return evalRegexPredicateValue(raw, dp_get_like_regex(pattern),
+            ("RE_DotAll", "RE_DollarEndOnly") + (ignore_case ? ("i",) : ()), negated);
     }
 
     #! Evaluates a scalar regex predicate
@@ -1941,13 +1939,10 @@ public class ColumnarExpressionFilter {
                 ignore_case = True;
             }
             string pattern = unwrapComparisonValue(expr.args[1]);
-            string re = regex_subst(pattern, "([.^$+?{}\\[\\]|()\\\\])", "\\\\$1", RE_Global);
-            re = regex_subst(re, "%", ".*", RE_Global);
-            re = regex_subst(re, "_", ".", RE_Global);
             return {
                 "expr": value_expr,
-                "pattern": "^" + re + "$",
-                "options": ignore_case ? RE_Caseless : 0,
+                "pattern": dp_get_like_regex(pattern),
+                "options": DpLikeRegexOptions | (ignore_case ? RE_Caseless : 0),
                 "negated": False,
             };
         }

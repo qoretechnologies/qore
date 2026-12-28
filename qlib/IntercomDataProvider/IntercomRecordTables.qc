@@ -200,6 +200,23 @@ public class IntercomRecordTables {
             DP_SEARCH_OP_IN: True,
         };
 
+        #! How a timestamp is compared with the condition of an update: as the number of seconds that Intercom sends
+        const Timestamp = <RestSchemaRecordComparisonInfo>{
+            "to_value": \IntercomRecordTables::renderValue(),
+        };
+
+        #! The timestamps of a contact
+        const ContactTimes = {
+            "created_at": Timestamp,
+            "updated_at": Timestamp,
+            "signed_up_at": Timestamp,
+            "last_seen_at": Timestamp,
+            "last_contacted_at": Timestamp,
+            "last_replied_at": Timestamp,
+            "last_email_opened_at": Timestamp,
+            "last_email_clicked_at": Timestamp,
+        };
+
         #! How a cursor-paged collection walks from one page to the next
         /** Intercom reports the next cursor at \c pages.next.starting_after, and omits \c pages entirely
             once the collection is exhausted - which is what says there is no next page.
@@ -273,6 +290,7 @@ public class IntercomRecordTables {
                 {"name": "unsubscribed_from_sms", "type": "*bool",
                     "desc": "whether the contact has unsubscribed from SMS"},
             )),
+            "comparisons": ContactTimes,
             "query": <RestSchemaRecordQueryInfo>{
                 "option": "query",
                 "syntax": Search,
