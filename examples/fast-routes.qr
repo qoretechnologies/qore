@@ -83,7 +83,7 @@ class HealthHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! The ordinary handler of /ready: the answer when the fast route does not answer
+#! The ordinary handler of /ready and /status: the answer when their fast route does not answer
 /** A fast route whose cell is stale does not answer and the request takes the normal path.  Without a handler for the
     path, the default handler would answer 200, so a readiness check would report "ready" exactly when the code that
     keeps the cell current has stopped; this handler reports not ready instead.
@@ -145,8 +145,9 @@ class FastRoutesExample {
         # the response is whatever the slot holds, and changes whenever updateStatus() sets it
         hs.addFastRoute("/status", {"public": True, "response": status});
 
-        # the fallback of /ready: used when the fast route does not answer (the cell is stale)
+        # used when the fast route does not answer, as the cell or the slot is stale
         hs.setHandler("not-ready", "/ready", NOTHING, new NotReadyHandler());
+        hs.setHandler("no-status", "/status", NOTHING, new NotReadyHandler());
         hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         hs.setDefaultHandler("hello", new HelloHandler());
 
@@ -255,6 +256,10 @@ class FastRoutesExample {
             problems += "the /ready route was not removed";
         }
         check("/ready", 503, "not ready");
+        if (!hs.removeFastRoute("/status")) {
+            problems += "the /status route was not removed";
+        }
+        check("/status", 503, "not ready");
 
         # the heartbeat ends when the program is told to exit, as the signal handler does
         startHeartbeat();

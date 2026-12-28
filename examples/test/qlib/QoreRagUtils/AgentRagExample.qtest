@@ -186,7 +186,8 @@ class AgentRagExampleTest inherits QUnit::Test {
 
         #! The parts of the page with text
         const Parts = (
-            "All about bikes.", "A bike has two wheels.", "Most bikes have two brakes.", "A light helps at night.",
+            "All about bikes.", "Wheels\n\nA bike has two wheels.", "Brakes\n\nMost bikes have two brakes.",
+            "Light\n\nA light helps at night.",
         );
     }
 

@@ -74,17 +74,13 @@ class MediaPipelineE2E {
         printf("  video URL: %s\n", v.video_url);
         printf("  job id:    %s\n", v.metadata.id);
 
-        # Step 3: download the video bytes to a local file
-        if (v.video_url.val()) {
-            printf("Step 3: downloading video to local file ...\n");
-            binary video_bytes = BflRestClient::fetchBytes(v.video_url);
-            string vid_path = output_dir + "/bfl-video.mp4";
-            File vf();
-            vf.open2(vid_path, O_CREAT | O_WRONLY | O_TRUNC);
-            vf.write(video_bytes);
-            vf.close();
-            printf("  wrote %d bytes to %s\n", video_bytes.size(), vid_path);
-        }
+        # the result has the video itself, too; its address is only valid for a short time
+        string vid_path = output_dir + "/bfl-video.mp4";
+        File vf();
+        vf.open2(vid_path, O_CREAT | O_WRONLY | O_TRUNC);
+        vf.write(v.video);
+        vf.close();
+        printf("  wrote %d bytes to %s\n", v.video.size(), vid_path);
 
         printf("\nDone.\n");
     }

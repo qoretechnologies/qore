@@ -121,13 +121,11 @@ class MediaPipelineExampleTest inherits QUnit::Test {
         services.origin = sprintf("http://127.0.0.1:%d",
             server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
 
-        # the program as it is, but for the module that leads its clients to the server, and the download, which takes
-        # only addresses of the service
+        # the program as it is, but for the module that leads its clients to the server
         string src = File::readTextFile(root + "/examples/media-pipeline-e2e.qr");
         hash<string, string> changes = {
             "%exec-class MediaPipelineE2E\n":
                 sprintf("%%requires %s/MediaPipelineExampleStandIns.qm\n%%exec-class MediaPipelineE2E\n", dir),
-            " BflRestClient::fetchBytes(": " MediaPipelineExampleStandIns::fetchBytes(",
         };
         foreach hash<auto> i in (changes.pairIterator()) {
             # without the change, the program would call the service itself
@@ -171,6 +169,8 @@ class MediaPipelineExampleTest inherits QUnit::Test {
         assertEq("16:9", req.aspect_ratio);
         assertEq(MediaServices::Png, File::readBinaryFile(tmp.path + "/stability-image.png"));
         assertEq(services.video, File::readBinaryFile(tmp.path + "/bfl-video.mp4"));
+        # the video is downloaded once
+        assertEq(1, services.sent("/video.mp4").size());
 %endif
     }
 }
