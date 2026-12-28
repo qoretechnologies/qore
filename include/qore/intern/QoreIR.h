@@ -1749,6 +1749,9 @@ static constexpr uint8_t QORE_IR_KEEP_GIVES_REFSELF = 4;
 static constexpr uint8_t QORE_IR_STEPS_OVER_CHECK = 8;
 //! UninstantiateLocal releases a function body's local that may run a destructor in the caller's statement.
 static constexpr uint8_t QORE_IR_BODY_LOCAL_CLEANUP = 16;
+//! QoreIRInstruction::interpreter_gives_call_args of a Phi or AddInt: loop element counter used only by a fused
+//! CheckCancelEvery (qore#10249); skipped by the IR interpreter
+static constexpr uint8_t QORE_IR_SKIP_DEAD_COUNTER = 1;
 
 //! The check of a call's target made by the load of the target (QoreIRInstruction::fused_call_target_check)
 enum class QoreIRFusedCallTargetCheck : uint8_t {
@@ -1980,7 +1983,9 @@ public:
     // issue #5958, see design/param-take-over.md); 0 for a call that gives nothing; set with the interpreter's analysis
     // of the function, before the function runs.  A byte with bits, not two bools: the next member follows it without
     // padding, so a second bool would change the layout of every instruction.  For a DiscardTempsKeep:
-    // QORE_IR_KEEP_GIVES_REFSELF; for an UninstantiateLocal: QORE_IR_STEPS_OVER_CHECK
+    // QORE_IR_KEEP_GIVES_REFSELF; for an UninstantiateLocal: QORE_IR_STEPS_OVER_CHECK / QORE_IR_BODY_LOCAL_CLEANUP;
+    // for a Phi or AddInt: QORE_IR_SKIP_DEAD_COUNTER; for a CheckCancelEvery: 1-based index into
+    // QoreIRFunction::interpreter_fused_element_limits (qore#10249)
     uint8_t interpreter_gives_call_args = 0;
     AOTStringCaseComparisonKind aot_string_case_comparison =
         AOTStringCaseComparisonKind::None;
@@ -6692,6 +6697,30 @@ public:
         uint32_t skip_steps;
     };
     mutable std::unordered_map<const QoreIRInstruction*, InterpreterCheckPinSkip> interpreter_check_pin_skip;
+    //! Transient IR interpreter fusion descriptor for a QoreIROpcode::CheckCancelEvery element-limit check (qore#10249)
+    struct InterpreterFusedElementLimit {
+        enum class Kind : uint8_t {
+            //! CheckCancelEvery immediately before IteratorNext or IteratorNextSelectors:
+            //! arms FunctionalOperatorInterface::setElementLimitCheck() once and steps directly into IteratorNext
+            IteratorNext = 0,
+            //! CheckCancelEvery immediately before single-use GeInt/LtInt and BrIf:
+            //! checks the element limit and branches in a single interpreter dispatch
+            ListLoopBranch = 1,
+        };
+        Kind kind = Kind::IteratorNext;
+        bool cmp_is_lt = false;
+        bool is_fold_reverse = false;
+        bool is_drop_element = false;
+        uint8_t initial_taken = 0;
+        const char* operation = nullptr;
+        QoreIRIteratorNextInstruction* iter_inst = nullptr;
+        QoreIRBasicBlock* true_target = nullptr;
+        QoreIRBasicBlock* false_target = nullptr;
+        uint32_t idx_id = UINT32_MAX;
+        uint32_t bound_id = UINT32_MAX;
+        uint32_t limit_id = UINT32_MAX;
+    };
+    mutable std::vector<InterpreterFusedElementLimit> interpreter_fused_element_limits;
     mutable std::vector<uint8_t> interpreter_return_protected_slots;
     //! Slots whose definition and uses are not all in the same basic block.
     /** The interpreter's scope-exit cleanup decides whether a value slot is

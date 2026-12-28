@@ -30,6 +30,8 @@ hashdecl ElementCase {
     int stop = 100;
     #! the start of the description
     string prefix = "";
+    #! true if AST's source functional iterator does not check element limits (only IR/JIT/tiered/qcc check)
+    bool ir_only = False;
 }
 
 class OperatorElementLimitsTest inherits QUnit::Test {
@@ -135,6 +137,27 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             # the check of first itself comes before the check of the map that it consumes
             "f_chain_first_map": <ElementCase>{"kind": "ints", "label": "first operator expression",
                 "value": string sub (int i) { return NT_NOTHING.toString(); }},
+            "f_chain_map_drop0": <ElementCase>{"kind": "ints", "value": n, "label": "drop operator expression"},
+            "f_chain_selectors": <ElementCase>{"kind": "ints", "value": n, "label": Select, "ir_only": True},
+            # iterator without a position (qore#10249)
+            "f_map_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_select_nopos_iter": <ElementCase>{"kind": "nopos", "value": odd, "label": Select},
+            "f_foldl_nopos_iter": <ElementCase>{"kind": "nopos", "value": sum, "label": Fold},
+            "f_hmap_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_chain_nopos_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Select},
+            # nested loops over iterators and lists (qore#10249)
+            "f_nested_outer_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_nested_inner_iter": <ElementCase>{"kind": "nopos", "value": string sub (int i) { return "2"; },
+                "label": Fold},
+            "f_nested_list_iter": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            # body that never calls anything (qore#10249)
+            "f_nocall_map_list": <ElementCase>{"kind": "ints", "value": n, "label": Map},
+            "f_nocall_map_iter": <ElementCase>{"kind": "nopos", "value": n, "label": Map},
+            "f_nocall_select_iter": <ElementCase>{"kind": "nopos", "value": odd, "label": Select},
+            "f_nocall_foldl_list": <ElementCase>{"kind": "ints", "label": Fold,
+                "value": string sub (int i) { return (i * (i + 1) - 1).toString(); }},
+            "f_nocall_foldl_iter": <ElementCase>{"kind": "nopos", "label": Fold,
+                "value": string sub (int i) { return (i * (i + 1) - 1).toString(); }},
             # inside a try block, a handler of the function gets the exception
             "f_in_try": <ElementCase>{"kind": "ints", "value": n, "label": Map, "prefix": "in the handler: "},
             "f_fold_try": <ElementCase>{"kind": "ints", "value": sum, "label": Fold, "prefix": "in the handler: "},
@@ -151,11 +174,14 @@ class OperatorElementLimitsTest inherits QUnit::Test {
     }
 
     #! writes the list of the cases for a host and returns the lines that the host must print
-    private list<string> writeCases(string path) {
+    private list<string> writeCases(string path, string mode) {
         list<string> rv = ();
         string input;
         foreach hash<auto> i in (cases.pairIterator()) {
             hash<ElementCase> c = i.value;
+            if (c.ir_only && mode == "ast") {
+                continue;
+            }
             foreach int n in (Sizes) {
                 input += sprintf("%s %s %d\n", i.key, c.kind, n);
                 rv += sprintf("%s %d: %s", i.key, n, c.label && n >= c.stop
@@ -190,7 +216,7 @@ class OperatorElementLimitsTest inherits QUnit::Test {
     elementTest(string mode) {
         TmpDir tmp("qore-element-limits-");
         string path = tmp.path + DirSep + "cases.txt";
-        list<string> expected = writeCases(path);
+        list<string> expected = writeCases(path, mode);
         checkCases(expected, ExecModeHarness::run_stdout(command(mode, "case-host.q",
             quote(dir + DirSep + "own.q") + " " + quote(path)), ExecModeHarness::NativeCheck::None), mode);
     }
@@ -213,6 +239,9 @@ class OperatorElementLimitsTest inherits QUnit::Test {
             # 250 elements of the first run, and 100 of the second one
             "t_count_again: 350 elements, " + stopped + Map,
             "t_count_fold_again: 348 elements, " + stopped + Fold,
+            "t_count_nopos_iter: 200 elements, " + stopped + Map,
+            "t_count_nopos_fold: 199 elements, " + stopped + Fold,
+            "t_count_nested: 200 elements, " + stopped + Map,
             "sort of 4: \"4 5\"",
             "sort of 250: " + stopped + "sort",
             "sort of 4 with code: \"4 5\"",
@@ -231,6 +260,15 @@ class OperatorElementLimitsTest inherits QUnit::Test {
                 + ": the sandbox CPU time limit of 100 ms was exceeded",
             "time limit, cleanup of a trusted module: cleanup 250 sum 31375; SANDBOX-TIMEOUT: while loop: the "
                 "sandbox CPU time limit of 100 ms was exceeded",
+            "time limit, no-call map over a long range: SANDBOX-TIMEOUT: " + Map
+                + ": the sandbox CPU time limit of 100 ms was exceeded",
+            "time limit, no-call fold over a long range: SANDBOX-TIMEOUT: " + Fold
+                + ": the sandbox CPU time limit of 100 ms was exceeded",
+            "thread cancel, iterator without a position: THREAD-CANCELLED",
+            "thread cancel, nested loop: THREAD-CANCELLED",
+            "thread cancel, body that never calls anything: THREAD-CANCELLED",
+            "over 255 loops, 99: 355",
+            "over 255 loops, 100: " + stopped + Map,
         ), (select out.split("\n"), $1 && $1 !~ /^time limit, sums/), mode);
         # the end of the time falls in the fold, or in the loop around it
         assertRegex("^time limit, sums: SANDBOX-TIMEOUT: (fold operator expression|while loop): the sandbox CPU "
@@ -245,7 +283,7 @@ class OperatorElementLimitsTest inherits QUnit::Test {
         TmpDir tmp("qore-element-limits-qcc-");
         string p = realpath(tmp.path) + DirSep;
         string lib = realpath(libdir);
-        list<string> expected = writeCases(p + "cases.txt");
+        list<string> expected = writeCases(p + "cases.txt", "qcc");
         string env = sprintf("QORE_LIBDIR=%s LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s ", quote(lib), quote(lib),
             quote(p + ":" + (ENV.QORE_MODULE_DIR ?? "")));
         string out = ExecModeHarness::run_any(sprintf("%s%s --module -o %s %s", env, quote(qcc_bin),

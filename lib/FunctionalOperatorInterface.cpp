@@ -37,6 +37,18 @@ bool FunctionalOperatorInterface::getNext(ValueOptionalRefHolder& val, Exception
     return getNextImpl(val, xsink);
 }
 
+bool FunctionalOperatorInterface::getNextForIR(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
+    if (!element_limit_left) [[unlikely]] {
+        element_limit_left = QoreElementCancelCheck::Interval;
+        if (qore_check_element_limits(xsink, element_limit_op)) {
+            return false;
+        }
+    }
+    bool done = getNextImpl(val, xsink);
+    element_limit_left -= (element_limit_left > 0) & !done;
+    return done;
+}
+
 FunctionalOperatorInterface* FunctionalOperatorInterface::getFunctionalIteratorForValue(
             FunctionalOperator::FunctionalValueType& value_type, QoreValue value, bool fwd, const char* who,
             ExceptionSink* xsink) {

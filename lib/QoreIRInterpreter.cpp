@@ -6305,6 +6305,207 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
             }
         }
     }
+    // Fuse element-limit CheckCancelEvery instructions in map/select/fold/pipeline loops (qore#10249):
+    //   1) Before IteratorNext / IteratorNextSelectors: arm the per-element limit countdown on the
+    //      FunctionalOperatorInterface once and dispatch directly into IteratorNext; skip the counter Phi and AddInt
+    //      when nothing else in the function uses them.
+    //   2) Before single-use GeInt/LtInt + BrIf (list-indexed loops): run the limit check and loop branch in one
+    //      interpreter dispatch.
+    {
+        const std::vector<uint32_t>& use_counts = func.interpreter_value_use_counts;
+        const std::vector<const QoreIRInstruction*>& defs = value_defs.inst;
+        auto getConstInt = [&](QoreIRValue v, int64_t& out) -> bool {
+            if (!v.isValid() || v.id >= defs.size() || !defs[v.id]
+                    || defs[v.id]->opcode != QoreIROpcode::ConstInt) {
+                return false;
+            }
+            out = static_cast<const QoreIRConstInstruction*>(defs[v.id])->constant.int_value;
+            return true;
+        };
+        auto isConstOne = [&](QoreIRValue v) -> bool {
+            int64_t c = 0;
+            return getConstInt(v, c) && c == 1;
+        };
+        for (const auto& b : func.blocks) {
+            auto& insts = b->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                if (func.interpreter_fused_element_limits.size() >= 255) {
+                    // Further fusible loops keep interpreter_gives_call_args == 0 and run the unfused CheckCancelEvery
+                    // check as before.
+                    break;
+                }
+                QoreIRInstruction* check = insts[i].get();
+                if (!check || check->opcode != QoreIROpcode::CheckCancelEvery || check->operands.size() < 3) {
+                    continue;
+                }
+                const QoreIRValue count_val = check->operands[0];
+                const QoreIRValue point_val = check->operands[1];
+                const QoreIRValue limit_val = check->operands[2];
+                if (!count_val.isValid() || count_val.id > func.max_value_id
+                        || !limit_val.isValid() || limit_val.id > func.max_value_id) {
+                    continue;
+                }
+                int64_t point_int = 0;
+                if (!getConstInt(point_val, point_int)
+                        || !qore_ir_cancel_point_is_element_limit(point_int)
+                        || point_int > QORE_IR_CANCEL_POINT_MAX) {
+                    continue;
+                }
+                const auto cancel_point = static_cast<QoreIRCancelPoint>(point_int);
+                const char* operation = qore_ir_cancel_point_operation(point_int);
+
+                // Pattern 1: CheckCancelEvery immediately before IteratorNext / IteratorNextSelectors
+                if (i + 1 < insts.size() && cancel_point != QoreIRCancelPoint::FoldReverse) {
+                    QoreIRInstruction* next = insts[i + 1].get();
+                    if (next && (next->opcode == QoreIROpcode::IteratorNext
+                                || next->opcode == QoreIROpcode::IteratorNextSelectors)
+                            && (!next->stmt_loc || next->stmt_loc == check->stmt_loc)
+                            && !func.source_statement_ends.count(next)
+                            && !qore_ir_folded_debug_step(next)) {
+                        auto* iter_inst = static_cast<QoreIRIteratorNextInstruction*>(next);
+                        int64_t limit_const = 0;
+                        const bool is_drop = cancel_point == QoreIRCancelPoint::DropElement;
+                        if (iter_inst->iterator.isValid() && iter_inst->iterator.id <= func.max_value_id
+                                && (is_drop || (getConstInt(limit_val, limit_const) && limit_const == 0))
+                                && count_val.id < defs.size() && defs[count_val.id]
+                                && defs[count_val.id]->opcode == QoreIROpcode::Phi) {
+                            const auto* phi = static_cast<const QoreIRPhiInstruction*>(defs[count_val.id]);
+                            if (phi->value_kind == QoreIRPhiValueKind::NativeInt
+                                    && phi->incoming.size() >= 2
+                                    && phi->incoming.size() == phi->operands.size()) {
+                                size_t entry_count = 0;
+                                uint8_t initial_taken = 0;
+                                bool valid_counter = true;
+                                std::vector<std::pair<const QoreIRInstruction*, uint32_t>> distinct_adds;
+                                for (const QoreIRPhiIncoming& inc : phi->incoming) {
+                                    int64_t init_c = 0;
+                                    if (getConstInt(inc.value, init_c) && (init_c == 0 || init_c == 1)) {
+                                        ++entry_count;
+                                        initial_taken = static_cast<uint8_t>(init_c);
+                                        continue;
+                                    }
+                                    if (!inc.value.isValid() || inc.value.id >= defs.size() || !defs[inc.value.id]
+                                            || defs[inc.value.id]->opcode != QoreIROpcode::AddInt
+                                            || defs[inc.value.id]->operands.size() != 2
+                                            || defs[inc.value.id]->exception_target) {
+                                        valid_counter = false;
+                                        break;
+                                    }
+                                    const QoreIRInstruction* add_inst = defs[inc.value.id];
+                                    const bool adds_one =
+                                        (add_inst->operands[0].id == phi->result.id && isConstOne(add_inst->operands[1]))
+                                        || (add_inst->operands[1].id == phi->result.id
+                                            && isConstOne(add_inst->operands[0]));
+                                    if (!adds_one) {
+                                        valid_counter = false;
+                                        break;
+                                    }
+                                    bool found = false;
+                                    for (auto& entry : distinct_adds) {
+                                        if (entry.first == add_inst) {
+                                            ++entry.second;
+                                            found = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!found) {
+                                        distinct_adds.emplace_back(add_inst, 1u);
+                                    }
+                                }
+                                if (valid_counter && entry_count == 1 && !distinct_adds.empty()) {
+                                    QoreIRFunction::InterpreterFusedElementLimit fl;
+                                    fl.kind = QoreIRFunction::InterpreterFusedElementLimit::Kind::IteratorNext;
+                                    fl.is_drop_element = is_drop;
+                                    fl.initial_taken = initial_taken;
+                                    fl.operation = operation;
+                                    fl.iter_inst = iter_inst;
+                                    fl.limit_id = limit_val.id;
+                                    func.interpreter_fused_element_limits.push_back(fl);
+                                    check->interpreter_gives_call_args =
+                                        static_cast<uint8_t>(func.interpreter_fused_element_limits.size());
+
+                                    // Skip the counter Phi and its AddInt increment(s) when nothing else reads them
+                                    if (phi->result.id < use_counts.size()
+                                            && use_counts[phi->result.id] == 1 + distinct_adds.size()
+                                            && phi->interpreter_gives_call_args == 0
+                                            && !func.source_statement_ends.count(phi)
+                                            && !qore_ir_folded_debug_step(phi)) {
+                                        bool adds_dead = true;
+                                        for (const auto& [add_inst, in_phi_count] : distinct_adds) {
+                                            if (!add_inst->result.isValid()
+                                                    || add_inst->result.id >= use_counts.size()
+                                                    || use_counts[add_inst->result.id] != in_phi_count
+                                                    || add_inst->interpreter_gives_call_args != 0
+                                                    || func.source_statement_ends.count(add_inst)
+                                                    || qore_ir_folded_debug_step(add_inst)) {
+                                                adds_dead = false;
+                                                break;
+                                            }
+                                        }
+                                        if (adds_dead) {
+                                            const_cast<QoreIRPhiInstruction*>(phi)->interpreter_gives_call_args =
+                                                QORE_IR_SKIP_DEAD_COUNTER;
+                                            for (const auto& [add_inst, in_phi_count] : distinct_adds) {
+                                                (void)in_phi_count;
+                                                const_cast<QoreIRInstruction*>(add_inst)->interpreter_gives_call_args =
+                                                    QORE_IR_SKIP_DEAD_COUNTER;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pattern 2: CheckCancelEvery immediately before single-use GeInt/LtInt + BrIf (list-indexed loops)
+                if (i + 2 < insts.size()
+                        && (cancel_point == QoreIRCancelPoint::Map
+                            || cancel_point == QoreIRCancelPoint::Select
+                            || cancel_point == QoreIRCancelPoint::Fold
+                            || cancel_point == QoreIRCancelPoint::FoldReverse)) {
+                    QoreIRInstruction* cmp = insts[i + 1].get();
+                    QoreIRInstruction* br_raw = insts[i + 2].get();
+                    int64_t limit_const = 0;
+                    const bool is_fold_reverse = cancel_point == QoreIRCancelPoint::FoldReverse;
+                    if (cmp && br_raw
+                            && (cmp->opcode == QoreIROpcode::GeInt || cmp->opcode == QoreIROpcode::LtInt)
+                            && br_raw->opcode == QoreIROpcode::BrIf
+                            && (is_fold_reverse || (getConstInt(limit_val, limit_const) && limit_const == 0))
+                            && cmp->operands.size() == 2
+                            && cmp->operands[0].id == count_val.id
+                            && cmp->operands[1].isValid() && cmp->operands[1].id <= func.max_value_id
+                            && cmp->result.isValid() && cmp->result.id < use_counts.size()
+                            && use_counts[cmp->result.id] == 1
+                            && (!cmp->stmt_loc || cmp->stmt_loc == check->stmt_loc)
+                            && (!br_raw->stmt_loc || br_raw->stmt_loc == check->stmt_loc)
+                            && !func.source_statement_ends.count(cmp)
+                            && !func.source_statement_ends.count(br_raw)
+                            && !qore_ir_folded_debug_step(cmp)
+                            && !qore_ir_folded_debug_step(br_raw)) {
+                        auto* br = static_cast<QoreIRBranchIfInstruction*>(br_raw);
+                        if (br->condition.id == cmp->result.id && br->true_target && br->false_target
+                                && !br->true_target->is_loop_header && !br->false_target->is_loop_header) {
+                            QoreIRFunction::InterpreterFusedElementLimit fl;
+                            fl.kind = QoreIRFunction::InterpreterFusedElementLimit::Kind::ListLoopBranch;
+                            fl.cmp_is_lt = cmp->opcode == QoreIROpcode::LtInt;
+                            fl.is_fold_reverse = is_fold_reverse;
+                            fl.operation = operation;
+                            fl.true_target = br->true_target;
+                            fl.false_target = br->false_target;
+                            fl.idx_id = cmp->operands[0].id;
+                            fl.bound_id = cmp->operands[1].id;
+                            fl.limit_id = limit_val.id;
+                            func.interpreter_fused_element_limits.push_back(fl);
+                            check->interpreter_gives_call_args =
+                                static_cast<uint8_t>(func.interpreter_fused_element_limits.size());
+                        }
+                    }
+                }
+            }
+        }
+    }
     func.interpreter_slot_owned_values = std::move(slot_owned_values);
     func.interpreter_return_value_slot_ids = std::move(return_value_slot_ids);
     func.interpreter_return_preserve_slot_ids = std::move(return_preserve_slot_ids);
@@ -14085,6 +14286,28 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_store_local_mode_bind_r
     return qore_store_bind_retry_continue(lvh, resolve, assign);
 }
 
+//! Arms the per-element sandbox limit countdown on a loop's FunctionalOperatorInterface (once per loop, qore#10249)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_arm_iterator_element_limit(
+        FunctionalOperatorInterface* iter,
+        const QoreIRFunction::InterpreterFusedElementLimit& fl,
+        const IRValueSlots& values) {
+    int64_t initial_left = static_cast<int64_t>(QoreElementCancelCheck::Interval) - fl.initial_taken;
+    if (fl.is_drop_element) {
+        const int64_t limit = values[fl.limit_id].getAsBigInt();
+        if (limit > 0) {
+            initial_left = limit <= (INT64_MAX - initial_left) ? (initial_left + limit) : INT64_MAX;
+        }
+    }
+    iter->setElementLimitCheck(fl.operation, initial_left);
+}
+
+//! Cold out-of-line wrapper for qore_check_element_limits() from QoreIRInterpreter::execute() (keeps execute() frame
+//! compact, qore#10249)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_ir_check_element_limits_cold(ExceptionSink* xsink,
+        const char* operation) {
+    return qore_check_element_limits(xsink, operation);
+}
+
 //! Makes the retries of a store through the reference that the slot of an IR-only local holds (qore#7391)
 /** Out of line and cold: called only when the first round, made in QoreIRInterpreter::execute(), left \a lvh pending.
     The reference is resolved again in \a lvh for each round, as for any use of it.
@@ -16528,6 +16751,10 @@ resume_debug_statement:
                 // Opcode check above guarantees this is a Phi instruction; static_cast avoids RTTI
                 auto* phi = static_cast<QoreIRPhiInstruction*>(block->instructions[ip].get());
                 assert(phi);
+                if (phi->interpreter_gives_call_args) {
+                    ++ip;
+                    continue;
+                }
                 if (!prev_block) {
                     if (xsink) {
                         xsink->raiseException("IR-EXEC-ERROR", "phi has no predecessor");
@@ -17270,6 +17497,45 @@ dispatch_folded_step_host:
                 break;
             }
             case QoreIROpcode::CheckCancelEvery: {
+                if (inst->interpreter_gives_call_args) [[likely]] {
+                    const auto& fl = func.interpreter_fused_element_limits[inst->interpreter_gives_call_args - 1];
+                    if (fl.kind == QoreIRFunction::InterpreterFusedElementLimit::Kind::IteratorNext) {
+                        auto* iter_inst = fl.iter_inst;
+                        FunctionalOperatorInterface* iter = ir_value_pointer<FunctionalOperatorInterface>(
+                            values[iter_inst->iterator.id]);
+                        if (iter && !iter->hasElementLimitCheck()) [[unlikely]] {
+                            qore_ir_arm_iterator_element_limit(iter, fl, values);
+                        }
+                        ++ip;
+                        inst = iter_inst;
+                        goto exec_iterator_next;
+                    }
+                    // Kind::ListLoopBranch: fused CheckCancelEvery + GeInt/LtInt + BrIf
+                    if (xsink && *xsink) [[unlikely]] {
+                        // A preceding Phi destructor raised an exception (qore#9915): fall through to GeInt/LtInt
+                        ++ip;
+                        break;
+                    }
+                    const int64_t idx = values[fl.idx_id].getAsBigInt();
+                    const int64_t taken = fl.is_fold_reverse
+                        ? (values[fl.limit_id].getAsBigInt() - idx) : idx;
+                    if (taken > 0
+                            && (static_cast<uint64_t>(taken) % QoreElementCancelCheck::Interval) == 0) [[unlikely]] {
+                        if (qore_ir_check_element_limits_cold(xsink, fl.operation)) {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
+                    }
+                    const int64_t bound = values[fl.bound_id].getAsBigInt();
+                    prev_block = block;
+                    block = (fl.cmp_is_lt ? (idx < bound) : (idx >= bound)) ? fl.true_target : fl.false_target;
+                    ip = 0;
+                    break;
+                }
                 const int64 count = getIRValue(values, inst->operands[0]).getAsBigInt();
                 const int64 point = getIRValue(values, inst->operands[1]).getAsBigInt();
                 const int64 limit = getIRValue(values, inst->operands[2]).getAsBigInt();
@@ -22391,7 +22657,8 @@ load_local_done:
                 break;
             }
             case QoreIROpcode::IteratorNext:
-            case QoreIROpcode::IteratorNextSelectors: {
+            case QoreIROpcode::IteratorNextSelectors:
+            exec_iterator_next: {
                 auto* iter_inst = static_cast<QoreIRIteratorNextInstruction*>(inst);
                 // the iterator of a list of selectors is not released when it has no value: it then needs its next
                 // selector, or the lowering releases it
@@ -22461,7 +22728,7 @@ load_local_done:
                     }
                 }
                 ValueOptionalRefHolder val(xsink);
-                bool done = iter->getNext(val, xsink);
+                bool done = iter->getNextForIR(val, xsink);
                 if (xsink && *xsink) {
                     if (!keep_iterator) {
                         active_iterators.erase(iter);
@@ -23688,6 +23955,11 @@ load_local_done:
                 }
                 [[fallthrough]];
             case QoreIROpcode::AddInt:
+                if (inst->interpreter_gives_call_args && inst->opcode == QoreIROpcode::AddInt) [[unlikely]] {
+                    ++ip;
+                    break;
+                }
+                [[fallthrough]];
             case QoreIROpcode::AddFloat:
             case QoreIROpcode::AddAny:
             case QoreIROpcode::AddTimeout:

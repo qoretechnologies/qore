@@ -813,7 +813,17 @@ Every execution mode checks at the same elements, but for the native folds:
   (`qore_ir_cancel_point_is_element_limit()`) at the head of the loop, before its test for the end; the specialized
   opcodes (`FoldlSumInt`, `MapScaleInt`, `SelectPositiveInt`, ...) run their loops in parts of 100 elements
   (`qore_for_each_element()`).  These opcodes can now raise an exception, so they have an exception target inside a
-  `try` block;
+  `try` block.  In the IR interpreter (`qore#10249`), `buildInterpreterAnalysis()` fuses each element-limit
+  `CheckCancelEvery` without changing the IR or the AOT format (so JIT, tiered and AOT lowering see the unchanged IR):
+  - before `IteratorNext` or `IteratorNextSelectors`, the first iteration arms a countdown (`element_limit_left`,
+    initialised to `-1` when unarmed) and operation label on the loop's `FunctionalOperatorInterface`, steps directly
+    into `IteratorNext` (which calls `FunctionalOperatorInterface::getNextForIR()`, leaving `getNext()` untouched for
+    AST and native callers), and skips the loop's counter `Phi` and `AddInt` (`QORE_IR_SKIP_DEAD_COUNTER`) whenever
+    nothing else in the function reads them;
+  - before a single-use `GeInt`/`LtInt` + `BrIf` on a list-indexed loop (`Map`, `Select`, `Fold`, `FoldReverse`),
+    `CheckCancelEvery` runs the unsigned `% 100` check (with `qore_check_element_limits()` out of line) and branches in
+    a single dispatch, falling through to `GeInt`/`LtInt` if a preceding `Phi` destructor already raised an exception
+    (`qore#9915`);
 - native code (JIT, tiered, AOT): the test is inline (`QoreIRToLLVM::emitElementLimitCheck()`): a variable counts the
   elements down to the next check, one decrement and one branch for each element, and at 0 the code calls
   `qore_rt_check_element_limits()`.  The call decides whether the count is a multiple of 100, and returns the number of
