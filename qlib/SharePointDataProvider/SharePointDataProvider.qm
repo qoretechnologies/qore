@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.46
+%requires(reexport) DataProvider >= 3.66
 %requires OneDriveRestClient
 %requires(reexport) OneDriveDataProvider
 %requires RestClientIo
@@ -38,7 +38,7 @@
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -697,10 +697,9 @@ module SharePointDataProvider {
                 "raise no event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_FILE,
-            "options": DataProviderActionCatalog::getActionOptionFromFields(
-                FileWatchConstructorOptions
-                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions),
-                {"loc": "constructor"}),
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SharePointEventsDataProvider::ChildMap{EVENT_NEW_FILE},
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_NEW_FILE)),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
@@ -719,10 +718,9 @@ module SharePointDataProvider {
                 "raise no event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FILE_MODIFIED,
-            "options": DataProviderActionCatalog::getActionOptionFromFields(
-                FileWatchConstructorOptions
-                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions),
-                {"loc": "constructor"}),
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SharePointEventsDataProvider::ChildMap{EVENT_FILE_MODIFIED},
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_FILE_MODIFIED)),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
@@ -737,10 +735,9 @@ module SharePointDataProvider {
                 "Set `folder_id` to watch one folder and `recursive` to watch its subfolders as well",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_FOLDER,
-            "options": DataProviderActionCatalog::getActionOptionFromFields(
-                DriveWatchConstructorOptions
-                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions),
-                {"loc": "constructor"}),
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SharePointEventsDataProvider::ChildMap{EVENT_NEW_FOLDER},
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_NEW_FOLDER)),
             "output_type": OneDriveDataProvider::OneDriveDriveItemDataType,
         };
 
@@ -755,10 +752,9 @@ module SharePointDataProvider {
                 "resume exactly where they left off rather than polling the head of the list",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ROW,
-            "options": DataProviderActionCatalog::getActionOptionFromFields(
-                ListWatchConstructorOptions
-                    - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions) - "drive_id",
-                {"loc": "constructor"}),
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SharePointEventsDataProvider::ChildMap{EVENT_NEW_ROW},
+                SharePointEventsDataProvider::getExcludedOptions(EVENT_NEW_ROW)),
             "output_type": SharePointListItemDataType,
         };
         DataProviderActionCatalog::registerActions(actions);
@@ -785,6 +781,12 @@ module SharePointDataProvider {
       provider class
 
     @section sharepointdataproviderrelnotes Release Notes
+
+    @subsection sharepointdataproviderv1_7 SharePointDataProvider v1.7
+    - the classes of the events and the names of the options of the connection are public
+      (@ref SharePointDataProvider::SharePointEventsDataProvider "SharePointEventsDataProvider"), and the options of the
+      event actions are read from them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection sharepointdataproviderv1_6 SharePointDataProvider v1.6
     - the \c password of the \c create-sharing-link action is declared as sensitive

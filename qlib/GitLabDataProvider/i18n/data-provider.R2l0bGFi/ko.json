@@ -15991,6 +15991,90 @@
           "source": "Fires for each new commit in the watched project.\n\nRestrict it to one branch or tag with `ref_name`, to commits touching one file or directory with `path`, or to one author with `author`. The event carries the commit record GitLab returns, including its message, author and web URL.",
           "message": "모니터링 중인 프로젝트에서 새 커밋이 추가될 때마다 실행됩니다.\n\n`ref_name`(으)로 특정 브랜치나 태그로 제한하거나, `path`(으)로 특정 파일 또는 디렉터리를 수정한 커밋으로 제한하거나, `author`(으)로 특정 작성자로 제한할 수 있습니다. 이 이벤트에는 메시지, 작성자, 웹 URL을 포함하여 GitLab이 반환하는 커밋 레코드가 포함됩니다."
         },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "감시할 프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "감시할 프로젝트이며, 숫자 ID 또는 URL 인코딩된 경로(`group%2Fproject`)로 지정합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "GitLab을 폴링하는 간격(초, 최소 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서가 구독이 시작되는 시점부터 시작하므로 이미 저장소에 있는 항목은 전달되지 않습니다. 이전 레코드를 가져오려면 설정하세요"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.display_name": {
+          "source": "Branch or tag",
+          "message": "브랜치 또는 태그"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.short_desc": {
+          "source": "Watch this branch or tag instead of the default branch",
+          "message": "기본 브랜치 대신 이 브랜치 또는 태그를 감시합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.desc": {
+          "source": "The branch or tag to watch; the project's default branch when unset",
+          "message": "감시할 브랜치 또는 태그이며, 설정하지 않으면 프로젝트의 기본 브랜치입니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.display_name": {
+          "source": "Path",
+          "message": "경로"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.short_desc": {
+          "source": "Only report commits touching this file or directory",
+          "message": "이 파일 또는 디렉터리를 변경하는 커밋만 보고합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.desc": {
+          "source": "Only report commits that touch this file or directory",
+          "message": "이 파일 또는 디렉터리를 변경하는 커밋만 보고합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.display_name": {
+          "source": "Author",
+          "message": "작성자"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.short_desc": {
+          "source": "Only report commits by this author",
+          "message": "이 작성자의 커밋만 보고합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.desc": {
+          "source": "Only report commits whose author name matches this value",
+          "message": "작성자 이름이 이 값과 일치하는 커밋만 보고합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.display_name": {
+          "source": "With stats",
+          "message": "통계 포함"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.short_desc": {
+          "source": "Include the lines added and removed by each commit",
+          "message": "각 커밋에서 추가되고 삭제된 줄 수를 포함합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.desc": {
+          "source": "Include the lines added and removed by each commit in the event",
+          "message": "각 커밋에서 추가되고 삭제된 줄 수를 이벤트에 포함합니다"
+        },
         "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
           "source": "New commit comment",
           "message": "새 커밋 댓글"
@@ -16002,6 +16086,54 @@
         "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires for each new comment on one commit.\n\nThe commit is a required option, so this watches the comments on that commit rather than every comment in the project. The event carries the note, its position in the diff when it has one, and its author.",
           "message": "하나의 커밋에 새 댓글이 추가될 때마다 실행됩니다.\n\n커밋은 필수 옵션이므로 프로젝트의 모든 댓글이 아니라 해당 커밋의 댓글만 모니터링합니다. 이 이벤트에는 노트 내용, diff 내 위치(있는 경우) 및 작성자가 포함됩니다."
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "감시할 프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "감시할 프로젝트이며, 숫자 ID 또는 URL 인코딩된 경로(`group%2Fproject`)로 지정합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "GitLab을 폴링하는 간격(초, 최소 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서가 구독이 시작되는 시점부터 시작하므로 이미 저장소에 있는 항목은 전달되지 않습니다. 이전 레코드를 가져오려면 설정하세요"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.display_name": {
+          "source": "Commit",
+          "message": "커밋"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.short_desc": {
+          "source": "The commit whose comments are watched",
+          "message": "댓글을 감시할 커밋"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.desc": {
+          "source": "The commit whose comments are watched, given as a SHA, a branch name or a tag name",
+          "message": "댓글을 감시할 커밋이며, SHA, 브랜치 이름 또는 태그 이름으로 지정합니다"
         },
         "app.R2l0bGFi.action.bmV3X2lzc3Vl.display_name": {
           "source": "New issue",
@@ -16015,6 +16147,42 @@
           "source": "Fires for each new issue in the watched project.\n\nThe event carries the issue record GitLab returns, including its IID, title, labels, assignees and web URL. An issue that is edited later does not fire this event again; it reports creation only.",
           "message": "모니터링 중인 프로젝트에서 새 이슈가 생성될 때마다 실행됩니다.\n\n이 이벤트에는 IID, 제목, 레이블, 담당자, 웹 URL을 포함하여 GitLab이 반환하는 이슈 레코드가 포함됩니다. 나중에 수정된 이슈는 이 이벤트를 다시 트리거하지 않으며 생성 시에만 보고됩니다."
         },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "감시할 프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "감시할 프로젝트이며, 숫자 ID 또는 URL 인코딩된 경로(`group%2Fproject`)로 지정합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "GitLab을 폴링하는 간격(초, 최소 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서가 구독이 시작되는 시점부터 시작하므로 이미 저장소에 있는 항목은 전달되지 않습니다. 이전 레코드를 가져오려면 설정하세요"
+        },
         "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.display_name": {
           "source": "New merge request",
           "message": "새 병합 요청"
@@ -16026,6 +16194,54 @@
         "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.desc": {
           "source": "Fires for each new merge request in the watched project.\n\nRestrict it to one target branch with `target_branch`, which is how a release branch is watched without hearing about every other proposal. The event carries the merge request record GitLab returns, including its IID, source and target branches and web URL.",
           "message": "모니터링 중인 프로젝트에서 새 병합 요청이 생성될 때마다 실행됩니다.\n\n`target_branch`(으)로 특정 타겟 브랜치로 제한할 수 있으며, 이를 통해 다른 제안을 모두 수신하지 않고 릴리스 브랜치만 모니터링할 수 있습니다. 이 이벤트에는 IID, 소스 및 타겟 브랜치, 웹 URL을 포함하여 GitLab이 반환하는 병합 요청 레코드가 포함됩니다."
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "감시할 프로젝트"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "감시할 프로젝트이며, 숫자 ID 또는 URL 인코딩된 경로(`group%2Fproject`)로 지정합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "GitLab을 폴링하는 간격(초, 최소 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "이 시각 이후에 생성된 레코드를 전달합니다(이 시각 포함).\n\n지정하지 않으면 커서가 구독이 시작되는 시점부터 시작하므로 이미 저장소에 있는 항목은 전달되지 않습니다. 이전 레코드를 가져오려면 설정하세요"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.display_name": {
+          "source": "Target branch",
+          "message": "타겟 브랜치"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
+          "source": "Only report merge requests targeting this branch",
+          "message": "이 브랜치를 대상으로 하는 병합 요청만 보고합니다"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.desc": {
+          "source": "Only report merge requests whose target branch is this one",
+          "message": "대상 브랜치가 이 브랜치인 병합 요청만 보고합니다"
         },
         "app.R2l0bGFi.action.c2VhcmNo.display_name": {
           "source": "Search records",

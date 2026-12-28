@@ -15991,6 +15991,90 @@
           "source": "Fires for each new commit in the watched project.\n\nRestrict it to one branch or tag with `ref_name`, to commits touching one file or directory with `path`, or to one author with `author`. The event carries the commit record GitLab returns, including its message, author and web URL.",
           "message": "Uruchamia się dla każdego nowego commita w monitorowanym projekcie.\n\nOgranicz do jednej gałęzi lub tagu za pomocą `ref_name`, do commitów modyfikujących jeden plik lub katalog za pomocą `path` lub do jednego autora za pomocą `author`. Zdarzenie przenosi rekord commita zwracany przez GitLab, w tym jego treść, autora oraz adres URL w sieci."
         },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Projekt"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Projekt do obserwowania"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Projekt do obserwowania, podany jako identyfikator liczbowy lub jako ścieżka zakodowana w formacie URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Jak często odpytywać GitLab, w sekundach (minimum 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później.\n\nBez tej wartości kursor zaczyna się w momencie rozpoczęcia subskrypcji, więc nic, co już znajduje się w repozytorium, nie jest dostarczane – ustaw ją, aby pobrać wcześniejsze rekordy"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.display_name": {
+          "source": "Branch or tag",
+          "message": "Gałąź lub tag"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.short_desc": {
+          "source": "Watch this branch or tag instead of the default branch",
+          "message": "Obserwuj tę gałąź lub ten tag zamiast gałęzi domyślnej"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cmVmX25hbWU.desc": {
+          "source": "The branch or tag to watch; the project's default branch when unset",
+          "message": "Gałąź lub tag do obserwowania; jeśli nie ustawiono, domyślna gałąź projektu"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.display_name": {
+          "source": "Path",
+          "message": "Ścieżka"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.short_desc": {
+          "source": "Only report commits touching this file or directory",
+          "message": "Zgłaszaj tylko commity dotyczące tego pliku lub katalogu"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.cGF0aA.desc": {
+          "source": "Only report commits that touch this file or directory",
+          "message": "Zgłaszaj tylko commity dotyczące tego pliku lub katalogu"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.display_name": {
+          "source": "Author",
+          "message": "Autor"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.short_desc": {
+          "source": "Only report commits by this author",
+          "message": "Zgłaszaj tylko commity tego autora"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.YXV0aG9y.desc": {
+          "source": "Only report commits whose author name matches this value",
+          "message": "Zgłaszaj tylko commity, których nazwa autora odpowiada tej wartości"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.display_name": {
+          "source": "With stats",
+          "message": "Ze statystykami"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.short_desc": {
+          "source": "Include the lines added and removed by each commit",
+          "message": "Uwzględnij liczbę wierszy dodanych i usuniętych przez każdy commit"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdA.option.d2l0aFN0YXRz.desc": {
+          "source": "Include the lines added and removed by each commit in the event",
+          "message": "Uwzględnij w zdarzeniu liczbę wierszy dodanych i usuniętych przez każdy commit"
+        },
         "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.display_name": {
           "source": "New commit comment",
           "message": "Nowy komentarz do commita"
@@ -16002,6 +16086,54 @@
         "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires for each new comment on one commit.\n\nThe commit is a required option, so this watches the comments on that commit rather than every comment in the project. The event carries the note, its position in the diff when it has one, and its author.",
           "message": "Uruchamia się dla każdego nowego komentarza do commita.\n\nCommit jest opcją wymaganą, więc monitorowane są komentarze do tego konkretnego commita, a nie wszystkie komentarze w projekcie. Zdarzenie przenosi notatkę, jej pozycję w diff (jeśli istnieje) oraz jej autora."
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Projekt"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Projekt do obserwowania"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Projekt do obserwowania, podany jako identyfikator liczbowy lub jako ścieżka zakodowana w formacie URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Jak często odpytywać GitLab, w sekundach (minimum 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później.\n\nBez tej wartości kursor zaczyna się w momencie rozpoczęcia subskrypcji, więc nic, co już znajduje się w repozytorium, nie jest dostarczane – ustaw ją, aby pobrać wcześniejsze rekordy"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.display_name": {
+          "source": "Commit",
+          "message": "Commit"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.short_desc": {
+          "source": "The commit whose comments are watched",
+          "message": "Commit, którego komentarze są obserwowane"
+        },
+        "app.R2l0bGFi.action.bmV3X2NvbW1pdF9jb21tZW50.option.Y29tbWl0.desc": {
+          "source": "The commit whose comments are watched, given as a SHA, a branch name or a tag name",
+          "message": "Commit, którego komentarze są obserwowane, podany jako SHA, nazwa gałęzi lub nazwa tagu"
         },
         "app.R2l0bGFi.action.bmV3X2lzc3Vl.display_name": {
           "source": "New issue",
@@ -16015,6 +16147,42 @@
           "source": "Fires for each new issue in the watched project.\n\nThe event carries the issue record GitLab returns, including its IID, title, labels, assignees and web URL. An issue that is edited later does not fire this event again; it reports creation only.",
           "message": "Uruchamia się dla każdego nowego zgłoszenia w monitorowanym projekcie.\n\nZdarzenie przenosi rekord zgłoszenia zwracany przez GitLab, w tym jego IID, tytuł, etykiety, osoby przypisane i adres URL w sieci. Zgłoszenie edytowane później nie uruchamia tego zdarzenia ponownie; zgłasza ono wyłącznie utworzenie."
         },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Projekt"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Projekt do obserwowania"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Projekt do obserwowania, podany jako identyfikator liczbowy lub jako ścieżka zakodowana w formacie URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Jak często odpytywać GitLab, w sekundach (minimum 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później"
+        },
+        "app.R2l0bGFi.action.bmV3X2lzc3Vl.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później.\n\nBez tej wartości kursor zaczyna się w momencie rozpoczęcia subskrypcji, więc nic, co już znajduje się w repozytorium, nie jest dostarczane – ustaw ją, aby pobrać wcześniejsze rekordy"
+        },
         "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.display_name": {
           "source": "New merge request",
           "message": "Nowe żądanie scalenia"
@@ -16026,6 +16194,54 @@
         "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.desc": {
           "source": "Fires for each new merge request in the watched project.\n\nRestrict it to one target branch with `target_branch`, which is how a release branch is watched without hearing about every other proposal. The event carries the merge request record GitLab returns, including its IID, source and target branches and web URL.",
           "message": "Uruchamia się dla każdego nowego żądania scalenia w monitorowanym projekcie.\n\nOgranicz je do jednej gałęzi docelowej za pomocą `target_branch`, co pozwala monitorować gałąź wydania bez powiadomień o każdej innej propozycji. Zdarzenie przenosi rekord żądania scalenia zwracany przez GitLab, w tym jego IID, gałęzie źródłową i docelową oraz adres URL w sieci."
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.display_name": {
+          "source": "Project",
+          "message": "Projekt"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.short_desc": {
+          "source": "The project to watch",
+          "message": "Projekt do obserwowania"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cHJvamVjdA.desc": {
+          "source": "The project to watch, given as its numeric ID or as its URL-encoded path (`group%2Fproject`)",
+          "message": "Projekt do obserwowania, podany jako identyfikator liczbowy lub jako ścieżka zakodowana w formacie URL (`group%2Fproject`)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interwał skanowania"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak często odpytywać, w sekundach"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll GitLab, in seconds (minimum 10)",
+          "message": "Jak często odpytywać GitLab, w sekundach (minimum 10)"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered - set it to backfill",
+          "message": "Dostarczaj rekordy utworzone w tym czasie lub później.\n\nBez tej wartości kursor zaczyna się w momencie rozpoczęcia subskrypcji, więc nic, co już znajduje się w repozytorium, nie jest dostarczane – ustaw ją, aby pobrać wcześniejsze rekordy"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.display_name": {
+          "source": "Target branch",
+          "message": "Gałąź docelowa"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.short_desc": {
+          "source": "Only report merge requests targeting this branch",
+          "message": "Zgłaszaj tylko merge requesty kierowane do tej gałęzi"
+        },
+        "app.R2l0bGFi.action.bmV3X21lcmdlX3JlcXVlc3Q.option.dGFyZ2V0X2JyYW5jaA.desc": {
+          "source": "Only report merge requests whose target branch is this one",
+          "message": "Zgłaszaj tylko merge requesty, których gałęzią docelową jest ta gałąź"
         },
         "app.R2l0bGFi.action.c2VhcmNo.display_name": {
           "source": "Search records",

@@ -7604,6 +7604,67 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
+    #! Returns the options of an event action from the declaration of the event's data provider
+    /** The options are the constructor options in the \c ProviderInfo constant of the class without the options of the
+        application's connection, so that the action offers what the provider accepts and the application repeats
+        nothing.  The values that are set on the action reach the provider when its parent creates it with
+        @ref createEventProvider().
+
+        @param cls the class of the event's data provider
+        @param excluded the names of the constructor options that are not options of the event: the options of the
+        application's connection, and any other option that the event ignores
+
+        @return the options of the action with \c loc set to \c "constructor"; an empty hash if the provider declares
+        no option of its own
+
+        @see @ref dataprovider_event_action_options
+
+        @since %DataProvider 3.67
+    */
+    static hash<string, hash<ActionOptionInfo>> getEventActionOptions(Class cls, softlist<string> excluded = ()) {
+        return DataProviderActionCatalog::getActionOptionFromFields(
+            DataProviderActionCatalog::getEventOptionFields(cls, excluded), {"loc": "constructor"});
+    }
+
+    #! Creates the data provider of an event with the options that are set on its action
+    /** To be called by the parent data provider when it creates the child for an event.  An event that is started
+        through the path of its action has the values of the action's options in the data context of the thread (see
+        @ref DataProviderDataContextHelper); only the values of options that the provider declares are taken from there,
+        and never the value of an excluded option.  No value is kept for another event.
+
+        @param cls the class of the event's data provider; its constructor takes the client, and a hash of options as
+        the second argument if it declares any
+        @param client the client of the application's connection
+        @param excluded the names of the constructor options that are not options of the event; the same as in the call
+        to @ref getEventActionOptions()
+        @param defaults option values of the connection for options that have no value in the data context
+
+        @return the new data provider; an option that is required to start the event is not checked here, as the
+        provider is also created to list the events and to describe them
+
+        @see @ref dataprovider_event_action_options
+
+        @since %DataProvider 3.67
+    */
+    static AbstractDataProvider createEventProvider(Class cls, *object client, softlist<string> excluded = (),
+            *hash<auto> defaults) {
+        hash<auto> fields = DataProviderActionCatalog::getEventOptionFields(cls, excluded);
+        # a provider without options of its own can have a constructor that takes only the client
+        if (!fields && !defaults) {
+            return cast<AbstractDataProvider>(cls.newObject(client));
+        }
+        *hash<auto> ctx = DataProviderDataContextHelper::getHash(){keys fields};
+        # merged into a new hash: the defaults can have a value type that does not accept the values of the action
+        return cast<AbstractDataProvider>(cls.newObject(client,
+            defaults + (map {$1.key: $1.value}, ctx.pairIterator(), exists $1.value)));
+    }
+
+    #! Returns the declared constructor options of the given event provider class without the excluded ones
+    private static hash<auto> getEventOptionFields(Class cls, softlist<string> excluded) {
+        *hash<auto> fields = cls.getConstant("ProviderInfo").getValue().constructor_options;
+        return (fields - excluded) ?? {};
+    }
+
     #! Converts field definitions into option descriptions
     static hash<string, hash<ActionOptionInfo>> getActionOptionFromFields(hash<auto> fields,
             *hash<auto> additional_fields) {
