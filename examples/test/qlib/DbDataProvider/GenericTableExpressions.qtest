@@ -98,6 +98,18 @@ class GenericTableExpressions inherits QUnit::Test {
                 }
             }
         }
+        # A provider that has already returned metadata must see later registrations and removals.
+        string op = "generic_table_test_size";
+        assertFalse(provider.getInfo().expressions.hasKey(op));
+        hash<auto> impl = AbstractDataProvider::GenericExpressionImplementations.size;
+        impl.exp.name = op;
+        {
+            AbstractDataProvider::registerExpressionImplementation(op, impl);
+            on_exit AbstractDataProvider::removeExpressionImplementation(op);
+            assertEq(op, provider.getInfo().expressions{op}.name);
+            assertFalse(view.getExpressionsWithOptions(){op}.supports_pushdown);
+        }
+        assertFalse(provider.getInfo().expressions.hasKey(op));
         checkFunctions(provider);
         checkTypedFunctions(provider);
         foreach string text in ((Match, '@id > 1 && ' + Match, '@id == 2 || ' + Match, '!' + Match)) {
