@@ -37,6 +37,19 @@
 #include <new>
 #include <vector>
 
+//! What becomes of an exception that is raised by the release of a reference that a step gives up
+/** In a step of the controller, the ExceptionSink of the release decides this.  In a step for a waiting thread, the
+    release comes later, when that ExceptionSink does not exist any more.
+*/
+enum class QorePollStepReleaseErrors {
+    //! it is an exception of the step: the waiting thread raises it
+    Raise,
+    //! it is reported as an unhandled exception, and the step succeeds: the release has an ExceptionSink of its own
+    Report,
+    //! it is discarded
+    Drop,
+};
+
 //! The references that a step gives up which the I/O thread makes for a thread that waits for it
 /** The release of the last reference to an object runs its destructor, which can be code of the program.  It must not
     run on the I/O thread, which serves all connections, so the thread that called continuePoll() releases these
@@ -60,9 +73,10 @@ public:
 
     //! Takes a reference over; returns false, with the reference unchanged, if there is no memory for it
     template <class T>
-    DLLLOCAL bool add(T* obj, bool raise) noexcept {
+    DLLLOCAL bool add(T* obj, QorePollStepReleaseErrors errors) noexcept {
         try {
-            refs.push_back({obj, [](void* p, ExceptionSink* xsink) { static_cast<T*>(p)->deref(xsink); }, raise});
+            refs.push_back({obj, [](void* p, ExceptionSink* xsink) { static_cast<T*>(p)->deref(xsink); },
+                errors});
         } catch (const std::bad_alloc&) {
             return false;
         }
@@ -74,12 +88,15 @@ public:
         std::vector<Ref> taken;
         taken.swap(refs);
         for (const Ref& r : taken) {
-            if (r.raise) {
+            if (r.errors == QorePollStepReleaseErrors::Raise) {
                 r.release(r.obj, xsink);
-            } else {
-                ExceptionSink dropped;
-                r.release(r.obj, &dropped);
-                dropped.clear();
+                continue;
+            }
+            // reports what it still has when it is destroyed
+            ExceptionSink own_xsink;
+            r.release(r.obj, &own_xsink);
+            if (r.errors == QorePollStepReleaseErrors::Drop) {
+                own_xsink.clear();
             }
         }
     }
@@ -88,8 +105,7 @@ private:
     struct Ref {
         void* obj;
         void (*release)(void* obj, ExceptionSink* xsink);
-        //! false if the step drops the exceptions of the release
-        bool raise;
+        QorePollStepReleaseErrors errors;
     };
 
     std::vector<Ref> refs;
@@ -122,11 +138,12 @@ private:
 
     @param obj the object whose reference is released
     @param xsink for the exceptions of a release at once
-    @param raise false if the caller drops these exceptions: they are not raised on the waiting thread either
+    @param errors what the caller does with the exceptions in \a xsink; the same is done with those of a later release
 */
 template <class T>
-DLLLOCAL void qore_poll_step_release(T* obj, ExceptionSink* xsink, bool raise = true) {
-    if (!qore_poll_step_releases || !qore_poll_step_releases->add(obj, raise)) {
+DLLLOCAL void qore_poll_step_release(T* obj, ExceptionSink* xsink,
+        QorePollStepReleaseErrors errors = QorePollStepReleaseErrors::Raise) {
+    if (!qore_poll_step_releases || !qore_poll_step_releases->add(obj, errors)) {
         obj->deref(xsink);
     }
 }

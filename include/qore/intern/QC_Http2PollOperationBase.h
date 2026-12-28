@@ -383,6 +383,8 @@ public:
     };
 
     //! Releases the references of a registration; must be called without the locks of the operation
+    /** @param xsink receives the exceptions of destructors; if nullptr, they are reported as unhandled
+    */
     DLLLOCAL static void releaseRegistration(StreamQueueInfo& info, ExceptionSink* xsink);
 
     //! Owns the references of a new registration until it is queued, also if a C++ exception is thrown (qore#9678)

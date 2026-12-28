@@ -1267,7 +1267,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     wakeFailedStreamListeners({static_cast<int32_t>(stream_id_val)});
                 }
             }
-            qore_poll_step_release(action, &delivery_xsink, false);
+            qore_poll_step_release(action, &delivery_xsink, QorePollStepReleaseErrors::Drop);
             // the request was told of every exception of its delivery, unless it had its result already (its owner
             // resolved its Promise) or the exception was raised by the release of the action
             delivery_xsink.clear();

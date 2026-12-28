@@ -147,7 +147,7 @@ Http3QueueRef::~Http3QueueRef() {
     if (queue) {
         ExceptionSink xsink;
         // the release can destroy the values of the Queue
-        qore_poll_step_release(queue, &xsink, false);
+        qore_poll_step_release(queue, &xsink, QorePollStepReleaseErrors::Drop);
         // nothing can handle an error here
         xsink.clear();
     }

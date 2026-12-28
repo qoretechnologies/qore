@@ -387,11 +387,11 @@ struct EndedQuicReferences {
         // the frame state can hold the last reference to a Queue
         frame_state.reset();
         if (queue) {
-            qore_poll_step_release(queue, &xsink, false);
+            qore_poll_step_release(queue, &xsink, QorePollStepReleaseErrors::Drop);
             queue = nullptr;
         }
         if (input_stream) {
-            qore_poll_step_release(input_stream, &xsink, false);
+            qore_poll_step_release(input_stream, &xsink, QorePollStepReleaseErrors::Drop);
             input_stream = nullptr;
         }
         xsink.clear();

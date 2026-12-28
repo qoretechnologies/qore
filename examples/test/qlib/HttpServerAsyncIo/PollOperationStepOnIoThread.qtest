@@ -59,6 +59,16 @@ class RecordingQueue inherits Queue<auto> {
     }
 }
 
+#! a Queue whose destructor fails
+class FailingQueue inherits RecordingQueue {
+    constructor(Queue<int> tids) : RecordingQueue(tids) {
+    }
+
+    destructor() {
+        throw "TEST-DESTRUCTOR-ERROR", "this unhandled exception is expected";
+    }
+}
+
 #! an operation that waits for its peer: each of its steps returns poll information
 class Subject {
     public {
@@ -227,6 +237,7 @@ class PollOperationStepOnIoThreadTest inherits QUnit::Test {
         }
         addTestCase("HTTP/2 server: the caller destroys the objects that the step gives up", \releaseServerTest());
         addTestCase("HTTP/2 client: the caller destroys the objects that the step gives up", \releaseClientTest());
+        addTestCase("HTTP/2 server: an error of a destructor is no error of the step", \releaseErrorTest());
         addTestCase("a child process continues an operation of its parent", \forkTest());
         # the last one: if it fails, the I/O thread can stay blocked
         addTestCase("a submitted operation is continued by another thread while the client does not read",
@@ -459,20 +470,31 @@ class PollOperationStepOnIoThreadTest inherits QUnit::Test {
         checkUsable(s);
     }
 
-    #! registers a Queue of which the operation has the only references
-    private static registerQueue(AbstractPollOperation op, int stream_id, Queue<int> tids) {
-        RecordingQueue q(tids);
-        if (op instanceof Http2PollOperationBase) {
-            cast<Http2PollOperationBase>(op).registerStreamQueue(stream_id, q, NOTHING, True);
-        } else {
-            cast<Http2ClientPollOperationBase>(op).registerStreamQueue(stream_id, q);
-        }
-    }
-
     #! the request has ended, so the next step gives the Queue of its body up
     private releaseServerTest() {
         Subject s = subject(Http2Server);
         on_exit s.close();
+        Queue<int> tids();
+        registerForEndedRequest(s, new RecordingQueue(tids));
+        assertEq(0, tids.size(), "the operation keeps the Queue");
+        assertEq("poll", s.step());
+        assertEq(gettid(), tids.get(Guard), "the destructor runs on the thread that called continuePoll()");
+        checkUsable(s);
+    }
+
+    #! an error of the destructor is reported as unhandled, as in a step of the controller
+    private releaseErrorTest() {
+        Subject s = subject(Http2Server);
+        on_exit s.close();
+        Queue<int> tids();
+        registerForEndedRequest(s, new FailingQueue(tids));
+        assertEq("poll", s.step(), "the step returns its poll information");
+        assertEq(gettid(), tids.get(Guard), "the destructor ran");
+        checkUsable(s);
+    }
+
+    #! reads a request without a body and registers a Queue for it; the next step gives the Queue up
+    private registerForEndedRequest(Subject s, Queue<auto> q) {
         Http2PollOperationBase op = cast<Http2PollOperationBase>(s.op);
         int stream_id = s.getClient().get("/");
         hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
@@ -484,12 +506,7 @@ class PollOperationStepOnIoThreadTest inherits QUnit::Test {
         assertEq(NOTHING, result.ex, "the request was read");
         assertEq(stream_id, op.getOutput().stream_id);
         op.continueReading();
-        Queue<int> tids();
-        registerQueue(op, stream_id, tids);
-        assertEq(0, tids.size(), "the operation keeps the Queue");
-        assertEq("poll", s.step());
-        assertEq(gettid(), tids.get(Guard), "the destructor runs on the thread that called continuePoll()");
-        checkUsable(s);
+        op.registerStreamQueue(stream_id, q, NOTHING, True);
     }
 
     #! the second registration of a stream replaces the first one in the first step that reads the connection
@@ -497,8 +514,10 @@ class PollOperationStepOnIoThreadTest inherits QUnit::Test {
         Subject s = subject(Http2Client);
         on_exit s.close();
         Queue<int> tids();
-        registerQueue(s.op, 1, tids);
-        registerQueue(s.op, 1, tids);
+        # the operation has the only references to the Queues
+        Http2ClientPollOperationBase op = cast<Http2ClientPollOperationBase>(s.op);
+        op.registerStreamQueue(1, new RecordingQueue(tids));
+        op.registerStreamQueue(1, new RecordingQueue(tids));
         assertEq(0, tids.size(), "the operation keeps the Queues");
         # the peer has accepted the connection: each step goes on, up to the first that reads
         for (int i = 0; i < 5 && !tids.size(); ++i) {

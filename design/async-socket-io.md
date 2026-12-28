@@ -1194,7 +1194,10 @@ of the native `continuePoll()`, so that it also covers a step made through a `De
 - a step that is canceled before the I/O thread makes it (another thread closed the socket, or the I/O thread stopped)
   returns nothing if the operation has ended, and otherwise raises `SOCKET-CLOSED`, as other synchronous calls do.
 
-The exceptions of the step are kept in the internal operation and raised on the waiting thread.
+The exceptions of the step are kept in the internal operation and raised on the waiting thread.  An exception that a
+destructor raises when such a reference is released is treated as in a step of the controller
+(`QorePollStepReleaseErrors`): raised, discarded, or, where the release has an `ExceptionSink` of its own, reported as
+unhandled, and then the waiting thread still gets the poll information.
 
 The references that such a step gives up are kept there as well, and the waiting thread releases them when it has the
 result (`QorePollStepRelease.h`): the release can run a destructor of the program, which must not run on the I/O thread.

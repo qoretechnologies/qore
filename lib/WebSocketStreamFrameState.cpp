@@ -54,7 +54,7 @@ WebSocketStreamFrameState::~WebSocketStreamFrameState() {
     // reassembler clean up their own state.
     if (msg_queue) {
         ExceptionSink xs;
-        qore_poll_step_release(msg_queue, &xs, false);
+        qore_poll_step_release(msg_queue, &xs, QorePollStepReleaseErrors::Drop);
         xs.clear();
     }
 }

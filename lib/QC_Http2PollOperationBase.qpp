@@ -1116,7 +1116,12 @@ int Http2PollOperationPriv::pushStreamQueueData(StreamQueueInfo& info, BinaryNod
     return 1;
 }
 
-void Http2PollOperationPriv::releaseRegistration(StreamQueueInfo& info, ExceptionSink* xsink) {
+void Http2PollOperationPriv::releaseRegistration(StreamQueueInfo& info, ExceptionSink* caller_xsink) {
+    // reports what it has when it is destroyed
+    ExceptionSink own_xsink;
+    ExceptionSink* xsink = caller_xsink ? caller_xsink : &own_xsink;
+    const QorePollStepReleaseErrors errors = caller_xsink ? QorePollStepReleaseErrors::Raise
+        : QorePollStepReleaseErrors::Report;
     // data that the queue never took
     if (info.pending) {
         info.pending->deref(xsink);
@@ -1126,34 +1131,28 @@ void Http2PollOperationPriv::releaseRegistration(StreamQueueInfo& info, Exceptio
     }
     // in frame-state mode the Queue reference is owned by the frame state, whose destructor releases it
     if (info.queue && !info.frame_state) {
-        qore_poll_step_release(info.queue, xsink);
+        qore_poll_step_release(info.queue, xsink, errors);
     }
     if (info.queue_obj) {
-        qore_poll_step_release(info.queue_obj, xsink);
+        qore_poll_step_release(info.queue_obj, xsink, errors);
     }
     if (info.notifier) {
-        qore_poll_step_release(info.notifier, xsink);
+        qore_poll_step_release(info.notifier, xsink, errors);
     }
     if (info.notifier_obj) {
-        qore_poll_step_release(info.notifier_obj, xsink);
+        qore_poll_step_release(info.notifier_obj, xsink, errors);
     }
 }
 
 Http2PollOperationPriv::ReleasedRegistrations::~ReleasedRegistrations() {
-    if (infos.empty()) {
-        return;
-    }
-    ExceptionSink local_xsink;
-    ExceptionSink* xs = xsink ? xsink : &local_xsink;
     for (StreamQueueInfo& info : infos) {
-        releaseRegistration(info, xs);
+        releaseRegistration(info, xsink);
     }
 }
 
 Http2PollOperationPriv::NewRegistration::~NewRegistration() {
     if (!queued) {
-        ExceptionSink xsink;
-        releaseRegistration(info, &xsink);
+        releaseRegistration(info, nullptr);
     }
 }
 
