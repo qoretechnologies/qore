@@ -968,7 +968,11 @@ class RestActions {
 
     #! returns the information for the class of the object
     /** The result does not depend on the code that made the first request for the class: if that code could not find
-        out if the method of the given name is an action, the class is examined again for the running code
+        out if the method of the given name is an action, the class is examined again for the running code.
+
+        The default values are read in the Program that created the object.  If objects of one class come from Program
+        objects with different privileges, a name can therefore stay undecided after a new examination, and the call
+        itself decides again.
     */
     static hash<RestClassActionInfo> getInfo(object obj, *string name) {
         Reflection::Class cls = Reflection::Class::getClass(obj);
@@ -1036,11 +1040,16 @@ class RestActions {
                 } else {
                     bool stream = i.key.equalPartial("stream");
                     list<auto> undecided = ();
+                    # also with the variants of base classes that a subclass overrides: if only such a variant has a
+                    # return type that can be a response, the method is called, and the request fails if the value that
+                    # it returns is none
                     list<auto> vl = RestActions::getRequestVariants(i.value, \undecided);
                     if (RestActions::canRespond(vl, stream)) {
                         action = True;
                     } else if (RestActions::canRespond(undecided, stream)) {
-                        # the call itself decides
+                        # the call itself decides.  This is also so if another variant takes a request but returns no
+                        # response: if the name were refused then, a method whose variant for requests has a default
+                        # value would be no action for code that may not read it
                         action = True;
                         info.undecided{i.key} = undecided[0];
                     } else if (vl || undecided) {
@@ -1048,7 +1057,7 @@ class RestActions {
                             full_names{i.key}, (foldl $1 + ", " + $2, (map $1.getReturnTypeString(), vl + undecided)));
                     } else {
                         info.reasons{i.key} = sprintf("method %s() cannot take the arguments of a request: %s",
-                            full_names{i.key}, (foldl $1 + ", " + $2, (map "(" + $1.getParamString() + ")", i.value)));
+                            full_names{i.key}, (foldl $1 + ", " + $2, (map RestActions::getParamText($1), i.value)));
                     }
                 }
             }
@@ -1093,6 +1102,16 @@ class RestActions {
             }
         }
         return rv;
+    }
+
+    #! returns the types and names of the parameters of the variant for a message, without their default values
+    private:internal static string getParamText(Reflection::AbstractVariant v) {
+        list<auto> names = v.getParamNames();
+        list<string> params = map $1.getName() + (names[$#] ? " " + names[$#] : ""), v.getParamTypes();
+        if (v.getCodeFlags() & CF_USES_EXTRA_ARGS) {
+            params += "...";
+        }
+        return "(" + params.join(", ") + ")";
     }
 
     #! returns True if one of the variants has a return type that can be the response

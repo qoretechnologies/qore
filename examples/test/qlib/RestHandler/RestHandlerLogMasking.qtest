@@ -476,10 +476,10 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
 
         # the error path without a logger: the same response and no text
         serve(none, "^root", sub (HTTPClient client) {
-            hash<auto> info;
+            hash<auto> response;
             try {
                 client.send(make_json(RequestArgs), "DELETE", "/root", {"Content-Type": "application/json",
-                    "Accept": "application/json"}, False, \info);
+                    "Accept": "application/json"}, False, \response);
                 fail("no error for an unimplemented method");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);

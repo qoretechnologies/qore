@@ -567,6 +567,7 @@ class PrivilegeRestClass inherits AbstractRestClass {
     string getText(hash<auto> cx, *hash<auto> ah) { return \"text\"; }
     string getTextDefault(hash<auto> cx, *hash<auto> ah, string x = \"x\") { return \"textDefault\"; }
     hash<auto> getNumber(int i = 1) { return r(\"number\"); }
+    hash<auto> getWord(string word = \"default-text\", ...) { return r(\"word\"); }
 }
 class PrivilegeHandler inherits RestHandler {
     constructor() { addClass(new PrivilegeRestClass()); }
@@ -629,6 +630,17 @@ object sub get_loader(*object cls, *object handler) { return new Loader(cls, han
 class ClientRestClass inherits AbstractRestClass, HTTPClient {
     string name() {
         return "client";
+    }
+
+    hash<HttpHandlerResponseInfo> getOwn(hash<auto> cx, *hash<auto> ah) {
+        return ran("getOwn");
+    }
+}
+
+#! a REST class with a class of the module RestSchemaValidator as second base class
+class ValidatorRestClass inherits AbstractRestClass, NullRestSchemaValidator {
+    string name() {
+        return "validator";
     }
 
     hash<HttpHandlerResponseInfo> getOwn(hash<auto> cx, *hash<auto> ah) {
@@ -798,11 +810,13 @@ class RestHandlerActionsTest inherits QUnit::Test {
         addTestCase("class of a Program with more privileges", \privilegeTest());
         addTestCase("handler of a Program with more privileges", \privilegeHandlerTest());
         addTestCase("first request with fewer privileges", \privilegeOrderTest());
+        addTestCase("restricted Program", \restrictedTest());
         addTestCase("builtin class as second base class", \builtinBaseTest());
         addTestCase("methodGate()", \gateTest());
         addTestCase("stream handlers", \streamTest());
         addTestCase("the handler's own actions", \handlerTest());
         addTestCase("names of base classes", \baseNamesTest());
+        addTestCase("base classes of all classes of the library", \familyTest());
         addTestCase("reimplemented names of base classes", \reimplementedTest());
         addTestCase("names in a REST class", \namesTest());
         addTestCase("internal requests", \internalRequestTest());
@@ -1126,7 +1140,7 @@ class RestHandlerActionsTest inherits QUnit::Test {
             # the default argument is not needed for a request with arguments
             assertEq(200, loader.http("c?action=default&a=1"));
             loader.h.reasons = ();
-            foreach string name in ("private", "text", "textDefault", "number", "unknown") {
+            foreach string name in ("private", "text", "textDefault", "number", "word", "unknown") {
                 assertEq(404, loader.http("c/" + name), name);
                 assertEq(501, loader.http("c?action=" + name), name);
                 assertEq(404, loader.internal("c/" + name), name);
@@ -1136,10 +1150,13 @@ class RestHandlerActionsTest inherits QUnit::Test {
             foreach string reason in ("method PrivilegeRestClass::getPrivate() is private",
                 "the return type of method PrivilegeRestClass::getText() can never be a response: string",
                 "the return type of method PrivilegeRestClass::getTextDefault() can never be a response: string",
-                "method PrivilegeRestClass::getNumber() cannot take the arguments of a request: (int i = 1)") {
+                "method PrivilegeRestClass::getNumber() cannot take the arguments of a request: (int i)",
+                "method PrivilegeRestClass::getWord() cannot take the arguments of a request: (string word, ...)") {
                 assertEq(4, elements (map True, loader.h.reasons, $1 == prefix + reason), reason);
             }
-            assertEq(16, loader.h.reasons.size());
+            assertEq(20, loader.h.reasons.size());
+            # the text of the default values is not in the messages
+            assertEq((), (select loader.h.reasons, $1 =~ /=|default-text/));
             # if the default arguments cannot be read, the call decides
             assertEq("RUNTIME-OVERLOAD-ERROR", loader.internal("c/thirdString"));
             assertEq(409, loader.http("c/thirdString"));
@@ -1191,6 +1208,45 @@ class RestHandlerActionsTest inherits QUnit::Test {
                 assertEq("default", loader.internal("c/default"));
                 assertEq(404, loader.internal("c/private"));
                 assertEq(404, own_request("c/thirdString"));
+            }
+        }
+    }
+
+    #! the answers are the same for a class and a handler of a Program with restrictions
+    restrictedTest() {
+        foreach bool sandbox in (False, True) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (PO_LOCKDOWN & ~PO_NO_MODULES));
+            if (sandbox) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            p.parse(PrivilegeClasses, "restricted");
+            # the Program itself cannot use reflection
+            Program control(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (PO_LOCKDOWN & ~PO_NO_MODULES));
+            assertThrows("INVALID-METHOD", "PO_NO_REFLECTION", \control.parse(), ("%requires reflection\n"
+                "auto sub get(object obj) { return Reflection::Class::getClass(obj).getName(); }\n", "control"));
+
+            Program loader_pgm(PO_NEW_STYLE);
+            loader_pgm.parse(PrivilegeLoader, "loader");
+            object cls = p.callFunction("get_class");
+            object loader = loader_pgm.callFunction("get_loader", cls);
+            on_exit loader.stop();
+            object own = loader_pgm.callFunction("get_loader", NOTHING, p.callFunction("get_handler"));
+            on_exit own.stop();
+            foreach string name in ("plain", "default", "secondDefault") {
+                assertEq(name, p.callFunction("request", cls, "c/" + name), name);
+                assertEq(name, loader.internal("c/" + name), name);
+                assertEq(200, loader.http("c/" + name), name);
+                assertEq(200, own.http("c/" + name), name);
+            }
+            assertEq(200, own.http("status"));
+            foreach string name in ("private", "text", "textDefault", "number", "word", "thirdString", "unknown") {
+                assertEq(404, p.callFunction("request", cls, "c/" + name), name);
+                assertEq(404, loader.internal("c/" + name), name);
+                assertEq(404, loader.http("c/" + name), name);
+                assertEq(404, own.http("c/" + name), name);
+            }
+            foreach string name in ("restSchemaValidator", "restClassContext") {
+                assertEq(404, own.http(name), name);
             }
         }
     }
@@ -1312,6 +1368,65 @@ class RestHandlerActionsTest inherits QUnit::Test {
         }
         # the plain method is one
         assertEq(200, call("GET", "").code);
+    }
+
+    #! every class of the library that a REST class could inherit, with its base classes from other modules
+    /** The table of the library's modules in RestHandler has these modules.  A class of another module with a method
+        that a request could name must be found here, so that somebody decides if its module belongs in the table.
+    */
+    familyTest() {
+        hash<string, bool> modules = map {$1: True}, ("HttpServer", "HttpServerUtil", "Logger", "logger_bin",
+            "RestHandler", "RestSchemaValidator");
+        list<string> prefixes = map $1, RestHandler::Methods.iterator();
+        prefixes += map "stream" + $1[0].upr() + $1[1..], prefixes;
+        hash<string, bool> found_modules();
+        # classes of other modules, and those of them with a method that a request could name
+        hash<string, bool> others();
+        hash<string, bool> named();
+        foreach Class c in (Class::findAllRegex(".*")) {
+            *string mod = c.getModuleName();
+            if (!mod || !modules{mod}) {
+                continue;
+            }
+            found_modules{mod} = True;
+            foreach Class b in (c.getClassHierarchy()) {
+                *string base_mod = b.getModuleName();
+                # for the classes of the core, see builtinBaseTest()
+                if (!base_mod || modules{base_mod}) {
+                    continue;
+                }
+                others{b.getPathName()} = True;
+                foreach AbstractMethod m in (b.getMethods()) {
+                    if ((map True, m.getVariants(), $1.getAccessModifierString() != "private:internal")
+                        && (map True, prefixes, m.getName().equalPartial($1))) {
+                        named{b.getPathName()} = True;
+                    }
+                }
+            }
+        }
+        assertEq(sort(keys modules), sort(keys found_modules));
+        assertTrue(others{"DataProvider::PublishedSchemaObject"} ?? False);
+        # the base classes of RestSchemaValidator::RestSchemaExampleDataField, a data field and no part of a handler
+        assertEq(("DataProvider::AbstractDataField", "DataProvider::QoreDataField"), sort(keys named));
+
+        # a class of the library that is no base class of RestHandler
+        RestHandler h();
+        h.addClass(new ValidatorRestClass());
+        take_runs();
+        assertEq("getOwn", h.handleExternalRequest("GET", "validator/own"));
+        assertEq(("getOwn",), take_runs());
+        list<string> names = ();
+        foreach Class c in (Class::forName("RestSchemaValidator::NullRestSchemaValidator").getClassHierarchy()) {
+            names += map $1.getName().substr(3), c.getMethods(), $1.getName() =~ /^get[A-Z]/
+                && $1.getVariants()[0].getAccessModifierString() != "private:internal";
+        }
+        foreach string name in ("PathOperationHash", "StagedBatchValue", "ExampleRequest", "Hash", "FieldForHeaders") {
+            assertTrue(inlist(name, names), name);
+        }
+        foreach string name in (names) {
+            assertEq(404, request(h, "GET", "validator/" + name + "?a=1"), name);
+            assertEq(501, request(h, "GET", "validator?a=1&action=" + name), name);
+        }
     }
 
     #! a method of the name of a base class method is a hook, never an action, whatever it returns
