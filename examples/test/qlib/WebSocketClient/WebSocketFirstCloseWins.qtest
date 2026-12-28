@@ -24,8 +24,9 @@
     qore#5880: in the HTTP/2 and HTTP/3 WebSocket client, a close frame from the server overwrote the close code and
     reason before the client checked whether the connection was closed already, so a close frame that arrived after
     the connection closed changed what getCloseCode() and getCloseReason() returned.  The first close now wins.  The
-    server (node) sends two close frames in one write; the client logs that it ignores the second one, which the test
-    waits for: without the fix that line is never logged, and the close code becomes the second frame's.
+    server (node) sends two close frames in one write: the close code and the reason stay the first frame's.  The
+    stream's frame state discards what follows the first close frame, so the second one does not reach the
+    client; WebSocketDataAfterClose.qtest has the case of a second close frame for every reader.
 */
 
 %modern
@@ -33,7 +34,6 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
-%requires Logger
 %requires FsUtil
 %requires WebSocketUtil
 %requires WebSocketClient
@@ -47,23 +47,6 @@
 
 #! a hang guard only, never a timing assertion
 const HangGuard = 60s;
-
-#! pushes each message that the client logs about a late close frame
-class LateCloseCapture inherits LoggerAppenderWithLayout {
-    public {
-        Queue lines();
-    }
-
-    constructor() : LoggerAppenderWithLayout("late-close", new LoggerLayoutPattern("%m")) {
-        open();
-    }
-
-    processEventImpl(int type, auto params) {
-        if (type == EVENT_LOG && params =~ /ignoring a close frame/) {
-            lines.push(params);
-        }
-    }
-}
 
 class WebSocketFirstCloseWinsTest inherits QUnit::Test {
     constructor() : QUnit::Test("WebSocketFirstCloseWins", "1.0") {
@@ -102,9 +85,6 @@ class WebSocketFirstCloseWinsTest inherits QUnit::Test {
         *string port = (line =~ x/^READY ([0-9]+)$/)[0];
         assertTrue(exists port, "the server reports its port");
 
-        LateCloseCapture capture();
-        Logger logger("ws", LoggerLevel::getLevelDebug());
-        logger.addAppender(capture);
         Queue closed();
         *WebSocketClient wsc;
         wsc = new WebSocketClient(sub (*data msg) {
@@ -115,7 +95,6 @@ class WebSocketFirstCloseWinsTest inherits QUnit::Test {
             "url": sprintf("wss://127.0.0.1:%s/ws", port),
             "http_version": "2.0",
             "ssl_verify_cert": False,
-            "logger": logger,
         });
         on_exit {
             try {
@@ -126,12 +105,11 @@ class WebSocketFirstCloseWinsTest inherits QUnit::Test {
         wsc.connect();
         assertTrue(wsc.isHttp2(), "the connection uses HTTP/2");
 
-        # two close frames in one write: the first closes the connection, the second arrives after it is closed
+        # two close frames in one write: the first closes the connection; the second is discarded with what follows
+        # the first one
         p.write("close 1000:first,4001:late\n");
         assertEq("SENT CLOSE 1000:first,4001:late", readLine(p, \buf), "the server sent both close frames");
         assertTrue(closed.get(HangGuard), "the client reports the close");
-        string msg = capture.lines.get(HangGuard);
-        assertRegex("code 4001", msg, "the client ignores the second close frame");
         assertEq(WSCC_NormalClosure, wsc.getCloseCode(), "the close code is the first close frame's");
         assertEq("first", wsc.getCloseReason(), "the close reason is the first close frame's");
     }
