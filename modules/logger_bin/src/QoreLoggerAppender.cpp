@@ -112,7 +112,7 @@ QoreStringNode* QoreLoggerAppender::getName() const {
 
     @param queue the queue to set
 
-    @throw "LOGGER-ERROR" thrown if appender is opened
+    @throw "LOGGER-ERROR" thrown if the appender is opened, or while another thread opens or closes it
 */
 void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
         ReferenceHolder<QoreLoggerAppenderQueue>& holder) {
@@ -125,7 +125,7 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
         {
             QoreAutoRWReadLocker arl(lock);
             if (active || change != Change::NONE) {
-                xsink->raiseException("LOGGER-ERROR", "Appender is opened");
+                xsink->raiseException("LOGGER-ERROR", "Appender is opened or being closed");
                 return;
             }
         }
@@ -145,7 +145,7 @@ void QoreLoggerAppender::setQueueLocked(ExceptionSink* xsink, const QoreObject* 
         ReferenceHolder<QoreLoggerAppenderQueue>& holder, ReferenceHolder<QoreObject>& displaced) {
     // also while close() runs: the appender still uses its queue
     if (active || change != Change::NONE) {
-        xsink->raiseException("LOGGER-ERROR", "Appender is opened");
+        xsink->raiseException("LOGGER-ERROR", "Appender is opened or being closed");
         return;
     }
     //printd(5, "QoreLoggerAppender::setQueue() this: %p self: %p old queue: %p qq: %p new: %p\n", this, self,
