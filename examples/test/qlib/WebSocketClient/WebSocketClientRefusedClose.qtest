@@ -17,6 +17,7 @@
 %requires WebSocketHandler
 %requires WebSocketUtil
 %requires WebSocketClient
+%requires DiscordDataProvider
 %requires ../../TestCertificates.qm
 %requires ./TestWebSocketClient.qm
 
@@ -88,6 +89,7 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("a borrower in a sandbox connects the client", \borrowerConnectsTest());
         addTestCase("a borrower in a sandbox does not change the TLS options", \tlsTest());
         addTestCase("the end of a connection never fails", \endTest());
+        addTestCase("the release of a data provider with the client of other code never fails", \providerTest());
         addTestCase("no new connection manager can be made", \noManagerTest());
         addTestCase("the owner closes the client and uses it again", \ownerTest());
         set_return_value(main());
@@ -106,11 +108,12 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         delete server;
     }
 
-    private Program getBorrower(SandboxManager sm, bool network) {
+    private Program getBorrower(SandboxManager sm, bool network, *list<string> modules, string source = "") {
         sm.setNetworkDefaultPolicy(network);
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (network ? 0 : PO_NO_NETWORK));
         p.setSandboxManager(sm);
-        p.parse(Source, "borrower");
+        map p.loadModule($1), modules;
+        p.parse(Source + source, "borrower");
         return p;
     }
 
@@ -218,6 +221,39 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         ws.connect();
         checkEcho(ws, "after the end");
         ws.disconnect();
+    }
+
+    #! a provider made by a borrower is released completely, and the client stays connected for its owner
+    providerTest() {
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True, ("WebSocketClient", "DiscordDataProvider"), "
+            sub ws_provider(object c) {
+                object p = new WebSocketClientDataProvider({'wsclient': c});
+                delete p;
+            }
+            sub gateway_provider(object c) {
+                object p = new DiscordGatewayDataProvider(c);
+                delete p;
+            }
+        ");
+
+        WebSocketClientWithSerialization ws({"url": url});
+        # the provider connects the client, and its release would disconnect it
+        borrower.callFunction("ws_provider", ws);
+        assertTrue(ws.isOpen());
+        assertThrows("PERMISSION-DENIED", sub () { borrower.callFunction("do_disconnect", ws); });
+        assertTrue(ws.isOpen());
+        ws.disconnect();
+        assertFalse(ws.isOpen());
+
+        TestGatewayClient gateway(url);
+        assertThrows("PERMISSION-DENIED", sub () { borrower.callFunction("do_disconnect", gateway); });
+        borrower.callFunction("gateway_provider", gateway);
+        assertEq(0, gateway.disconnects);
+        # the owner's provider disconnects the client
+        DiscordGatewayDataProvider prov(gateway);
+        delete prov;
+        assertEq(1, gateway.disconnects);
     }
 
     noManagerTest() {

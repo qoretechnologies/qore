@@ -3361,8 +3361,9 @@ ws.connect();
         option hash
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the connect timeout; see
         @ref websocketclient_lifecycle
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's current
-        connection, which the call would replace; the client is not changed then (since WebSocketClient 2.22)
+        @throw PERMISSION-DENIED the client has a connection manager, and the calling code is restricted by a sandbox and
+        does not own it, as the code that created the client does, also if the calling code made the connection; the
+        client is not changed then (since WebSocketClient 2.22)
         @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED with the \c http_version option set to \c "2.0", the HTTP/2 server did
         not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441), so it does not support WebSocket connections over
         HTTP/2; this is not retried; with \c http_version \c "auto", the client tries an HTTP/1.1 Upgrade instead
@@ -3395,8 +3396,9 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the connect timeout; see
         @ref websocketclient_lifecycle
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's current
-        connection, which the call would replace; the client is not changed then (since WebSocketClient 2.22)
+        @throw PERMISSION-DENIED the client has a connection manager, and the calling code is restricted by a sandbox and
+        does not own it, as the code that created the client does, also if the calling code made the connection; the
+        client is not changed then (since WebSocketClient 2.22)
         @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED with the \c http_version option set to \c "2.0", the HTTP/2 server did
         not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441); see
         @ref WebSocketClient::WebSocketClient::connect() "WebSocketClient::connect()"
@@ -3495,8 +3497,9 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the connect timeout; see
         @ref websocketclient_lifecycle
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's current
-        connection, which the call would replace; the client is not changed then (since WebSocketClient 2.22)
+        @throw PERMISSION-DENIED the client has a connection manager, and the calling code is restricted by a sandbox and
+        does not own it, as the code that created the client does, also if the calling code made the connection; the
+        client is not changed then (since WebSocketClient 2.22)
 
         @since WebSocketClient 2.4
     */
@@ -3778,8 +3781,8 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the I/O timeout; see
         @ref websocketclient_lifecycle
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection;
-        the client is not changed then (since WebSocketClient 2.22)
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        manager, also if it made the connection; the client is not changed then (since WebSocketClient 2.22)
     */
     bool reconnect() {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -3792,11 +3795,11 @@ ws.connect();
     /** @param cid if given, the reconnect is made only if the connection with this ID is still the client's when it is
         this call's turn (checked in the action), e.g. for a reconnect triggered by a timer or a thread of that
         connection, which must neither close a newer connection nor resurrect one closed by an explicit disconnect
+        @param explicit @ref True if called by @ref reconnect(): the call raises an exception and changes nothing if
+        the calling code may not close the client's connection (since WebSocketClient 2.22)
 
         @return as for @ref reconnect(); @ref False also if \a cid is given and that connection is no longer the
         client's
-        @param explicit @ref True if called by @ref reconnect(): the call raises an exception and changes nothing if
-        the calling code may not close the client's connection (since WebSocketClient 2.22)
 
         @since WebSocketClient 2.5
     */
@@ -3927,8 +3930,8 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the I/O timeout; see
         @ref websocketclient_lifecycle
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection;
-        the client is not changed then (since WebSocketClient 2.22)
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        manager, also if it made the connection; the client is not changed then (since WebSocketClient 2.22)
 
         @note
         - over HTTP/2 and HTTP/3, the close frame waits for flow-control credit as a message that is sent does,
@@ -7991,7 +7994,8 @@ ws.setEventQueue();
                 logInfo("WebSocket over %s failed (%s); falling back to HTTP/1.1 Upgrade",
                     is_h3 ? "HTTP/3" : "HTTP/2", log_get_masked_exception_summary(ex));
                 # discard the failed H2/H3 stream and manager so the H1 path opens a
-                # fresh H1-only connection (ensureHcioMgr() only creates one if unset)
+                # fresh H1-only connection (ensureHcioMgr() only creates one if unset); the manager is not closed
+                # here, which could be refused: its destructor closes its connections
                 # in the time that is left if the connection was not established (qore#6850), else with a time of its
                 # own, as the read of the CONNECT's response had
                 *int fallback_deadline = stream.isSubmitted() ? NOTHING : deadline;
@@ -9787,8 +9791,15 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             # marking it deleted out from under in-flight async I/O callbacks that log through it
             # (which would throw OBJECT-ALREADY-DELETED).  Doing the I/O shutdown here rather than
             # leaving it to the implicit destructor keeps teardown deterministic.
-            client.disconnect();
-            remove client;
+            on_exit remove client;
+            try {
+                client.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client of other code, which this code may not disconnect: it stays connected for its owner
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+            }
         }
     }
 

@@ -10,6 +10,7 @@
 %requires Logger
 %requires HttpClientIo
 %requires WebSocketClient
+%requires DiscordWebSocketClient
 
 module TestWebSocketClient {
     version = "1.0";
@@ -72,5 +73,22 @@ public class TestClient inherits WebSocketClient::WebSocketClient {
     #! the end of the connection as the calling code
     endConnection() {
         stopAsyncIo();
+    }
+}
+
+#! a Discord client whose connection manager can be made without a connection
+public class TestGatewayClient inherits DiscordWebSocketClient::DiscordWebSocketClient {
+    public {
+        #! the number of calls of disconnect() that ended without an exception
+        int disconnects = 0;
+    }
+
+    constructor(string url) : DiscordWebSocketClient({"url": url, "token": "test"}) {
+        ensureHcioMgr();
+    }
+
+    disconnect() {
+        DiscordWebSocketClient::disconnect();
+        ++disconnects;
     }
 }
