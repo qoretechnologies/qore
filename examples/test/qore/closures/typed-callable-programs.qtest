@@ -25,7 +25,7 @@ class TypedCallableProgramsTest inherits QUnit::Test {
         string dir = get_script_dir() + "/typed-callable-programs";
 
         const Modes = ("ast", "ir", "jit", "tiered");
-        const Programs = ("signatures", "kept-class", "declarations", "destructor");
+        const Programs = ("signatures", "kept-class", "declarations", "destructor", "method-bounds");
     }
 
     constructor() : QUnit::Test("TypedCallableProgramsTest", "1.0", \ARGV) {
