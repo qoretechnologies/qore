@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An object that uses a stream written in Qore can still have the stream when the object of the stream was deleted, by
+# its own methods or by deleting the only object that refers to it.  Each call of the stream then raises an exception.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class StreamObjectDeletedTest
+
+#! what the streams have in common
+class Hook {
+    public {
+        #! the number of streams that exist
+        static int objects = 0;
+
+        #! run once, in the next call of the stream
+        *code hook;
+        int calls = 0;
+    }
+
+    constructor() {
+        ++objects;
+    }
+
+    copy() {
+        ++objects;
+    }
+
+    destructor() {
+        --objects;
+    }
+
+    runHook() {
+        ++calls;
+        if (hook) {
+            code h = hook;
+            hook = NOTHING;
+            h();
+        }
+    }
+}
+
+#! has 100 bytes, given 10 at a time
+class HookInputStream inherits InputStream, Hook {
+    private {
+        int left = 100;
+    }
+
+    *binary read(int limit) {
+        int size = min(limit, 10, left);
+        left -= size;
+        runHook();
+        return size ? binary(strmul("a", size)) : NOTHING;
+    }
+
+    int peek() {
+        runHook();
+        return 97;
+    }
+}
+
+class HookOutputStream inherits OutputStream, Hook {
+    public {
+        binary written = binary();
+    }
+
+    write(binary data) {
+        written += data;
+        runHook();
+    }
+
+    close() {
+    }
+}
+
+#! gives itself to a writer and raises an exception
+class FailingOutputStream inherits OutputStream {
+    public {
+        static *StreamWriter writer;
+    }
+
+    constructor() {
+        writer = new StreamWriter(self);
+        throw "CONSTRUCTOR-ERROR", "x";
+    }
+
+    write(binary data) {
+        throw "NOT-CALLED", "x";
+    }
+
+    close() {
+    }
+}
+
+class FailingInputStream inherits InputStream {
+    public {
+        static *StreamReader reader;
+    }
+
+    constructor() {
+        reader = new StreamReader(self);
+        throw "CONSTRUCTOR-ERROR", "x";
+    }
+
+    *binary read(int limit) {
+        throw "NOT-CALLED", "x";
+    }
+
+    int peek() {
+        throw "NOT-CALLED", "x";
+    }
+}
+
+class StreamObjectDeletedTest inherits QUnit::Test {
+    private {
+        #! makes an object that uses the stream: the object, and the call, which needs the stream more than once
+        const Users = {
+            "StreamReader": {
+                "make": object sub (object s) { return new StreamReader(cast<InputStream>(s)); },
+                "call": sub (object o) { auto rv = cast<StreamReader>(o).readBinary(-1); },
+            },
+            "StreamReader line": {
+                "make": object sub (object s) { return new StreamReader(cast<InputStream>(s)); },
+                "call": sub (object o) { auto rv = cast<StreamReader>(o).readLine(); },
+            },
+            "BufferedStreamReader": {
+                "make": object sub (object s) { return new BufferedStreamReader(cast<InputStream>(s), "UTF-8", 8); },
+                "call": sub (object o) { auto rv = cast<BufferedStreamReader>(o).readString(-1); },
+            },
+            "InputStreamLineIterator": {
+                "make": object sub (object s) { return new InputStreamLineIterator(cast<InputStream>(s)); },
+                "call": sub (object o) { auto rv = cast<InputStreamLineIterator>(o).next(); },
+            },
+            "TransformInputStream": {
+                "make": object sub (object s) {
+                    return new TransformInputStream(cast<InputStream>(s), get_compressor(COMPRESSION_ALG_GZIP));
+                },
+                "call": sub (object o) {
+                    StreamReader r(cast<TransformInputStream>(o));
+                    auto rv = r.readBinary(-1);
+                },
+            },
+            "EncodingConversionInputStream": {
+                "make": object sub (object s) {
+                    return new EncodingConversionInputStream(cast<InputStream>(s), "UTF-8", "UTF-16LE");
+                },
+                "call": sub (object o) {
+                    StreamReader r(cast<EncodingConversionInputStream>(o));
+                    auto rv = r.readBinary(-1);
+                },
+            },
+            "StreamWriter": {
+                "make": object sub (object s) { return new StreamWriter(cast<OutputStream>(s)); },
+                "call": sub (object o) {
+                    # a call is one write
+                    StreamWriter w = cast<StreamWriter>(o);
+                    w.print("a");
+                    w.print("b");
+                },
+            },
+            "TransformOutputStream": {
+                "make": object sub (object s) {
+                    return new TransformOutputStream(cast<OutputStream>(s), get_decompressor(COMPRESSION_ALG_GZIP));
+                },
+                "call": sub (object o) {
+                    # the data is written in several parts
+                    cast<TransformOutputStream>(o).write(gzip(strmul("a", 1000000)));
+                },
+            },
+            "EncodingConversionOutputStream": {
+                "make": object sub (object s) {
+                    return new EncodingConversionOutputStream(cast<OutputStream>(s), "UTF-8", "UTF-16LE");
+                },
+                "call": sub (object o) {
+                    cast<EncodingConversionOutputStream>(o).write(binary(strmul("a", 100000)));
+                },
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("deleted stream objects", "1.0", \ARGV) {
+        addTestCase("the stream deletes itself", \deletedStreamTest());
+        addTestCase("the stream deletes its user", \deletedUserTest());
+        addTestCase("the stream gives back its user", \lastReferenceTest());
+        addTestCase("failed constructor", \failedConstructorTest());
+        addTestCase("the reader of a line iterator", \lineIteratorTest());
+        addTestCase("copy", \copyTest());
+        addTestCase("last reference in another thread", \otherThreadTest());
+        set_return_value(main());
+    }
+
+    static object getStream(string user) {
+        return user =~ /Output|Writer/ ? new HookOutputStream() : new HookInputStream();
+    }
+
+    deletedStreamTest() {
+        foreach hash<auto> i in (Users.pairIterator()) {
+            int before = Hook::objects;
+            {
+                *object s;
+                s = StreamObjectDeletedTest::getStream(i.key);
+                object user = i.value.make(s);
+                s.hook = sub () { delete s; };
+                assertThrows("OBJECT-ALREADY-DELETED", i.value.call, user, i.key);
+                assertEq(before, Hook::objects, i.key);
+                # and once more
+                assertThrows("OBJECT-ALREADY-DELETED", i.value.call, user, i.key);
+            }
+            assertEq(before, Hook::objects, i.key);
+        }
+    }
+
+    deletedUserTest() {
+        foreach hash<auto> i in (Users.pairIterator()) {
+            int before = Hook::objects;
+            *object user;
+            {
+                object s = StreamObjectDeletedTest::getStream(i.key);
+                s.hook = sub () { delete user; };
+                user = i.value.make(s);
+            }
+            # only the user refers to the stream
+            assertEq(before + 1, Hook::objects, i.key);
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { i.value.call(user); }, NOTHING, i.key);
+            assertEq(before, Hook::objects, i.key);
+        }
+    }
+
+    lastReferenceTest() {
+        foreach hash<auto> i in (Users.pairIterator()) {
+            int before = Hook::objects;
+            *object user;
+            int calls = 0;
+            {
+                object s = StreamObjectDeletedTest::getStream(i.key);
+                s.hook = sub () { ++calls; user = NOTHING; };
+                user = i.value.make(s);
+            }
+            # the call ends first
+            i.value.call(user);
+            assertEq((1, NOTHING), (calls, user), i.key);
+            assertEq(before, Hook::objects, i.key);
+        }
+    }
+
+    #! an object whose constructor failed after it was given to another object exists as long as that one keeps it
+    failedConstructorTest() {
+        assertThrows("CONSTRUCTOR-ERROR", sub () { new FailingOutputStream(); });
+        assertThrows("NOT-CALLED", sub () { FailingOutputStream::writer.print("a"); });
+        remove FailingOutputStream::writer;
+
+        assertThrows("CONSTRUCTOR-ERROR", sub () { new FailingInputStream(); });
+        assertThrows("NOT-CALLED", sub () { auto rv = FailingInputStream::reader.readBinary(1); });
+        remove FailingInputStream::reader;
+    }
+
+    #! a reader that a line iterator gives out keeps the stream, and each reader returns its stream
+    lineIteratorTest() {
+        foreach string kind in ("stream", "StreamReader", "BufferedStreamReader") {
+            HookInputStream stream();
+            InputStreamLineIterator i = kind == "stream" ? new InputStreamLineIterator(stream)
+                : new InputStreamLineIterator(kind == "StreamReader" ? new StreamReader(stream)
+                    : new BufferedStreamReader(stream));
+            StreamReader reader = i.getStreamReader();
+            assertEq(True, reader.getInputStream() == stream, kind);
+            remove i;
+            remove stream;
+            assertEq(1, Hook::objects, kind);
+            assertEq(binary(strmul("a", 100)), reader.readBinary(-1), kind);
+            remove reader;
+            assertEq(0, Hook::objects, kind);
+        }
+        BinaryInputStream stream(binary("a"));
+        assertEq(True, (new StreamReader(stream)).getInputStream() == stream);
+        assertEq(True, (new BufferedStreamReader(stream)).getInputStream() == stream);
+    }
+
+    copyTest() {
+        int before = Hook::objects;
+        {
+            HookOutputStream s();
+            HookOutputStream c = s.copy();
+            # a copy is not made by the constructor of the class, so that it cannot be used as a stream
+            assertThrows("OBJECT-INCOMPATIBLE", sub () { StreamWriter w(c); });
+            StreamWriter w(s);
+            delete c;
+            w.print("abc");
+            assertEq(binary("abc"), s.written);
+        }
+        assertEq(before, Hook::objects);
+    }
+
+    otherThreadTest() {
+        int before = Hook::objects;
+        foreach hash<auto> i in (Users.pairIterator()) {
+            Queue q();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                {
+                    object user = q.get();
+                }
+                # the stream and its private data are given back here
+            }();
+            q.push(i.value.make(StreamObjectDeletedTest::getStream(i.key)));
+            done.waitForZero();
+            assertEq(before, Hook::objects, i.key);
+        }
+    }
+}

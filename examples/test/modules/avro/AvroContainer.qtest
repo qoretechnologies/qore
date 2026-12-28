@@ -30,8 +30,84 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires FsUtil
 %requires QUnit
+%requires Util
 
 %exec-class AvroContainerTest
+
+#! an output stream that gives its data to a closure and counts the objects that are there
+class CountedOutputStream inherits OutputStream {
+    public {
+        *AvroFileWriter writer;
+    }
+
+    private {
+        code<nothing(binary)> keep;
+        code<nothing(int)> count;
+    }
+
+    constructor(code<nothing(binary)> keep, code<nothing(int)> count) {
+        self.keep = keep;
+        self.count = count;
+        count(1);
+    }
+
+    destructor() {
+        count(-1);
+    }
+
+    write(binary data) {
+        keep(data);
+    }
+
+    close() {
+    }
+}
+
+#! an input stream that counts the objects that are there
+class CountedInputStream inherits InputStream {
+    public {
+        *AvroFileReader reader;
+    }
+
+    private {
+        BinaryInputStream data;
+        code<nothing(int)> count;
+    }
+
+    constructor(binary data, code<nothing(int)> count) {
+        self.data = new BinaryInputStream(data);
+        self.count = count;
+        count(1);
+    }
+
+    destructor() {
+        count(-1);
+    }
+
+    *binary read(int limit) {
+        return data.read(limit);
+    }
+
+    int peek() {
+        return data.peek();
+    }
+}
+
+#! calls a closure before each read
+class HookInputStream inherits CountedInputStream {
+    private {
+        code<nothing()> hook;
+    }
+
+    constructor(binary data, code<nothing()> hook) : CountedInputStream(data, nothing sub (int n) {}) {
+        self.hook = hook;
+    }
+
+    *binary read(int limit) {
+        hook();
+        return CountedInputStream::read(limit);
+    }
+}
 
 #! tests Avro object container file reading and writing
 class AvroContainerTest inherits QUnit::Test {
@@ -73,6 +149,9 @@ class AvroContainerTest inherits QUnit::Test {
         addTestCase("file round trip", \fileRoundTripTest());
         addTestCase("memory round trip", \memoryRoundTripTest());
         addTestCase("stream round trip", \streamRoundTripTest());
+        addTestCase("stream object", \streamObjectTest());
+        addTestCase("calls by the stream", \streamCallsTest());
+        addTestCase("thread of the stream", \streamThreadTest());
         addTestCase("deflate codec", \deflateTest());
         addTestCase("multiple blocks", \multiBlockTest());
         addTestCase("empty file", \emptyFileTest());
@@ -83,6 +162,65 @@ class AvroContainerTest inherits QUnit::Test {
         addTestCase("writer errors", \writerErrorTest());
         addTestCase("reader errors", \readerErrorTest());
         set_return_value(main());
+    }
+
+    #! the object of a stream is kept as long as the writer or the reader uses it, and not longer
+    streamObjectTest() {
+        AvroSchema schema(RecordSchema);
+        binary file;
+        int alive = 0;
+        code<nothing(binary)> keep = nothing sub (binary data) { file += data; };
+        code<nothing(int)> count = nothing sub (int n) { alive += n; };
+
+        # no variable holds the stream; the destructor of the writer writes the last block
+        {
+            AvroFileWriter w(new CountedOutputStream(keep, count), schema);
+            assertEq(1, alive);
+            w.writeAll(Objects);
+        }
+        assertEq(0, alive);
+        assertEq(Objects, (map $1, new AvroFileReader(file)));
+
+        # a writer that is deleted explicitly
+        file = binary();
+        {
+            AvroFileWriter w(new CountedOutputStream(keep, count), schema);
+            w.writeAll(Objects);
+            delete w;
+        }
+        assertEq(0, alive);
+        assertEq(Objects, (map $1, new AvroFileReader(file)));
+
+        # no variable holds the stream of the reader
+        {
+            AvroFileReader r(new CountedInputStream(file, count));
+            assertEq(1, alive);
+            assertEq(Objects, (map $1, r));
+        }
+        assertEq(0, alive);
+
+        # a constructor that fails keeps nothing
+        assertThrows("AVRO-CODEC-ERROR", sub () {
+            new AvroFileWriter(new CountedOutputStream(keep, count), schema, {"codec": "none"});
+        });
+        assertThrows("AVRO-FILE-ERROR", sub () { new AvroFileReader(new CountedInputStream(<00>, count)); });
+        assertEq(0, alive);
+
+        # streams that refer to their writer or reader are collected with it
+        code<nothing()> rings = nothing sub () {
+            CountedOutputStream os(keep, count);
+            AvroFileWriter w(os, schema);
+            os.writer = w;
+            w.writeAll(Objects);
+            w.close();
+            CountedInputStream is(file, count);
+            AvroFileReader r(is);
+            is.reader = r;
+            assertTrue(r.next());
+            assertEq(2, alive);
+        };
+        rings();
+        assertEq(0, alive);
     }
 
     #! returns a container file holding Objects, written to memory with the given options
@@ -299,5 +437,163 @@ class AvroContainerTest inherits QUnit::Test {
             AvroFileReader r(file.substr(0, file.size() - 4));
             list<auto> ignored = map $1, r;
         });
+    }
+
+    #! calls the code and returns "err" for each call that did not raise the exception for a call that is refused
+    private static list<string> notRefused(hash<string, code> calls) {
+        list<string> rv = ();
+        foreach hash<auto> i in (calls.pairIterator()) {
+            try {
+                i.value();
+                rv += i.key + ": no exception";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "AVRO-IN-USE-ERROR" || ex.desc !~ /another call of this AvroFile/) {
+                    rv += i.key + ": " + ex.err + ": " + ex.desc;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! runs the code in another thread and raises its exception in this one
+    private static inThread(code<nothing()> c) {
+        *hash<ExceptionInfo> err;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        }();
+        done.waitForZero();
+        if (err) {
+            throw err.err, err.desc;
+        }
+    }
+
+    #! a stream can call its writer or reader again, or wait for a thread that does so: the call is refused
+    streamCallsTest() {
+        AvroSchema schema(RecordSchema);
+        binary file;
+        list<string> bad = ();
+        int calls = 0;
+        code<nothing(int)> count = nothing sub (int n) {};
+        *AvroFileWriter w;
+        code<nothing(binary)> hook = nothing sub (binary data) {
+            file += data;
+            if (w) {
+                ++calls;
+                bad += AvroContainerTest::notRefused({
+                    "write": sub () { w.write(Objects[0]); },
+                    "writeAll": sub () { w.writeAll(Objects); },
+                    "flush": sub () { w.flush(); },
+                    "close": sub () { w.close(); },
+                    "other thread": sub () { AvroContainerTest::inThread(sub () { w.flush(); }); },
+                });
+            }
+        };
+        w = new AvroFileWriter(new CountedOutputStream(hook, count), schema);
+        w.writeAll(Objects);
+        w.close();
+        assertGt(0, calls);
+        assertEq((), bad);
+        assertEq(Objects, (map $1, new AvroFileReader(file)));
+
+        # the stream deletes its writer, which is refused as another call; the block is not complete
+        file = binary();
+        w = NOTHING;
+        w = new AvroFileWriter(new CountedOutputStream(nothing sub (binary data) {
+            file += data;
+            if (w) {
+                delete w;
+            }
+        }, count), schema);
+        w.writeAll(Objects);
+        assertThrows("AVRO-IN-USE-ERROR", sub () { w.flush(); });
+
+        # the stream calls its reader; the header is read by the constructor
+        file = binary();
+        {
+            AvroFileWriter other(new CountedOutputStream(nothing sub (binary data) { file += data; }, count), schema);
+            map other.writeAll(Objects), xrange(0, 5000);
+        }
+        *AvroFileReader r;
+        calls = 0;
+        r = new AvroFileReader(new HookInputStream(file, nothing sub () {
+            if (r) {
+                ++calls;
+                bad += AvroContainerTest::notRefused({
+                    "next": sub () { r.next(); },
+                    "getValue": sub () { auto v = r.getValue(); },
+                });
+            }
+        }));
+        int n = 0;
+        while (r.next()) {
+            ++n;
+        }
+        assertEq(5000 * Objects.size(), n);
+        assertGt(1, calls);
+        assertEq((), bad);
+
+        # the stream deletes its reader
+        r = NOTHING;
+        r = new AvroFileReader(new HookInputStream(file, nothing sub () {
+            if (r) {
+                delete r;
+            }
+        }));
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { while (r.next()) {} });
+    }
+
+    #! a stream is used only in its thread; writers of files wait for each other
+    streamThreadTest() {
+        AvroSchema schema(RecordSchema);
+        BinaryOutputStream os();
+        AvroFileWriter w(os, schema);
+        w.writeAll(Objects);
+        assertThrows("STREAM-THREAD-ERROR", sub () { AvroContainerTest::inThread(sub () { w.flush(); }); });
+        w.close();
+        AvroFileReader r(new BinaryInputStream(os.getData()));
+        assertEq(Objects, (map $1, r));
+
+        string path = tmp_location() + "/" + get_random_string(20) + ".avro";
+        on_exit unlink(path);
+        {
+            AvroFileWriter fw(path, schema, {"block_size": 64});
+            Counter all();
+            for (int i = 0; i < 4; ++i) {
+                all.inc();
+                background sub () {
+                    on_exit all.dec();
+                    map fw.write(Objects[0]), xrange(0, 1000);
+                }();
+            }
+            all.waitForZero();
+        }
+        AvroFileReader fr(path);
+        assertEq(4000, foldl $1 + $2, (map 1, fr));
+
+        # the stream is given to another thread, but the reader is not: this is seen when it needs more data
+        BinaryOutputStream large();
+        w = new AvroFileWriter(large, schema);
+        map w.write(Objects[0]), xrange(0, 40000);
+        w.close();
+        BinaryInputStream is(large.getData());
+        r = new AvroFileReader(is);
+        is.unassignThread();
+        assertThrows("STREAM-THREAD-ERROR", sub () {
+            while (r.next()) {
+            }
+        });
+
+        # a stream that was closed
+        BinaryOutputStream closed();
+        AvroFileWriter cw(closed, schema);
+        cw.writeAll(Objects);
+        closed.close();
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \cw.close());
     }
 }

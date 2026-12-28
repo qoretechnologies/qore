@@ -34,7 +34,9 @@
 
 #include <cassert>
 #include "qore/InputStream.h"
-#include "qore/Transform.h"
+#include "qore/intern/CheckedStreamRead.h"
+#include "qore/intern/QoreInUseMark.h"
+#include "qore/intern/SharedTransform.h"
 
 class TransformInputStream : public InputStream {
 public:
@@ -66,6 +68,38 @@ public:
     }
 
     DLLLOCAL int64 read(void *ptr, int64 limit, ExceptionSink *xsink) override {
+        // the read() method of a stream written in Qore can call this object again
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        return call ? readIntern(ptr, limit, xsink) : 0;
+    }
+
+    DLLLOCAL int64 peek(ExceptionSink* xsink) override {
+        QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+        return call ? peekIntern(xsink) : -2;
+    }
+
+protected:
+    //! peek() of an object that is marked as in use
+    DLLLOCAL virtual int64 peekIntern(ExceptionSink* xsink) {
+        // the byte is returned as an unsigned value, so that 0xff is not taken for the end of the stream
+        if (outBufCount > 0) {
+            return static_cast<unsigned char>(outBuf[outBufOffset]);
+        }
+        int64 rc = readIntern(outBuf, outBufSize, xsink);
+        if (*xsink) {
+            return -2;
+        }
+        if (rc == 0) {
+            eof = true;
+            return -1;
+        }
+        outBufOffset = 0;
+        outBufCount = rc;
+        return static_cast<unsigned char>(outBuf[0]);
+    }
+
+private:
+    DLLLOCAL int64 readIntern(void* ptr, int64 limit, ExceptionSink* xsink) {
         if (outBufCount > 0) {
             return readFromBuffer(ptr, limit);
         }
@@ -76,7 +110,7 @@ public:
             // it is drained with empty input before more input is read, as reading can block
             if (drain && !bufCount) {
                 drain = false;
-                std::pair<int64, int64> r = t->apply(buf, 0, outBuf, outBufSize, xsink);
+                std::pair<int64, int64> r = t.apply(buf, 0, outBuf, outBufSize, xsink);
                 if (*xsink) {
                     return 0;
                 }
@@ -90,21 +124,23 @@ public:
             // to make progress, as reading can block while the transform still has output for the input it has
             if (!eof && (!bufCount || need_input) && inBufSize - bufCount > 0) {
                 need_input = false;
-                int64 r = is->read(buf + bufCount, inBufSize - bufCount, xsink);
+                // the new size is calculated from the one that the room was calculated from
+                const size_t count = bufCount;
+                size_t r = q_checked_stream_read(**is, buf + count, inBufSize - count, xsink);
                 if (*xsink) {
                     return 0;
                 }
                 if (!r) {
                     eof = true;
                 } else {
-                    bufCount += r;
+                    bufCount = count + r;
                 }
             }
 
             assert(eof || bufCount > 0);
             // issue #3111: do not read directly into output buffer, transformations have a fixed output size;
             // read into the object's output buffer and then read this into ptr
-            std::pair<int64, int64> r = t->apply(bufCount ? buf : nullptr, bufCount, outBuf, outBufSize, xsink);
+            std::pair<int64, int64> r = t.apply(bufCount ? buf : nullptr, bufCount, outBuf, outBufSize, xsink);
             //printd(5, "TransformInputStream::read() ptr: %p limit: %lld xsink: %d buf: %p bufCount: %lu r: {%lld, %lld}\n", ptr, limit, (bool)*xsink, bufCount ? buf : nullptr, bufCount, r.first, r.second);
             if (*xsink) {
                 return 0;
@@ -131,26 +167,9 @@ public:
         }
     }
 
-    DLLLOCAL int64 peek(ExceptionSink* xsink) override {
-        // the byte is returned as an unsigned value, so that 0xff is not taken for the end of the stream
-        if (outBufCount > 0) {
-            return static_cast<unsigned char>(outBuf[outBufOffset]);
-        }
-        int64 rc = read(outBuf, outBufSize, xsink);
-        if (*xsink) {
-            return -2;
-        }
-        if (rc == 0) {
-            eof = true;
-            return -1;
-        }
-        outBufCount += rc;
-        return static_cast<unsigned char>(outBuf[0]);
-    }
-
-private:
     SimpleRefHolder<InputStream> is;
-    SimpleRefHolder<Transform> t;
+    StreamTransform t;
+    QoreInUseMark mark;
     size_t inBufSize; //!< Input buffer size.
     size_t outBufSize; //!< Output buffer size.
     size_t outBufOffset = 0; //!< Output buffer offset byte position

@@ -43,6 +43,7 @@
 #include "qore/intern/CompressionTransforms.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/SharedTransform.h"
 #include "qore/intern/ql_compression.h"
 
 #include <memory>
@@ -109,7 +110,7 @@ public:
     }
 };
 
-class ZlibDeflateTransform : public Transform {
+class ZlibDeflateTransform : public SharedTransform {
 
 public:
     ZlibDeflateTransform(int64 level, ExceptionSink *xsink, bool gzipFormat) : state(STATE_NOT_INIT) {
@@ -171,7 +172,7 @@ private:
     State state;
 };
 
-class ZlibInflateTransform : public Transform {
+class ZlibInflateTransform : public SharedTransform {
 
 public:
     ZlibInflateTransform(ExceptionSink *xsink, bool gzipFormat) : mem(xsink), state(STATE_NOT_INIT) {
@@ -248,7 +249,7 @@ private:
     State state;
 };
 
-class Bzip2CompressTransform : public Transform {
+class Bzip2CompressTransform : public SharedTransform {
 
 public:
         Bzip2CompressTransform(int64 level, ExceptionSink *xsink) : state(STATE_NOT_INIT) {
@@ -319,7 +320,7 @@ private:
     State state;
 };
 
-class Bzip2DecompressTransform : public Transform {
+class Bzip2DecompressTransform : public SharedTransform {
 
 public:
         Bzip2DecompressTransform(ExceptionSink *xsink) : mem(xsink), state(STATE_NOT_INIT) {
@@ -395,7 +396,7 @@ private:
     State state;
 };
 
-class BrotliCompressTransform : public Transform {
+class BrotliCompressTransform : public SharedTransform {
 
 public:
     BrotliCompressTransform(int64 quality, ExceptionSink *xsink) : state(nullptr) {
@@ -452,7 +453,7 @@ private:
     BrotliEncoderState* state;
 };
 
-class BrotliDecompressTransform : public Transform {
+class BrotliDecompressTransform : public SharedTransform {
 
 public:
     BrotliDecompressTransform(ExceptionSink *xsink) : mem(xsink), state(nullptr), finished(false) {
@@ -529,7 +530,7 @@ private:
     bool failed = false;
 };
 
-class ZstdCompressTransform : public Transform {
+class ZstdCompressTransform : public SharedTransform {
 
 public:
     ZstdCompressTransform(int64 level, ExceptionSink *xsink) : cstream(nullptr) {
@@ -611,7 +612,7 @@ private:
     bool finished = false;
 };
 
-class ZstdDecompressTransform : public Transform {
+class ZstdDecompressTransform : public SharedTransform {
 
 public:
     ZstdDecompressTransform(ExceptionSink *xsink) : dstream(nullptr), finished(false) {
@@ -791,7 +792,7 @@ static std::unique_ptr<char[]> alloc_buffer(size_t size, const char* context, Ex
     this object first, from which it is written to the destination buffers of the calls of apply() as they have room.
     Output is left in the buffer only when the destination buffer is full.
 */
-class Lz4CompressTransform : public Transform {
+class Lz4CompressTransform : public SharedTransform {
 
 public:
     Lz4CompressTransform(int64 acceleration, ExceptionSink *xsink) {
@@ -914,7 +915,7 @@ private:
 };
 
 //! Decompresses data in the LZ4 frame format
-class Lz4DecompressTransform : public Transform {
+class Lz4DecompressTransform : public SharedTransform {
 
 public:
     Lz4DecompressTransform(ExceptionSink *xsink) {
@@ -1080,7 +1081,7 @@ static Transform *get_unlimited_decompressor(const QoreStringNode *alg, Exceptio
 /** The output of each call is bounded by the destination buffer of the caller, so no more than the maximum size plus
     one destination buffer is ever decompressed; output beyond the maximum is discarded with an exception.
 */
-class LimitedDecompressionTransform : public Transform {
+class LimitedDecompressionTransform : public SharedTransform {
 public:
     DLLLOCAL LimitedDecompressionTransform(Transform *t, const char *alg, size_t max_size) : t(t), alg(alg),
             max_size(max_size) {

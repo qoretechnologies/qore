@@ -32,6 +32,7 @@
 
 #include <qore/InputStream.h>
 #include <qore/OutputStream.h>
+#include "qore/intern/QoreInUseMark.h"
 #include <qore/QoreFile.h>
 #include <qore/QoreIteratorBase.h>
 
@@ -123,6 +124,11 @@ public:
 
     //! releases the underlying resource; returns 0 for OK, -1 on error
     DLLLOCAL virtual int close(ExceptionSink* xsink) = 0;
+
+    //! returns true if write() can run Qore code
+    DLLLOCAL virtual bool callsCode() const {
+        return false;
+    }
 };
 
 DLLLOCAL AvroSource* avro_source_from_binary(const BinaryNode* b);
@@ -200,6 +206,8 @@ public:
     DLLLOCAL BinaryNode* getSyncMarker() const;
 
     //! advances to the next object; returns true if a value is available
+    /** the read() method of a stream can call the reader again: such a call is refused
+    */
     DLLLOCAL bool next(ExceptionSink* xsink);
 
     DLLLOCAL QoreValue getValue(ExceptionSink* xsink) const;
@@ -226,6 +234,8 @@ private:
     bool has_value = false;
     bool finished = false;
     QoreValue value;
+    //! held while the reader or its value changes
+    mutable QoreInUseMark mark;
 
     //! reads the next block frame; returns 1 if a block was read, 0 at end of file, -1 on error
     DLLLOCAL int readBlock(ExceptionSink* xsink);
@@ -248,8 +258,32 @@ protected:
     DLLLOCAL virtual ~QoreAvroFileWriter();
 
 private:
-    mutable QoreThreadLock m;
+    //! holds the lock of a writer for a call
+    /** The calls of other threads wait for a writer of a file.  The write() method of a stream can call the writer
+        again, and it can wait for another thread that does so: the second call of a writer to a stream is refused with
+        an exception
+    */
+    class CallHelper {
+    public:
+        DLLLOCAL CallHelper(QoreAvroFileWriter& writer, ExceptionSink* xsink);
+        DLLLOCAL ~CallHelper();
+
+        CallHelper(const CallHelper&) = delete;
+        CallHelper& operator=(const CallHelper&) = delete;
+
+        //! returns true if the call can be made
+        DLLLOCAL explicit operator bool() const {
+            return writer;
+        }
+
+    private:
+        QoreAvroFileWriter* writer = nullptr;
+    };
+
+    QoreThreadLock m;
     std::unique_ptr<AvroSink> sink;
+    //! the sink's value of callsCode(), as the sink is deleted when the writer is closed
+    const bool calls_code;
     AvroSchemaData* data = nullptr;
     const AvroNode* root = nullptr;
     bool deflate_codec = false;

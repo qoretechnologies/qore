@@ -25,6 +25,8 @@
 
 #include "qore-json-module.h"
 
+#include "qore/intern/QoreInUseMark.h"
+
 #include <vector>
 
 DLLEXPORT extern qore_classid_t CID_JSONSTREAMWRITER;
@@ -35,11 +37,11 @@ DLLLOCAL QoreClass* initJsonStreamWriterClass(QoreNamespace& ns);
 class JsonStreamWriter : public AbstractPrivateData {
 public:
     //! Constructor
-    /** @param os the output stream to write to
+    /** @param stream the object of the stream, which the writer's internal member "stream" keeps
+        @param os the private data of the stream; the writer takes the reference
         @param format formatting option (JGF_NONE or JGF_ADD_FORMATTING)
-        @param xsink exception sink
     */
-    DLLLOCAL JsonStreamWriter(OutputStream* os, int format, ExceptionSink* xsink);
+    DLLLOCAL JsonStreamWriter(QoreObject* stream, OutputStream* os, int format);
 
     DLLLOCAL virtual ~JsonStreamWriter();
 
@@ -79,6 +81,9 @@ public:
     //! Flush the stream
     DLLLOCAL int flush(ExceptionSink* xsink);
 
+    //! Held by each call of a method of the writer; the write() method of the stream can call the writer again
+    QoreInUseMark mark;
+
 private:
     //! Container type for tracking state
     enum ContainerType {
@@ -96,7 +101,9 @@ private:
         ContainerState(ContainerType t) : type(t), needComma(false), expectValue(false) {}
     };
 
-    OutputStream* os;                       //!< Output stream (weak reference)
+    //! A weak reference to the object of the stream, to see if it was deleted
+    QoreObjectWeakRefHolder stream;
+    SimpleRefHolder<OutputStream> os;       //!< Output stream
     std::vector<ContainerState> stack;      //!< Container state stack
     int format;                             //!< Formatting option
     QoreString buffer;                      //!< Write buffer

@@ -70,7 +70,7 @@ AvroSchema schema('{"type": "record", "name": "Event", "fields": [
 
     @since %avro 1.0
 */
-qclass AvroFileWriter [arg=QoreAvroFileWriter* writer; ns=Qore::Avro];
+qclass AvroFileWriter [arg=QoreAvroFileWriter* writer; ns=Qore::Avro; internal_members=*OutputStream stream];
 
 //! Creates an Avro object container file on the filesystem
 /** An existing file at \a path is truncated.
@@ -104,7 +104,9 @@ AvroFileWriter::constructor(string path, AvroSchema[QoreAvroSchema] schema,
 }
 
 //! Writes an Avro object container file to an output stream
-/** The stream is not closed when the writer is closed or destroyed; the caller owns it.
+/** The stream is not closed when the writer is closed or destroyed; the caller owns it.  The writer keeps a reference
+    to it.  The stream can be written to only in the thread that it belongs to: the writer has to be closed in that
+    thread, too, as otherwise the last block isn't written, also if the writer is only deleted.
 
     @param output_stream the stream to write the container file to
     @param schema the schema every object written to the file must conform to
@@ -127,6 +129,11 @@ binary data = os.getData();
 */
 AvroFileWriter::constructor(Qore::OutputStream[OutputStream] output_stream,
         AvroSchema[QoreAvroSchema] schema, *hash<auto> opts) {
+    // the internal member holds the object of the stream, where the garbage collector can follow it (a stream
+    // referencing the writer is a cycle); the private data of a stream does not keep its object
+    if (self->setMemberValue("stream", QC_AVROFILEWRITER, obj_output_stream->refSelf(), xsink)) {
+        return;
+    }
     avro_setup_writer(self, avro_sink_from_stream(output_stream.release()), *schema, opts, xsink);
 }
 
@@ -146,6 +153,9 @@ AvroFileWriter::destructor() {
 
     @throw AVRO-ENCODE-ERROR the value cannot be represented by the schema
     @throw AVRO-FILE-ERROR the writer has already been closed, or the file cannot be written
+    @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
+        by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @note if encoding raises an exception the writer is closed, because a partially-encoded value
@@ -162,6 +172,9 @@ nothing AvroFileWriter::write(auto datum) {
 
     @throw AVRO-ENCODE-ERROR a value cannot be represented by the schema
     @throw AVRO-FILE-ERROR the writer has already been closed, or the file cannot be written
+    @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
+        by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @since %avro 1.0
@@ -181,6 +194,9 @@ nothing AvroFileWriter::writeAll(list<auto> data) {
     @ref Qore::Avro::AvroFileWriter::close() "close()".
 
     @throw AVRO-FILE-ERROR the writer has already been closed, or the file cannot be written
+    @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
+        by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @since %avro 1.0
@@ -194,6 +210,9 @@ nothing AvroFileWriter::flush() {
     close the stream.
 
     @throw AVRO-FILE-ERROR the file cannot be written
+    @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
+        by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @since %avro 1.0
