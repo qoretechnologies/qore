@@ -178,6 +178,8 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     - the actions of the application can be used with \c vertex-ai connections
     - the new option \c gcp_sa_json takes the text of a service account's key file
     - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
+    - the new options \c gcp_model_locations and \c gcp_quota_project_id work as those of a \c vertex-ai connection
+    - the option \c gcp_project_id is not required with a \c restclient; requests to Vertex AI are refused without it
 
     @subsection vertexaidataprovider_v1_1 VertexAiDataProvider v1.1
     - the region of a connection builds its API URL with VertexAiRestClient::vertexApiUrl(), which checks that

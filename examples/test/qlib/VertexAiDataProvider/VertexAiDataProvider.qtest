@@ -112,6 +112,8 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         addTestCase("child providers discoverable",       \childrenTest());
         addTestCase("the data provider of a connection",  \connectionTest());
         addTestCase("a connection with the text of the key file", \connectionKeyTest());
+        addTestCase("a connection without a project", \connectionWithoutProjectTest());
+        addTestCase("the locations and the quota project of a connection", \connectionLocationsTest());
 
         try { setupServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -388,12 +390,80 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         new VertexAiRestClient::VertexAiRestConnection(config).getDataProvider()
             .getChildProviderEx("generate-content").doRequest(req);
         assertRegex("projects/connection-project/locations/us-central1/", handler.last_path);
-        # the form asks for the project; a connection that was saved without one can be loaded, but not used
-        assertTrue(ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").options.gcp_project_id
-            .required);
-        remove config.opts.gcp_project_id;
-        VertexAiRestClient::VertexAiRestConnection incomplete(config);
-        assertThrows("CONSTRUCTOR-ERROR", "gcp_project_id", \incomplete.getDataProvider());
+    }
+
+    #! A connection without a project can be used, but not for requests to Vertex AI, which need it
+    private connectionWithoutProjectTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        hash<auto> options = ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").options;
+        assertFalse(options.gcp_project_id.required ?? False);
+        VertexAiRestClient::VertexAiRestConnection conn({
+            "name": "vertex-test", "desc": "test", "url": "http://localhost:" + port,
+            "opts": {"gcp_sa_json_path": sa_path},
+        });
+        DataProvider::AbstractDataProvider prov = conn.getDataProvider();
+        # the other requests of the client
+        assertEq("get", prov.getChildProviderEx("get").getName());
+        foreach hash<auto> i in (getVertexRequests().pairIterator()) {
+            GcpAuth::clearTokenCache();
+            handler.requests = ();
+            assertThrows("VERTEX-AI-CONFIG-ERROR", "gcp_project_id", \prov.getChildProviderEx(i.key).doRequest(),
+                (i.value,), i.key);
+            # refused before a token is requested
+            assertEq((), handler.requests, i.key);
+        }
+        # without a client, the data provider has no other use
+        assertThrows("CONSTRUCTOR-ERROR", "gcp_project_id", sub () {
+            new VertexAiDataProvider::VertexAiDataProvider({"gcp_region": "europe-west4"});
+        });
+    }
+
+    #! A model can be bound to a location, and another project can be named for the quota
+    private connectionLocationsTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        hash<string, hash<auto>> requests = getVertexRequests();
+        hash<auto> config = {
+            "name": "vertex-test", "desc": "test", "url": "http://localhost:" + port,
+            "opts": {
+                "gcp_project_id": "connection-project",
+                "gcp_region": "europe-west4",
+                "gcp_sa_json_path": sa_path,
+                "gcp_quota_project_id": "quota-project",
+                "gcp_model_locations": map {$1.model: "europe-west4"}, requests.iterator(),
+            },
+        };
+        DataProvider::AbstractDataProvider prov = new VertexAiRestClient::VertexAiRestConnection(config)
+            .getDataProvider();
+        foreach hash<auto> i in (requests.pairIterator()) {
+            handler.requests = ();
+            prov.getChildProviderEx(i.key).doRequest(i.value);
+            assertRegex("quota-project", handler.requests.last(), i.key);
+        }
+
+        config.opts.gcp_model_locations = map {$1.model: "us-central1"}, requests.iterator();
+        prov = new VertexAiRestClient::VertexAiRestConnection(config).getDataProvider();
+        foreach hash<auto> i in (requests.pairIterator()) {
+            GcpAuth::clearTokenCache();
+            handler.requests = ();
+            assertThrows("VERTEX-AI-CONFIG-ERROR", "gcp_model_locations", \prov.getChildProviderEx(i.key).doRequest(),
+                (i.value,), i.key);
+            assertEq((), handler.requests, i.key);
+        }
+    }
+
+    #! The requests of the data providers for Vertex AI
+    private hash<string, hash<auto>> getVertexRequests() {
+        return {
+            "embed": {"model": "text-embedding-005", "instances": ({"content": "ping"},)},
+            "generate-content": {
+                "model": "gemini-2.0-flash",
+                "contents": ({"role": "user", "parts": ({"text": "ping"},)},),
+            },
+        };
     }
 
     #! The key itself can be given instead of the location of its file

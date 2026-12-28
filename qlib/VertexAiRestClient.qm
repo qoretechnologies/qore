@@ -217,8 +217,8 @@ provider.deleteCachedContent(cache.name);
 
     @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
     - a \c vertex-ai connection uses HTTPS
-    - a \c vertex-ai connection returns the data provider for Vertex AI with the project, the region, and the credential
-      location of the connection; its option \c gcp_project_id is required
+    - a \c vertex-ai connection returns the data provider for Vertex AI with the project, the region, the model
+      locations, the quota project, and the credential location of the connection, unless it has an API description
     - the location of the key file (\c gcp_sa_json_path) of a \c vertex-ai connection is not shown
     - a \c vertex-ai connection, \c VertexAiLlmProvider, and \c VertexAiEmbedder take the text of the key file with the
       new option \c gcp_sa_json
@@ -446,7 +446,6 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Vertex AI workload",
                     "type": "string",
-                    "required": True,
                     "desc": "GCP project ID (required)",
                 },
                 "chat-model": <ConnectionOptionInfo>{
@@ -547,9 +546,10 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
     #! returns a data provider object for this connection
     /** @param constructor_options any additional constructor options for the data provider
 
-        @return a \c VertexAiDataProvider object with the project, the region, and the credentials of this connection
-
-        @throw CONSTRUCTOR-ERROR the connection has no \c gcp_project_id option
+        @return a \c VertexAiDataProvider object with the project, the region, the model locations, the quota project,
+        and the credentials of this connection; without the \c gcp_project_id option, its requests to Vertex AI are
+        refused with \c VERTEX-AI-CONFIG-ERROR; a connection with an API description (options \c swagger,
+        \c openapi3, or \c validator) returns the data provider for this description instead
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
         # for restricted code that was lent the connection: its creator's file path options, and no data provider
@@ -558,7 +558,8 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
         # to avoid circular dependencies, this object loads the VertexAiDataProvider module and creates the data
         # provider object dynamically
         load_module("VertexAiDataProvider");
-        hash<auto> opts = src.getConnectionOptions(){"gcp_project_id", "gcp_region", "gcp_sa_json", "gcp_sa_json_path"};
+        hash<auto> opts = src.getConnectionOptions(){"gcp_project_id", "gcp_region", "gcp_model_locations",
+            "gcp_quota_project_id", "gcp_sa_json", "gcp_sa_json_path"};
         if (opts.gcp_sa_json.val() || opts.gcp_sa_json_path.val()) {
             # the credentials of the connection, also if the caller gives the other option
             constructor_options -= ("gcp_sa_json", "gcp_sa_json_path");

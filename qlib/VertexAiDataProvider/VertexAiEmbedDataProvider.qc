@@ -42,10 +42,11 @@ public class VertexAiEmbedDataProvider inherits VertexAiDataProviderCommon {
         const ResponseType = VertexAiEmbedResponseDataType;
     }
 
-    constructor(RestClientIo::RestClientIo rest, string project_id,
-            *string region, *string sa_json_path, *list<string> scopes, *string sa_json)
+    constructor(RestClientIo::RestClientIo rest, *string project_id,
+            *string region, *string sa_json_path, *list<string> scopes, *string sa_json,
+            *hash<string, string> model_locations, *string quota_project_id)
             : VertexAiDataProviderCommon(rest, project_id, region,
-                sa_json_path, scopes, sa_json) {
+                sa_json_path, scopes, sa_json, model_locations, quota_project_id) {
     }
 
     constructor(*hash<auto> options) : VertexAiDataProviderCommon(options) {

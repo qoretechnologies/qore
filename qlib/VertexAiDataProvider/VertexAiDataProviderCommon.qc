@@ -39,7 +39,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                 "display_name": "GCP project ID",
                 "short_desc": "GCP project owning the Vertex AI workload",
                 "type": AbstractDataProviderTypeMap."string",
-                "desc": "GCP project ID (required)",
+                "desc": "GCP project ID (required); with a `restclient`, only the requests to Vertex AI need it",
             },
             "gcp_region": <DataProviderOptionInfo>{
                 "display_name": "GCP region",
@@ -73,6 +73,19 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                     "`~/.config/gcloud/application_default_credentials.json`, or the "
                     "GCE/GKE/Cloud-Run metadata server)",
                 "sensitive": True,
+            },
+            "gcp_model_locations": <DataProviderOptionInfo>{
+                "display_name": "Model locations",
+                "short_desc": "The location each listed model must be processed in",
+                "type": AbstractDataProviderTypeMap."*hash",
+                "desc": "Model names mapped to the Vertex AI location their requests must be processed in; a request "
+                    "for a listed model is refused unless its location is `gcp_region`",
+            },
+            "gcp_quota_project_id": <DataProviderOptionInfo>{
+                "display_name": "GCP quota project ID",
+                "short_desc": "Billing/quota project for the x-goog-user-project header",
+                "type": AbstractDataProviderTypeMap."*string",
+                "desc": "GCP billing/quota project; when set it is sent as the `x-goog-user-project` header",
             },
             "gcp_scopes": <DataProviderOptionInfo>{
                 "display_name": "GCP OAuth2 scopes",
@@ -114,18 +127,24 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
 
     private {
         *RestClientIo::RestClientIo rest;
-        string project_id;
+        #! The project, if the connection has one; every request to Vertex AI needs it
+        *string project_id;
         string region = DefaultRegion;
         #! The key of a service account; the location is not used then
         *string sa_json;
         *string sa_json_path;
         list<string> scopes;
+        #! Model name to the location that its requests must be processed in
+        hash<string, string> model_locations = {};
+        #! The project that quota and billing are attributed to, if it is not the one of the key
+        *string quota_project_id;
         #! The TLS options of the token exchange: the credential TLS options of the REST client
         *hash<auto> token_tls;
     }
 
-    constructor(RestClientIo::RestClientIo rest, string project_id,
-            *string region, *string sa_json_path, *list<string> scopes, *string sa_json) {
+    constructor(RestClientIo::RestClientIo rest, *string project_id,
+            *string region, *string sa_json_path, *list<string> scopes, *string sa_json,
+            *hash<string, string> model_locations, *string quota_project_id) {
         self.rest = rest;
         # with the pin of the client's connection manager, also of a shared one, which turns verification on
         # (qore#8723)
@@ -137,16 +156,22 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         self.sa_json_path = sa_json_path;
         self.sa_json = sa_json;
         self.scopes = scopes ?? DefaultScopes;
+        self.model_locations = model_locations ?? {};
+        self.quota_project_id = quota_project_id;
     }
 
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
-        if (!copts.gcp_project_id.val()) {
+        # the client of a connection without a project can be used for its other requests; those to Vertex AI are
+        # refused
+        if (!copts.gcp_project_id.val() && !copts.restclient) {
             throw "CONSTRUCTOR-ERROR",
                 "VertexAiDataProvider requires 'gcp_project_id'";
         }
         project_id = copts.gcp_project_id;
         region = copts.gcp_region ?? DefaultRegion;
+        model_locations = VertexAiRestClient::checkLocationOptions(copts, region);
+        quota_project_id = copts.gcp_quota_project_id;
         sa_json = VertexAiRestClient::getServiceAccountKey(copts);
         sa_json_path = copts.gcp_sa_json_path;
         list<auto> raw_scopes = copts.gcp_scopes ?? DefaultScopes;
@@ -172,7 +197,8 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         return rest;
     }
 
-    string getProjectId() { return project_id; }
+    #! Returns the GCP project ID, or @ref nothing if the connection has none
+    *string getProjectId() { return project_id; }
     string getRegion()    { return region; }
 
     setLogger(*LoggerInterface logger) {
@@ -186,7 +212,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         string token = sa_json.val()
             ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, NOTHING, token_tls).access_token
             : GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
-        return {"Authorization": "Bearer " + token};
+        return VertexAiRestClient::vertexAuthHeaders(token, quota_project_id);
     }
 
     #! Returns the Vertex AI path for the given publisher model + action suffix
@@ -195,8 +221,15 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
             \c "text-embedding-005")
         @param suffix the action suffix (e.g. \c "generateContent",
             \c "predict")
+
+        @throw VERTEX-AI-CONFIG-ERROR there is no project, or the model must be processed in another location
     */
     private string getVertexPath(string publisher, string model, string suffix) {
+        if (!project_id.val()) {
+            throw "VERTEX-AI-CONFIG-ERROR", "requests to Vertex AI need the project: set the option gcp_project_id of "
+                "the connection to the ID of the GCP project";
+        }
+        VertexAiRestClient::checkModelLocation(model_locations, model, region);
         return sprintf(
             "/v1/projects/%s/locations/%s/publishers/%s/models/%s:%s",
             encode_url(project_id, True),
