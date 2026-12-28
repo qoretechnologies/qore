@@ -24,6 +24,44 @@
 #! @see PdfOcrEngine
 public namespace QoreOcrUtils {
 
+#! The highest resolution for the pages of a PDF document
+const MaxDpi = 600;
+
+#! The highest number that can be given for the most pages of a document
+const MaxPagesLimit = 65535;
+
+#! Returns the resolution to use
+/** @throw OCR-CONFIG-ERROR the value is not valid
+*/
+int sub getDpi(*int dpi) {
+    int rv = dpi ?? 300;
+    if (rv < 1 || rv > MaxDpi) {
+        throw "OCR-CONFIG-ERROR", sprintf("dpi must be from 1 to %d, not %d", MaxDpi, rv);
+    }
+    return rv;
+}
+
+#! Returns the most pages of a document
+/** @throw OCR-CONFIG-ERROR the value is not valid
+*/
+int sub getMaxPages(*int max_pages) {
+    int rv = max_pages ?? 1000;
+    if (rv < 1 || rv > MaxPagesLimit) {
+        throw "OCR-CONFIG-ERROR", sprintf("max_pages must be from 1 to %d, not %d", MaxPagesLimit, rv);
+    }
+    return rv;
+}
+
+#! Refuses a document with too many pages
+/** @throw OCR-LIMIT-ERROR the document has too many pages
+*/
+sub checkPageCount(int count, int max_pages) {
+    if (count > max_pages) {
+        throw "OCR-LIMIT-ERROR", sprintf("the document has %d pages; up to %d are allowed: use the \"max_pages\" "
+            "option for more", count, max_pages);
+    }
+}
+
 #! Result from processing a single PDF page
 public hashdecl PdfPageOcrResult {
     #! Zero-based page index
@@ -84,6 +122,8 @@ public class PdfOcrEngine {
         OcrEngine ocr;
         #! DPI for rasterization
         int dpi;
+        #! The most pages of a document
+        int max_pages;
         #! Page separator string
         string page_separator;
         #! Scanned page detector
@@ -93,6 +133,7 @@ public class PdfOcrEngine {
     #! Creates a PdfOcrEngine
     /** @param config a @ref PdfOcrConfig hash
 
+        @throw OCR-CONFIG-ERROR an option is not valid; see @ref PdfOcrConfig
         @throw OCR-DEPENDENCY-ERROR if the pdf module cannot be loaded, or native mode needs an unavailable ocr module
     */
     constructor(*hash<PdfOcrConfig> config) {
@@ -106,7 +147,8 @@ public class PdfOcrEngine {
             }
             throw "OCR-DEPENDENCY-ERROR", sprintf("cannot load the pdf module: %s", ex.desc);
         }
-        dpi = config.dpi ?? 300;
+        dpi = getDpi(config.dpi);
+        max_pages = getMaxPages(config.max_pages);
         page_separator = config.page_separator ?? "\n\n--- Page Break ---\n\n";
         int scanned_threshold = config.scanned_threshold ?? 50;
         detector = new ScannedPdfDetector(scanned_threshold);
@@ -130,12 +172,15 @@ public class PdfOcrEngine {
         @return a @ref PdfOcrResult hash with combined text and per-page details
 
         @throw PDF-ERROR if the PDF cannot be read
+        @throw OCR-LIMIT-ERROR the document has too many pages; see @ref qoreocrutilslimits
+
         Page-level rendering and recognition failures are reported in the corresponding page result.
     */
     hash<PdfOcrResult> processPdf(binary pdf_data) {
         # Reader errors (including a password requirement) describe the input document.
         auto reader = create_object("Pdf::PdfReader", pdf_data);
         int page_count = call_object_method(reader, "pageCount");
+        checkPageCount(page_count, max_pages);
 
         list<hash<PdfPageOcrResult>> page_results = ();
         list<string> all_text = ();
@@ -286,9 +331,11 @@ public hashdecl PdfOcrConfig {
     *string ocr_url;
     #! HTTP OCR service API key
     *string ocr_api_key;
-    #! DPI for rasterizing scanned pages — higher values improve OCR accuracy but
+    #! DPI for rasterizing scanned pages, from 1 to 600 — higher values improve OCR accuracy but
     #! use more memory; default 300
     int dpi = 300;
+    #! The most pages of a document, from 1 to 65,535; default 1,000
+    int max_pages = 1000;
     #! Minimum characters of extracted text for a page to be considered digital;
     #! pages below this threshold are rasterized and OCR'd; default 50
     int scanned_threshold = 50;

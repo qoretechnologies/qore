@@ -50,14 +50,15 @@ public hashdecl DocumentOcrResult {
       via Tesseract
     - \b Multi-page TIFF: processes each page separately, returning per-page
       results
-    - \b SVG files: converts to PNG via ImageMagick, then OCR's
-    - \b Other formats: converts to PNG via ImageMagick, then OCR's
+    - \b Other formats (WebP, HEIC, etc.): converts to PNG via ImageMagick, then OCR's
+
+    SVG files are recognized but refused, because their data can name other files; convert them to PNG first, for
+    example with the \c svg/to-png action of the \c cairo module.
 
     The engine uses optional modules for maximum format coverage:
     - \c ocr (Tesseract) — required for any OCR (native mode)
     - \c pdf — required for PDF processing
-    - \c imagemagick — enables 100+ additional image formats, multi-page TIFF
-      extraction, and SVG-to-PNG conversion
+    - \c imagemagick — enables additional image formats, and multi-page TIFF files with an HTTP service
 
     @par Example: Process any document
     @code{.py}
@@ -78,6 +79,9 @@ printf("Text: %s\n", result.text);
 */
 public class DocumentOcrEngine {
     private {
+        #! What ImageMagick raises for data that it cannot read
+        const UnknownFormatErrors = ("IMAGEMAGICK-FORMAT-ERROR", "IMAGEMAGICK-ERROR");
+
         #! Reusable OCR engine (created once, used for all images)
         OcrEngine ocr;
         #! OCR mode for PdfOcrEngine
@@ -92,6 +96,8 @@ public class DocumentOcrEngine {
         string datapath;
         #! DPI for PDF rasterization
         int dpi;
+        #! The most pages of a document
+        int max_pages;
         #! Scanned page threshold for PDFs
         int scanned_threshold;
         #! Page separator
@@ -101,12 +107,15 @@ public class DocumentOcrEngine {
     #! Creates a DocumentOcrEngine
     /** @param config optional configuration hash
 
+        @throw OCR-CONFIG-ERROR an option is not valid; see @ref DocumentOcrConfig
+
         @see DocumentOcrConfig
     */
     constructor(*hash<DocumentOcrConfig> config) {
         language = config.language ?? "eng";
         datapath = config.datapath ?? "";
-        dpi = config.dpi ?? 300;
+        dpi = getDpi(config.dpi);
+        max_pages = getMaxPages(config.max_pages);
         scanned_threshold = config.scanned_threshold ?? 50;
         page_separator = config.page_separator ?? "\n\n--- Page Break ---\n\n";
         ocr_mode = config.ocr_mode ?? "native";
@@ -136,6 +145,8 @@ public class DocumentOcrEngine {
         @return a @ref DocumentOcrResult hash
 
         @throw OCR-ERROR if the format is not supported or OCR fails
+        @throw OCR-FORMAT-ERROR if the format is not known or cannot be converted
+        @throw OCR-LIMIT-ERROR the document is too large; see @ref qoreocrutilslimits
         @throw OCR-DEPENDENCY-ERROR if required modules are not available
     */
     hash<DocumentOcrResult> processDocument(binary data, *string mime_type) {
@@ -182,7 +193,8 @@ public class DocumentOcrEngine {
             if (data.substr(0, 3) == <FFD8FF>) {
                 return "JPEG";
             }
-            if (data.substr(0, 4) == <49492A00> || data.substr(0, 4) == <4D4D002A>) {
+            # the last two are BigTIFF
+            if (inlist(data.substr(0, 4), (<49492A00>, <4D4D002A>, <49492B00>, <4D4D002B>))) {
                 return "TIFF";
             }
             if (data.substr(0, 4) == <47494638>) {
@@ -208,13 +220,15 @@ public class DocumentOcrEngine {
         # Try ImageMagick for format detection as last resort
 %ifndef NoImageMagick
         try {
-            auto img = create_object("ImageMagick::MagickImage", data);
-            hash<auto> info = call_object_method(img, "getInfo");
-            if (info.format.val()) {
-                return info.format.upr();
+            *string format = loadImage(data).getInfo().format;
+            if (format.val()) {
+                return format.upr();
             }
-        } catch () {
-            # ImageMagick can't identify it either
+        } catch (hash<ExceptionInfo> ex) {
+            # only an unknown format is reported below: a limit, for example, is reported as it is
+            if (!inlist(ex.err, UnknownFormatErrors)) {
+                rethrow;
+            }
         }
 %endif
 
@@ -233,6 +247,7 @@ public class DocumentOcrEngine {
             "ocr_url": ocr_url,
             "ocr_api_key": ocr_api_key,
             "dpi": dpi,
+            "max_pages": max_pages,
             "scanned_threshold": scanned_threshold,
             "page_separator": page_separator,
         });
@@ -254,65 +269,67 @@ public class DocumentOcrEngine {
         };
     }
 
-    #! Processes a TIFF image, handling multi-page TIFFs via ImageMagick
+    #! Processes a TIFF image, page by page
+    /** Tesseract reads the pages itself; for an HTTP service, ImageMagick makes an image of each of them
+    */
     private hash<DocumentOcrResult> processTiff(binary data) {
+        if (ocr_mode == "native") {
+            int count = max(getNativePageCount(data), 1);
+            checkPageCount(count, max_pages);
+            return ocrPages(count, hash<OcrResult> sub (int page) { return ocr.extractText(data, page); });
+        }
 %ifndef NoImageMagick
-        try {
-            # Check if multi-page
-            auto img = create_object("ImageMagick::MagickImage", data);
-            hash<auto> info = call_object_method(img, "getInfo");
-            int num_images = info.number_images ?? 1;
-
-            if (num_images > 1) {
-                # Multi-page TIFF: extract each page as PNG and OCR
-                list<hash<PdfPageOcrResult>> pages = ();
-                list<string> all_text = ();
-                float total_conf = 0.0;
-
-                for (int i = 0; i < num_images; ++i) {
-                    # Use ImageMagick to extract each page
-                    # Read the specific frame by index
-                    binary page_png;
-                    try {
-                        auto page_img = create_object("ImageMagick::MagickImage",
-                            data, sprintf("TIFF[%d]", i));
-                        page_png = call_object_method(page_img, "toData", "PNG");
-                    } catch () {
-                        # If frame extraction fails, try the whole image
-                        page_png = call_object_method(img, "toData", "PNG");
-                    }
-
-                    hash<OcrResult> ocr_result = ocr.extractText(page_png);
-                    push pages, <PdfPageOcrResult>{
-                        "page_index": i,
-                        "text": ocr_result.text,
-                        "status": trim(ocr_result.text).val() ? "ocr" : "unreadable",
-                        "error": trim(ocr_result.text).val() ? NOTHING : "OCR-NO-TEXT",
-                        "ocr_used": True,
-                        "confidence": ocr_result.confidence,
-                    };
-                    push all_text, ocr_result.text;
-                    total_conf += ocr_result.confidence;
-                }
-
-                return <DocumentOcrResult>{
-                    "text": all_text.join(page_separator),
-                    "detected_format": "TIFF",
-                    "page_count": num_images,
-                    "ocr_page_count": num_images,
-                    "avg_confidence": num_images > 0
-                        ? total_conf / num_images : 0.0,
-                    "pages": pages,
-                };
-            }
-        } catch () {
-            # ImageMagick not available or failed — treat as single image
+        ImageMagick::MagickImage img = loadImage(data);
+        int count = img.getInfo().number_images;
+        checkPageCount(count, max_pages);
+        if (count > 1) {
+            return ocrPages(count, hash<OcrResult> sub (int page) {
+                img.setIteratorIndex(page);
+                return ocr.extractText(img.toData("PNG"));
+            });
         }
 %endif
-
-        # Single-page TIFF or no ImageMagick — OCR directly
-        # (Tesseract reads TIFF natively)
+        # one page, or no ImageMagick: the service gets the file as it is
         return ocrSingleImage(data, "TIFF");
+    }
+
+    #! Returns the number of pages that Tesseract finds in a TIFF file
+    private static int getNativePageCount(binary data) {
+%ifndef NoOcr
+        return Ocr::TesseractEngine::getPageCount(data);
+%else
+        # the constructor refuses the native mode without the ocr module
+        @assert(False);
+        return 0;
+%endif
+    }
+
+    #! Runs OCR on each page of a TIFF file
+    private hash<DocumentOcrResult> ocrPages(int count, code<hash<OcrResult>(int)> read_page) {
+        list<hash<PdfPageOcrResult>> pages = ();
+        list<string> all_text = ();
+        float total_conf = 0.0;
+        for (int i = 0; i < count; ++i) {
+            hash<OcrResult> ocr_result = read_page(i);
+            push pages, <PdfPageOcrResult>{
+                "page_index": i,
+                "text": ocr_result.text,
+                "status": trim(ocr_result.text).val() ? "ocr" : "unreadable",
+                "error": trim(ocr_result.text).val() ? NOTHING : "OCR-NO-TEXT",
+                "ocr_used": True,
+                "confidence": ocr_result.confidence,
+            };
+            push all_text, ocr_result.text;
+            total_conf += ocr_result.confidence;
+        }
+        return <DocumentOcrResult>{
+            "text": all_text.join(page_separator),
+            "detected_format": "TIFF",
+            "page_count": count,
+            "ocr_page_count": count,
+            "avg_confidence": total_conf / count,
+            "pages": pages,
+        };
     }
 
     #! Processes a raster image
@@ -324,7 +341,7 @@ public class DocumentOcrEngine {
         if (inlist(format, native_formats)) {
             ocr_data = data;
         } else {
-            # Convert to PNG via ImageMagick (handles SVG, WebP, HEIC, etc.)
+            # Convert to PNG via ImageMagick (handles WebP, HEIC, etc.)
             ocr_data = convertToPng(data);
         }
 
@@ -356,26 +373,45 @@ public class DocumentOcrEngine {
 
     #! Converts any image format to PNG via ImageMagick
     /** @throw OCR-DEPENDENCY-ERROR if imagemagick module is not available
+        @throw OCR-FORMAT-ERROR if the format cannot be converted
     */
     private binary convertToPng(binary data) {
 %ifndef NoImageMagick
         try {
-            auto img = create_object("ImageMagick::MagickImage", data);
-            return call_object_method(img, "toData", "PNG");
+            return loadImage(data).toData("PNG");
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "CREATE-OBJECT-ERROR") {
-                throw "OCR-DEPENDENCY-ERROR",
-                    "the imagemagick module is required to convert this image format; "
-                    "install the imagemagick module";
+            # a limit, for example, is reported as it is
+            if (!inlist(ex.err, UnknownFormatErrors)) {
+                rethrow;
             }
             throw "OCR-FORMAT-ERROR",
                 sprintf("failed to convert image to PNG: %s", ex.desc);
         }
-%endif
+%else
         throw "OCR-DEPENDENCY-ERROR",
             "the imagemagick module is required to convert this image format; "
-            "install the imagemagick module";
+            "install the imagemagick module, version 1.1 or later";
+%endif
     }
+
+%ifndef NoImageMagick
+    #! Reads an image with ImageMagick
+    /** A document comes from somebody else, so only formats are read whose data cannot name other files, whoever calls
+        this
+
+        @throw OCR-LIMIT-ERROR the image is too large
+    */
+    private static ImageMagick::MagickImage loadImage(binary data) {
+        try {
+            return ImageMagick::MagickImage::loadUntrustedData(data);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "IMAGEMAGICK-LIMIT-ERROR") {
+                throw "OCR-LIMIT-ERROR", ex.desc, ex.arg;
+            }
+            rethrow;
+        }
+    }
+%endif
 }
 
 #! Configuration for DocumentOcrEngine
@@ -391,8 +427,10 @@ public hashdecl DocumentOcrConfig {
     *string ocr_url;
     #! HTTP OCR service API key
     *string ocr_api_key;
-    #! DPI for rasterizing scanned PDF pages; default 300
+    #! DPI for rasterizing scanned PDF pages, from 1 to 600; default 300
     int dpi = 300;
+    #! The most pages of a PDF or TIFF document, from 1 to 65,535; default 1,000
+    int max_pages = 1000;
     #! Minimum characters for a PDF page to be considered digital; default 50
     int scanned_threshold = 50;
     #! Text inserted between pages; default includes page break marker

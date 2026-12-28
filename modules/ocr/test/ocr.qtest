@@ -12,6 +12,9 @@
 %requires Util
 %requires FsUtil
 %requires QUnit
+%prepend-module-path "${SCRIPT_DIR}"
+%requires OcrTestImages
+%requires ../../../examples/test/TestInterpreter.qm
 
 %exec-class OcrModuleTest
 
@@ -67,12 +70,26 @@ public class OcrModuleTest inherits QUnit::Test {
         addTestCase("TesseractEngine - an explicit datapath needs filesystem rights", \noFilesystemTest());
         addTestCase("TesseractEngine - getCapabilities", \capabilitiesTest());
 
+        addTestCase("TesseractEngine - the size is checked before decoding", \sizeLimitTest());
+        addTestCase("TesseractEngine - data that is no image", \invalidDataTest());
+        addTestCase("TesseractEngine - pages of a TIFF file", \pagesTest());
+        addTestCase("TesseractEngine - page count", \pageCountTest());
+
         if (!is_file(test_image_path)) {
             printf("SKIP: test image not found at %s\n", test_image_path);
         } else {
             addTestCase("TesseractEngine - extractText", \extractTextTest());
             addTestCase("TesseractEngine - extractTextWithMetadata", \extractMetadataTest());
             addTestCase("TesseractEngine - empty image data", \emptyImageTest());
+            addTestCase("TesseractEngine - memory limit of a sandbox", \memoryLimitTest());
+            addTestCase("TesseractEngine - memory for a pixel", \pixelSizeTest());
+            addTestCase("TesseractEngine - memory after a call", \memoryAfterCallTest());
+            addTestCase("TesseractEngine - a system without memory", \noMemoryTest());
+            addTestCase("TesseractEngine - several threads", \threadsTest());
+            addTestCase("TesseractEngine - a slow recognition holds nobody", \cancelTest());
+            addTestCase("TesseractEngine - one of several calls is canceled", \cancelOneTest());
+            addTestCase("TesseractEngine - transparent parts", \transparentTest());
+            addTestCase("TesseractEngine - other parts of a PNG file are not read", \pngPartsTest());
         }
 
         set_return_value(main());
@@ -141,6 +158,10 @@ public class OcrModuleTest inherits QUnit::Test {
 string sub extract_text(string datapath, string lang, binary img) {
     Ocr::TesseractEngine engine(datapath, lang);
     return engine.extractText(img);
+}
+
+list<string> sub get_languages(string datapath, string lang) {
+    return (new Ocr::TesseractEngine(datapath, lang)).getCapabilities().languages;
 }
         ", "ocr_sandbox");
 
@@ -360,6 +381,11 @@ string sub extract_text(string datapath, string lang, binary img) {
         writeFile(fx.allowed + "/sub.traineddata", makeTrainedData(eng));
         assertRegex("Qore", fx.program.callFunction("extract_text", fx.allowed, "eng", img),
             "a sandboxed program can use trained data and a sub-language inside the sandbox root");
+        # with a sandbox, only the loaded languages are listed, as the names of other files are not for the program
+        writeFile(fx.allowed + "/deu.traineddata", makeTrainedData(eng));
+        assertEq(("eng", "sub"), sort(fx.program.callFunction("get_languages", fx.allowed, "eng")));
+        assertEq(("deu", "eng", "sub"),
+            sort((new Ocr::TesseractEngine(fx.allowed, "eng")).getCapabilities().languages));
 
         # a sub-language that is a link to trained data outside the sandbox root
         unlink(fx.allowed + "/sub.traineddata");
@@ -471,5 +497,485 @@ string sub extract_text(binary img) {
                 engine.extractText(binary());
             }
         );
+    }
+
+    #! Calls both methods and returns the errors; they must be equal
+    private hash<ExceptionInfo> getError(Ocr::TesseractEngine engine, binary data, int page = 0) {
+        *hash<ExceptionInfo> rv;
+        try {
+            engine.extractText(data, page);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex;
+        }
+        assertThrows(rv.err ?? "no error", \engine.extractTextWithMetadata(), (data, page));
+        return rv ?? <ExceptionInfo>{"err": "no error", "desc": ""};
+    }
+
+    sizeLimitTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        hash<string, code> formats = {
+            "PNG": \TestImage::pngHeader(),
+            "BMP": \TestImage::bmpHeader(),
+            "GIF": \TestImage::gifHeader(),
+            "JPEG": \TestImage::jpegHeader(),
+            "TIFF": \TestImage::tiffHeader(),
+            "PNM": binary sub (int w, int h) {
+                # the library compares the size of the data with that of the image
+                return binary(sprintf("P5\n%d %d\n255\n", w, h)) + TestImage::num(0, 32);
+            },
+        };
+        # no file has more than 150 bytes, so a refusal by the size comes from its header
+        foreach hash<auto> i in (formats.pairIterator()) {
+            code make = i.value;
+            foreach list<int> size in (((32768, 1), (1, 32768), (20000, 20000), (32767, 32767))) {
+                binary data = make(size[0], size[1]);
+                assertLt(150, data.size(), i.key + " header is small");
+                hash<ExceptionInfo> ex = getError(engine, data);
+                assertEq("OCR-LIMIT-ERROR", ex.err, sprintf("%s %d x %d", i.key, size[0], size[1]));
+                assertRegex(sprintf("%d x %d$", size[0], size[1]), ex.desc, i.key + " size in the message");
+            }
+        }
+        # the size of a BMP file with the first line at the top is negative
+        assertEq("OCR-LIMIT-ERROR", getError(engine, TestImage::bmpHeader(20000, -20000)).err);
+        # each picture of a GIF file is decoded
+        assertEq("OCR-LIMIT-ERROR", getError(engine, TestImage::gifHeader(16000, 16000, 2)).err,
+            "all pictures in a GIF file count");
+        # a picture that is larger than the file says
+        assertEq("OCR-LIMIT-ERROR", getError(engine,
+            TestImage::gifHeader(10, 10).substr(0, 13) + TestImage::gifHeader(30000, 30000).substr(13)).err);
+        # each side of the first picture counts
+        foreach list<int> size in (((32768, 1), (1, 32768))) {
+            hash<ExceptionInfo> ex = getError(engine, TestImage::gifHeader(10, 10).substr(0, 13)
+                + TestImage::gifHeader(size[0], size[1]).substr(13));
+            assertRegex(sprintf("not %d x %d$", max(10, size[0]), max(10, size[1])), ex.desc);
+        }
+        # the size of the page that is read
+        binary pages = TestImage::tiffPages((
+            ((256, 4, 1, 10), (257, 4, 1, 10), (273, 4, 1, 8)),
+            ((256, 4, 1, 20000), (257, 4, 1, 20000), (273, 4, 1, 8)),
+        ));
+        assertEq("", trim(engine.extractText(pages)));
+        assertEq("OCR-LIMIT-ERROR", getError(engine, pages, 1).err);
+        # the limit isn't reached: these are read, and have no pixels
+        foreach list<int> size in (((32767, 1), (1, 32767), (300, 200))) {
+            assertEq("OCR-ERROR", getError(engine, TestImage::pngHeader(size[0], size[1])).err);
+        }
+    }
+
+    invalidDataTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        hash<string, binary> files = {
+            "one byte": <00>,
+            "text": binary("this is a text and no image at all"),
+            "PostScript": binary("%!PS-Adobe-3.0\n%%BoundingBox: 0 0 10 10\n"),
+            "PNG without a header": <89504e470d0a1a0a00000000000000000000>,
+            "PNG with a width of 0": TestImage::pngHeader(0, 100),
+            "BMP with a width below 0": TestImage::bmpHeader(-5, 100),
+            "BMP with the lowest height": TestImage::bmpHeader(100, -2147483648),
+            "short BMP": TestImage::bmpHeader(10, 10).substr(0, 30),
+            "short GIF": TestImage::gifHeader(10, 10).substr(0, 16),
+            "GIF without a picture": binary("GIF89a") + <0a000a0000000000003b000000>,
+            "short JPEG": TestImage::jpegHeader(10, 10).substr(0, 24),
+            "short TIFF": TestImage::tiffHeader(10, 10).substr(0, 20),
+            "TIFF without a page": <49492a0000000000> + TestImage::num(0, 20),
+        };
+        foreach hash<auto> i in (files.pairIterator()) {
+            assertRegex("^OCR-(LIMIT-)?ERROR$", getError(engine, i.value).err, i.key);
+        }
+        # the header is not valid
+        foreach string kind in (("PNG with a width of 0", "BMP with a width below 0", "short TIFF")) {
+            assertRegex("the header is not valid", getError(engine, files{kind}).desc, kind);
+        }
+        # a file that begins like a PNG file, but has another part where its size is expected
+        assertRegex("the header is not valid", getError(engine, TestImage::pngHeader(40000, 1).substr(0, 8)
+            + TestImage::pngPart("tEXt", TestImage::pngHeader(40000, 1).substr(16, 13))).desc);
+        # formats that the library knows, but that are not supported
+        foreach binary data in ((files.PostScript, binary("RIFF") + TestImage::num(30, 4) + binary("WEBPVP8 ")
+                + TestImage::num(0, 30))) {
+            assertRegex("supported formats: PNG", getError(engine, data).desc);
+        }
+        # the engine can still be used
+        assertRegex("ONE", engine.extractText(TestImage::tiff(("ONE",))));
+    }
+
+    #! Returns the error with a memory limit of 10 MB
+    private *string getErrorWithLimit(Ocr::TesseractEngine engine, binary data, int limit = 10000000) {
+        SandboxManager sm();
+        sm.setMemoryLimit(limit);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        return SandboxManager::callGoverned(*string sub () {
+            try {
+                engine.extractText(data);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }, p);
+    }
+
+    #! The memory for a pixel depends on the kind of the picture
+    pixelSizeTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        code tiff = binary sub (int w, int h, list<list<int>> tags) {
+            return TestImage::tiffPages((((256, 4, 1, w), (257, 4, 1, h)) + tags + ((273, 4, 1, 8),),));
+        };
+        # the bytes for a pixel, and what makes the picture
+        list<hash<auto>> kinds = (
+            {"name": "PNG color", "size": 20, "make": binary sub (int w, int h) { return TestImage::pngHeader(w, h); }},
+            {"name": "PNG palette", "size": 20, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 1, 3); }},
+            {"name": "PNG gray", "size": 10, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 8, 0); }},
+            {"name": "PNG black", "size": 4, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 1, 0); }},
+            {"name": "PNG gray, 16 bits", "size": 18, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 16, 0); }},
+            {"name": "PNG color, 16 bits", "size": 28, "make": binary sub (int w, int h) {
+                return TestImage::pngHeader(w, h, 16, 2); }},
+            {"name": "BMP color", "size": 20, "make": binary sub (int w, int h) { return TestImage::bmpHeader(w, h); }},
+            {"name": "BMP black", "size": 10, "make": binary sub (int w, int h) {
+                return TestImage::bmpHeader(w, h, 1); }},
+            # each picture is decoded to one byte for a pixel, then the first one is made a color picture
+            {"name": "GIF", "size": 21, "make": binary sub (int w, int h) { return TestImage::gifHeader(w, h); }},
+            {"name": "GIF with 2 pictures", "size": 22, "make": binary sub (int w, int h) {
+                return TestImage::gifHeader(w, h, 2); }},
+            {"name": "GIF with global colors", "size": 22, "make": binary sub (int w, int h) {
+                binary data = TestImage::gifHeader(w, h, 2);
+                return data.substr(0, 10) + <810000> + TestImage::num(0, 12) + data.substr(13);
+            }},
+            {"name": "GIF with local colors", "size": 22, "make": binary sub (int w, int h) {
+                binary data = TestImage::gifHeader(w, h, 2);
+                # a picture has 12 bytes: its size, the colors and the data
+                return data.substr(0, 22) + <81> + TestImage::num(1, 12) + data.substr(23);
+            }},
+            {"name": "TIFF black", "size": 4, "make": binary sub (int w, int h) {
+                return tiff(w, h, ((258, 3, 1, 1),)); }},
+            {"name": "TIFF gray", "size": 10, "make": binary sub (int w, int h) {
+                return tiff(w, h, ((258, 3, 1, 8),)); }},
+            {"name": "TIFF gray, 16 bits", "size": 18, "make": binary sub (int w, int h) {
+                return tiff(w, h, ((258, 3, 1, 16),)); }},
+            {"name": "TIFF color", "size": 20, "make": binary sub (int w, int h) {
+                return tiff(w, h, ((258, 3, 1, 8), (277, 3, 1, 3))); }},
+            {"name": "TIFF palette", "size": 20, "make": binary sub (int w, int h) {
+                return tiff(w, h, ((258, 3, 1, 1), (320, 3, 6, 8))); }},
+        );
+        foreach hash<auto> i in (kinds) {
+            code make = i.make;
+            # there are no pixels, so that decoding fails, and the memory is given back
+            assertEq("OCR-ERROR", getErrorWithLimit(engine, make(1000, 9400 / i.size)), i.name);
+            assertEq("SANDBOX-MEMORY-LIMIT", getErrorWithLimit(engine, make(1000, 10100 / i.size)), i.name);
+        }
+        # 20 MB in all for the parts of a GIF file with a small picture
+        binary data = TestImage::gifHeader(10, 10);
+        binary comments = <21fe>
+            + parse_hex_string(strmul("ff" + strmul("20", 255), 40000)) + <00>;
+        assertEq("OCR-ERROR", getErrorWithLimit(engine, data));
+        assertEq("SANDBOX-MEMORY-LIMIT", getErrorWithLimit(engine, data.substr(0, 13) + comments + data.substr(13)));
+        binary empty = parse_hex_string(strmul("21fe00", 60000));
+        assertEq("SANDBOX-MEMORY-LIMIT", getErrorWithLimit(engine, data.substr(0, 13) + empty + data.substr(13)));
+        # the areas of a picture count together with its pixels: 4 MB and about 7.7 MB
+        binary dots = parse_hex_string(strmul(strmul("80", 125) + strmul("00", 125), 20) + strmul("00", 120000));
+        binary line = binary("P4\n1000 1000\n");
+        assertNothing(getErrorWithLimit(engine, line + dots, 14000000));
+        assertEq("SANDBOX-MEMORY-LIMIT", getErrorWithLimit(engine, line + dots));
+    }
+
+    #! The memory of an image is free after the call
+    memoryAfterCallTest() {
+        checkEnglishData();
+        if (!is_file("/proc/self/statm")) {
+            testSkip("this needs /proc");
+        }
+        Ocr::TesseractEngine engine("", "eng");
+        engine.extractText(TestImage::png(100, 100));
+        code used = int sub () {
+            return File::readTextFile("/proc/self/statm").split(" ")[1].toInt() * 4096;
+        };
+        binary data = TestImage::png(6000, 6000);
+        int before = used();
+        engine.extractText(data);
+        assertLt(16 * 1024 * 1024, used() - before, "36 million pixels are not kept");
+    }
+
+    #! If the system has no memory, the answer is an exception
+    noMemoryTest() {
+        checkEnglishData();
+        if (!is_dir("/proc/self") || system("which prlimit > /dev/null 2>&1")) {
+            testSkip("this needs /proc and prlimit");
+        }
+        string script = sprintf("
+%%modern
+%%prepend-module-path \"%s\"
+%%requires ocr
+%%requires OcrTestImages
+Ocr::TesseractEngine engine(\"\", \"eng\");
+SandboxManager sm();
+sm.setMemoryLimit(1024 * 1024 * 1024 * 1024);
+Program p(PO_NEW_STYLE);
+p.setSandboxManager(sm);
+binary data = TestImage::pngHeader(16000, 16000);
+int size = File::readTextFile(\"/proc/self/statm\").split(\" \")[0].toInt() * 4096 + 1024 * 1024 * 1024;
+if (system(sprintf(\"prlimit --pid %%d --as=%%d\", getpid(), size))) {
+    throw \"PRLIMIT-ERROR\";
+}
+code c = sub () {
+    engine.extractText(data);
+};
+try {
+    SandboxManager::callGoverned(c, p);
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%%s %%s\\n\", ex.err, ex.desc);
+}
+", get_script_dir());
+        string path = tmp_location() + "/ocr-memory-" + get_random_string() + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        on_exit unlink(path);
+        f.write(script);
+        f.close();
+        assertRegex("^OCR-LIMIT-ERROR .*memory, which the system does not have", backquote(sprintf("%s %s 2>&1",
+            TestInterpreter::qore_interpreter(), path)));
+    }
+
+    #! Several threads can use one engine
+    threadsTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        list<string> words = ("ONE", "TWO", "THREE", "HERO", "WHERE");
+        Queue results();
+        Counter ready(words.size());
+        Counter done(words.size());
+        code run = sub (string word) {
+            on_exit {
+                done.dec();
+            }
+            binary data = TestImage::tiff((word,));
+            ready.dec();
+            ready.waitForZero();
+            for (int i = 0; i < 6; ++i) {
+                try {
+                    results.push(word + "=" + trim(engine.extractText(data)));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(word + "=" + ex.err + ": " + ex.desc);
+                }
+            }
+        };
+        map background run($1), words;
+        assertEq(0, done.waitForZero(5m), "all calls end");
+        hash<string, int> all = {};
+        while (results.size()) {
+            all{results.get()}++;
+        }
+        assertEq((map {$1 + "=" + $1: 6}, sort(words)), (map {$1: all{$1}}, sort(keys all)));
+    }
+
+    pagesTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        list<string> words = ("ONE", "TWO", "THREE");
+        binary data = TestImage::tiff(words);
+        foreach string text in (words) {
+            assertEq(text, trim(engine.extractText(data, $#)), "page " + $#);
+            assertEq(text, trim(engine.extractTextWithMetadata(data, $#).text), "page with metadata " + $#);
+        }
+        assertEq("ONE", trim(engine.extractText(data)), "the first page is the default");
+        # also a number that has more than 32 bits
+        foreach int page in ((3, -1, 4294967296, -4294967296)) {
+            hash<ExceptionInfo> ex = getError(engine, data, page);
+            assertEq("OCR-ERROR", ex.err);
+            assertRegex("it has 3 pages", ex.desc);
+        }
+        assertEq("OCR-ERROR", getError(engine, TestImage::png(40, 30), 1).err, "a PNG file has one page");
+    }
+
+    pageCountTest() {
+        assertEq(0, Ocr::TesseractEngine::getPageCount(binary()));
+        assertEq(1, Ocr::TesseractEngine::getPageCount(TestImage::pngHeader(10, 10)));
+        assertEq(1, Ocr::TesseractEngine::getPageCount(binary("text")));
+        binary data = TestImage::tiff(("ONE", "TWO"));
+        assertEq(2, Ocr::TesseractEngine::getPageCount(data));
+        assertEq(1, Ocr::TesseractEngine::getPageCount(TestImage::tiffHeader(10, 10)));
+        # with the highest byte first, and with numbers of 64 bits
+        assertEq(1, Ocr::TesseractEngine::getPageCount(<4d4d002a0000000800010100000400000001000000000000000000>));
+        assertEq(1, Ocr::TesseractEngine::getPageCount(<49492b00080000001000000000000000>
+            + TestImage::num(1, 8) + TestImage::num(0, 20) + TestImage::num(0, 8)));
+        assertEq(0, Ocr::TesseractEngine::getPageCount(<49492a00ffffff7f> + TestImage::num(0, 20)),
+            "a place outside the file");
+        # a directory that has more entries than the file has room for
+        assertEq(0, Ocr::TesseractEngine::getPageCount(<49492a0008000000ffff> + TestImage::num(0, 20)));
+        # an entry has 20 bytes in a file with numbers of 64 bits
+        assertEq(2, Ocr::TesseractEngine::getPageCount(<49492b00080000001000000000000000>
+            + TestImage::num(1, 8) + TestImage::num(0, 20) + TestImage::num(52, 8) + TestImage::num(0, 16)));
+        # a page that names itself as the next one: the count ends
+        binary ring = <49492a00> + TestImage::num(8, 4) + TestImage::num(1, 2) + TestImage::num(0, 12)
+            + TestImage::num(8, 4);
+        assertEq(65536, Ocr::TesseractEngine::getPageCount(ring));
+    }
+
+    memoryLimitTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        SandboxManager sm();
+        sm.setMemoryLimit(40 * 1024 * 1024);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        int used = sm.getMemoryUsage();
+        *hash<ExceptionInfo> sub_ex;
+        auto call = *hash<ExceptionInfo> sub (binary data) {
+            try {
+                engine.extractText(data);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+        };
+        # a small picture is read, and its memory is given back
+        binary small = TestImage::tiff(("ONE",));
+        for (int i = 0; i < 20; ++i) {
+            sub_ex = SandboxManager::callGoverned(*hash<ExceptionInfo> sub () { return call(small); }, p);
+            assertNothing(sub_ex);
+        }
+        assertLt(used + 1024 * 1024, sm.getMemoryUsage(), "no memory is counted after the calls");
+        # 3,000 x 3,000 pixels: refused by the header, before anything is decoded
+        sub_ex = SandboxManager::callGoverned(*hash<ExceptionInfo> sub () {
+            return call(TestImage::pngHeader(3000, 3000));
+        }, p);
+        assertEq("SANDBOX-MEMORY-LIMIT", sub_ex.err);
+        # a file with few pixels and many black areas, each of which needs memory
+        binary dots = TestImage::dots(400);
+        sub_ex = SandboxManager::callGoverned(*hash<ExceptionInfo> sub () { return call(dots); }, p);
+        assertEq("SANDBOX-MEMORY-LIMIT", sub_ex.err);
+        # code without a sandbox has no such limit
+        assertNothing(call(TestImage::png(200, 200)));
+        assertRegex("ONE", engine.extractText(small), "the engine can still be used");
+    }
+
+    cancelTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        # reading this takes much longer than it takes to cancel it
+        binary slow = TestImage::letters(3200);
+        # a canceled thread cannot wait for a lock
+        Queue errors();
+        Counter started(2);
+        Counter done(2);
+        code run = sub (string name, binary data) {
+            on_exit {
+                done.dec();
+            }
+            started.dec();
+            try {
+                engine.extractText(data);
+                errors.push({name: "no error"});
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push({name: ex.err});
+            }
+        };
+        int first = background run("first", slow);
+        int second = background run("second", slow);
+        started.waitForZero();
+        # one of them has the engine, or gets it, and the other one waits; both end
+        cancel_thread(first);
+        cancel_thread(second);
+        assertEq(0, done.waitForZero(5m), "both calls end");
+        assertEq({"first": "THREAD-CANCELLED", "second": "THREAD-CANCELLED"},
+            (errors.get() + errors.get()){"first", "second"});
+        assertRegex("ONE", engine.extractText(TestImage::tiff(("ONE",))), "the engine can still be used");
+    }
+
+    #! A call that waits for the engine can be canceled, and one that uses it ends before the text is read
+    cancelOneTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        Ocr::TesseractEngine other("", "eng");
+        binary slow = TestImage::letters(3200);
+        Queue ended();
+        code run = sub (string name, Ocr::TesseractEngine e, binary data, Counter started, Counter done) {
+            on_exit {
+                done.dec();
+            }
+            started.dec();
+            string result = "text";
+            try {
+                e.extractText(data);
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+            }
+            ended.push(name + " " + result);
+        };
+        Counter started(1);
+        Counter done(3);
+        int first = background run("first", engine, slow, started, done);
+        started.waitForZero();
+        # meanwhile, the first call gets the engine
+        other.extractText(TestImage::letters(800));
+        started.inc();
+        started.inc();
+        int second = background run("second", engine, slow, started, done);
+        # nobody cancels this one, which has about half of the letters
+        background run("other", other, TestImage::letters(2240), started, done);
+        started.waitForZero();
+        cancel_thread(second);
+        assertEq("second THREAD-CANCELLED", ended.get(5m), "the call that waits ends first");
+        cancel_thread(first);
+        assertEq("first THREAD-CANCELLED", ended.get(5m), "the text is not read to its end");
+        assertEq("other text", ended.get(5m));
+        assertEq(0, done.waitForZero(5m));
+    }
+
+    #! The part of a PNG file with the transparency is read: the library makes another picture with it
+    transparentTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        hash<auto> pic = TestImage::word("ONE");
+        string lines = "";
+        map lines += "00" + make_hex_string($1), pic.lines;
+        # white letters on black; both colors are opaque
+        binary start = TestImage::pngHeader(pic.width, pic.height, 1, 3) + TestImage::pngPart("PLTE", <ffffff000000>);
+        binary end = TestImage::pngPart("IDAT", compress(parse_hex_string(lines)))
+            + TestImage::pngPart("IEND", binary());
+        assertEq("", trim(engine.extractText(start + end)));
+        assertEq("ONE", trim(engine.extractText(start + TestImage::pngPart("tRNS", <ffff>) + end)));
+    }
+
+    #! Returns how much more memory the process has at most during a call
+    private static int getPeak(code call) {
+        code status = int sub () {
+            return (File::readTextFile("/proc/self/status") =~ x/VmHWM:\s+(\d+) kB/)[0].toInt() * 1024;
+        };
+        # the peak begins again with the present size
+        File f();
+        f.open2("/proc/self/clear_refs", O_WRONLY);
+        f.write("5");
+        f.close();
+        int before = status();
+        call();
+        return status() - before;
+    }
+
+    pngPartsTest() {
+        checkEnglishData();
+        Ocr::TesseractEngine engine("", "eng");
+        # a text of 64 MiB in a part of some KiB
+        binary text = compress(parse_hex_string(strmul("20", 64 * 1024 * 1024)));
+        binary data = TestImage::png(60, 60, 255, TestImage::pngPart("zTXt", binary("note") + <0000> + text));
+        assertLt(100 * 1024, data.size());
+        assertEq("", trim(engine.extractText(data)));
+        # many of these, each of which the library would read: 300 MB
+        if (is_file("/proc/self/clear_refs") && !system("test -w /proc/self/clear_refs")) {
+            binary part = TestImage::pngPart("zTXt", binary("note") + <0000>
+                + compress(parse_hex_string(strmul("20", 6 * 1024 * 1024))));
+            binary parts = binary();
+            for (int i = 0; i < 50; ++i) {
+                parts += part;
+            }
+            data = TestImage::png(60, 60, 255, parts);
+            int peak = getPeak(sub () { engine.extractText(data); });
+            assertLt(100 * 1024 * 1024, peak);
+        }
+        # a file that ends within a part
+        assertEq("OCR-ERROR", getError(engine, data.substr(0, 200)).err);
     }
 }

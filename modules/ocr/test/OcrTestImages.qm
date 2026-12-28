@@ -1,0 +1,216 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Makes the small images that the OCR tests read
+
+/*  OcrTestImages.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+module OcrTestImages {
+    version = "1.0.0";
+    desc = "images for the OCR tests";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Images for the OCR tests
+public namespace OcrTestImages {
+#! Makes images in several formats, without any library
+public class TestImage {
+    private {
+        #! Capital letters with 5 x 7 points; one number for each line
+        const Letters = {
+            "E": (31, 16, 16, 30, 16, 16, 31),
+            "H": (17, 17, 17, 31, 17, 17, 17),
+            "N": (17, 25, 25, 21, 19, 19, 17),
+            "O": (14, 17, 17, 17, 17, 17, 14),
+            "R": (30, 17, 17, 30, 20, 18, 17),
+            "T": (31, 4, 4, 4, 4, 4, 4),
+            "W": (17, 17, 17, 21, 21, 21, 10),
+        };
+
+        #! The pixels on each side of a point of a letter
+        const Scale = 8;
+    }
+
+    #! Returns the lines of a black and white picture with a word; black is 0
+    static hash<auto> word(string text) {
+        # a white border of 5 points around the letters
+        int width = (text.length() * 7 + 10) * Scale;
+        list<binary> lines = ();
+        for (int y = 0; y < 17; ++y) {
+            string bits = strmul("1", 5);
+            for (int i = 0; i < text.length(); ++i) {
+                int row = y >= 5 && y < 12 ? Letters{text[i]}[y - 5] : 0;
+                for (int x = 6; x >= 0; --x) {
+                    bits += x < 5 && (row & (1 << x)) ? "0" : "1";
+                }
+            }
+            bits += strmul("1", 5);
+            # each point is a byte, as the scale is 8
+            string hex = foldl $1 + $2, (map bits[$1] == "1" ? "ff" : "00", xrange(bits.length()));
+            for (int i = 0; i < Scale; ++i) {
+                push lines, parse_hex_string(hex);
+            }
+        }
+        return {"width": width, "height": 17 * Scale, "lines": lines};
+    }
+
+    #! Returns a TIFF file with one page for each word
+    static binary tiff(list<string> words) {
+        binary rv = <49492a00> + num(8, 4);
+        foreach string text in (words) {
+            hash<auto> pic = word(text);
+            binary pixels = foldl $1 + $2, pic.lines;
+            # the directory of the page, then its pixels
+            int data_pos = rv.size() + 2 + 9 * 12 + 4;
+            list<list<int>> tags = (
+                (256, 4, 1, pic.width), (257, 4, 1, pic.height), (258, 3, 1, 1), (259, 3, 1, 1), (262, 3, 1, 1),
+                (273, 4, 1, data_pos), (277, 3, 1, 1), (278, 4, 1, pic.height), (279, 4, 1, pixels.size()),
+            );
+            rv += num(tags.size(), 2);
+            map rv += num($1[0], 2) + num($1[1], 2) + num($1[2], 4) + num($1[3], 4), tags;
+            rv += num($#+1 < words.size() ? data_pos + pixels.size() : 0, 4) + pixels;
+        }
+        return rv;
+    }
+
+    #! Returns the beginning of a TIFF file whose only page has the given size; it has no pixels
+    static binary tiffHeader(int width, int height) {
+        return <49492a00> + num(8, 4) + num(3, 2) + num(256, 2) + num(4, 2) + num(1, 4) + num(width, 4)
+            + num(257, 2) + num(4, 2) + num(1, 4) + num(height, 4)
+            + num(273, 2) + num(4, 2) + num(1, 4) + num(8, 4) + num(0, 4);
+    }
+
+    #! Returns the beginning of a TIFF file with a page for each list; there are no pixels
+    /** @param pages the tags of each page: the number of the tag, its type, the number of values, and the value or its
+        place
+    */
+    static binary tiffPages(list<list<list<int>>> pages) {
+        binary rv = <49492a00> + num(8, 4);
+        foreach list<list<int>> tags in (pages) {
+            rv += num(tags.size(), 2);
+            map rv += num($1[0], 2) + num($1[1], 2) + num($1[2], 4) + num($1[3], 4), tags;
+            rv += num($#+1 < pages.size() ? rv.size() + 4 : 0, 4);
+        }
+        return rv;
+    }
+
+    #! Returns the beginning of a BigTIFF file whose only page has the given size; it has no pixels
+    static binary bigTiffHeader(int width, int height) {
+        return <49492b00> + num(8, 2) + num(0, 2) + num(16, 8) + num(3, 8)
+            + num(256, 2) + num(4, 2) + num(1, 8) + num(width, 8)
+            + num(257, 2) + num(4, 2) + num(1, 8) + num(height, 8)
+            + num(273, 2) + num(4, 2) + num(1, 8) + num(8, 8) + num(0, 8);
+    }
+
+    #! Returns the beginning of a PNG file
+    static binary pngHeader(int width, int height, int bits = 8, int type = 2) {
+        binary part = binary("IHDR") + high(width) + high(height) + num(bits, 1) + num(type, 1) + <000000>;
+        return <89504e470d0a1a0a> + high(13) + part + high(crc(part));
+    }
+
+    #! Returns a complete gray PNG file of one color, with more parts if given
+    static binary png(int width, int height, int gray = 255, binary parts = binary()) {
+        # each line has the number of its filter before the pixels
+        string line = "00" + strmul(sprintf("%02x", gray), width);
+        binary pixels = compress(parse_hex_string(strmul(line, height)));
+        return pngHeader(width, height, 8, 0) + parts + pngPart("IDAT", pixels) + pngPart("IEND", binary());
+    }
+
+    #! Returns a part of a PNG file
+    static binary pngPart(string type, binary data) {
+        binary part = binary(type) + data;
+        return high(data.size()) + part + high(crc(part));
+    }
+
+    #! Returns the beginning of a BMP file
+    static binary bmpHeader(int width, int height, int bits = 24) {
+        return binary("BM") + num(54, 4) + num(0, 4) + num(54, 4) + num(40, 4) + num(width, 4) + num(height, 4)
+            + num(1, 2) + num(bits, 2) + num(0, 24);
+    }
+
+    #! Returns the beginning of a GIF file with pictures that have a size, but no pixels
+    static binary gifHeader(int width, int height, int pictures = 1) {
+        binary picture = <2c00000000> + num(width, 2) + num(height, 2) + <000200>;
+        binary rv = binary("GIF89a") + num(width, 2) + num(height, 2) + <000000>;
+        for (int i = 0; i < pictures; ++i) {
+            rv += picture;
+        }
+        return rv + <3b>;
+    }
+
+    #! Returns the beginning of a JPEG file
+    static binary jpegHeader(int width, int height) {
+        return <ffd8ffe000104a46494600010100000100010000ffc0000b08> + num(height >> 8, 1) + num(height & 255, 1)
+            + num(width >> 8, 1) + num(width & 255, 1) + <01011100ffda0008010100003f00ffd9>;
+    }
+
+    #! Returns a black and white PNM file with single black pixels, each of which is an area of its own
+    static binary dots(int side) {
+        # every second pixel of every second line
+        binary black = parse_hex_string(strmul("aa", side / 8));
+        binary white = parse_hex_string(strmul("00", side / 8));
+        binary two = black + white;
+        binary rv = binary(sprintf("P4\n%d %d\n", side, side));
+        for (int i = 0; i < side / 2; ++i) {
+            rv += two;
+        }
+        return rv;
+    }
+
+    #! Returns a black and white PNM file full of small letters, which takes long to read
+    static binary letters(int side) {
+        list<string> text = keys Letters;
+        binary rv = binary(sprintf("P4\n%d %d\n", side, side));
+        # a point has 2 x 2 pixels, a letter with its border 16 x 20
+        list<binary> lines = ();
+        for (int y = 0; y < 10; ++y) {
+            string hex = "";
+            for (int i = 0; i < side / 16; ++i) {
+                int row = y < 7 ? Letters{text[(i * i + i / 7) % text.size()]}[y] : 0;
+                int bits = 0;
+                for (int x = 0; x < 5; ++x) {
+                    bits |= (row & (1 << x)) ? 3 << (2 * x) : 0;
+                }
+                hex += sprintf("%04x", bits);
+            }
+            binary line = parse_hex_string(hex);
+            lines += (line, line);
+        }
+        binary all = foldl $1 + $2, lines;
+        int size = side / 8 * side;
+        while (all.size() < size) {
+            all += all;
+        }
+        return rv + all.substr(0, size);
+    }
+
+    #! Returns a number with the lowest byte first
+    static binary num(int value, int size) {
+        string rv = "";
+        for (int i = 0; i < size; ++i) {
+            rv += sprintf("%02x", i < 8 ? (value >> (8 * i)) & 255 : 0);
+        }
+        return parse_hex_string(rv);
+    }
+
+    #! Returns the checksum of a part of a PNG file
+    private static int crc(binary data) {
+        int rv = 0xffffffff;
+        for (int i = 0; i < data.size(); ++i) {
+            rv ^= data[i];
+            for (int bit = 0; bit < 8; ++bit) {
+                rv = (rv >> 1) ^ ((rv & 1) ? 0xedb88320 : 0);
+            }
+        }
+        return rv ^ 0xffffffff;
+    }
+
+    private static binary high(int value) {
+        return parse_hex_string(sprintf("%08x", value & 0xffffffff));
+    }
+}
+}

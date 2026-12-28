@@ -26,7 +26,8 @@ using namespace QoreOcr;
     printf("Extracted: %s\n", text);
     @endcode
 
-    @note Thread-safe: concurrent calls to extractText() are serialized internally.
+    @note Thread-safe: only one thread at a time recognizes text with an object; the others wait until it is done, or
+    until they are canceled.
     @note The class can be used without filesystem access rights when the system data directory is used: only an
     explicit data directory given to the constructor needs them
 
@@ -67,33 +68,53 @@ TesseractEngine::constructor(string datapath = "", string language = "eng") {
 
 //! Extracts text from image binary data
 /** @param image_data raw image bytes (PNG, JPEG, TIFF, BMP, GIF)
+    @param page the page of a TIFF file, starting with 0; see
+    @ref TesseractEngine::getPageCount() "getPageCount()"
     @return the extracted text
 
-    @throw OCR-ERROR if the image cannot be decoded or OCR fails
+    @throw OCR-ERROR if the image cannot be decoded, if it does not have the page, or if OCR fails
+    @throw OCR-LIMIT-ERROR the image is too large; see @ref ocrlimits
+    @throw SANDBOX-MEMORY-LIMIT the memory limit of the sandbox does not allow the memory that is needed; see
+    @ref ocrlimits
 */
-string TesseractEngine::extractText(binary image_data) {
-    return te->extractText(image_data, xsink);
+string TesseractEngine::extractText(binary image_data, int page = 0) {
+    return te->extractText(image_data, page, xsink);
 }
 
 //! Extracts text with metadata from image binary data
 /** @param image_data raw image bytes (PNG, JPEG, TIFF, BMP, GIF)
+    @param page the page of a TIFF file, starting with 0; see
+    @ref TesseractEngine::getPageCount() "getPageCount()"
     @return a @ref Qore::Ocr::OcrResultInfo "OcrResultInfo" hash with:
         - \c text: the full extracted text
         - \c confidence: overall confidence score (0.0 to 1.0)
         - \c blocks: list of block-level results with text, confidence,
           and bounding box coordinates
 
-    @throw OCR-ERROR if the image cannot be decoded or OCR fails
+    @throw OCR-ERROR if the image cannot be decoded, if it does not have the page, or if OCR fails
+    @throw OCR-LIMIT-ERROR the image is too large; see @ref ocrlimits
+    @throw SANDBOX-MEMORY-LIMIT the memory limit of the sandbox does not allow the memory that is needed; see
+    @ref ocrlimits
 */
-hash<auto> TesseractEngine::extractTextWithMetadata(binary image_data) {
-    return te->extractTextWithMetadata(image_data, xsink);
+hash<auto> TesseractEngine::extractTextWithMetadata(binary image_data, int page = 0) {
+    return te->extractTextWithMetadata(image_data, page, xsink);
+}
+
+//! Returns the number of pages of an image, without decoding it
+/** @param image_data raw image bytes
+    @return the number of pages of a TIFF file, up to 65,536, or 0 if it is not valid; 1 for all other formats; 0 for no
+    data
+*/
+static int TesseractEngine::getPageCount(binary image_data) [flags=CONSTANT] {
+    return QoreTesseractEngine::getPageCount(image_data);
 }
 
 //! Returns engine capabilities
 /** @return a hash with:
         - \c has_tesseract (bool): always @ref True "True"
         - \c version (string): Tesseract version string
-        - \c languages (list<string>): available language codes
+        - \c languages (list<string>): the language codes that were available when the object was created; with a
+          sandbox and an explicit data directory, only the loaded ones
 
     @since ocr 1.0
 */
