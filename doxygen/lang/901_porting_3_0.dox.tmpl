@@ -684,9 +684,8 @@
     it, which made the name depend on the order of use (see @ref character_encoding_overview; issue #6570).
 
     @par A Regular Expression Pattern With an Embedded NUL Byte Uses Its Full Length
-    @ref Qore::regex() "regex()", @ref Qore::regex_extract() "regex_extract()", @ref Qore::regex_subst() "regex_subst()",
-    @ref Qore::Regex "Regex", and the @ref regex_match_operator "=~" and @ref regex_extract_operator "=~ x//" operators
-    now compile the full length of a pattern string containing an embedded NUL byte instead of stopping at the NUL byte
+    @ref Qore::regex() "regex()", @ref Qore::regex_extract() "regex_extract()", and @ref Qore::Regex "Regex" now
+    compile the full length of a pattern string containing an embedded NUL byte instead of stopping at the NUL byte
     (matching @ref Qore::regex_subst() "regex_subst()").
 
     @par A Regular Expression Substitution Raises INVALID-ENCODING for a String Not Valid in Its Encoding

@@ -133,18 +133,6 @@ bool qore_pcre2_jit_enabled() {
 
 namespace {
 
-//! The calling thread's PCRE2 match context and its JIT stack.
-/** A JIT stack must not be used by two threads at the same time, so each thread owns one; the match
-    context exists to carry it.
-
-    This is deliberately a trivially-destructible aggregate: it therefore has no thread-exit
-    destructor of its own and its storage stays valid for the entire life of the thread.  The
-    pointers are released by qore_pcre2_thread_cleanup below, which does have a destructor; keeping
-    the two separate means a regular expression evaluated after that cleanup has run (for example
-    from an object destructor executed during thread teardown, which on glibc happens after C++
-    thread_local destructors) safely falls back to PCRE2's defaults instead of using a freed
-    context.
- */
 struct RegexCacheKey {
     std::string pattern;          //!< Exact UTF-8 bytes passed to pcre2_compile()
     uint32_t base_compile_opts;   //!< Base PCRE2 compile-option bitmask (uniquely determines compile_opts)
@@ -178,6 +166,18 @@ static size_t pcre2_compiled_footprint(const pcre2_code* code) {
     return code_size + jit_size;
 }
 
+//! The calling thread's PCRE2 match context, JIT stack, and runtime regex cache.
+/** A JIT stack must not be used by two threads at the same time, so each thread owns one; the match
+    context exists to carry it.
+
+    This is deliberately a trivially-destructible aggregate: it therefore has no thread-exit
+    destructor of its own and its storage stays valid for the entire life of the thread.  The
+    pointers are released by qore_pcre2_thread_cleanup below, which does have a destructor; keeping
+    the two separate means a regular expression evaluated after that cleanup has run (for example
+    from an object destructor executed during thread teardown, which on glibc happens after C++
+    thread_local destructors) safely falls back to PCRE2's defaults and compiles patterns without
+    the cache instead of using freed state.
+ */
 struct qore_pcre2_thread_data {
     pcre2_match_context* mc = nullptr;
     pcre2_jit_stack* js = nullptr;
@@ -558,6 +558,35 @@ std::shared_ptr<QoreRegexBase::CachedPcre2Entry> QoreRegexBase::getCachedRegex(c
 bool qore_pcre2_jit_compile_deferred(QoreRegexBase* re) {
     return re && re->jitCompileDeferred();
 }
+
+#ifdef DEBUG
+QoreHashNode* qore_pcre2_debug_regex_cache_stats(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    int64 entries = 0;
+    int64 total_bytes = 0;
+    int64 max_entry_bytes = 0;
+    if (RegexThreadCache* cache = q_pcre2_td.regex_cache) {
+        entries = static_cast<int64>(cache->map.size());
+        for (const auto& kv : cache->map) {
+            size_t cs = 0;
+            size_t js = 0;
+            if (kv.second.entry && kv.second.entry->p) {
+                pcre2_pattern_info(kv.second.entry->p, PCRE2_INFO_SIZE, &cs);
+                pcre2_pattern_info(kv.second.entry->p, PCRE2_INFO_JITSIZE, &js);
+            }
+            int64 sz = static_cast<int64>(cs + js);
+            total_bytes += sz;
+            if (sz > max_entry_bytes) {
+                max_entry_bytes = sz;
+            }
+        }
+    }
+    h->setKeyValue("entries", entries, xsink);
+    h->setKeyValue("total_bytes", total_bytes, xsink);
+    h->setKeyValue("max_entry_bytes", max_entry_bytes, xsink);
+    return h.release();
+}
+#endif
 
 uint32_t qore_pcre2_compile_options() {
     static constinit QoreLazyValue<uint32_t> compile_options([]() -> uint32_t {

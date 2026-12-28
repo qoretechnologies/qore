@@ -382,6 +382,11 @@ DLLLOCAL QoreStringNode* qore_regex_capture(const char* bytes, size_t len, const
 DLLLOCAL void qore_regex_set_named_capture(QoreHashNode& groups, const char* utf8_name, QoreValue value,
         ExceptionSink* xsink);
 
+#ifdef DEBUG
+//! Debug-only: returns runtime regex cache stats for the calling thread (entries, total_bytes, max_entry_bytes)
+DLLLOCAL QoreHashNode* qore_pcre2_debug_regex_cache_stats(ExceptionSink* xsink);
+#endif
+
 class QoreRegexBase {
 public:
     //! Subject byte-length threshold below which a one-shot runtime regex defers PCRE2 JIT compilation (qore#9534, qore#10340)

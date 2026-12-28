@@ -191,11 +191,85 @@ class RegexRuntimeCacheTest inherits QUnit::Test {
         # must still work on first hit (deferred JIT), second hit (JIT promotion + eviction), and long subject
         # (upfront JIT, not inserted) without failing or leaking.
         string big_pat = "(?:[a-z]\\w*){0,500}";
-        assertTrue(regex("abc123", big_pat), "large compiled pattern matches on 1st call");
-        assertTrue(regex("xyz789", big_pat), "large compiled pattern matches on 2nd call (deferred JIT + drop)");
-        assertTrue(regex("def456", big_pat), "large compiled pattern matches on 3rd call");
+        string big_pat2 = "(?:[a-z]\\w*){0,499}";
         string long_subj = strmul("a", 300);
-        assertTrue(regex(long_subj, big_pat), "large compiled pattern matches long subject (upfront JIT, not kept)");
+
+        # Verify all three cache states deterministically in a fresh thread (empty cache at start):
+        # 1) small pattern kept (entries: 0 -> 1)
+        # 2) oversized pattern dropped after deferred JIT on 2nd hit (entries: 1 -> 2 -> 1, max_entry_bytes <= 32 KiB)
+        # 3) oversized pattern with upfront JIT not inserted at all (entries stays 1, max_entry_bytes <= 32 KiB)
+        Counter done(1);
+        Queue errs();
+        background sub () {
+            on_exit done.dec();
+            try {
+                bool r_small = regex("small_42", "small_(\\d+)");
+                if (!r_small) {
+                    errs.push("small pattern did not match");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    hash<auto> s_small = call_function("dbg_regex_cache_stats");
+                    if (s_small.entries != 1 || s_small.max_entry_bytes > 32768) {
+                        errs.push(sprintf("small pattern not kept as expected: %y", s_small));
+                        return;
+                    }
+                }
+%endif
+                bool r1 = regex("abc123", big_pat);
+                if (!r1) {
+                    errs.push("large compiled pattern did not match on 1st call");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    hash<auto> s1 = call_function("dbg_regex_cache_stats");
+                    if (s1.entries != 2 || s1.max_entry_bytes > 32768) {
+                        errs.push(sprintf("1st call (deferred JIT) unexpected cache state: %y", s1));
+                        return;
+                    }
+                }
+%endif
+                bool r2 = regex("xyz789", big_pat);
+                if (!r2) {
+                    errs.push("large compiled pattern did not match on 2nd call");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING && jitAvailable()) {
+                    hash<auto> s2 = call_function("dbg_regex_cache_stats");
+                    if (s2.entries != 1 || s2.max_entry_bytes > 32768) {
+                        errs.push(sprintf("2nd call (after deferred JIT) did not drop oversized entry: %y", s2));
+                        return;
+                    }
+                }
+%endif
+                bool r_long = regex(long_subj, big_pat2);
+                if (!r_long) {
+                    errs.push("large compiled pattern did not match long subject");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING && jitAvailable()) {
+                    hash<auto> s_long = call_function("dbg_regex_cache_stats");
+                    if (s_long.entries != 1 || s_long.max_entry_bytes > 32768) {
+                        errs.push(sprintf("upfront JIT oversized pattern was kept in cache: %y", s_long));
+                        return;
+                    }
+                }
+%endif
+                bool r3 = regex("def456", big_pat);
+                if (!r3) {
+                    errs.push("large compiled pattern did not match on 3rd call");
+                    return;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errs.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, done.waitForZero(30s));
+        assertEq(0, errs.size(), errs.empty() ? "" : errs.get().toString());
         assertEq("OK", regex_subst("abc123", big_pat, "OK"), "large compiled pattern works in regex_subst()");
 
         # Named capture pattern hits (exercises cache lookup before qore_pcre2_pattern_can_jit())

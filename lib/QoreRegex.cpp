@@ -65,7 +65,7 @@ QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, JitP
         xsink->raiseException("REGEX-OPTION-ERROR", QLLD " contains invalid option bits", opts);
         options = 0;
     }
-    setPatternCache(s.c_str());  // preserve pattern for AOT serialization
+    setPatternCache(s.c_str(), s.size());  // preserve pattern (including embedded NULs) for serialization
     parseRT(&s, xsink, jit_policy);
 }
 
