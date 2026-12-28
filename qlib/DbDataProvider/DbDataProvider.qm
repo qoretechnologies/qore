@@ -551,6 +551,10 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_19 DbDataProvider v2.19
+    - bulk upserts of record lists with differing field sets now execute all neighbouring same-field-set groups
+      atomically inside a single transaction, so a failure in a later group rolls back earlier groups without
+      overwriting omitted fields with \c NULL
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
     - a search that evaluates a part of its condition itself does not take a field of the items of a list for the column
       with the same name: a number that is compared with such a field was refused with \c FIELD-VALUE-ERROR if it did
       not fit a numeric column

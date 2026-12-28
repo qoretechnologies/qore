@@ -247,8 +247,11 @@ on_error ds.rollback();
             for such keys and use the values given in the first call.
 
             @note
-            - the first row passed is taken as a template row; every other row must have the same field set; field order
-              is not significant
+            - for insert operations, the first row passed is taken as a template row and every other row must have the
+              same field set (field order is not significant); for upsert operations
+              (@ref BulkSqlUtil::BulkUpsertOperation "BulkUpsertOperation"), neighbouring records with the same field
+              set are grouped in order and the buffer is flushed when the field set changes so omitted fields are not
+              written as SQL \c NULL
             - if any @ref sql_iop_funcs are used, then they are assumed to be identical in every row
             - make sure to call flush() before committing the transaction or discard() before rolling back the
               transaction or destroying the object when using this method
@@ -261,7 +264,22 @@ on_error ds.rollback();
         */
         queueData(hash data) {
             *int rows = validateColumnLengths(data);
-            validateInputKeys(data);
+            if (groupByFieldSet()) {
+                if (!data) {
+                    flush();
+                    queueEmptyRecordImpl();
+                    return;
+                }
+                if (input_template_set && !DataProvider::AbstractDataProcessor::sameFieldSet(input_keys, data)) {
+                    flush();
+                    resetFieldSetIntern(keys data);
+                } else if (!input_template_set) {
+                    input_keys = keys data;
+                    input_template_set = True;
+                }
+            } else {
+                validateInputKeys(data);
+            }
             if (exists rows && hasBufferColumn(data)) {
                 queueBufferColumns(data, rows);
                 return;
@@ -327,8 +345,11 @@ on_error ds.rollback();
             @param l a list of hashes representing the input row data; each hash represents a row (keys are column names and values are column values); when inserting, @ref sql_iop_funcs can also be used
 
             @note
-            - the first row passed is taken as a template row; every other row must have the same field set; field order
-              is not significant
+            - for insert operations, the first row passed is taken as a template row and every other row must have the
+              same field set (field order is not significant); for upsert operations
+              (@ref BulkSqlUtil::BulkUpsertOperation "BulkUpsertOperation"), neighbouring records with the same field
+              set are grouped in order and the buffer is flushed when the field set changes so omitted fields are not
+              written as SQL \c NULL
             - if any @ref sql_iop_funcs are used, then they are assumed to be identical in every row
             - make sure to call flush() before committing the transaction or discard() before rolling back the transaction or destroying the object when using this method
             - flush() or discard() needs to be executed individually for each bulk operation object used in the block whereas the DB transaction needs to be committed or rolled back once per datasource
@@ -339,6 +360,11 @@ on_error ds.rollback();
         */
         queueData(list<auto> l) {
             if (l.empty()) {
+                return;
+            }
+
+            if (groupByFieldSet()) {
+                queueGroupedList(l);
                 return;
             }
 
@@ -403,7 +429,17 @@ on_error ds.rollback();
                     throw "BULK-SQL-OPERATION-ERROR", sprintf("ColumnarResult reports %d rows but its columns have "
                         "%d values", data.numRows(), rows ?? 0);
                 }
-                validateInputKeys(columns);
+                if (groupByFieldSet()) {
+                    if (input_template_set && !DataProvider::AbstractDataProcessor::sameFieldSet(input_keys, columns)) {
+                        flush();
+                        resetFieldSetIntern(keys columns);
+                    } else if (!input_template_set) {
+                        input_keys = keys columns;
+                        input_template_set = True;
+                    }
+                } else {
+                    validateInputKeys(columns);
+                }
                 queueBufferColumns(columns, rows);
                 return;
             }
@@ -832,6 +868,13 @@ on_error ds.rollback();
         */
         discard() {
             delete hbuf;
+            if (groupByFieldSet()) {
+                delete cval;
+                delete cval_keys;
+                delete input_keys;
+                input_template_set = False;
+                resetFieldSet();
+            }
             # the operation is being abandoned, so anything already written is not going to be
             # committed by it
             finishStream(False);
@@ -930,6 +973,99 @@ on_error ds.rollback();
         */
         private bool nativeLoadEligible() {
             return False;
+        }
+
+        #! returns @ref True "True" if changing the field set flushes the buffer and starts a new group
+        /** Subclasses that upsert override this to return @ref True so neighbouring records with different field
+            sets are grouped in order instead of raising \c BULK-SQL-OPERATION-ERROR (qore#10403).
+        */
+        private bool groupByFieldSet() {
+            return False;
+        }
+
+        #! Resets subclass state (such as a cached upsert closure) when the field set changes or on discard()
+        private resetFieldSet() {
+        }
+
+        #! Handles a single empty record (\c {}) when groupByFieldSet() is @ref True
+        private queueEmptyRecordImpl() {
+        }
+
+        #! Resets internal buffer and template keys for a new field set
+        private resetFieldSetIntern(list<string> new_keys) {
+            delete hbuf;
+            delete cval;
+            delete cval_keys;
+            input_keys = new_keys;
+            input_template_set = True;
+            resetFieldSet();
+        }
+
+        #! Queues a list of row hashes grouped into neighbouring same-field-set runs, in order
+        private queueGroupedList(list<auto> l) {
+            int n = l.size();
+            # Validate all elements up front so a non-hash never causes a partial write
+            for (int row = 0; row < n; ++row) {
+                if (l[row].typeCode() != NT_HASH) {
+                    throw "BULK-SQL-OPERATION-ERROR", sprintf("record %d/%d is type %y; expected a hash",
+                        row + 1, n, l[row].fullType());
+                }
+            }
+
+            int start = 0;
+            while (start < n) {
+                hash<auto> gfirst = l[start];
+                list<string> gkeys = keys gfirst;
+                int gsz = gkeys.size();
+                int end = start + 1;
+                while (end < n) {
+                    hash<auto> rec = l[end];
+                    if (rec.size() != gsz) {
+                        break;
+                    }
+                    if (gsz && keys rec != gkeys) {
+                        bool same = True;
+                        foreach string k in (gkeys) {
+                            if (!rec.hasKey(k)) {
+                                same = False;
+                                break;
+                            }
+                        }
+                        if (!same) {
+                            break;
+                        }
+                    }
+                    ++end;
+                }
+
+                if (!gsz) {
+                    flush();
+                    for (int i = start; i < end; ++i) {
+                        queueEmptyRecordImpl();
+                    }
+                } else {
+                    if (input_template_set && !DataProvider::AbstractDataProcessor::sameFieldSet(input_keys, gfirst)) {
+                        flush();
+                        resetFieldSetIntern(gkeys);
+                    } else if (!input_template_set) {
+                        input_keys = gkeys;
+                        input_template_set = True;
+                    }
+                    if (!hbuf) {
+                        setupInitialRow(gfirst);
+                    }
+                    for (int i = start; i < end; ++i) {
+                        hash<auto> row = l[i];
+                        foreach string k in (keys hbuf) {
+                            push hbuf{k}, row{k};
+                        }
+                        if (hbuf.firstValue().size() >= block_size) {
+                            flushIntern();
+                        }
+                    }
+                }
+                start = end;
+            }
         }
     }
 }

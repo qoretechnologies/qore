@@ -522,6 +522,170 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         return result;
     }
 
+    #! Returns True if \a a and \a b have the exact same set of field names (regardless of key order)
+    /** @param a first hash
+        @param b second hash
+
+        @return True if \a a and \a b have the same field set
+
+        @since %DataProvider 3.64
+    */
+    static bool sameFieldSet(hash<auto> a, hash<auto> b) {
+        int sz = a.size();
+        if (sz != b.size()) {
+            return False;
+        }
+        if (!sz) {
+            return True;
+        }
+        list<string> ak = keys a;
+        if (ak == keys b) {
+            return True;
+        }
+        foreach string k in (ak) {
+            if (!b.hasKey(k)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns True if \a rec has the exact same set of field names as \a expected_keys (regardless of key order)
+    /** @param expected_keys expected field names (must be distinct)
+        @param rec hash to check
+
+        @return True if \a rec has the same field set as \a expected_keys
+
+        @since %DataProvider 3.64
+    */
+    static bool sameFieldSet(list<string> expected_keys, hash<auto> rec) {
+        int sz = expected_keys.size();
+        if (sz != rec.size()) {
+            return False;
+        }
+        if (!sz) {
+            return True;
+        }
+        if (expected_keys == keys rec) {
+            return True;
+        }
+        foreach string k in (expected_keys) {
+            if (!rec.hasKey(k)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Splits a list of record hashes into neighbouring groups with the same set of fields, in order
+    /** Unlike alignedRecordsToHashList(), missing fields are never padded with @ref nothing: each group contains
+        only the fields present on its records.  Each non-empty group is returned as a hash-of-lists block; each
+        contiguous run of empty hashes (\c {}) is returned as a list of empty hashes.
+
+        @param records a list of record hashes
+
+        @return a list of groups in order: each element is either a hash-of-lists block (for non-empty records) or a
+        list of empty hashes (for empty records); an empty list if \a records is empty
+
+        @throw PROCESSOR-SHAPE-ERROR an element of \a records is not a hash
+
+        @since %DataProvider 3.64
+    */
+    static list<auto> groupRecordsByFieldSet(list<auto> records) {
+        int n = records.size();
+        if (!n) {
+            return ();
+        }
+        # Validate all elements up front so a non-hash never causes a partial write
+        for (int i = 0; i < n; ++i) {
+            if (records[i].typeCode() != NT_HASH) {
+                throw "PROCESSOR-SHAPE-ERROR", sprintf("record %d/%d is type %y; expected a hash",
+                    i + 1, n, records[i].fullType());
+            }
+        }
+
+        hash<auto> first = records[0];
+        list<string> cur_keys = keys first;
+        int cur_sz = cur_keys.size();
+
+        # Fast path: check if all records share the same field set
+        bool single_group = True;
+        for (int i = 1; i < n; ++i) {
+            hash<auto> rec = records[i];
+            if (rec.size() != cur_sz) {
+                single_group = False;
+                break;
+            }
+            if (cur_sz && keys rec != cur_keys) {
+                foreach string k in (cur_keys) {
+                    if (!rec.hasKey(k)) {
+                        single_group = False;
+                        break;
+                    }
+                }
+                if (!single_group) {
+                    break;
+                }
+            }
+        }
+
+        if (single_group) {
+            if (!cur_sz) {
+                return (records,);
+            }
+            hash<auto> block = map {$1: ()}, cur_keys;
+            foreach hash<auto> rec in (records) {
+                foreach string k in (cur_keys) {
+                    push block{k}, rec{k};
+                }
+            }
+            return (block,);
+        }
+
+        # Multi-group path: split into neighbouring groups with the same field set, in order
+        list<auto> groups = ();
+        int start = 0;
+        while (start < n) {
+            hash<auto> gfirst = records[start];
+            list<string> gkeys = keys gfirst;
+            int gsz = gkeys.size();
+            int end = start + 1;
+            while (end < n) {
+                hash<auto> rec = records[end];
+                if (rec.size() != gsz) {
+                    break;
+                }
+                if (gsz && keys rec != gkeys) {
+                    bool same = True;
+                    foreach string k in (gkeys) {
+                        if (!rec.hasKey(k)) {
+                            same = False;
+                            break;
+                        }
+                    }
+                    if (!same) {
+                        break;
+                    }
+                }
+                ++end;
+            }
+            if (!gsz) {
+                push groups, AbstractDataProcessor::repeatValue({}, end - start);
+            } else {
+                hash<auto> block = map {$1: ()}, gkeys;
+                for (int i = start; i < end; ++i) {
+                    hash<auto> rec = records[i];
+                    foreach string k in (gkeys) {
+                        push block{k}, rec{k};
+                    }
+                }
+                push groups, block;
+            }
+            start = end;
+        }
+        return groups;
+    }
+
     #! Returns True if the value is a list of records that all have no fields
     /** A hash of lists with no columns cannot give the number of its records, so a block of records that all have no
         fields is a @ref DataProviderShape::RowRecords "RowRecords" list of empty hashes, which keeps one value for
