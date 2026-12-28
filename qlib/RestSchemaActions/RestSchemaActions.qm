@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,12 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_14 RestSchemaActions v1.14
+    - conditions of REST record tables refuse a list as an operand of \c "and", \c "or" or \c "not", also an empty
+      one, which an update or a delete could leave out before; an update or a delete with such an operator without
+      operands is refused as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section restschemaactionsv1_13 RestSchemaActions v1.13
     - the options of actions and record tables keep the declaration of the sensitive entries of a field (see
