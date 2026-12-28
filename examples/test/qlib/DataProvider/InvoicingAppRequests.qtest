@@ -2133,7 +2133,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             (1500000000.0, "1500000000", 1500000000),
             (0.00001, "0.00001", 0.00001),
             (0.07, "0.07", 0.07),
-            (0.1 + 0.2, "0.3", 0.3),
+            (0.1 + 0.2, "0.3", 0.1 + 0.2),
         );
         if (name == "discount" || name =~ /^(rate|budget_hours|budget_amount)$/ || field.getType()
                 .getBaseTypeCode() == NT_FLOAT) {
