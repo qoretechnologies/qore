@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.6.0";
+    version = "1.6.1";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,10 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_6_1 QoreLlmTypes 1.6.1
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection qorellmtypes_1_6 QoreLlmTypes 1.6.0
     - JSON texts of a language model are read with at most 224 nesting levels, as

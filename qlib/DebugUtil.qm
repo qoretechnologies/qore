@@ -32,7 +32,7 @@
 %no-debugging
 
 module DebugUtil {
-    version = "0.3";
+    version = "0.4";
     desc = "user module providing common debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -46,6 +46,10 @@ module DebugUtil {
     @section debugutilintro Introduction to the DebugUtil Module
 
     The %DebugUtil module provides common functionality for implementing debugger utilities
+
+    @subsection du_v0_4 v0.4
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection du_v0_3 v0.3
     - added @ref DebugUtil::get_display_url() "get_display_url()", @ref DebugUtil::get_display_text() "get_display_text()",

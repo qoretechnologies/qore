@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.1";
+    version = "0.2.2";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,10 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_2 v0.2.2
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection dcl_v0_2_1 v0.2.1
     - percent signs in the statements and conditions of a debugged program are shown as they are

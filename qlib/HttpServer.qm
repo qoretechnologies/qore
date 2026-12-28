@@ -584,6 +584,8 @@ log("started listener on %s", lh.desc);
     @section http1_37 HttpServer 1.37
     - the response to a \c HEAD request and a response with the status code 204 or 304 have neither a body nor a chunked
       body, also if the handler gives both
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section http1_36 HttpServer 1.36
     - fixed an HTTP/1.x connection that was closed after a response that keeps it open, if the handler made the
