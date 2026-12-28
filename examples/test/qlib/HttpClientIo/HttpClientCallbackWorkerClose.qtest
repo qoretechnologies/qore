@@ -340,7 +340,9 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
         addTestCase("a race is handed over while the manager is closed on the worker", \handOverTest());
         addTestCase("the candidates of a race are deleted", \deletedCandidatesTest());
         addTestCase("a request that waits for its answer", \requestTest());
-        addTestCase("a request that waits for its connection", \connectingTest());
+        addTestCase("a request that waits for the candidates of its race", \connectingTest());
+        addTestCase("requests that wait for a connection", \establishTest());
+        addTestCase("a migration of the connections", \migrateTest());
         addTestCase("a manager with a race is closed and released in a poll step", \pollStepTest());
         addTestCase("a cancelled callback closes and releases a manager with a race", \cancelledTest());
         addTestCase("the last references are released on all workers at the same time", \lastReleaseTest());
@@ -518,18 +520,14 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
             }
             string target = sprintf("http%s://127.0.0.1:%d", proto == "h1" ? "" : "s", http.addListener(lopts).port);
             http.waitForAsyncIo();
-            foreach bool async in ((False, True)) {
-                string label = proto + (async ? " future" : " request");
+            foreach string kind in ("request", "future", "limited request", "stream") {
+                string label = proto + " " + kind;
                 CloseDrainManager mgr = newManager(proto);
                 CapturingLoggerAppender capture = captureLog(mgr);
                 Queue ended();
                 background sub () {
                     try {
-                        if (async) {
-                            mgr.requestAsync(target, "GET", "/").get();
-                        } else {
-                            mgr.request(target, "GET", "/");
-                        }
+                        runRequest(mgr, kind, target);
                         ended.push("no error");
                     } catch (hash<ExceptionInfo> ex) {
                         ended.push(ex.err);
@@ -537,9 +535,112 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
                 }();
                 assertTrue(handler.arrived.get(GuardMs), label + ": the server has the request");
                 checkClose(mgr, capture);
-                assertEq(sprintf("HTTP%s-ABORT", proto[1]), ended.get(GuardMs), label + ": the request has ended");
+                string err = ended.get(GuardMs);
+                # a request with a limit is cancelled, or ends with its connection, whichever comes first
+                assertTrue(err == sprintf("HTTP%s-ABORT", proto[1])
+                    || (kind == "limited request" && err == "HTTPCLIENT-SHUTDOWN")
+                    || (kind == "stream" && err == "HTTPCLIENT-RECEIVE-ERROR"), label + ": the request has ended: "
+                    + err);
             }
         }
+    }
+
+    #! Makes a request and waits for its response
+    private runRequest(CloseDrainManager mgr, string kind, string target) {
+        switch (kind) {
+            case "future":
+                mgr.requestAsync(target, "GET", "/").get();
+                break;
+            case "limited request":
+                mgr.request(target, "GET", "/", NOTHING, NOTHING, NOTHING, True, <HttpClientRequestOptions>{
+                    "max_response_body_size": 1000,
+                });
+                break;
+            case "stream":
+                mgr.openStream(target + "/");
+                break;
+            default:
+                @assert(kind == "request");
+                mgr.request(target, "GET", "/");
+        }
+    }
+
+    #! every kind of request waits for a connection that the server never completes; more wait for the first one
+    establishTest() {
+        foreach string proto in ("auto", "h1", "h2", "h3") {
+            foreach string kind in ("request", "future", "limited request", "stream") {
+                foreach int limit in (0, 1) {
+                    string label = sprintf("%s %s, limit %d", proto, kind, limit);
+                    CloseDrainManager mgr = newManager(proto, limit);
+                    if (proto == "auto" || proto == "h3") {
+                        checkHttp3(mgr);
+                    }
+                    CapturingLoggerAppender capture = captureLog(mgr);
+                    Queue ended();
+                    Counter begun(3);
+                    code<nothing()> run = sub () {
+                        begun.dec();
+                        try {
+                            runRequest(mgr, kind, url);
+                            ended.push("no error");
+                        } catch (hash<ExceptionInfo> ex) {
+                            ended.push(ex.err);
+                        }
+                    };
+                    background run();
+                    assertTrue(mgr.submitted.get(GuardMs), label + ": a connection is being made");
+                    background run();
+                    background run();
+                    assertEq(0, begun.waitForZero(GuardMs), label + ": all requests have begun");
+                    assertTrue(onWorker(bool sub () { mgr.closeAll(); return True; }),
+                        label + ": closeAll() returns on the only worker");
+                    for (int i = 0; i < 3; ++i) {
+                        string err = ended.get(GuardMs);
+                        assertRegex("^HTTP", err, label + ": the request has ended");
+                    }
+                    # a request that began only when the manager was closed is counted until it has seen that
+                    assertTrue(mgr.waitInFlightDone(GuardMs), label + ": nothing is left in flight");
+                    checkClosed(mgr.getMade(), capture, label);
+                }
+            }
+        }
+    }
+
+    #! a migration of the connections can wait for the server
+    migrateTest() {
+        HoldingHandler handler(GuardMs);
+        handler.gate.dec();
+        HttpServer http(<HttpServerOptionInfo>{});
+        on_exit delete http;
+        http.setHandler("hold", "/", MimeTypeHtml, handler);
+        http.setDefaultHandler("hold", handler);
+        int port = http.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        http.waitForAsyncIo();
+        CloseDrainManager mgr = newManager("h3");
+        checkHttp3(mgr);
+        assertEq(200, mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/").status_code);
+        Queue migrated();
+        Counter ended(1);
+        background sub () {
+            on_exit ended.dec();
+            # more than the server gives connection IDs for at once
+            while (mgr.migrateAll()) {
+                migrated.push(True);
+            }
+        }();
+        for (int i = 0; i < 7; ++i) {
+            assertTrue(migrated.get(GuardMs), "the connection was migrated");
+        }
+        assertTrue(onWorker(bool sub () { mgr.closeAll(); return True; }), "closeAll() returns on the only worker");
+        assertEq(0, ended.waitForZero(GuardMs), "the migration has ended");
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
     }
 
     connectingTest() {
@@ -720,13 +821,14 @@ class HttpClientCallbackWorkerCloseTest inherits QUnit::Test {
         }
     }
 
-    private CloseDrainManager newManager(string protocol = "auto") {
+    private CloseDrainManager newManager(string protocol = "auto", int limit = 0) {
         return new CloseDrainManager(<HttpClientConnectionManagerOptions>{
             "protocol": protocol,
             "accept_all_certs": True,
             "connect_timeout": ConnectTimeout,
             "request_timeout": 60s,
             "max_request_retries": 0,
+            "max_connections_per_host": limit,
         });
     }
 

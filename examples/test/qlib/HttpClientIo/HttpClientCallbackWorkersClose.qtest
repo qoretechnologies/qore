@@ -34,6 +34,7 @@
 %prepend-module-path "${SCRIPT_DIR}"
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires AsyncSocketIo
 %requires HttpClientIo
 %requires Logger
 # the gated server of the races
@@ -81,7 +82,31 @@ class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! Starts synchronous races that go on in the background, and gives the test the state of the manager's races
+#! Holds a step of a race after it submitted the next watch, when it adds the safety timer of the watch
+class HoldingController inherits AsyncSocketIo::AsyncSocketIoController {
+    public {
+        #! gets a value when a callback worker is held
+        Queue held();
+        #! a value ends the hold
+        Queue go();
+        #! the next timer that a callback worker adds is held
+        bool armed = False;
+    }
+
+    constructor() : AsyncSocketIo::AsyncSocketIoController(False) {
+    }
+
+    int addTimerDelay(timeout delay, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        if (armed && AsyncIoController::onCallbackWorker()) {
+            armed = False;
+            held.push(True);
+            go.get(HttpClientCallbackWorkersCloseTest::GuardMs * 2);
+        }
+        return AsyncSocketIo::AsyncSocketIoController::addTimerDelay(delay, callback, owner, cancel_callback);
+    }
+}
+
+#! Starts races, and gives the test the state of the manager's races
 class CloseDrainManager inherits HttpClientConnectionManager {
     private:internal {
         #! guards @ref made
@@ -178,6 +203,25 @@ class CloseDrainManager inherits HttpClientConnectionManager {
         return async_races.hasKey(key);
     }
 
+    useController(AsyncSocketIo::AsyncSocketIoController c) {
+        controller = c;
+    }
+
+    #! Signals the notifier of the race in the background, so that its next step finds nothing settled
+    notifyRace() {
+        EventNotifier n;
+        {
+            AutoLock al(create_mutex);
+            n = bg_races.firstValue().race_notifier;
+        }
+        n.notify();
+    }
+
+    #! Returns the counter of the in-flight calls, which is not deleted with the manager
+    object getCalls() {
+        return in_flight;
+    }
+
     #! Returns the number of in-flight calls and races of the manager
     int getInFlight() {
         return in_flight.getCount();
@@ -263,6 +307,7 @@ class HttpClientCallbackWorkersCloseTest inherits QUnit::Test {
         addTestCase("a worker closes a manager whose logger is held on the other worker", \heldLoggerWorkerTest());
         addTestCase("a user's thread waits for the messages of a step", \heldLoggerUserTest());
         addTestCase("the loggers of two managers close each other's manager", \crossTest());
+        addTestCase("a worker closes a manager while the step of a race watches it again", \heldStepTest());
         addTestCase("both workers close managers with races", \allWorkersTest());
         addTestCase("the last references are released on all workers at the same time", \lastReleaseTest());
         # before the dispatcher is created
@@ -321,6 +366,53 @@ class HttpClientCallbackWorkersCloseTest inherits QUnit::Test {
         assertEq("released", order.get(GuardMs), "the logger was released first");
         assertEq("closed", order.get(GuardMs), "closeAll() returned after the messages were passed on");
         mgr.setLogger();
+    }
+
+    #! the step uses the manager after it submitted the next watch, which the closing worker drops with its count
+    heldStepTest() {
+        foreach bool release in ((False, True)) {
+            string label = release ? "deleted" : "closed";
+            *CloseDrainManager mgr = newManager();
+            checkHttp3(mgr);
+            CapturingLoggerAppender capture = captureLog(mgr);
+            HoldingController c();
+            on_exit c.go.push(True);
+            mgr.useController(c);
+            assertEq("HTTPCLIENT-TIMEOUT", mgr.startBackgroundRace(url).err, label + ": the race goes on");
+            object calls = mgr.getCalls();
+            assertEq(1, calls.getCount(), label + ": the watch is counted");
+            c.armed = True;
+            mgr.notifyRace();
+            c.held.get(GuardMs);
+            assertEq(2, calls.getCount(), label + ": the step and the next watch are counted");
+            hash<string, object> box = {"mgr": remove mgr};
+            Queue order();
+            AsyncIoController::addTimerDelay(1ms, sub () {
+                try {
+                    if (release) {
+                        delete box.mgr;
+                    } else {
+                        box.mgr.closeAll();
+                    }
+                    order.push("done");
+                } catch (hash<ExceptionInfo> ex) {
+                    order.push(ex.err);
+                }
+            });
+            int end = clock_get_monotonic_us() + GuardMs * 1000;
+            while (!calls.countWaiting() && order.empty() && clock_get_monotonic_us() < end) {
+                usleep(1ms);
+            }
+            assertEq(0, order.size(), label + ": the other worker waits for the step");
+            assertEq(1, calls.getCount(), label + ": the watch was dropped, the step is counted");
+            order.push("released");
+            c.go.push(True);
+            assertEq("released", order.get(GuardMs), label + ": the step went on first");
+            assertEq("done", order.get(GuardMs), label + ": the other worker has finished");
+            assertEq(0, calls.getCount(), label + ": nothing is left in flight");
+            assertTrue(onWorker(bool sub () { return True; }), label + ": a worker is free for another callback");
+            assertEq(0, capture.countMessagesContaining(DrainTimeoutText), label + ": no wait timed out");
+        }
     }
 
     crossTest() {

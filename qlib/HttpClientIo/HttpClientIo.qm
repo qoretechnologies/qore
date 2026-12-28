@@ -339,8 +339,8 @@ if (state == HttpClientConnectionState::Draining) {
 
     @subsection httpclientio_v1_41 Version 1.41
     - closing a connection manager on a callback worker of the I/O controller, or releasing its last reference there,
-      no longer waits for a connection race of the manager, also one that a request waits for, whose end needs a
-      callback worker; before, other callbacks could be blocked for up to the connect timeout plus 5 seconds
+      no longer waits for a connection race of the manager, also one that a request waits for, or for a request with
+      the \c max_response_body_size option, whose end needs a callback worker; before, other callbacks could be blocked for up to the connect timeout plus 5 seconds
       (see @ref HttpClientIo::HttpClientConnectionManager::closeAll() "HttpClientConnectionManager::closeAll()")
 
     @subsection httpclientio_v1_40 Version 1.40
