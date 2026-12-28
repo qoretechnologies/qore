@@ -28,6 +28,7 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
         addTestCase("Basic substitution", \test_basic());
         addTestCase("Multiple variables", \test_multiple());
         addTestCase("Missing variables", \test_missing());
+        addTestCase("Literal dollars in the input", \test_literal_dollars());
         addTestCase("Edge cases", \test_edge_cases());
         addTestCase("Nested references that terminate", \test_nested_ending());
         addTestCase("variables that refer to themselves, in all syntaxes", \test_direct_cycles());
@@ -148,6 +149,19 @@ printf("%s\n", make_json(out));';
         assertEq("", substitute_env_vars("${NONEXISTENT_VAR_12345}"));
         assertEq("", substitute_env_vars("$(NONEXISTENT_VAR_12345)"));
         assertEq("/data/price.csv", substitute_env_vars("/data/price$NONEXISTENT_VAR_12345.csv"));
+    }
+
+    test_literal_dollars() {
+        list<hash<auto>> res = runChild({"Q9667_V": "value", "Q9667_N": "$Q9667_V"}, (
+            "/data/price$$Q9667_V.csv",
+            "$${Q9667_V}/$$(Q9667_V)/$$Q9667_V",
+            "$Q9667_N/$$Q9667_V/$Q9667_V",
+            "$$$Q9667_V",
+            "é$$$$",
+            "$$",
+        ));
+        assertEq(("/data/price$Q9667_V.csv", "${Q9667_V}/$(Q9667_V)/$Q9667_V", "value/$Q9667_V/value",
+            "$value", "é$$", "$"), map $1.val, res);
     }
 
     test_edge_cases() {
@@ -271,7 +285,9 @@ printf("%s\n", make_json(out));';
 
         # a few steps that each add much text: 32 values of 128,000 bytes are within the limit, and 33 are not
         res = runChild({"Q9667_BIG": strmul("SECRET_SIZE_9667", 8000)},
-            (strmul("$Q9667_BIG", 32), strmul("$Q9667_BIG", 33)));
+            (strmul("$Q9667_BIG", 32), strmul("$Q9667_BIG", 33),
+                strmul("$Q9667_BIG", 32) + "$$$Q9667_BIG"));
+        assertRegex(GrowthLimit, res[2].desc, "an escape does not reset the growth limit");
         assertTrue(res[0].ok);
         assertEq(32 * 128000, res[0].val.size());
         assertEq("ENV-SUBSTITUTION-ERROR", res[1].err);
@@ -306,7 +322,9 @@ printf("%s\n", make_json(out));';
 
     test_step_limit() {
         # the inputs start in the chain, so that they take 4096 and 4097 steps
-        list<hash<auto>> res = runChild(getChain(4097), ("$Q9667_S_1", "$Q9667_S_0"));
+        list<hash<auto>> res = runChild(getChain(4097),
+            ("$Q9667_S_1", "$Q9667_S_0", "$Q9667_S_1$$$Q9667_S_4096"));
+        assertRegex(StepLimit, res[2].desc, "an escape does not reset the step limit");
         assertEq({"ok": True, "val": "end"}, res[0], "4096 steps");
         assertEq("ENV-SUBSTITUTION-ERROR", res[1].err, "4097 steps");
         assertRegex(StepLimit + "; variables replaced last: Q9667_S_", res[1].desc);
@@ -532,7 +550,9 @@ printf("%s\n", make_json(res));';
                 bool legacy_endless = False;
                 string expected;
                 try {
-                    expected = legacyExactSub(s, env);
+                    # Compare each span between literal dollars with the legacy expansion.
+                    list<string> parts = map legacyExactSub($1, env), s.split("$$", False, True);
+                    expected = parts.join("$");
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err == "ENDLESS") {
                         legacy_endless = True;
