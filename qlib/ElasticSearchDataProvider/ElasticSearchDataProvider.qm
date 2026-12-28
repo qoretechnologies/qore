@@ -255,8 +255,12 @@ module ElasticSearchDataProvider {
       @ref ElasticSearchDataProvider::ElasticSearchRestConnection "ElasticSearchRestConnection", which returns the
       data provider for ElasticSearch
     - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
-    - the action \c search-index sends the fields with the suffix \c "_query" as arguments of the address, all others
-      as the API documents them, and describes its result with the hits
+    - the action \c search-index sends the fields with the suffix \c "_query" as arguments of the address, and the
+      fields of the same names without the suffix in the body, where a text with the names of several fields, separated
+      with commas, in \c stored_fields or \c _source is a list; it describes its result with the hits
+    - the action \c bulk-operations updates documents with a script and without \c doc, too, and an update with
+      neither of them raises \c ELASTICSEARCH-BULK-ERROR
+    - the action \c scroll-search continues with the next page if \c clear is \c false
     - documents can be created and updated with values of all types, ex: numbers, lists, and objects
 
     @subsection elasticsearchdataprovider_v1_7 ElasticSearchDataProvider v1.7

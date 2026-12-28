@@ -114,6 +114,23 @@ public class ElasticSearchIndexSearchDataProvider inherits ElasticSearchDataProv
                 req{field} = req{field} == "true";
             }
         }
+        # the names of several fields in one text: only the address splits them at the commas, the body has a list
+        foreach string field in ("stored_fields", "_source") {
+            if (req{field}.typeCode() != NT_STRING) {
+                continue;
+            }
+            string text = trim(req{field});
+            if (field == "_source" && (text == "true" || text == "false")) {
+                req{field} = text == "true";
+                continue;
+            }
+            *list<string> names = map trim($1), text.split(","), trim($1).val();
+            if (names) {
+                req{field} = names;
+            } else {
+                remove req{field};
+            }
+        }
         return rest.restPost(uri_path, req).body;
     }
 

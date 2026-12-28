@@ -10,6 +10,7 @@
 %requires QUnit
 %requires RestClient
 %requires RestClientIo
+%requires json
 %requires ElasticSearchDataProvider
 
 %exec-class ElasticSearchRequestPathsTest
@@ -168,13 +169,38 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
             "version": True,
         };
         assertEq("POST idx/_search", request(search, {"index": "idx"} + body));
-        assertEq(body, rest.last_body);
+        assertEq(body + {"stored_fields": ("c",)}, rest.last_body);
+        # the address splits a text at its commas; the body has a list of the names
+        foreach hash<auto> i in (
+                {"value": "title,date", "expected": ("title", "date")},
+                {"value": " title , author.* ,", "expected": ("title", "author.*")},
+                {"value": "title", "expected": ("title",)},
+                {"value": " , "},
+            ) {
+            foreach string name in ("stored_fields", "_source") {
+                request(search, {"index": "idx", name: i.value});
+                assertEq(i.expected ? {name: i.expected} : {}, rest.last_body, sprintf("%s: %y", name, i.value));
+            }
+        }
+        foreach hash<auto> i in (
+                {"value": "true", "expected": True}, {"value": "false", "expected": False},
+                {"value": True, "expected": True}, {"value": False, "expected": False},
+                {"value": ("a,b", "c"), "expected": ("a,b", "c")},
+                {"value": {"includes": "a"}, "expected": {"includes": "a"}},
+            ) {
+            request(search, {"index": "idx", "_source": i.value});
+            assertEq({"_source": i.expected}, rest.last_body, sprintf("_source: %y", i.value));
+        }
+        # an argument of the address keeps its text
+        assertEq("POST idx/_search?_source=title%2Cdate&stored_fields=a%2Cb", request(search, {
+            "index": "idx", "stored_fields_query": "a,b", "_source_query": "title,date",
+        }));
         # a saved text gives the boolean value that the API documents
         request(search, {"index": "idx", "version": "true", "seq_no_primary_term": "false"});
         assertEq({"version": True, "seq_no_primary_term": False}, rest.last_body);
         # each of these fields exists for the address, too
         hash<auto> fields = search.getRequestType().getFields();
-        foreach string name in (keys body - "query") {
+        foreach string name in (keys (body - "query")) {
             assertTrue(fields.hasKey(name + "_query"), name);
         }
         # both at once
