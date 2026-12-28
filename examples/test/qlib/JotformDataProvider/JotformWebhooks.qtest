@@ -31,15 +31,32 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         bool as_hash = True;
         #! called once after the answer with the list of the webhooks was made
         *code after_list;
+        #! the addresses of the webhooks of the second form
+        list<string> other_hooks = ();
+        #! the content of the list of the webhooks after the next deletion, if it is not the list
+        *hash<auto> content;
+        #! what the server does once instead of the deletion of a webhook: the answer, or no answer
+        *code<*hash<HttpResponseInfo>(string)> on_delete;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         *string path = (hdr.path =~ x/^\/?([^?]*)/)[0];
         requests += hdr.method + " " + path;
-        if (path == "form/" + JotformWebhooksTest::Form) {
+        if (path == "form/" + JotformWebhooksTest::Form || path == "form/2") {
             return makeReply(200, {"id": JotformWebhooksTest::Form, "title": "Contact form"});
         }
+        if (path =~ /^form\/2\/webhooks/) {
+            if (hdr.method == "POST") {
+                other_hooks += decode_url((body.toString() =~ x/^webhookURL=(.+)$/)[0]);
+            } else if (hdr.method == "DELETE") {
+                splice other_hooks, 0, 1;
+            }
+            return makeReply(200, other_hooks);
+        }
         if (path == "form/" + JotformWebhooksTest::Form + "/webhooks") {
+            if (hdr.method == "GET" && content && requests[requests.size() - 2] =~ /^DELETE/) {
+                return makeReply(content.code, content.value);
+            }
             if (hdr.method == "POST") {
                 # only a form field is accepted
                 *string address = hdr."content-type" =~ /^application\/x-www-form-urlencoded/
@@ -57,6 +74,11 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             return reply;
         }
         if (exists (*string id = (path =~ x/^form\/[0-9]+\/webhooks\/([0-9]+)$/)[0])) {
+            if (*code<*hash<HttpResponseInfo>(string)> call = remove on_delete) {
+                if (*hash<HttpResponseInfo> reply = call(id)) {
+                    return reply;
+                }
+            }
             splice hooks, id.toInt(), 1;
             return makeReply(200, {});
         }
@@ -66,7 +88,7 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         return makeReply(404, "not found");
     }
 
-    private hash<HttpResponseInfo> makeReply(int code, auto content) {
+    hash<HttpResponseInfo> makeReply(int code, auto content) {
         return <HttpResponseInfo>{
             "code": code,
             "hdr": {"Content-Type": MimeTypeJson},
@@ -163,6 +185,11 @@ class JotformWebhooksTest inherits QUnit::Test {
             addTestCase(name + ": the registration of the webhook", \registrationTest(), (name,));
             addTestCase(name + ": the webhook that is deleted is the trigger's own", \deletionTest(), (name,));
             addTestCase(name + ": two triggers of a form end at the same time", \parallelDeletionTest(), (name,));
+            addTestCase(name + ": a deletion that fails", \failedDeletionTest(), (name,));
+            addTestCase(name + ": the list of the webhooks is missing after the deletion", \noListTest(), (name,));
+            addTestCase(name + ": one request if the deletion is not confirmed", \oneRequestTest(), (name,));
+            addTestCase(name + ": triggers of two forms do not wait for each other", \twoFormsTest(), (name,));
+            addTestCase(name + ": another client deletes a webhook too", \otherDeletionTest(), (name,));
             addTestCase(name + ": the event has the submission of the API", \eventTest(), (name,));
             addTestCase(name + ": a delivery without a submission of the form is refused", \refusedTest(), (name,));
         }
@@ -234,6 +261,138 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertRegex("another client changed the webhooks", log.text);
     }
 
+    #! What the trigger does and logs if the server answers the deletion with an error
+    failedDeletionTest(string name) {
+        # the server refuses it: the webhook stays, and no second request is sent
+        makeTrigger(name);
+        api.hooks = (OtherAddress, Address);
+        api.requests = ();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { return api.makeReply(500, "invented trouble"); };
+        provider.stopEvents();
+        assertEq((OtherAddress, Address), api.hooks);
+        assertEq(1, (select api.requests, $1 =~ /^DELETE/).size());
+        assertRegex("JotForm still has the webhook", log.text);
+        assertRegex("did not confirm its deletion", log.text);
+        assertRegex("invented trouble", log.text);
+        assertEq(-1, log.text.find("7f3a9c"), log.text);
+
+        # the server deletes it, and answers with an error
+        log.text = "";
+        provider.observersReady();
+        api.hooks = (OtherAddress, Address, "https://third.example.invalid/hook");
+        api.requests = ();
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+            splice api.hooks, id.toInt(), 1;
+            return api.makeReply(500, "invented trouble");
+        };
+        provider.stopEvents();
+        assertEq((OtherAddress, "https://third.example.invalid/hook"), api.hooks);
+        assertEq(1, (select api.requests, $1 =~ /^DELETE/).size());
+        assertRegex("deleted the JotForm webhook", log.text);
+        assertEq(-1, log.text.find("lost webhooks"), log.text);
+    }
+
+    #! Without a list after the deletion, nothing is said about the webhooks
+    noListTest(string name) {
+        makeTrigger(name);
+        on_exit remove api.content;
+        foreach hash<auto> value in (({"code": 200, "value": ""}, {"code": 200}, {"code": 500, "value": "trouble"})) {
+            provider.stopEvents();
+            provider.observersReady();
+            api.hooks = (OtherAddress, Address);
+            api.requests = ();
+            log.text = "";
+            api.content = value;
+            provider.stopEvents();
+            remove api.content;
+            assertEq((OtherAddress,), api.hooks);
+            assertEq(1, (select api.requests, $1 =~ /^DELETE/).size());
+            assertRegex("did not confirm its deletion", log.text);
+            assertEq(-1, log.text.find("lost webhooks"), log.text);
+            assertEq(-1, log.text.find("deleted the JotForm webhook"), log.text);
+        }
+
+        # the last webhook of the form
+        provider.observersReady();
+        api.hooks = (Address,);
+        log.text = "";
+        api.content = {"code": 200, "value": ""};
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertRegex("deleted the JotForm webhook", log.text);
+    }
+
+    #! A second request is sent only if the first one is known to have deleted another webhook
+    oneRequestTest(string name) {
+        makeTrigger(name);
+        foreach bool confirmed in ((True, False)) {
+            provider.stopEvents();
+            provider.observersReady();
+            string address = Address;
+            api.hooks = (OtherAddress, address, "https://third.example.com/z");
+            api.requests = ();
+            log.text = "";
+            api.on_delete = *hash<HttpResponseInfo> sub (string id) {
+                if (confirmed) {
+                    # the request is accepted, but the webhooks are the same
+                    return api.makeReply(200, {});
+                }
+                # the request fails, and another webhook is gone, so that the trigger's own one has another ID
+                splice api.hooks, 0, 1;
+                return api.makeReply(500, "trouble");
+            };
+            provider.stopEvents();
+            assertEq(1, (select api.requests, $1 =~ /^DELETE/).size(), sprintf("confirmed: %y", confirmed));
+            assertTrue(inlist(address, api.hooks));
+            assertRegex("did not confirm its deletion", log.text);
+        }
+    }
+
+    #! A trigger of another form ends while the first one deletes its webhook
+    twoFormsTest(string name) {
+        makeTrigger(name);
+        DelayedObservable second = getProvider(name, "2");
+        second.observersReady();
+        assertEq(1, api.other_hooks.size());
+        int waiting = -1;
+        api.after_list = sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                second.stopEvents();
+            }();
+            waiting = done.waitForZero(30s);
+        };
+        provider.stopEvents();
+        assertEq(0, waiting);
+        assertEq((), api.other_hooks);
+        assertEq((OtherAddress,), api.hooks);
+    }
+
+    #! The log names a webhook of somebody else that is gone after the deletion
+    otherDeletionTest(string name) {
+        # the IDs change after the list was read, so another webhook is deleted in place of the trigger's own
+        makeTrigger(name);
+        api.hooks = (OtherAddress, Address, "https://third.example.invalid/hook/4711");
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { splice api.hooks, 0, 1; };
+        provider.stopEvents();
+        assertEq((), api.hooks, "the trigger's own webhook is deleted with a second request");
+        assertRegex("lost webhooks that are not the trigger's own", log.text);
+        assertRegex("https://other.example.invalid", log.text);
+        assertRegex("https://third.example.invalid", log.text);
+        assertEq(-1, log.text.find("4711"), log.text);
+
+        # the trigger's own webhook is deleted at the same time by another client: its ID is that of the next one
+        log.text = "";
+        provider.observersReady();
+        api.hooks = (Address, OtherAddress);
+        api.on_delete = *hash<HttpResponseInfo> sub (string id) { splice api.hooks, 0, 1; };
+        provider.stopEvents();
+        assertEq((), api.hooks);
+        assertRegex("lost webhooks that are not the trigger's own", log.text);
+        assertRegex("https://other.example.invalid", log.text);
+    }
+
     #! Two triggers of a form that end at the same time delete only their own webhooks
     parallelDeletionTest(string name) {
         makeTrigger(name);
@@ -242,7 +401,8 @@ class JotformWebhooksTest inherits QUnit::Test {
         on_exit address = Address;
         second.observersReady();
         string third = "https://third.example.invalid/hook";
-        api.hooks = (Address, address, third);
+        # the webhook of the second trigger is the first one: its deletion changes the IDs of the other ones
+        api.hooks = (address, Address, third);
 
         # the second trigger ends when the first one knows its ID; it has a second to delete its webhook first
         Counter done(1);

@@ -438,7 +438,11 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
 
     @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
     - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and it is looked up
-      by its address when it is deleted, as its ID changes when another webhook of the form is deleted
+      by its address when it is deleted, as its ID changes when another webhook of the form is deleted; the triggers
+      of a process delete their webhooks one after the other, and log an error if the form lost any other webhook
+    - known limit: if the connection is lost after the request to delete a webhook was sent, the client sends it once
+      more, and JotForm can then delete the next webhook of the form as well; the log has an error that names the lost
+      webhooks
     - the triggers take only the number of the submission from a delivery, and read the submission with the JotForm API;
       a delivery for a submission of another form is refused and logged
     - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the

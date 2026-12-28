@@ -228,8 +228,8 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
         # JotForm API returns responseCode in the body
         if (response.body.responseCode.val() && response.body.responseCode != 200) {
             string err_msg = response.body.message ?? "Unknown JotForm API error";
-            @debug(log(LoggerLevel::DEBUG, "checkResponse: JotForm API error: %s (code: %y)",
-                err_msg, response.body.responseCode));
+            @debug(log(LoggerLevel::DEBUG, "checkResponse: JotForm API error (code: %y)",
+                response.body.responseCode));
             throw "JOTFORM-API-ERROR", err_msg, response.body;
         }
     }

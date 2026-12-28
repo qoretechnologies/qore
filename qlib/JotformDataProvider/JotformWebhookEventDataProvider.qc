@@ -51,10 +51,13 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     }
 
     private:internal {
-        #! Held from the time when the ID of a webhook is looked up until it is deleted, for all triggers
-        static Mutex deletion_lock();
+        #! For each form with a trigger that deletes its webhook: the lock, and the number of its users
+        /** Used only in static synchronized methods: a cancelled thread can still remove its entry there, while it
+            could not lock a @ref Qore::Thread::Mutex "Mutex" any more
+        */
+        static hash<string, JotformFormLock> form_locks = {};
 
-        #! The time to wait for the lock
+        #! The time to wait for the lock of a form
         const DeletionLockTimeout = 60s;
 
         #! How often the deletion is tried if another client changes the webhooks of the form at the same time
@@ -107,12 +110,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), formID);
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url,);
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }
 
@@ -219,54 +217,140 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
     #! Deletes the webhook at JotForm
     /** The ID of a webhook is its place in the list of the form, so it changes when an earlier webhook is deleted: the
-        triggers of this process delete their webhooks one after the other.  JotForm has no way to delete a webhook by
-        its address, so a change of another client between the two requests cannot be excluded; it is noticed
-        afterwards.
+        triggers of this process delete the webhooks of a form one after the other.  JotForm has no way to delete a
+        webhook by its address, so a change of another client at the same time cannot be excluded: the lists before and
+        after the deletion are compared, and it is an error in the log if the form lost any other webhook.
     */
     private deleteJotformWebhook() {
-        if (deletion_lock.lock(DeletionLockTimeout)) {
+        JotformFormLock form_lock = getFormLock(formID);
+        on_exit releaseFormLock(formID);
+        if (form_lock.lock(DeletionLockTimeout)) {
             throw "JOTFORM-WEBHOOK-ERROR", "timeout waiting for other triggers that delete their webhooks";
         }
-        on_exit deletion_lock.unlock();
+        on_exit form_lock.unlock();
 
-        *string id = getWebhookId();
+        hash<auto> hooks = getWebhooks() ?? {};
+        *string id = getWebhookId(hooks);
         if (!exists id) {
             log(LoggerLevel::WARN, "%s: JotForm no longer has the webhook for form %s", self.className(), formID);
             return;
         }
+        *hash<ExceptionInfo> error;
         for (int i = 0; i < DeletionTries; ++i) {
-            doDelete(sprintf("/form/%s/webhooks/%s", formID, id));
-            id = getWebhookId();
+            try {
+                doDelete(sprintf("/form/%s/webhooks/%s", formID, id));
+            } catch (hash<ExceptionInfo> ex) {
+                # the webhook can have been deleted all the same, if only the answer was lost
+                error = ex;
+            }
+            *hash<auto> left;
+            try {
+                left = getWebhooks();
+            } catch (hash<ExceptionInfo> ex) {
+                error = error ?? ex;
+            }
+            if (!exists left) {
+                # JotForm does not document its answer for a form without webhooks
+                if (!error && hooks.size() == 1) {
+                    left = {};
+                } else {
+                    break;
+                }
+            }
+            if (*list<auto> lost = getLostWebhooks(hooks, left)) {
+                log(LoggerLevel::ERROR, "%s: form %s lost webhooks that are not the trigger's own while the trigger "
+                    "deleted its webhook: %y; another client changed the webhooks at the same time, or the request was "
+                    "sent twice; check the webhooks in the settings of the form", self.className(), formID,
+                    (map $1.typeCode() == NT_STRING ? DataProviderWebhook::getMaskedUrl($1) : $1.type(), lost));
+            }
+            id = getWebhookId(left);
             # "0" is an ID
             if (!exists id) {
                 log(LoggerLevel::INFO, "%s: deleted the JotForm webhook for form %s", self.className(), formID);
                 return;
             }
-            log(LoggerLevel::ERROR, "%s: another client changed the webhooks of form %s at the same time; a webhook "
-                "that is not the trigger's own may have been deleted", self.className(), formID);
+            # the request was refused, or can take effect later: another one could then delete another webhook
+            if (error || left == hooks) {
+                break;
+            }
+            hooks = left;
         }
-        log(LoggerLevel::ERROR, "%s: JotForm still has the webhook for form %s", self.className(), formID);
+        log(LoggerLevel::ERROR, "%s: JotForm still has the webhook for form %s, or did not confirm its deletion; its "
+            "address is no longer valid: delete it in the settings of the form if it is there%s", self.className(),
+            formID,
+            error ? ": " + http_get_masked_exception_string(error) : "");
     }
 
-    #! Returns the ID that JotForm has for the webhook now, or @ref nothing if it does not have the webhook
-    /** The API has the webhooks of a form as a list of addresses, and the ID of a webhook is its place there; it is
-        looked up when it is used, because the place can change when another webhook is deleted.
+    #! Returns the addresses of the webhooks of the form by their IDs
+    /** The API has them as a list or as a hash; the ID of a webhook is its place there.
+
+        @return the addresses, or @ref nothing if the answer has neither a list nor a hash
     */
-    private *string getWebhookId() {
+    private *hash<auto> getWebhooks() {
         auto hooks = doGet(sprintf("/form/%s/webhooks", formID)).content;
-        if (hooks.typeCode() == NT_LIST) {
-            foreach auto address in (hooks) {
-                if (address === webhook_info.url) {
-                    return $#.toString();
-                }
-            }
-        } else if (hooks.typeCode() == NT_HASH) {
-            foreach hash<auto> i in (hooks.pairIterator()) {
-                if (i.value === webhook_info.url) {
-                    return i.key;
-                }
+        switch (hooks.typeCode()) {
+            case NT_LIST:
+                return map {$#.toString(): $1}, hooks;
+            case NT_HASH:
+                return hooks;
+        }
+    }
+
+    #! Returns the ID of the trigger's webhook, or @ref nothing if it is not there
+    private *string getWebhookId(hash<auto> hooks) {
+        foreach hash<auto> i in (hooks.pairIterator()) {
+            if (i.value === webhook_info.url) {
+                return i.key;
             }
         }
+    }
+
+    #! Returns the addresses other than the trigger's own that are missing in the second one of two lists
+    private *list<auto> getLostWebhooks(hash<auto> before, hash<auto> after) {
+        list<auto> left = after.values();
+        list<auto> rv = new list<auto>();
+        foreach auto address in (before.values()) {
+            if (address === webhook_info.url) {
+                continue;
+            }
+            bool found = False;
+            # an address can be there more than once
+            for (int i = 0; i < left.size(); ++i) {
+                if (left[i] === address) {
+                    splice left, i, 1;
+                    found = True;
+                    break;
+                }
+            }
+            if (!found) {
+                push rv, address;
+            }
+        }
+        return rv ? rv : NOTHING;
+    }
+
+    #! Returns the lock of a form for one more user
+    private static synchronized JotformFormLock getFormLock(string form) {
+        if (!form_locks{form}) {
+            form_locks{form} = new JotformFormLock();
+        }
+        ++form_locks{form}.users;
+        return form_locks{form};
+    }
+
+    #! Called when a user of the lock of a form no longer needs it
+    private static synchronized releaseFormLock(string form) {
+        if (!--form_locks{form}.users) {
+            remove form_locks{form};
+        }
+    }
+}
+
+#! The lock of a form for the deletion of webhooks
+class JotformFormLock inherits Mutex {
+    public {
+        #! The number of threads that use or wait for the lock; protected by JotformWebhookEventDataProvider
+        int users = 0;
     }
 }
 
