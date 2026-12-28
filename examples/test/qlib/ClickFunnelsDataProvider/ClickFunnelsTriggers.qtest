@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ClickFunnelsTriggers.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires json
+%requires ClickFunnelsRestClient
+%requires ClickFunnelsDataProvider
+
+%exec-class ClickFunnelsTriggersTest
+
+#! A stand-in for ClickFunnels with 1,100 records in each list
+/** It lists as the service does: 20 records with ascending IDs, or as many and in the order that the request asks for,
+    and the last ID of a page in a header, if there is another page.
+*/
+class ListHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the paths and the parameters of the requests received
+        list<hash<auto>> requests = ();
+
+        #! the number of records in each list
+        const ListSize = 1100;
+
+        #! the lists
+        const Lists = {
+            "workspaces/w1/contacts": {"email_address": "one@example.com"},
+            "workspaces/w1/orders": {"order_number": "R1"},
+            "workspaces/w1/fulfillments": {"status": "fulfilled"},
+            "forms/3/submissions": {"form_id": 3},
+            "courses/5/enrollments": {"course_id": 5},
+        };
+
+        #! the courses as the service gives them, one of them as in the type of the module, and one without a title
+        const Courses = (
+            {"id": 5, "title": "First steps"},
+            {"id": 6, "name": "Next steps"},
+            {"id": 7},
+        );
+    }
+
+    private {
+        #! the ID of the record that was changed last
+        int changed = 0;
+        Mutex m();
+    }
+
+    #! Sets the ID of the record that was changed last, or 0 if no record was changed after it was created
+    setChanged(int id) {
+        AutoLock al(m);
+        changed = id;
+    }
+
+    #! Returns the requests received since the last call
+    list<hash<auto>> takeRequests() {
+        AutoLock al(m);
+        list<hash<auto>> rv = requests;
+        requests = ();
+        return rv;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        (*string path, *string query) = (hdr.path =~ x/^\/?api\/v2\/([^?]*)(?:\?(.*))?$/);
+        *hash<auto> params = query.val() ? parse_uri_query("?" + query).params : NOTHING;
+        if (path == "workspaces/w1/courses") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Courses),
+            };
+        }
+        if (!exists Lists{path}) {
+            return <HttpResponseInfo>{
+                "code": 404,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"error": "Not found"}),
+            };
+        }
+
+        int id;
+        {
+            AutoLock al(m);
+            requests += {"path": path, "params": params};
+            id = changed;
+        }
+        # the newest record was created after the start of every test, and all others long before it
+        list<hash<auto>> all = map getRecord(path, $1, id), xrange(1, ListSize + 1);
+        # the record that was changed last is the last one in this order; all others keep the order of their IDs
+        if (id && params.sort_property == "updated_at") {
+            all = (select all, $1.id != id) + (all[id - 1],);
+        }
+        if (params.sort_order == "desc") {
+            all = reverse(all);
+        }
+        int start = 0;
+        if (exists params.after) {
+            while (start < all.size() && all[start].id != params.after.toInt()) {
+                ++start;
+            }
+            ++start;
+        }
+        int size = min(params.per_page.toInt() ?: 20, 100);
+        list<auto> page = all[start..start + size - 1];
+        hash<HttpResponseInfo> rv = <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(page),
+        };
+        if (all.size() > start + size) {
+            rv.hdr."Pagination-Next" = page.last().id.toString();
+        }
+        return rv;
+    }
+
+    #! Returns a record of a list
+    private hash<auto> getRecord(string path, int id, int changed_id) {
+        return {
+            "id": id,
+            "created_at": id == ListSize ? "2099-01-01T00:00:00Z" : "2001-01-01T00:00:00Z",
+            "updated_at": id == changed_id ? "2099-01-02T00:00:00Z" : "2001-01-01T00:00:00Z",
+        } + Lists{path};
+    }
+}
+
+#! Keeps the events of a trigger
+class EventObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push({"event_id": event_id, "id": data_.id});
+    }
+}
+
+#! The triggers of ClickFunnels, with lists that are longer than what a trigger reads
+public class ClickFunnelsTriggersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ListHandler handler();
+        ClickFunnelsDataProvider::ClickFunnelsDataProvider provider;
+
+        #! How long to wait for an event; the first poll comes at once
+        const EventTimeout = 10s;
+
+        #! The triggers, with the options of each one and the ID of the record that it reports
+        const Triggers = {
+            "contact-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
+            "contact-updated": {"options": {"workspace_id": "w1"}, "id": 1, "changed": 1},
+            "order-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
+            "order-updated": {"options": {"workspace_id": "w1"}, "id": 1, "changed": 1},
+            "order-completed": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
+            "form-submission-created": {"options": {"workspace_id": "w1", "form_id": "3"}, "id": ListHandler::ListSize},
+            "enrollment-created": {"options": {"workspace_id": "w1", "course_id": "5"}, "id": ListHandler::ListSize},
+            "fulfillment-created": {"options": {"workspace_id": "w1"}, "id": ListHandler::ListSize},
+        };
+    }
+
+    constructor() : Test("ClickFunnelsTriggers", "1.0", \ARGV) {
+        map addTestCase($1, \newestTest(), $1), keys Triggers;
+        addTestCase("the courses in a form", \coursesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("clickfunnels", handler);
+        provider = new ClickFunnelsDataProvider::ClickFunnelsDataProvider(
+            new ClickFunnelsRestClient::ClickFunnelsRestClientIo({
+                "apikey": "test-key",
+                "url": sprintf("http://127.0.0.1:%d/api/v2", port),
+            }));
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! A trigger reports the newest record of a list that is longer than what it reads in one poll
+    private newestTest(string name) {
+        hash<auto> trigger = Triggers{name};
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            ClickFunnelsDataProvider::AppName, name);
+        Class cls = ClickFunnelsEventsDataProvider::ChildMap{action.path.split("/").last()};
+        checkTrigger(name, cls.newObject(provider.getRestClient(), trigger.options));
+    }
+
+    #! The list of the courses has their titles
+    private coursesTest() {
+        assertEq({"5": "First steps", "6": "Next steps", "7": "Course 7"}, map {$1.value: $1.display_name},
+            provider.getReferenceData("courses", {"workspace_id": "w1"}));
+        # the enrollments of the course 5 are listed with the title of the course
+        *list<hash<AllowedValueInfo>> enrollments = provider.getReferenceData("enrollments", {"workspace_id": "w1"});
+        assertEq("First steps - Enrollment 1", enrollments[0].display_name);
+    }
+
+    #! Starts a trigger and expects an event for the record that the trigger is about, and no other
+    private checkTrigger(string name, AbstractDataProvider source) {
+        hash<auto> trigger = Triggers{name};
+        handler.setChanged(trigger.changed ?? 0);
+        handler.takeRequests();
+        EventObserver observer();
+        cast<Observable>(source).registerObserver(observer);
+        AbstractWatchDataProviderBase watch = cast<AbstractWatchDataProviderBase>(source);
+        on_exit watch.stopEvents();
+        cast<DelayedObservable>(source).observersReady();
+        *hash<auto> event;
+        try {
+            event = observer.events.get(EventTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        watch.stopEvents();
+        assertEq(trigger.id, event.id, name);
+        assertEq(0, observer.events.size(), name);
+        list<hash<auto>> requests = handler.takeRequests();
+        assertGt(0, requests.size(), name);
+        assertLe(10, requests.size(), name);
+    }
+}

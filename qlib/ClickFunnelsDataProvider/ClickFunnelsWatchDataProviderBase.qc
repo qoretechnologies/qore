@@ -45,6 +45,16 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
                 "desc": "Only detect records created after this date/time",
             },
         };
+
+        #! The number of records that a poll reads at most
+        /** @since ClickFunnelsDataProvider 1.4
+        */
+        const MaxRecordsPerPoll = 1000;
+
+        #! The number of records that ClickFunnels returns at most in one answer
+        /** @since ClickFunnelsDataProvider 1.4
+        */
+        const MaxPageSize = 100;
     }
 
     #! Creates the object with a REST client
@@ -69,6 +79,22 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
     */
     string getSourceOrdering() {
         return WSO_UNKNOWN;
+    }
+
+    #! Returns the newest records of a list
+    /** ClickFunnels lists the oldest records first, and a poll reads only a part of a long list
+
+        @param path the path of the list
+        @param updated True to return the records that were changed last, False for the ones that were created last
+
+        @return up to @ref MaxRecordsPerPoll records, the newest one first
+    */
+    private list<hash<auto>> fetchNewest(string path, bool updated = False) {
+        return fetchAllPages(path, {
+            "sort_property": updated ? "updated_at" : "id",
+            "sort_order": "desc",
+            "per_page": MaxPageSize,
+        }, MaxRecordsPerPoll);
     }
 
     #! Returns the record's identity using the provider's own accessor
