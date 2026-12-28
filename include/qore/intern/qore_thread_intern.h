@@ -6388,6 +6388,12 @@ DLLLOCAL void qore_program_set_module_lifetime(QoreProgram& pgm);
 */
 DLLLOCAL bool qore_program_has_module_lifetime(const QoreProgram* pgm);
 
+//! Returns true if \a id is the ID of a Program with module lifetime while module lifetime is in effect
+/** Also for a Program that has been deleted, which stays allocated until qore_release_module_program_pins(); takes a
+    lock and compares the ID with those of all such Programs, so it is for the paths of errors
+*/
+DLLLOCAL bool qore_program_id_has_module_lifetime(qore_program_id_t id);
+
 //! true while module lifetime is in effect; see qore_module_lifetime_active()
 DLLLOCAL extern std::atomic<bool> qore_module_lifetime_flag;
 
@@ -6555,6 +6561,10 @@ enum : int {
     QDMCDP_WAIT_AFTER_CANCEL = 2,
     //! after the scan of the timers in its cancel round: the timer callbacks held
     QDMCDP_AFTER_TIMER_SCAN = 4,
+    //! before the Program of a user module that is deleted releases the first of its classes: the timer callbacks held
+    QDMCDP_MODULE_CLASS_RELEASE = 8,
+    //! after the user modules have been deleted: the timer callbacks held
+    QDMCDP_USER_MODULES_DELETED = 16,
 };
 
 //! Debug-only: the module cleanup's drain reaches \a point (a QDMCDP_* value); see

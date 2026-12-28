@@ -11459,6 +11459,18 @@ void qore_raise_module_programs_closed_current(ExceptionSink* xsink) {
     }
 }
 
+void qore_raise_program_deleted(qore_program_id_t id, ExceptionSink* xsink) {
+    assert(xsink);
+    // the Programs of the modules are deleted only at the end of the process, once they are closed to other threads:
+    // a thread that finds one of them deleted is refused as one that finds it closed
+    if (qore_module_programs_closed_current() && qore_program_id_has_module_lifetime(id)) {
+        qore_raise_module_programs_closed_current(xsink);
+        return;
+    }
+    xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore cannot be "
+        "accessed at runtime");
+}
+
 const char* qore_module_programs_closed_desc() {
     return QORE_MODULE_PROGRAMS_CLOSED_DESC;
 }

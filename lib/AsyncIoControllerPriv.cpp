@@ -1796,8 +1796,21 @@ bool QoreCallDispatcher::dbgHoldModuleCleanupWorkItem(AsyncWorkItem& item) {
 //! the releases of held test-hook work that the module cleanup's drain makes (QDMCDP_* flags)
 static std::atomic<int> dbg_module_cleanup_drain_releases{0};
 
+//! releases the held timer callbacks when the Program of a module that is deleted releases the first of its classes
+/** See qore_class_private::dbg_class_release: the classes have not been released, and no lock is held
+*/
+static void dbg_module_class_release(const qore_class_private* cls, const QoreProgram* pgm) {
+    // the Programs of the modules are deleted by the thread of the module cleanup
+    if (qore_program_has_module_lifetime(pgm)) {
+        qore_dbg_module_cleanup_drain_point(QDMCDP_MODULE_CLASS_RELEASE);
+    }
+}
+
 void AsyncIoControllerPriv::dbgModuleCleanupDrainReleases(int flags) {
     dbg_module_cleanup_drain_releases.store(flags, std::memory_order_release);
+    if (flags & QDMCDP_MODULE_CLASS_RELEASE) {
+        qore_class_private::dbg_class_release.store(dbg_module_class_release);
+    }
 }
 
 void qore_dbg_module_cleanup_drain_point(int point) {
@@ -1807,6 +1820,13 @@ void qore_dbg_module_cleanup_drain_point(int point) {
     ExceptionSink xsink;
     if (point == QDMCDP_AFTER_TIMER_SCAN) {
         AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(&xsink);
+    } else if (point == QDMCDP_MODULE_CLASS_RELEASE || point == QDMCDP_USER_MODULES_DELETED) {
+        // the workers have released the callbacks when the call returns
+        if (size_t count = AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(&xsink)) {
+            fprintf(stderr, "held timer callbacks: %zu released (%s)\n", count, point == QDMCDP_MODULE_CLASS_RELEASE
+                ? "the Program of a module releases its classes" : "the user modules have been deleted");
+            fflush(stderr);
+        }
     } else {
         AsyncIoControllerPriv::dbgReleaseHeldStepResults(&xsink);
     }

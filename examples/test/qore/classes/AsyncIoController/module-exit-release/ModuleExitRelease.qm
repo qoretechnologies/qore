@@ -1,0 +1,83 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ModuleExitRelease.qm keeps objects and callbacks in timers until the modules are deleted
+
+/*  ModuleExitRelease.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module ModuleExitRelease {
+    version = "1.0";
+    desc = "keeps objects and callbacks in timers until the modules are deleted";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the namespace of the module
+public namespace ModuleExitRelease {
+#! an object whose destructor is code of this module
+public class Resource {
+    #! a method that keeps the variable of the object in a closure that calls it
+    use() {
+    }
+
+    destructor() {
+        # module code: only the thread of the module cleanup can run it while the modules are deleted
+        printf("resource destroyed\n");
+        flush();
+    }
+}
+
+#! a function of this module, which another Program calls
+public sub module_function() {
+    # module code, as above
+    printf("module function\n");
+    flush();
+}
+
+#! adds timers whose callbacks the debug hook of the asynchronous I/O controller holds when they are due
+public class Holder {
+    private:internal {
+        #! the number of callbacks held
+        static int count = 0;
+    }
+
+    #! holds a closure of this module with an object of its class
+    static bool holdModuleObject() {
+        Resource resource();
+        return hold(sub () { resource.use(); });
+    }
+
+    #! holds a closure of this module with an object of a class of another Program
+    static bool holdOtherObject(object other) {
+        return hold(sub () { other.use(); });
+    }
+
+    #! adds a timer with the callback and returns once the callback is held
+    static bool hold(code callback) {
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        on_exit call_function("dbg_async_io_hold_timer_callbacks", False);
+        AsyncIoController::addTimerDelay(1ms, callback);
+        return call_function("dbg_async_io_wait_held_timer_callbacks", ++count, 20s);
+    }
+}
+}

@@ -899,6 +899,14 @@ bool qore_class_private::nsProgramDiffers(const QoreProgram* cur) const {
     return nspgm && nspgm != cur;
 }
 
+//! returns the ID of the source Program of the class, also once the Program has released the class; 0 if there is none
+static qore_program_id_t qore_class_source_program_id(const qore_class_private* c) {
+    // the Program stores its ID and releases the class under this lock, and is allocated until then
+    std::lock_guard<std::mutex> al(c->dataLock());
+    const QoreProgram* p = c->spgm.load();
+    return p ? p->getProgramId() : c->released_spgm_id.load();
+}
+
 QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm) {
     const qore_class_private* c = qore_class_private::get(cls);
@@ -914,8 +922,7 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     // when the call enters a Program whose teardown has started
     if (holder.sourceDeleted()) {
         if (ExceptionSink* xsink = holder.getExceptionSink()) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-                "cannot be accessed at runtime");
+            qore_raise_program_deleted(qore_class_source_program_id(c), xsink);
         }
         return nullptr;
     }
@@ -936,8 +943,7 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
             return qore_check_pgm_context(holder.get());
         }
         if (ExceptionSink* xsink = holder.getExceptionSink()) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-                "cannot be accessed at runtime");
+            qore_raise_program_deleted(released, xsink);
         }
         return nullptr;
     }
@@ -1262,8 +1268,7 @@ int qore_check_external_fixed_method_variant(const QoreFunction* func, const Qor
     }
     // the source Program is being deleted: the code of the class cannot run
     if (holder.sourceDeleted()) {
-        xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore cannot "
-            "be accessed at runtime");
+        qore_raise_program_deleted(qore_class_source_program_id(qc), xsink);
         return -1;
     }
     // the Program that owned the class through its namespace has been deleted (qore#8073 review)
@@ -1384,8 +1389,7 @@ QoreProgram* qore_get_function_pgm_context(const QoreFunction* func, const Abstr
     // call enters a Program whose teardown has started
     if (holder.sourceDeleted()) {
         if (ExceptionSink* xsink = holder.getExceptionSink()) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-                "cannot be accessed at runtime");
+            qore_raise_program_deleted(uvb->pgm_id, xsink);
         }
         return nullptr;
     }

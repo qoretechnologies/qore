@@ -17488,8 +17488,7 @@ static QORE_ALWAYS_INLINE QoreProgram* qore_rt_function_execution_program(QorePr
         return pgm;
     }
     if (holder.sourceDeleted()) {
-        xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-            "cannot be accessed at runtime");
+        qore_raise_program_deleted(uvb->pgm_id, xsink);
         return nullptr;
     }
     if (explicit_pgm) {
@@ -17609,8 +17608,7 @@ struct QoreRtCrossModuleCallState {
         }
         // the thread holds a count of the Program now, so a deletion that started is seen
         if (check_deleted && uvb->pgmDeleted()) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-                "cannot be accessed at runtime");
+            qore_raise_program_deleted(uvb->pgm_id, xsink);
             return -1;
         }
         // a normal function call: a calling closure's captured locals do not shadow the callee's
@@ -17737,8 +17735,7 @@ static QoreProgram* qore_rt_method_execution_program(const QoreMethod* method, c
     }
     vholder.setVariant(uvb);
     if (vholder.sourceDeleted()) {
-        xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-            "cannot be accessed at runtime");
+        qore_raise_program_deleted(uvb->pgm_id, xsink);
     }
     return vholder.get();
 }

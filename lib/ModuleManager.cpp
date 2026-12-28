@@ -10184,6 +10184,8 @@ void QoreModuleManager::delUser() {
 #ifdef DEBUG
     // the work that the test hook still holds runs now, after the user modules have been deleted (qore#6928)
     qore_dbg_release_held_module_cleanup_work("the user modules have been deleted", true);
+    // and the timer callbacks that a test holds until then
+    qore_dbg_module_cleanup_drain_point(QDMCDP_USER_MODULES_DELETED);
 
     for (module_map_t::iterator i = map.begin(), e = map.end(); i != e; ++i) {
         if (i->second->isUser() && left.find(i->first) == left.end()) {

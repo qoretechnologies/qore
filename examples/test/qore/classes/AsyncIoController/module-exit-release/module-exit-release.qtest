@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires ../../../../TestInterpreter.qm
+%requires ../../../../ExecModeHarness.qm
+
+%exec-class ModuleExitReleaseTest
+
+#! The release of an object of a module's class by a callback worker once the Program of the module is deleted
+/** At the end of the process the Programs of the modules are closed to the threads other than the one that deletes the
+    modules.  A callback worker that releases the last reference to an object of a module's class then does not run its
+    destructor, which is not reported (qore#6685); so it is while the Program of the module is deleted and after it has
+    released its classes, and for a call of a function of the module.  The deletion of a Program that is not a module's
+    is reported as an error, also at that time.
+
+    A debug hook holds the callback of a timer until the module cleanup reaches the point given, and then gives it to a
+    worker and waits until the worker has released it.
+*/
+class ModuleExitReleaseTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the points of the module cleanup (QDMCDP_* values of the library)
+        const ClassRelease = 8;
+        const ModulesDeleted = 16;
+        #! what the library writes at each point
+        const PointText = {
+            ClassRelease: "the Program of a module releases its classes",
+            ModulesDeleted: "the user modules have been deleted",
+        };
+    }
+
+    constructor() : QUnit::Test("ModuleExitReleaseTest", "1.0", \ARGV) {
+        addTestCase("an object of a module's class, while its Program is deleted", \testSilent(), ("module",
+            ClassRelease));
+        addTestCase("an object of a module's class, after the modules are deleted", \testSilent(), ("module",
+            ModulesDeleted));
+        addTestCase("a function of a module called by another Program, while its Program is deleted", \testSilent(),
+            ("function", ClassRelease));
+        addTestCase("a function of a module called by another Program, after the modules are deleted", \testSilent(),
+            ("function", ModulesDeleted));
+        addTestCase("an object of a class of another deleted Program, while a module's Program is deleted",
+            \testReported(), ClassRelease);
+        addTestCase("an object of a class of another deleted Program, after the modules are deleted", \testReported(),
+            ModulesDeleted);
+        set_return_value(main());
+    }
+
+    #! runs the client in every execution mode and returns its results
+    private hash<string, hash<ExecModeHarness::ModeRunResult>> runClients(string kind, int point) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for the debug hooks of the async I/O controller");
+        }
+        # the test's module is found first
+        string module_dir = dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        hash<string, hash<ExecModeHarness::ModeRunResult>> rv();
+        foreach string mode in (Modes) {
+            rv{mode} = ExecModeHarness::run_command(sprintf("env QORE_MODULE_DIR=%s %s --enable-debug "
+                "--exec-mode=%s %s/client.qr %s %d", module_dir, qore_bin, mode, dir, kind, point));
+            assertEq(0, rv{mode}.rc, sprintf("%s: exit status (output: %y)", mode, rv{mode}.out));
+            # the code of the deleted Program does not run
+            assertEq("held: True\n", rv{mode}.stdout, mode + ": output");
+            assertEq(1, (rv{mode}.out =~ x/(held timer callbacks: 1 released \([^)]*\))/g).size(),
+                mode + ": the callback is released once");
+            assertEq(True, rv{mode}.out.find(sprintf("held timer callbacks: 1 released (%s)", PointText{point})) >= 0,
+                mode + ": the callback is released at the point given");
+        }
+        return rv;
+    }
+
+    #! the refusal of a module's code is not reported
+    testSilent(string kind, int point) {
+        map assertEq(False, $1.value.out =~ /ERROR|unhandled/, sprintf("%s: nothing is reported (output: %y)", $1.key,
+            $1.value.out)), runClients(kind, point).pairIterator();
+    }
+
+    #! the refusal of the code of a deleted Program that is not a module's is reported
+    testReported(int point) {
+        map assertEq(True, $1.value.out =~ /PROGRAM-ERROR: the Program accessed has already been deleted/,
+            sprintf("%s: the error is reported (output: %y)", $1.key, $1.value.out)),
+            runClients("other", point).pairIterator();
+    }
+}
