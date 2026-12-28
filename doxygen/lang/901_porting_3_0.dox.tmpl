@@ -1927,6 +1927,11 @@
     output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
     "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
 
+    @par A Mapper Applies the Limits of Integer Types
+    An output field whose type has the option \c number.min or \c number.max, such as a byte type, gets the nearest
+    limit for an integer outside of them; a @ref mapperintro "Mapper" copied the integer unchanged (see
+    @ref dataprovider_v3_66 "DataProvider v3.66"; <a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>).
+
     @par Mapper Checks Fields That Name an Input Field With the Same Name
     A mapping such as <tt>"count": {"name": "count", "type": "int"}</tt> or <tt>"count": "count"</tt> copied the value
     without any check; now its type, length, default and \c mand apply as for every other field, and wrong data raises

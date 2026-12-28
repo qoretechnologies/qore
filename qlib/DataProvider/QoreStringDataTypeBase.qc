@@ -72,11 +72,6 @@ public class QoreStringDataTypeBase inherits QoreDataType {
                 type.getName());
         }
 
-        # translations are done on string types if there are options that require string processing
-        if (options."string.encoding" || options."string.empty_to_nothing") {
-            remove base_type_hash{NT_STRING};
-        }
-
         custom_type_conversion = QoreStringDataTypeBase::hasCustomConversion(type);
     }
 
@@ -209,13 +204,23 @@ public class QoreStringDataTypeBase inherits QoreDataType {
     #! sets the given option without any validation of the option
     private setOptionIntern(string opt, auto value) {
         QoreDataType::setOptionIntern(opt, value);
-        # only string types support this option also if they are optional
-        if (opt == "qore.no_null" && or_nothing_type) {
-            if (value) {
-                refuseNull();
-            } else {
-                acceptNull();
-            }
+        switch (opt) {
+            # translations are done on string types if there are options that require string processing
+            case "string.encoding":
+            case "string.empty_to_nothing":
+                setBaseTypeDirect(!options."string.encoding".val() && !options."string.empty_to_nothing");
+                break;
+
+            # only string types support this option also if they are optional
+            case "qore.no_null":
+                if (or_nothing_type) {
+                    if (value) {
+                        refuseNull();
+                    } else {
+                        acceptNull();
+                    }
+                }
+                break;
         }
     }
 

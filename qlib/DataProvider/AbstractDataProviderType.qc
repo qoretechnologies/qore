@@ -1336,6 +1336,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
     }
 
+    #! Returns the codes of the types of the values that the type has; keys are type codes
+    /** In contrast to getDirectTypeHash(), the type of values that the type converts, for example to the encoding of its
+        option \c string.encoding, is included.
+
+        @return the codes of the types of the values that the type has, or @ref nothing if they are not known
+
+        @since DataProvider 3.66
+    */
+    *hash<string, bool> getValueTypeCodes() {
+        return getDirectTypeHash();
+    }
+
     #! Returns True if the type also accepts @ref nothing
     bool isOrNothingType() {
         *Type value_type = getValueType();
@@ -2925,6 +2937,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         SandboxManager::checkPublishedObjects((values,));
         # the options member has no value until an option is set
         *hash<auto> old_options = options;
+        *hash<auto> old_state = getOptionState();
         try {
             change();
             if (SandboxManager::canShareObjects()) {
@@ -2938,8 +2951,25 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             } else {
                 remove options;
             }
+            restoreOptionState(old_state);
             rethrow;
         }
+    }
+
+    #! Returns what the type derives from its options and changes with them; the base class method returns nothing
+    /** @return the values that restoreOptionState() needs if a change of the options is refused (qore#10352)
+
+        @since DataProvider 3.66
+    */
+    private *hash<auto> getOptionState() {
+    }
+
+    #! Restores what getOptionState() returned; the base class method does nothing
+    /** @param state the value returned by getOptionState() before the change
+
+        @since DataProvider 3.66
+    */
+    private restoreOptionState(*hash<auto> state) {
     }
 
     #! sets the given option without any validation of the option

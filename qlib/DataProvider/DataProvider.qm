@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.65";
+    version = "3.66";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,19 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_66 DataProvider v3.66
+    - a @ref mapperintro "Mapper" converts a value for a type whose option converts it, however the option was set: the
+      string options \c string.encoding and \c string.empty_to_nothing had no effect there if they were set after the
+      type was created, and the integer options \c number.min and \c number.max had none at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - added @ref DataProvider::AbstractDataProviderType::getValueTypeCodes()
+      "AbstractDataProviderType::getValueTypeCodes()", the types of the values that a type has, also if its options
+      convert them; a search condition on a string field with the option \c string.encoding is no longer refused, and a
+      union with such a type has the right base type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - a change of the options of a shared type that is refused also restores which values the type takes
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"

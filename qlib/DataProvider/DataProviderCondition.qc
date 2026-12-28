@@ -467,7 +467,7 @@ public final class DataProviderCondition {
 
     #! Returns the type codes that a field accepts; \c NT_ALL if it accepts any value or if its type is not known
     private static hash<string, bool> getTypeCodes(*AbstractDataProviderType type) {
-        return (type ? type.getDirectTypeHash() : NOTHING) ?? {NT_ALL: True};
+        return (type ? type.getValueTypeCodes() : NOTHING) ?? {NT_ALL: True};
     }
 
     #! Returns the terms for a field that is given with a value and no operator
@@ -479,7 +479,7 @@ public final class DataProviderCondition {
                 "field": field,
                 "path": path,
                 "arg": DataProviderCondition::checkValue(field, DP_SEARCH_OP_EQ, val, type),
-                "value_types": type ? type.getDirectTypeHash() : NOTHING,
+                "value_types": type ? type.getValueTypeCodes() : NOTHING,
             },);
         }
         DataProviderCondition::checkHash(field, val, type);
@@ -544,7 +544,7 @@ public final class DataProviderCondition {
             "op": op,
             "field": field,
             "path": path,
-            "value_types": type ? type.getDirectTypeHash() : NOTHING,
+            "value_types": type ? type.getValueTypeCodes() : NOTHING,
         };
         switch (op) {
             case DP_SEARCH_OP_EQ:
