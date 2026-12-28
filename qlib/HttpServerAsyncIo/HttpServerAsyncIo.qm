@@ -560,13 +560,14 @@ public namespace HttpServerAsyncIo {
           own authority (works for sandboxed handlers of a registered server; qore#9767).  For sandboxed callers,
           \c max_size is ignored and the controller's pre-created bounded Queue (\c max_body_queue_size, default 64
           chunks) is returned so HTTP/2 stream flow-control backpressure bounds memory without blocking the I/O thread
-          even when \c max_request_body_size is 0; repeated calls for the same request return the same Queue.  Trusted
-          callers using the default bound likewise receive the same server-owned Queue on repeated calls, while passing
-          a custom \c max_size different from \c max_body_queue_size creates and registers a new Queue on each call.
-          The server-owned Queue is ended with \c HTTP2-REQUEST-ENDED when the request ends, so callers must not
-          continue reading it after the handler returns
+          even when \c max_request_body_size is 0; trusted callers may pass a custom \c max_size on the first call.
+          Repeated calls for the same request always return the same Queue regardless of \c max_size.  The queue
+          handed out by \c open_body_queue is ended with \c HTTP2-REQUEST-ENDED when the request ends, so callers must
+          not continue reading it after the handler returns (a session reading a \c body_streaming request routed via
+          \c register_persistent_queue must call \c cancel_body_queue itself if it abandons the queue)
         - \c cancel_body_queue: only present in \c body_streaming mode — a closure \c code<nothing(string, string)>
-          that ends this request's server-owned body Queue with the given error and description using the server's own
+          that ends the Queue handed out by \c open_body_queue for this request (whether the controller's default
+          Queue or a trusted caller's custom-sized Queue) with the given error and description using the server's own
           authority, allowing sandboxed handlers to cancel an in-flight body read without calling \c Queue::setError()
           directly on a registered Queue (qore#9767); it has no effect on a Queue registered directly via
           \c register_body_queue

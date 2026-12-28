@@ -720,6 +720,9 @@ public class HttpAsyncSocketIoController {
 
     #! Lazily submits the host-owned resume notifier on the host dispatch thread so sandboxed callers can trigger
     #! resumeMultiplexedReading() without capturing their governing sandbox into AsyncIoController::submit() (qore#9767)
+    /** If arming fails, the error is logged at ERROR level and the dispatched request still proceeds; any sandboxed
+        resume enqueued in @ref pending_server_resumes waits until a later request with a streamed body arms a notifier.
+    */
     private:internal ensureServerResumeNotifier() {
         if (!server_resume_multiplexed_call || SandboxManager::isSandboxed()) {
             return;
@@ -788,7 +791,11 @@ public class HttpAsyncSocketIoController {
                 logIntern(LoggerLevel::ERROR, "server resume notifier operation failed: %s",
                     log_get_masked_exception_summary(result.ex));
             } else if (result.canceled) {
-                logIntern(LoggerLevel::ERROR, "server resume notifier operation was canceled unexpectedly");
+                if (controller.running()) {
+                    logIntern(LoggerLevel::ERROR, "server resume notifier operation was canceled unexpectedly");
+                } else {
+                    logIntern(LoggerLevel::DEBUG, "server resume notifier operation canceled during I/O controller shutdown");
+                }
             }
             if (pending_server_resumes.size() > 0) {
                 EventNotifier next_n();
@@ -11978,6 +11985,7 @@ public class HttpAsyncSocketIoController {
         # register_body_queue() (qore#9767).  Bounded by max_body_queue_size (default 64) so HTTP/2 stream
         # flow-control backpressure bounds memory without blocking the I/O thread even if max_request_body_size is 0.
         *Queue server_body_queue;
+        *Queue custom_body_queue;
         *Counter body_queue_once;
         *Mutex body_queue_m;
         if (body_streaming) {
@@ -12080,19 +12088,27 @@ public class HttpAsyncSocketIoController {
                 # bidi and to drain the unary request body without the sync
                 # helper.
                 "open_body_queue": body_streaming ? Queue sub (*int max_size) {
-                    if (!SandboxManager::isSandboxed() && exists max_size && max_size != max_body_queue_size) {
-                        Queue q(max_size);
-                        dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
-                        resume_body_once();
-                        return q;
-                    }
                     bool need_register = False;
+                    *Queue existing;
                     {
                         AutoLock al(body_queue_m);
-                        if (body_queue_once.getCount() > 0) {
+                        if (body_queue_once.getCount() == 0) {
+                            existing = custom_body_queue ?? server_body_queue;
+                        } else if (!SandboxManager::isSandboxed() && exists max_size
+                                && max_size != max_body_queue_size) {
+                            Queue q(max_size);
+                            dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
+                            custom_body_queue = q;
+                            body_queue_once.dec();
+                            existing = q;
+                        } else {
                             body_queue_once.dec();
                             need_register = True;
                         }
+                    }
+                    if (existing) {
+                        resume_body_once();
+                        return existing;
                     }
                     if (need_register) {
                         try {
@@ -12109,7 +12125,12 @@ public class HttpAsyncSocketIoController {
                     return server_body_queue;
                 } : NOTHING,
                 "cancel_body_queue": body_streaming ? sub (string err, string desc) {
-                    cancelServerBodyQueue(server_body_queue, err, desc);
+                    Queue target;
+                    {
+                        AutoLock al(body_queue_m);
+                        target = custom_body_queue ?? server_body_queue;
+                    }
+                    cancelServerBodyQueue(target, err, desc);
                 } : NOTHING,
                 "register_body_queue": body_streaming ? sub (Queue q) {
                     dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
@@ -12335,15 +12356,18 @@ public class HttpAsyncSocketIoController {
 
         # Ends the server-owned body Queue for this stream so unread buffered chunks and the stream's registration
         # are released when the handler finishes (before the response is submitted) as well as on every cleanup path
-        # (qore#9767)
-        code<nothing()> end_body_queue = sub () {
-            if (*code<nothing(string, string)> cancel_bq = conn_info.header_info.cancel_body_queue) {
-                try {
-                    cancel_bq("HTTP2-REQUEST-ENDED",
-                        sprintf("HTTP/2 request on stream %d has ended", dispatch_stream_id));
-                } catch () {}
-            }
-        };
+        # (qore#9767); only created for body_streaming requests
+        *code<nothing()> end_body_queue;
+        if (body_streaming) {
+            end_body_queue = sub () {
+                if (*code<nothing(string, string)> cancel_bq = conn_info.header_info.cancel_body_queue) {
+                    try {
+                        cancel_bq("HTTP2-REQUEST-ENDED",
+                            sprintf("HTTP/2 request on stream %d has ended", dispatch_stream_id));
+                    } catch () {}
+                }
+            };
+        }
 
         # Releases the session's record of the stream once the request has been handled (as on HTTP/3): the session
         # keeps a stream that was dispatched with its headers for the handler until then, and the record of a reset by
@@ -12355,7 +12379,9 @@ public class HttpAsyncSocketIoController {
                 if (deferred) {
                     deferred.release();
                 }
-                end_body_queue();
+                if (end_body_queue) {
+                    end_body_queue();
+                }
                 try {
                     dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
                 } catch () {}
@@ -12457,7 +12483,9 @@ public class HttpAsyncSocketIoController {
                     }
                     # End the server-owned body Queue before submitting the response so unread chunks and the
                     # registration are already released when the client receives the response (qore#9767)
-                    end_body_queue();
+                    if (end_body_queue) {
+                        end_body_queue();
+                    }
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                         dispatch_stream_id, result);
                 } catch (hash<ExceptionInfo> ex) {
@@ -12472,7 +12500,9 @@ public class HttpAsyncSocketIoController {
                         }
                         logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s",
                             dispatch_stream_id, dispatch_uh, log_get_masked_exception_summary(ex));
-                        end_body_queue();
+                        if (end_body_queue) {
+                            end_body_queue();
+                        }
                         if (body_streaming) {
                             resume_body_once();
                         }

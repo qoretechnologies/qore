@@ -123,6 +123,23 @@ class BodyStreamingTestHandler inherits AbstractHttpRequestHandler {
                 Shared::saved_unopened_openers.push(cx."header-info".open_body_queue);
                 return makeResponse(200, "unopened", ct);
             }
+            case "/trusted-custom-cancel": {
+                # Trusted caller opens a custom-bounded Queue via open_body_queue(1), checks idempotency on a
+                # second open_body_queue(8) call, then cancels via cancel_body_queue("GRPC-CANCEL", ...) and
+                # verifies get() raises GRPC-CANCEL while an 8 MB body is discarded cleanly
+                Queue q1 = cx."header-info".open_body_queue(1);
+                Queue q2 = cx."header-info".open_body_queue(8);
+                bool same = (q1 === q2);
+                int qmax = q1.max();
+                cx."header-info".cancel_body_queue("GRPC-CANCEL", "cancelled custom queue");
+                string get_err = "no-error";
+                try {
+                    q1.get(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    get_err = ex.err;
+                }
+                return makeResponse(200, sprintf("custom:max=%d:same=%y:err=%s", qmax, same, get_err), ct);
+            }
         }
         return makeResponse(404, "not found", ct);
     }
@@ -635,6 +652,14 @@ string sub call_reg_frame(auto op) {
         assertThrows("HTTP2-REQUEST-ENDED", sub () {
             post_end_q.get(HangGuard);
         }, NOTHING, "first open_body_queue() call after request end yields ended Queue (N3)");
+
+        # 13. Trusted open_body_queue(1) + idempotent second call + cancel_body_queue("GRPC-CANCEL", ...) on 8 MB body
+        hash<auto> r11 = mgr.request(url, "POST", "/trusted-custom-cancel",
+            {"Content-Type": "application/octet-stream"}, big_payload);
+        assertEq(200, r11.status_code,
+            sprintf("trusted custom open_body_queue(1) + cancel_body_queue returned 200 (body=%y)", r11.body));
+        assertEq("custom:max=1:same=True:err=GRPC-CANCEL", r11.body,
+            "trusted open_body_queue(1) is idempotent and cancelled by cancel_body_queue() on 8 MB body");
     }
 
     testRegisteredHttpServerH3SandboxedBodyStreaming() {
