@@ -538,6 +538,15 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("create", \createTest());
         addTestCase("update and delete", \writeTest());
         addTestCase("a limit or an offset is refused before a write", \writePagingTest());
+        foreach string kind in ("search", "update", "single update", "delete") {
+            addTestCase("a list as a condition: " + kind, \listConditionTest(), kind);
+        }
+        foreach string kind in ("search", "update", "delete") {
+            addTestCase("other values as a condition: " + kind, \valueConditionTest(), kind);
+        }
+        foreach string kind in ("update", "single update", "delete") {
+            addTestCase("an \"and\" without conditions: " + kind, \emptyAndTest(), kind);
+        }
         addTestCase("scope options", \scopeTest());
         addTestCase("a projection of the API's shape", \projectionTest());
         addTestCase("declaration errors", \declarationErrorTest());
@@ -1792,6 +1801,160 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         rest.reset();
         items.createRecord({"name": "x", "count": 3, "status": "open"});
         assertEq({"name": "x", "count": 3, "status": "open"}, parse_json(rest.bodies[0]));
+    }
+
+    #! Returns the answers for the rows for lists and values as conditions; the service has the records i_0 to i_3
+    private code<auto(string, string)> getConditionAnswers() {
+        return auto sub (string method, string path) {
+            if (method != "GET") {
+                return {"data": {"id": "i_1", "name": "item 1", "status": "closed"}};
+            }
+            if (path =~ /items\/[^?]+$/) {
+                return {"data": itemPage(1, 100, 2)[1]};
+            }
+            *list<string> m = (path =~ x/[?&]page=([0-9]+)/);
+            return {"data": itemPage(m[0].toInt() ?: 1, 100, 4), "has_more": False};
+        };
+    }
+
+    #! Runs a search, an update or a delete with the condition and returns the result
+    private auto runCondition(RestSchemaTableDataProvider items, string kind, hash<DataProviderExpression> cond) {
+        switch (kind) {
+            case "search": return (map $1.id, items.searchRecords(cond)) ?? ();
+            case "update": return items.updateRecords({"status": "closed"}, cond);
+            case "single update": return items.updateSingleRecord({"status": "closed"}, cond);
+        }
+        return items.deleteRecords(cond);
+    }
+
+    #! A list as an operand of a logical operator is refused before any request, by any name and at any depth
+    listConditionTest(string kind) {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest, getConditionAnswers());
+        hash<DataProviderExpression> one = eq("id", "i_1");
+        hash<DataProviderExpression> some = op(DP_SEARCH_OP_REGEX, "id", "^i_[12]$");
+        hash<string, string> errors = {
+            "search": "INVALID-OPERATION",
+            "delete": "DELETE-RECORDS-ERROR",
+        };
+        string text = (kind == "search" ? "^" : "^INVALID-OPERATION: ") + "a list cannot be evaluated as a condition";
+        list<auto> values = (
+            (),
+            ((),),
+            (True, ()),
+            (True,),
+            (False,),
+            (1, 2),
+            (eq("id", "i_1"),),
+            ((eq("id", "i_9"),),),
+        );
+        foreach hash<auto> names in ((
+            {"and": DP_OP_AND, "or": DP_OP_OR, "not": DP_SEARCH_OP_NOT},
+            {"and": "AND", "or": "OR", "not": "NOT"},
+            {"and": "AND", "or": "OR", "not": "not"},
+        )) {
+            foreach hash<DataProviderExpression> other in ((one, some)) {
+                foreach auto value in (values) {
+                    hash<DataProviderExpression> both = logic(names."and", (other, value));
+                    foreach hash<DataProviderExpression> cond in ((
+                        both,
+                        logic(names."and", (value, other)),
+                        logic(names."and", (both, other)),
+                        logic(names."or", (False, both)),
+                        logic(names."or", (value, other)),
+                        logic(names."or", (other, value)),
+                        logic(names."not", (value,)),
+                        logic(names."not", (both,)),
+                        logic(names."and", (other, logic(names."not", (value,)))),
+                        logic(names."and", (other, logic(names."not", (logic(names."or", (False, value)),)))),
+                        # as an argument of another expression, and given as a value
+                        logic(names."and", (other, logic(DP_SEARCH_OP_EQ, (logic(names."and", (True, value)), True)))),
+                        logic(names."and", (other, logic(DP_EXPR_VALUE, (value,)))),
+                    )) {
+                        rest.reset();
+                        assertThrows(errors{kind} ?? "UPDATE-RECORDS-ERROR", text, \runCondition(), (items, kind, cond),
+                            sprintf("%s: %y, %s, form %d, %y", kind, value, other.exp, $#, names));
+                        assertEq((), rest.methods, "no request");
+                    }
+                }
+            }
+        }
+    }
+
+    #! What stays a condition: values other than lists, and lists as operands of comparisons
+    valueConditionTest(string kind) {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest, getConditionAnswers());
+        *string method = {"update": "PATCH", "delete": "DELETE"}{kind};
+        foreach string and_name in (DP_OP_AND, "AND") {
+            foreach list<auto> row in ((
+                # the other operand, and the records that fit
+                (True, ("i_1", "i_2")),
+                (False, ()),
+                (NOTHING, ()),
+                (NULL, ()),
+                (op(DP_SEARCH_OP_IN, "id", ("i_1", "i_9")), ("i_1",)),
+                (op("IN", "id", ("i_1", "i_9")), ("i_1",)),
+                (<DataProviderExpression>{"exp": DP_SEARCH_OP_BETWEEN,
+                    "args": (<DataProviderFieldReference>{"field": "id"}, "i_0", "i_1")}, ("i_1",)),
+            )) {
+                hash<DataProviderExpression> some = op(DP_SEARCH_OP_REGEX, "id", "^i_[12]$");
+                foreach list<auto> args in (((some, row[0]), (row[0], some))) {
+                    string label = sprintf("%s: %s with %y, order %d", kind, and_name, row[0], $#);
+                    rest.reset();
+                    auto rv = runCondition(items, kind, logic(and_name, args));
+                    assertEq(kind == "search" ? row[1] : row[1].size(), rv, label);
+                    assertEq((map method + " /api/items/" + $1, row[1], kind != "search") ?? (),
+                        (map rest.methods[$#] + " " + rest.paths[$#], rest.methods, $1 != "GET") ?? (),
+                        label + ": the requests");
+                }
+            }
+            if (kind == "search") {
+                continue;
+            }
+            # an ID alone still names the record: nothing is read
+            rest.reset();
+            assertEq(1, runCondition(items, kind, logic(and_name, (eq("id", "i_1"),))));
+            assertEq((method,), rest.methods);
+        }
+    }
+
+    #! An "and" without conditions is true for every record; an update or a delete refuses it at any depth
+    emptyAndTest(string kind) {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider items = table(ItemTable, \rest, getConditionAnswers());
+        hash<DataProviderExpression> one = eq("id", "i_1");
+        foreach hash<auto> names in ((
+            {"and": DP_OP_AND, "or": DP_OP_OR, "not": DP_SEARCH_OP_NOT},
+            {"and": "AND", "or": "OR", "not": "NOT"},
+        )) {
+            hash<DataProviderExpression> empty = logic(names."and", ());
+            foreach hash<DataProviderExpression> cond in ((
+                empty,
+                logic(names."or", (one, empty)),
+                logic(names."or", (empty, one)),
+                logic(names."not", (empty,)),
+                logic(names."not", (logic(names."not", (empty,)),)),
+                logic(names."and", (one, empty)),
+                logic(names."and", (one, logic(names."or", (False, empty)))),
+                logic(names."and", (one, logic(DP_SEARCH_OP_EQ, (empty, True)))),
+                # the check of the operator that the table does not have refuses it first
+                logic(names."and", (one, logic(DP_EXPR_VALUE, (empty,)))),
+            )) {
+                rest.reset();
+                assertThrows(kind == "delete" ? "DELETE-RECORDS-ERROR" : "UPDATE-RECORDS-ERROR",
+                    $# == 8 ? "^DATA-PROVIDER-EXPRESSION-ERROR: .* requires at least 1 argument; got 0"
+                        : "^REST-SCHEMA-RECORD-ERROR: .*needs search criteria", \runCondition(), (items, kind, cond),
+                    sprintf("%s: form %d, %y", kind, $#, names));
+                assertEq((), rest.methods, "no request");
+            }
+            # in a search, it leaves out no record as the whole condition or in the outermost "and", by any name, and
+            # is refused below another operator
+            assertEq(("i_0", "i_1", "i_2", "i_3"), runCondition(items, "search", empty), names."and");
+            assertEq(("i_1",), runCondition(items, "search", logic(names."and", (one, empty))), names."and");
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "requires at least 1 argument; got 0", \runCondition(),
+                (items, "search", logic(names."or", (one, empty))), names."or");
+        }
     }
 
     writeTest() {
