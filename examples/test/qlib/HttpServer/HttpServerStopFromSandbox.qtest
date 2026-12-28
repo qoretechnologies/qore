@@ -287,7 +287,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         return rv;
     }
 
-    private hash<auto> addListener(HttpServer s, *hash<auto> opts) {
+    private hash<auto> startListener(HttpServer s, *hash<auto> opts) {
         hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0, "name": "test"};
         info += opts;
         return s.addListener(info);
@@ -339,9 +339,9 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
             testSkip("needs a debug build of the library to interrupt the Program at this point");
         }
         HttpServer server = getServer();
-        hash<auto> l = addListener(server);
+        hash<auto> l = startListener(server);
         # another listener, so that the stop of one is not that of the last
-        addListener(server);
+        startListener(server);
         SandboxManager sm();
         Program tenant = getTenant(sm);
         Counter claimed(1);
@@ -395,7 +395,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         Logger logger("test", LoggerLevel::getLevelInfo());
         logger.addAppender(drain);
         HttpServer server = getServer(logger, handler);
-        hash<auto> l = addListener(server);
+        hash<auto> l = startListener(server);
         Counter client = startHeldRequest(handler, l.port);
         Counter ended = startStop(server, l.id, stop, interrupt);
         assertEq(0, drain.started.waitForZero(HangGuard), "the drain has started");
@@ -421,7 +421,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
 
     private stopTest(code stop, bool interrupt) {
         HttpServer server = getServer();
-        hash<auto> l = addListener(server);
+        hash<auto> l = startListener(server);
         # the handler pool and a connection are in use
         HTTPClient client({"url": "http://127.0.0.1:" + l.port});
         assertEq("ok", client.get("/"));
@@ -453,8 +453,8 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         logger.addAppender(drain);
         HttpServer server = getServer(logger);
         hash<auto> l = owner
-            ? owner.callFunction("run", hash<auto> sub () { return addListener(server); })
-            : addListener(server);
+            ? owner.callFunction("run", hash<auto> sub () { return startListener(server); })
+            : startListener(server);
         Socket client();
         client.connect("127.0.0.1:" + l.port, HangGuard);
         # the server waits for the client's close after such an answer, and updates the connection for that
@@ -517,7 +517,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
     private listenerTest(bool interrupt) {
         ListenerServer server(<HttpServerOptionInfo>{"drain_timeout": DrainTimeout});
         Counter stopped(1);
-        hash<auto> l = addListener(server, {"stopc": sub (string name) { stopped.dec(); }});
+        hash<auto> l = startListener(server, {"stopc": sub (string name) { stopped.dec(); }});
         Counter ended = startStop(server, l.id, sub (HttpServer s, int id) { server.listener.stopNoWait(); },
             interrupt);
         checkEnd(ended);
@@ -530,7 +530,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         SandboxManager sm();
         Program owner = getTenant(sm, "other");
         HttpServer server = getServer();
-        hash<auto> l = addListener(server, {"stopc": owner.callFunction("getCallback")});
+        hash<auto> l = startListener(server, {"stopc": owner.callFunction("getCallback")});
         Counter ended = startStop(server, l.id, stop, False);
         checkEnd(ended);
         assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
@@ -556,7 +556,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
     private handlerTest(bool interrupt) {
         AnswerHandler handler();
         HttpServer server = getServer(NOTHING, handler);
-        hash<auto> l = addListener(server);
+        hash<auto> l = startListener(server);
         Counter client = startHeldRequest(handler, l.port);
         bool handler_ended;
         Counter ended = startStop(server, l.id, sub (HttpServer s, int id) {
@@ -578,7 +578,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         }
         AnswerHandler handler();
         HttpServer server = getServer(NOTHING, handler);
-        hash<auto> l = addListener(server);
+        hash<auto> l = startListener(server);
         Counter client = startHeldRequest(handler, l.port);
         Counter waits(1);
         # called by name, as a release build of the library has no such method
@@ -661,7 +661,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
             sub holdThread() { background Held::release.waitForZero(); }
             sub releaseThread() { Held::release.dec(); }");
         object server = p.callFunction("getServer");
-        addListener(server);
+        startListener(server);
         SandboxManager sm = getNetworkSandbox();
         p.setSandboxManager(sm);
         assertFalse(SandboxManager::isGovernedObject(server));
@@ -687,7 +687,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
         }
         foreach bool all in ((False, True)) {
             object server = p.callFunction("getServer");
-            addListener(server);
+            startListener(server);
             object target = all ? server : server.listener;
             if (host) {
                 target.stopNoWait();
@@ -702,7 +702,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
     #! No limit counts the threads that stop a listener of the host, so there is only one
     private oneThreadTest() {
         CountedStopServer server(<HttpServerOptionInfo>{});
-        addListener(server);
+        startListener(server);
         CountedStopListener listener = server.listener;
         SandboxManager sm();
         Program tenant = getTenant(sm);
@@ -723,7 +723,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
     #! A stop that raises an exception does not keep the next one from being made
     private failedStopTest(bool host) {
         CountedStopServer server(<HttpServerOptionInfo>{});
-        addListener(server);
+        startListener(server);
         CountedStopListener listener = server.listener;
         listener.fail = True;
         SandboxManager sm();
@@ -747,7 +747,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
             testSkip("needs a debug build");
         }
         CountedStopServer server(<HttpServerOptionInfo>{});
-        addListener(server);
+        startListener(server);
         CountedStopListener listener = server.listener;
         listener.fail = True;
         SandboxManager sm();
@@ -767,7 +767,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
     #! The thread that stops a listener for sandboxed code can be cancelled: the next stop is made anyway
     private cancelledStopTest() {
         CountedStopServer server(<HttpServerOptionInfo>{});
-        addListener(server);
+        startListener(server);
         CountedStopListener listener = server.listener;
         on_exit if (listener.release.getCount()) {
             listener.release.dec();
@@ -805,7 +805,7 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
     #! A subclass can call stopNoWait() with the lock of the listener held
     private lockedTest(bool sandbox) {
         CountedStopServer server(<HttpServerOptionInfo>{});
-        addListener(server);
+        startListener(server);
         CountedStopListener listener = server.listener;
         listener.release.dec();
         if (sandbox) {
@@ -832,9 +832,9 @@ class HttpServerStopFromSandboxTest inherits QUnit::Test {
             }
             release.waitForZero();
         };
-        addListener(server, {"stopc": stopc});
+        startListener(server, {"stopc": stopc});
         # the listeners are stopped in the order of their IDs
-        hash<auto> other = addListener(server, {"stopc": stopc});
+        hash<auto> other = startListener(server, {"stopc": stopc});
         Counter stopped(1);
         background sub () {
             on_exit stopped.dec();
