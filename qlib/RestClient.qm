@@ -504,6 +504,8 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
       the caller, without a new token and without a second request with the login of the client; to have the token
       renewed, leave the header to the client (see @ref restclient_caller_authentication)
+    - the text of a failed request is withheld in the exception and the log if the headers of the request cannot be read
+      for the redaction of credentials
 
     @section restclientv2_54 RestClient v2.54
     - clients that have the same OAuth2 login share its renewals: a client and its copies for the same origin, and the
@@ -10131,9 +10133,14 @@ rest.addSensitiveHeaders("Qorus-Token");
         @return \a hdr with an \c Authorization header with the \c Basic credential of the user name and password of
         this client (of its URL or of the \c username and \c password options) if it has a user name and \a hdr has
         no \c Authorization header, as the client sends it: a server can echo it, or the password, in an error; for
-        the request headers of @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" (qore#9536)
+        the request headers of @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" (qore#9536).
+        \a hdr is returned as it is also if it has an \c Authorization header with the value @ref nothing, as the
+        client then sends no such header.
 
-        @note this method does not throw exceptions; it is called in exception handlers
+        @note an exception handler calls this method in the code that it gives to
+        @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()", so
+        that a diagnostic whose request headers cannot be read is not given out; since %RestClient 2.55 an error is
+        raised and the headers are never returned without the credential
 
         @note use it to redact only what the server returned for a request; @ref getSafeDiagnostic() does not use it
 
@@ -10143,22 +10150,18 @@ rest.addSensitiveHeaders("Qorus-Token");
         # with the cancellation of the thread deferred, as the exception handlers that redact a diagnostic call it:
         # its loop would raise a requested cancellation, and the credential would not be redacted (qore#9668)
         return defer_thread_cancel(*hash<auto> sub () {
-            try {
-                foreach string key in (keys hdr) {
-                    if (key.lwr() == "authorization") {
-                        return hdr;
-                    }
-                }
-                # the credentials themselves, not their copies for a caller, which a sandbox can refuse
-                *string user = HTTPClient::getUsername();
-                if (!exists user) {
+            foreach string key in (keys hdr) {
+                if (key.lwr() == "authorization") {
                     return hdr;
                 }
-                *string pass = HTTPClient::getPassword();
-                return hdr + {"Authorization": "Basic " + make_base64_string(user + ":" + (pass ?? ""))};
-            } catch () {
+            }
+            # the credentials themselves, not their copies for a caller, which a sandbox can refuse
+            *string user = HTTPClient::getUsername();
+            if (!exists user) {
                 return hdr;
             }
+            *string pass = HTTPClient::getPassword();
+            return hdr + {"Authorization": "Basic " + make_base64_string(user + ":" + (pass ?? ""))};
         });
     }
 
@@ -16405,19 +16408,32 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             } catch (hash<ExceptionInfo> ex) {
                 # the values of the sensitive and credential-derived request headers are removed, and credentials
                 # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
-                *hash<auto> echo_hdr = getEchoRequestHeaders(hdr);
-                string redacted_desc = log_get_masked_exception_desc({
-                    "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
-                });
-                if (url_path_mask && redacted_desc.val()) {
-                    redacted_desc = maskDiagnosticText(redacted_desc);
+                # the error is raised with its text redacted by the on_error block, which reads the headers itself
+                *hash<auto> echo_hdr;
+                bool readable = False;
+                try {
+                    echo_hdr = getEchoRequestHeaders(hdr);
+                    readable = True;
+                } catch () {
+                    error("RestClient: a request failed; its error is not logged, as the headers of the request could "
+                        "not be read");
                 }
-                error("RestClient sent: %y received: %y err: %s: %s",
-                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
-                    log_get_masked_exception_code({
-                        "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
-                    }), redacted_desc);
+                if (readable) {
+                    string redacted_desc = log_get_masked_exception_desc({
+                        "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
+                    });
+                    if (url_path_mask && redacted_desc.val()) {
+                        redacted_desc = maskDiagnosticText(redacted_desc);
+                    }
+                    error("RestClient sent: %y received: %y err: %s: %s",
+                        info."request-uri".val()
+                            ? maskDiagnosticRequestUri(info."request-uri")
+                            : info."request-uri",
+                        RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
+                        log_get_masked_exception_code({
+                            "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
+                        }), redacted_desc);
+                }
                 info."response-code" = info."response-headers".status_code;
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
