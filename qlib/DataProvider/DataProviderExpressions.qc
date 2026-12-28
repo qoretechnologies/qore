@@ -43,6 +43,155 @@ auto sub dp_eval_arg(hash<auto> rec, hash<DataProviderExpression> exp, int index
     return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[index], template_context);
 }
 
+#! The size in bytes of the tag in values made with an authenticated cipher
+/** @since DataProvider 3.64
+*/
+const DpCipherTagSize = 16;
+
+#! The size in bytes of the random nonce in values made with an authenticated cipher
+/** This size is accepted by all authenticated ciphers that have a nonce
+
+    @since DataProvider 3.64
+*/
+const DpCipherNonceSize = 12;
+
+#! The size in bytes of the random nonce that is used as additional data with a SIV cipher, which has no nonce
+/** RFC 5297 recommends at least 128 bits for a random nonce
+
+    @since DataProvider 3.64
+*/
+const DpCipherSivNonceSize = 16;
+
+#! Encrypts a value like the \c encrypt expression, which returns the result of this function as a hex string
+/** @par Example:
+    @code{.py}
+binary key = get_random_bytes(32);
+binary encrypted = dp_encrypt("aes256", "text", key);
+string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
+    @endcode
+
+    With an authenticated cipher (the \c aead key of @ref Qore::get_cipher_info() "get_cipher_info()" is @ref True; ex:
+    \c "aes256", which is AES-256 in GCM mode), the result holds all that @ref dp_decrypt() needs besides the key and
+    the \a iv argument:
+
+    |!\a iv|!Result
+    |given|the encrypted data, the tag (16 bytes)
+    |not given|a random nonce, the encrypted data, the tag (16 bytes)
+
+    The random nonce has 12 bytes.  SIV ciphers (ex: \c "aes-256-siv") have no nonce: for them it has 16 bytes, and it
+    is used as additional authenticated data, as the \a iv argument is if it is given.
+
+    With any other cipher, the result is that of @ref Qore::encrypt() "encrypt()": the encrypted data only.  If no \a iv
+    argument is given, the default of that function is used, which is always the same.
+
+    @param cipher the name of the cipher; see @ref Qore::get_crypto_info() "get_crypto_info()"
+    @param value the data to encrypt
+    @param key the key
+    @param iv the initialization vector or nonce; use one only once with a key
+
+    @return the encrypted value
+
+    @throw ENCRYPT-ERROR unknown cipher; invalid key or initialization vector; the cipher cannot be used here, such as
+    the ciphers for TLS records
+
+    @note CCM ciphers accept less than 16 MiB of data with a nonce of 12 bytes
+
+    @see
+    - @ref dp_decrypt()
+    - @ref authenticated_encryption
+
+    @since DataProvider 3.64
+*/
+public binary sub dp_encrypt(string cipher, data value, data key, *data iv) {
+    *hash<auto> info = get_cipher_info(cipher);
+    if (!info.aead) {
+        return encrypt(cipher, value, key, iv);
+    }
+    if (exists iv && !iv.size()) {
+        throw "ENCRYPT-ERROR", sprintf("encrypt: the initialization vector for the algorithm %y is empty", cipher);
+    }
+
+    bool siv = info.type == "SIV";
+    binary prefix;
+    if (!exists iv) {
+        prefix = get_random_bytes(siv ? DpCipherSivNonceSize : DpCipherNonceSize);
+        iv = prefix;
+    }
+    binary tag;
+    binary encrypted;
+    try {
+        encrypted = siv
+            ? encrypt(cipher, value, key, NOTHING, \tag, DpCipherTagSize, iv)
+            : encrypt(cipher, value, key, iv, \tag, DpCipherTagSize);
+    } catch (hash<ExceptionInfo> ex) {
+        throw ex.err, "encrypt: " + ex.desc;
+    }
+    return prefix + encrypted + tag;
+}
+
+#! Decrypts a value like the \c decrypt expression
+/** @par Example:
+    @code{.py}
+string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
+    @endcode
+
+    With an authenticated cipher, the value must have the form described for @ref dp_encrypt(): the last 16 bytes are
+    the tag, and the value starts with the nonce if no \a iv argument is given.  The data is returned only if the tag shows
+    that the value, the key and the initialization vector are those of the encryption.
+
+    With any other cipher, the result is that of @ref Qore::decrypt_to_binary() "decrypt_to_binary()".
+
+    @param cipher the name of the cipher; see @ref Qore::get_crypto_info() "get_crypto_info()"
+    @param value the encrypted value as binary data; use @ref Qore::parse_hex_string() "parse_hex_string()" for the hex
+    string of the \c encrypt expression
+    @param key the key
+    @param iv the initialization vector or nonce that was given for the encryption; none if none was given then
+
+    @return the decrypted data
+
+    @throw DECRYPT-ERROR unknown cipher; invalid key or initialization vector; the value is too short or not authentic;
+    the cipher cannot be used here, such as the ciphers for TLS records
+
+    @see
+    - @ref dp_encrypt()
+    - @ref authenticated_encryption
+
+    @since DataProvider 3.64
+*/
+public binary sub dp_decrypt(string cipher, data value, data key, *data iv) {
+    *hash<auto> info = get_cipher_info(cipher);
+    if (!info.aead) {
+        return decrypt_to_binary(cipher, value, key, iv);
+    }
+    if (exists iv && !iv.size()) {
+        throw "DECRYPT-ERROR", sprintf("decrypt: the initialization vector for the algorithm %y is empty", cipher);
+    }
+
+    bool siv = info.type == "SIV";
+    int nonce_size = exists iv ? 0 : (siv ? DpCipherSivNonceSize : DpCipherNonceSize);
+    binary bytes = binary(value);
+    int data_size = bytes.size() - nonce_size - DpCipherTagSize;
+    if (data_size < 0) {
+        throw "DECRYPT-ERROR", sprintf("decrypt: the value has %d byte%s, but a value encrypted with the algorithm %y "
+            "%s has at least %d bytes: %sthe tag (%d)", bytes.size(), bytes.size() == 1 ? "" : "s", cipher,
+            nonce_size ? "without an initialization vector" : "and an initialization vector",
+            nonce_size + DpCipherTagSize, nonce_size ? sprintf("the nonce (%d) and ", nonce_size) : "",
+            DpCipherTagSize);
+    }
+    if (nonce_size) {
+        iv = bytes.substr(0, nonce_size);
+    }
+    binary encrypted = bytes.substr(nonce_size, data_size);
+    binary tag = bytes.substr(nonce_size + data_size, DpCipherTagSize);
+    try {
+        return siv
+            ? decrypt_to_binary(cipher, encrypted, key, NOTHING, tag, iv)
+            : decrypt_to_binary(cipher, encrypted, key, iv, tag);
+    } catch (hash<ExceptionInfo> ex) {
+        throw ex.err, "decrypt: " + ex.desc;
+    }
+}
+
 #! Returns why a value cannot be the operand of exists, or nothing if it can
 /** The operand of @ref DP_OP_EXISTS is a field reference (<tt>\@a</tt>, <tt>\@a.b</tt>) that can be followed by
     accessors that each read one key (<tt>{b}</tt>, <tt>.b</tt>) or one position (<tt>[0]</tt>, <tt>[-1]</tt>)
@@ -3794,7 +3943,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_ENCRYPT,
             "display_name": "encrypt",
             "short_desc": "Encrypts data",
-            "desc": "Returns encrypted data as a hex string",
+            "desc": "Returns encrypted data as a hex string; with an authenticated algorithm such as "
+                "AES-256, a tag is added at the end and, if no initialization vector is given, a "
+                "random nonce at the start",
             "symbol": "encrypt()",
             "groups": "Encryption and Hashing",
             "args": (DataProviderSignatureDataType, DataProviderSignatureStringType,
@@ -3830,7 +3981,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             string cipher = dp_eval_arg(rec, exp, 1, tc);
             data key = dp_eval_arg(rec, exp, 2, tc);
             *data iv = dp_eval_arg(rec, exp, 3, tc);
-            return encrypt(cipher, val, key, iv).toHex();
+            return dp_encrypt(cipher, val, key, iv).toHex();
         },
     },
     DP_FUNC_DECRYPT: {
@@ -3839,7 +3990,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_DECRYPT,
             "display_name": "decrypt",
             "short_desc": "Decrypts data",
-            "desc": "Returns decrypted binary data",
+            "desc": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the "
+                "value must hold the tag and, if no initialization vector is given, the nonce that "
+                "the encryption added",
             "symbol": "decrypt()",
             "groups": "Encryption and Hashing",
             "args": (DataProviderSignatureDataType, DataProviderSignatureStringType,
@@ -3875,7 +4028,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             string cipher = dp_eval_arg(rec, exp, 1, tc);
             data key = dp_eval_arg(rec, exp, 2, tc);
             *data iv = dp_eval_arg(rec, exp, 3, tc);
-            return decrypt_to_binary(cipher, val, key, iv);
+            return dp_decrypt(cipher, val, key, iv);
         },
     },
 
