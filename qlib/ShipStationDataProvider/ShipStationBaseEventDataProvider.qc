@@ -133,12 +133,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url,);
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden);
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }
 
@@ -240,8 +235,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             return;
         }
 
-        # the store in the address of a delivery can be any store of the account
-        if (store_id && exists event_data.advancedOptions.storeId && event_data.advancedOptions.storeId != store_id) {
+        # the store in the address of a delivery can be any store of the account; ShipStation does not say when a record
+        # has no store, so such a record is used
+        auto event_store = event_data.advancedOptions.storeId ?? event_data.storeId;
+        if (store_id && exists event_store && event_store != store_id) {
             log(LoggerLevel::ERROR, "handleWebhookEvent: dropping a delivery for %s events: its %s are not of the "
                 "store of the trigger", event_type, getResourceName());
             return;
@@ -303,24 +300,22 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     */
     private *hash<auto> fetchResourceData(string path) {
         log(LoggerLevel::DEBUG, "fetchResourceData: fetching the %s of a delivery", getResourceName());
-        hash<auto> response = rest.restGet(path);
-        checkResponse(response);
-        # the client sends the login only to the server of the connection; no other place can give the data of an event
-        if (response.effective_url.val() && ShipStationBaseEventDataProvider::getPlace(response.effective_url)
-            != ShipStationBaseEventDataProvider::getPlace(regex_subst(rest.getUrl(), "/+\\z", "") + path)) {
-            throw "SHIPSTATION-WEBHOOK-ERROR", "the request was redirected to another address; its answer is ignored";
+        # no other place can give the data of an event: the client does not follow a redirect
+        hash<auto> response;
+        try {
+            response = rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {"redirect_passthru": True});
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.status_code >= 300 && ex.arg.status_code < 400) {
+                # without the address
+                throw "SHIPSTATION-WEBHOOK-ERROR", "the request was redirected; redirects are not followed here";
+            }
+            rethrow;
         }
+        checkResponse(response);
         auto records = ShipStationDateType::convertReply(response.body){getResourceName()};
         if (records.typeCode() == NT_LIST && records[0].typeCode() == NT_HASH) {
             return records[0];
         }
-    }
-
-    #! Returns the scheme, the server, the port and the path of a URL, without the query
-    private static list<auto> getPlace(string url) {
-        hash<UrlInfo> info = parse_url(url);
-        return (info.protocol, info.host.lwr(), info.port ?? (info.protocol == "https" ? 443 : 80),
-            regex_subst(info.path ?? "", "\\?.*\\z", "", RE_MultiLine));
     }
 
     #! Returns event-specific fields from the fetched data

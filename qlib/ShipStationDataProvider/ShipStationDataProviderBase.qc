@@ -263,8 +263,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
             } else {
                 err_msg = sprintf("ShipStation API error (HTTP %d)", response.status_code);
             }
-            @debug(log(LoggerLevel::DEBUG, "checkResponse: ShipStation API error: %s (status: %d)",
-                err_msg, response.status_code));
+            @debug(log(LoggerLevel::DEBUG, "checkResponse: ShipStation API error (status: %d)",
+                response.status_code));
             throw "SHIPSTATION-API-ERROR", err_msg, response.body;
         }
     }

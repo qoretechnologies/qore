@@ -31,6 +31,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         *string location;
         #! the store of the orders and shipments; 0 for none
         int store = 0;
+        #! True if the number of the store is in the order or shipment itself
+        bool top_level;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -50,7 +52,7 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         if (hdr.path =~ /unknown/) {
             return makeReply({"orders": (), "shipments": (), "total": 0, "page": 1, "pages": 0});
         }
-        hash<auto> more = store ? {"advancedOptions": {"storeId": store}} : {};
+        hash<auto> more = !store ? {} : top_level ? {"storeId": store} : {"advancedOptions": {"storeId": store}};
         return hdr.path =~ /shipments/
             ? makeReply({"shipments": ({"shipmentId": 9, "trackingNumber": "T-9"} + more,), "total": 1, "page": 1,
                 "pages": 1})
@@ -293,35 +295,27 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         assertEq(1, observer.events.size(), log.text);
     }
 
-    #! The login is not sent to another server if the server of the connection answers with a redirect to it
+    #! No redirect is followed: only the address that was checked can give the data of an event
     redirectTest(string type) {
         startTrigger(type);
         on_exit provider.stopEvents();
 
-        api.location = other_url + "/" + resource;
-        deliver("https://ssapi.shipstation.com/" + resource);
-        assertEq(1, api.read.size());
-        assertTrue(api.login);
-        assertEq(1, other.read.size());
-        assertFalse(other.any_login, "the login is sent only to the server of the connection");
-        assertEq((), observer.events, "the answer of the other server is not used");
-        assertRegex("redirected to another address", log.text);
-        assertEq(-1, log.text.find("invented"), log.text);
-
-        # another path of the same server, or another port of the same host
         HttpServer third(<HttpServerOptionInfo>{});
         on_exit third.stop();
-        foreach string address in ((url + "/moved/" + resource, start(third, other) + "/" + resource)) {
+        # another server, another port of the same host, another path and another query of the same server
+        list<string> places = (other_url + "/" + resource, start(third, other) + "/" + resource,
+            url + "/moved/" + resource, url + "/" + resource + "?page=1");
+        foreach string address in (places) {
             api.location = address;
             deliver("https://ssapi.shipstation.com/" + resource);
         }
+        assertEq(places.size(), api.read.size(), "one request for each delivery");
+        assertTrue(api.login);
+        assertEq((), other.read);
+        assertNothing(other.any_login, "the login is sent only to the server of the connection");
         assertEq((), observer.events);
-        assertEq(3, (log.text =~ x/(redirected to another address)/g).size(), log.text);
-
-        # the same address with another query is right
-        api.location = url + "/" + resource + "?page=1";
-        deliver("https://ssapi.shipstation.com/" + resource);
-        assertEq(1, observer.events.size(), log.text);
+        assertEq(places.size(), (log.text =~ x/(the request was redirected)/g).size(), log.text);
+        assertEq(-1, log.text.find("invented"), log.text);
     }
 
     #! A trigger for one store has only events of this store
@@ -342,6 +336,19 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         api.store = 0;
         deliver("https://ssapi.shipstation.com/" + resource);
         assertEq(2, observer.events.size(), log.text);
+
+        # the store in the order or shipment itself
+        api.top_level = True;
+        on_exit api.top_level = False;
+        api.store = 99;
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(2, observer.events.size());
+        api.store = 12;
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(3, observer.events.size(), log.text);
+        if (type =~ /ORDER/) {
+            assertEq((12, NOTHING, 12), map $1.storeId, observer.events);
+        }
     }
 
     noEventTest(string type) {

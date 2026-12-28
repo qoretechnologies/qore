@@ -96,7 +96,7 @@ public class ShipStationOrderNotifyEventDataProvider inherits ShipStationBaseEve
             "shipTo": event_data.shipTo,
             "billTo": event_data.billTo,
             "orderTotal": event_data.orderTotal,
-            "storeId": event_data.storeId,
+            "storeId": event_data.advancedOptions.storeId ?? event_data.storeId,
         };
     }
 

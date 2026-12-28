@@ -1089,6 +1089,9 @@ printf("Created order: %d\n", result.orderId);
     @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
     - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation
       has no order or shipment gives no event
+    - a redirect of the API is not followed when the data of an event are read
+    - a trigger for one store drops the orders and shipments of any other store, and the events have the number of the
+      store
 
     @subsection shipstationdataproviderv1_4_2 ShipStationDataProvider v1.4.2
     - fixed receiving the events of one store only
