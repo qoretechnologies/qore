@@ -167,8 +167,13 @@ int sub run(string f) {
             # ir 4495, 4686, 4476 with a frame of QoreIRInterpreter::execute of 3664 B (the budgets were 632-713 bytes
             # per level over them, as the frame had shrunk); ast 2384, 2288, 2256 (the budgets were 352-456 bytes per
             # level over them); both are the measured values plus 56 bytes per level
+            # The ast budgets are recalibrated for a frame of FunctionCallNode::evalImpl() of 128 B (96 B before;
+            # -fstack-usage), whose source did not change: GCC now adds its stack protector to the function.  The values
+            # had also grown by 47-48 bytes per level since the calibration (ast 2431, 2335, 2304 in CI's test-perf).
+            # Measured: ast 2464, 2335, 2304 (Ubuntu 26.04, GCC 15.2.0-16ubuntu1, the configuration of build-perf.sh);
+            # the measured values plus 56 bytes per level.  The ir budgets are unchanged (ir 4539, 4733, 4514)
             "x86_64-linux-gnu release": {
-                "ast": {"function": 2440, "method": 2344, "static method": 2312},
+                "ast": {"function": 2520, "method": 2391, "static method": 2360},
                 "ir": {"function": 4551, "method": 4742, "static method": 4532},
             },
             # measured: ast 2608, 2608, 2559; ir 4987, 6432, 4963 (develop d1539bd5c1 with the fix of #6609: the checks

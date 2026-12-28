@@ -420,13 +420,15 @@ public class UndecidedConnectionAtLimitTest inherits QUnit::Test {
         on_exit f.stop();
         Queue reached();
         Queue go();
-        HttpClientConnectionManager::dbgSetAsyncRaceStepHook(sub (string key, string point) {
+        # called by name, as the method is only there with a debug library, and the test must also parse without it
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook",
+                sub (string key, string point) {
             if (point == "single") {
                 reached.push(key);
                 go.get(HangGuard);
             }
         });
-        on_exit HttpClientConnectionManager::dbgSetAsyncRaceStepHook();
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook");
         Queue result = start(f, f.relay.port);
         reached.get(HangGuard);
         HttpClientIo::HttpClientConnection conn = f.mgr.poolConnection(f.url, protocol);

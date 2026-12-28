@@ -5474,7 +5474,9 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
             printd(5, "QuicSession::registerConnectStreamQueue() stream_id=" QLLD
                 " flushing %d buffered bytes to Queue\n", (int64)stream_id, (int)buffered.size());
             size_t deferred = takeDeferredStreamCreditLocked(stream_id, buffered.size());
-            assert(deferred == buffered.size() || !is_server_);
+            // the credit of all of the data was deferred; only a stream that has closed has none left, as it was
+            // settled then (streamCloseCallback()), while the data stays until the stream is released
+            assert(deferred == buffered.size() || !is_server_ || (!deferred && isClosedStreamLocked(stream_id)));
             if (pushConnectQueueLocked(e, bin.release(), deferred != 0) != ConnectQueuePush::Pending) {
                 credit += deferred;
             }
@@ -5720,7 +5722,9 @@ void QuicSession::deregisterConnectStreamQueue(int64_t stream_id) {
             return;
         }
         // the data that the queue had no room for stays the stream's: it is buffered in its order for a later
-        // registration, with its credit granted, as the data that arrives without a registration is (issue #5877)
+        // registration, as the data that arrives without a registration is (issue #5877).  On a server, its credit is
+        // deferred like that of such data and granted when a registration takes it (h3RecvDataCallback()); a client
+        // buffers data with its credit granted
         std::deque<ConnectQueueData> held;
         uint64_t credit = takeConnectQueuePendingLocked(it->second, held);
         finishConnectQueueLocked(it->second, ended);
@@ -5728,7 +5732,21 @@ void QuicSession::deregisterConnectStreamQueue(int64_t stream_id) {
         for (ConnectQueueData& d : held) {
             appendConnectStreamDataLocked(stream_id, static_cast<const uint8_t*>(d.data->getPtr()), d.data->size());
         }
-        if (!credit || !conn_) {
+        if (!credit) {
+            return;
+        }
+        if (is_server_) {
+            // a stream that has closed takes no more credit, and what was deferred for it has been settled
+            // (streamCloseCallback())
+            if (!isClosedStreamLocked(stream_id)) {
+                deferred_stream_credit_[stream_id] += credit;
+#ifdef DEBUG
+                qore_dbg_stream_credit_deferred(credit);
+#endif
+            }
+            return;
+        }
+        if (!conn_) {
             return;
         }
         grantConnectQueueCreditLocked(stream_id, credit);
@@ -5847,7 +5865,7 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     // If a raw Queue was registered for the same stream, drop it — the
     // frame state takes over.  Its ref was owned by us.  The data that the queue had no room for goes to the frame
-    // state first, with its stream credit granted (issue #5877)
+    // state first (issue #5877)
     std::deque<ConnectQueueData> held;
     uint64_t credit = 0;
     auto q_existing = connect_stream_queues_.find(stream_id);

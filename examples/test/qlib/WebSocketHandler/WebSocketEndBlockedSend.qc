@@ -28,6 +28,9 @@ const SendTimeout = 60s;
 */
 const HangGuard = 20s;
 
+#! the PING that the heartbeat with the message "hb" sends
+const HeartbeatPing = <89026862>;
+
 #! Returns a serialized HTTP/2 frame
 binary sub h2_frame(int type, int flags, int sid, binary payload) {
     return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, sid)) + payload;
@@ -962,24 +965,41 @@ class WebSocketEndBlockedSendBase inherits QUnit::Test {
     }
 
     #! the client's answers arrive while the thread that reads them is in gotMessage()
+    /** while a frame waits for that thread, the client counts as active: the connection stays, and no PING is due
+    */
     testBusyH2() {
         RawH2Client client(h2c_port, False);
         BlockedConnection conn = handler.registered.get(HangGuard);
         client.grant(1024);
         client.sendText("busy");
         handler.waiting.get(HangGuard);
-        # longer than the idle timeout, and than the time after which a client that answers no PING is gone
         handler.listeners.get(HangGuard).startHeartbeat(1, "hb", 4);
-        for (int i = 0; i < 6; ++i) {
-            hash<auto> f = client.readFrame();
-            assertEq((0, <89026862>), (f.type, f.payload), "a PING");
-            # a masked PONG
-            client.sendData(<8a82000000006862>);
-        }
+        answerPing(client);
+        # longer than the idle timeout, and than the time after which a client that answers no PING is gone
+        assertThrows("QUEUE-TIMEOUT", \conn.ended.get(), 6s);
         handler.release.push(True);
-        assertEq(<8104646f6e65>, client.readFrame().payload, "the message sent once the handler goes on");
+        # a PING can be sent before the first answer has arrived, but not one for each second
+        int pings = 0;
+        hash<auto> f = client.readFrame();
+        while (!f.type && f.payload == HeartbeatPing) {
+            ++pings;
+            f = client.readFrame();
+        }
+        assertEq((0, <8104646f6e65>), (f.type, f.payload), "the message sent once the handler goes on");
+        assertLt(3, pings, "no PING is due while the client's answer waits");
+        # the answer has been read: the PINGs go on
+        answerPing(client);
+        answerPing(client);
         conn.forceStop();
         conn.ended.get(HangGuard);
+    }
+
+    #! reads a PING of the heartbeat and answers it
+    private answerPing(RawH2Client client) {
+        hash<auto> f = client.readFrame();
+        assertEq((0, HeartbeatPing), (f.type, f.payload), "a PING");
+        # a masked PONG
+        client.sendData(<8a82000000006862>);
     }
 
     #! the timer of the heartbeat runs while the thread that reads the client's close frame is in gotMessage()

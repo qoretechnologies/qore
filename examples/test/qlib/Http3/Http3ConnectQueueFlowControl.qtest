@@ -25,7 +25,7 @@
     for waits on the connection without the stream's flow-control credit, so the client sends no more than the stream's
     window (256 KiB) beyond what the Queue holds while its reader pauses, and every byte reaches the Queue in order once
     the reader resumes.  A Queue that is deleted takes no more data, which is discarded with its credit granted.  The
-    data held for a Queue that is deregistered goes, in its order, to the next registration, with its credit granted.
+    data held for a Queue that is deregistered goes, in its order, to the next registration, which grants its credit.
     The bytes that the connection holds for the Queues without their credit are counted by a debug hook (dbg_quic_connect_queue_stats()), which
     also tells the test when they reach a threshold (dbg_quic_connect_queue_watch()), and by another that tells it when
     the client's stream runs out of credit (dbg_quic_client_stream_blocked_watch()), so that no wait depends on the
@@ -363,7 +363,7 @@ class Http3ConnectQueueFlowControlTest inherits QUnit::Test {
         # the Queue is full and the connection holds data for it: it is deregistered or replaced
         assertGe(StreamWindow / 2, reached.get(60s), "the connection holds the data that the Queue has no room for");
         g_delete.dec();
-        # the credit of the data held is granted: the client sends the whole tunnel, which arrives whole and in order
+        # the next registration grants the credit of the data held: the whole tunnel is sent and arrives in order
         assertEq(0, done.waitForZero(60s), "the client sent the whole tunnel");
         assertEq(0, errors.size(), errors.size() ? errors.get() : "");
         assertEq(expectedAnswer(), readAll(client, stream_id).toString(), "every byte arrived in order");
