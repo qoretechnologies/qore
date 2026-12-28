@@ -471,22 +471,32 @@ class DbRecordMutationTest inherits QUnit::Test {
             "orderby": "id",
             "allow_client_side_filter": True,
         })));
-        # a path of more than one key is not a column: it is read client-side, where the rows do not have the field;
-        # it is not sent to SqlUtil, which would read a.b as an alias and a column
-        assertThrows("CLIENT-SIDE-FILTER-DISABLED", sub () {
+        # a path of more than one key is not a column, and the record type does not have its first key: the search is
+        # refused before anything is read; it is not sent to SqlUtil, which would read a.b as an alias and a column
+        assertThrows("INVALID-FIELD", "field \"a\" is not a defined field", sub () {
             path_provider.searchRecords('@a.b == 1', {"orderby": "id"});
         });
-        assertThrows("INVALID-OPERATION", "invalid key \"a\" in field reference \"a.b\"", sub () {
+        assertThrows("INVALID-FIELD", "field \"a\" is not a defined field", sub () {
             getIteratorIds(path_provider.searchRecords('@a.b == 1', {
                 "orderby": "id",
                 "allow_client_side_filter": True,
             }));
         });
+        # with the name of a column as the first key, the path is read client-side; a number has no value in it
+        assertThrows("CLIENT-SIDE-FILTER-DISABLED", sub () {
+            path_provider.searchRecords('@amount.b == 1', {"orderby": "id"});
+        });
+        assertEq((), getIteratorIds(path_provider.searchRecords('@amount.b == 1', {
+            "orderby": "id",
+            "allow_client_side_filter": True,
+        })));
         ds.rollback();
 
         # an update or a delete needs columns
-        assertThrows("DELETE-RECORDS-ERROR", "UNSUPPORTED-FIELD-REFERENCE: the field \"a.b\" is not a column of the "
-            "table", sub () { path_provider.deleteRecords(DataProvider::parseDpqlExpression('@a.b == 1')); });
+        assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD: .*field \"a\" is not a defined field",
+            sub () { path_provider.deleteRecords(DataProvider::parseDpqlExpression('@a.b == 1')); });
+        assertThrows("DELETE-RECORDS-ERROR", "UNSUPPORTED-FIELD-REFERENCE: the field \"amount.b\" is not a column of "
+            "the table", sub () { path_provider.deleteRecords(DataProvider::parseDpqlExpression('@amount.b == 1')); });
         assertThrows("UPDATE-RECORDS-ERROR", "UNSUPPORTED-FIELD-REFERENCE: the field \"unit.*price\" is not a column",
             sub () {
                 path_provider.updateRecords({"amount": 1}, DataProvider::parseDpqlExpression('@"unit\.price" > 1'));
