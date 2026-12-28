@@ -152,6 +152,9 @@ RestHandler handler(NOTHING, swagger);
     @section swagger_2_23 Swagger v2.23
     - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
       returns; a deeper one is refused
+    - a message body of binary data, or a string for a \c text type, is sent as it is, with the type that the operation
+      names, if it names none that the module can write, such as \c application/pdf or \c image/png; before, it was
+      refused with a \c SERIALIZATION-ERROR. If the operation names several types, the type of the request is used
 
     @section swagger_2_22 Swagger v2.22
     - a segment of a declared path with a parameter and other text, such as \c "{id}.json", matches only what has that
@@ -2813,7 +2816,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             rv.uri_path = make_uri_query(cast<hash<UriQueryInfo>>(h), query_arg_separator);
         }
 
-        if (!body) {
+        if (!body && !(exists body && mime_types && !(select keys mime_types, MimeDataTypes{$1})
+            && OperationObject::getRawContentType(body, keys mime_types))) {
             return rv;
         }
 
@@ -2854,6 +2858,18 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         # check if the \c Content-Type header is already set
         if (checkRequestContentTypeHeader(\rv, body, headers)) {
+            return rv;
+        }
+
+        # the default types are those that can be written, so the types of the operation are used instead
+        *string raw_type = OperationObject::getRawContentType(body, content_types == MimeContentTypes
+            ? keys mime_types
+            : (select content_types, mime_types{$1}));
+        if (raw_type) {
+            return rv += {"body": body, "content": raw_type};
+        }
+        # an empty body is not sent if the operation has none of the requested types
+        if (!body) {
             return rv;
         }
 
@@ -4190,8 +4206,49 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
             }
         }
 
+        # an empty body is sent too: an absent one was handled above
+        *string raw_type = OperationObject::getRawContentType(body, keys consumes);
+        if (raw_type) {
+            *string name = (select keys headers, $1.lwr() == "content-type")[0];
+            if (name) {
+                # the type that the caller names is kept if the operation has it
+                string type = trim((headers{name}.toString() =~ x/^([^;,]*)/)[0]).lwr();
+                *string own_type = (select keys consumes, $1.lwr() == type)[0];
+                if (own_type && OperationObject::getRawContentType(body, (own_type,))) {
+                    return body;
+                }
+                remove headers{name};
+            }
+            headers."Content-Type" = raw_type;
+            return body;
+        }
+
         throw "SERIALIZATION-ERROR", sprintf("%s %s: message body cannot be serialized; available MIME type(s): %y; "
             "available serialization modules: %y", method.upr(), path, keys consumes, SerializationModules);
+    }
+
+    #! Returns the content type with which a message body can be sent as it is, if there is any
+    /** Binary data is sent with any type, and a string with any \c text type; no other data can be sent without a
+        serialization.  If the operation names several types, such as \c image/png and \c image/jpeg, the first one is
+        returned, as the data does not say which one it has.
+
+        @param body the message body
+        @param content_types the types to choose from in order of preference; media ranges, such as \c "image/*", are
+        no type for a \c Content-Type header and are ignored
+
+        @return the content type or @ref nothing if the message body cannot be sent as it is
+
+        @since Swagger 2.23
+    */
+    static *string getRawContentType(auto body, list<string> content_types) {
+        int code = body.typeCode();
+        if (code == NT_BINARY || code == NT_STRING) {
+            foreach string ct in (content_types) {
+                if (ct !~ /\*/ && (code == NT_BINARY || ct =~ /^text\//i)) {
+                    return ct;
+                }
+            }
+        }
     }
 
     #! processes a REST API client-side request to the operation
