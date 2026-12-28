@@ -35,7 +35,7 @@ module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -237,6 +237,9 @@ ConnectConnection conn("orders", "order service", "connects://orders.example.com
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_5 ConnectDataProvider Module Version 1.5
+    - the event data provider for datagrams passes over empty messages, such as JSON \c null
 
     @subsection connectdataprovider_v1_4 ConnectDataProvider Module Version 1.4
     - \c connects connections take the TLS client options of the HTTP connection schemes: \c ssl_verify_cert,

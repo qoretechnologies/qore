@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.21";
+    version = "1.22";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -490,6 +490,12 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_22 Connect Module Version 1.22
+    - an empty message, such as JSON \c null, does not end the loop of a server handler that reads a stream or datagrams:
+      it is read as @ref NULL, and @ref nothing means that there are no more messages (or a timeout for datagrams); read
+      into an \c auto variable and test with \c exists
+      (<a href="https://github.com/qoretechnologies/qore/issues/9867">issue 9867</a>)
 
     @section connect_v1_21 Connect Module Version 1.21
     - the error of a streaming call that is answered with an HTTP status other than 200 no longer waits for the end of
