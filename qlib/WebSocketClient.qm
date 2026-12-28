@@ -456,6 +456,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_next Unreleased
+    - exposed \c max_message_size as a connection option on
+      @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
+
     @section wsc_v2_20 v2.20
     - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
       returns; a deeper one is reported as a message that cannot be deserialized

@@ -121,8 +121,21 @@ class SizeLimitPop3Server {
                         continue;
                     }
                     string msg = messages{id};
-                    s.send(sprintf("+OK %d octets\r\n", msg.size()), 30s);
-                    s.send(msg + ".\r\n", 30s);
+                    # RFC 1939 section 3 byte-stuffing: lines starting with "." get a second "."
+                    string wire = msg;
+                    if (wire.size() && wire[0] == ".") {
+                        wire = "." + wire;
+                    }
+                    wire = replace(wire, "\n.", "\n..");
+                    s.send(sprintf("+OK %d octets\r\n", wire.size()), 30s);
+                    s.send(wire + ".\r\n", 30s);
+                } else if (cmd =~ /^DELE /) {
+                    string id = cmd.substr(5);
+                    if (!messages.hasKey(id)) {
+                        s.send("-ERR no such message\r\n");
+                        continue;
+                    }
+                    s.send("+OK deleted\r\n");
                 } else if (cmd == "QUIT") {
                     s.send("+OK bye\r\n");
                     return;
@@ -142,6 +155,7 @@ public class Pop3ConnectionSizeLimitsTest inherits QUnit::Test {
         addTestCase("Pop3Connection max_response_size boundary and post-refusal state", \responseSizeTest());
         addTestCase("Pop3Connection max_mail_size boundary (connected and unconnected)", \mailSizeBoundaryTest());
         addTestCase("Pop3Connection max_mail_size with lying LIST and post-refusal recovery", \lyingListTest());
+        addTestCase("Pop3Connection max_mail_size dot-stuffed and empty messages", \dotStuffedAndEmptyTest());
         addTestCase("Pop3Connection startPollFetch max_mail_size enforcement", \pollFetchLimitTest());
         set_return_value(main());
     }
@@ -330,6 +344,64 @@ public class Pop3ConnectionSizeLimitsTest inherits QUnit::Test {
         }
     }
 
+    dotStuffedAndEmptyTest() {
+        # S1: A message with many lines starting with "." whose unstuffed size equals max_mail_size must succeed
+        # even though byte-stuffing adds extra "." bytes on the wire.
+        string hdr = "From: a@example.com\r\nTo: b@example.com\r\nSubject: dots\r\n\r\n";
+        string body = strmul(".x\r\n", 40);
+        string dotted = hdr + body;
+        int exact_limit = dotted.size();
+
+        {
+            SizeLimitPop3Server server({"1": dotted});
+            on_exit server.stop();
+
+            foreach bool connected in ((False, True)) {
+                string mode = connected ? "connected" : "unconnected";
+                Pop3Connection conn("pop3-dots", "test", server.getUrl(), {}, {
+                    "max_response_size": 4096,
+                    "max_mail_size": exact_limit,
+                });
+                Pop3Client pop3 = conn.get(connected);
+                on_exit pop3.disconnect();
+                *hash<auto> mail = pop3.getMail();
+                assertEq(1, mail.size(), mode + ": dot-stuffed message at exact max_mail_size succeeds");
+                assertEq("dots", mail."1".msg.getSubject());
+            }
+
+            # 1 byte smaller than unstuffed size must still fail
+            Pop3Connection conn_over("pop3-dots-over", "test", server.getUrl(), {}, {
+                "max_response_size": 4096,
+                "max_mail_size": exact_limit - 1,
+            });
+            Pop3Client pop3_over = conn_over.get(False);
+            on_exit pop3_over.disconnect();
+            assertThrows("POP3-MAIL-SIZE-ERROR", sub () {
+                pop3_over.getMail();
+            });
+        }
+
+        # S2: Empty message on unconnected getMail() returns the entry without "msg", matching max_mail_size = 0
+        {
+            string normal = makeMail("nonempty", 200);
+            SizeLimitPop3Server server({"1": "", "2": normal});
+            on_exit server.stop();
+
+            foreach int lim in ((0, 1024)) {
+                Pop3Connection conn("pop3-empty", "test", server.getUrl(), {}, {
+                    "max_response_size": 4096,
+                    "max_mail_size": lim,
+                });
+                Pop3Client pop3 = conn.get(False);
+                on_exit pop3.disconnect();
+                *hash<auto> mail = pop3.getMail();
+                assertEq(2, mail.size(), sprintf("limit=%d: both entries present", lim));
+                assertFalse(mail."1".hasKey("msg"), sprintf("limit=%d: empty message has no msg key", lim));
+                assertEq("nonempty", mail."2".msg.getSubject(), sprintf("limit=%d: normal message parsed", lim));
+            }
+        }
+    }
+
     pollFetchLimitTest() {
         # 1. Honest LIST exceeding max_mail_size fails immediately in createRetrOp() without sending RETR
         {
@@ -351,25 +423,97 @@ public class Pop3ConnectionSizeLimitsTest inherits QUnit::Test {
             assertFalse(cmds.contains("RETR 1"), "no RETR sent when LIST already exceeds max_mail_size");
         }
 
-        # 2. Lying LIST exceeding max_mail_size is still caught in Pop3RetrPollOperation
+        # 2. M1: Lying LIST with do_delete=True exceeding max_mail_size must abort during RETR without sending
+        #    any DELE or QUIT so no mail is deleted on the server.
         {
-            string m1 = makeMail("one", 300);
-            string m2 = makeMail("two", 300);
+            string m1 = makeMail("one", 296);
+            string m2 = makeMail("two", 296);
             SizeLimitPop3Server server({"1": m1, "2": m2}, {"1": 10, "2": 10});
             on_exit server.stop();
 
-            Pop3Connection conn("pop3-poll-lying", "test", server.getUrl(), {}, {
+            Pop3Connection conn("pop3-poll-lying-dele", "test", server.getUrl(), {}, {
                 "max_response_size": 4096,
-                "max_mail_size": 599,
+                "max_mail_size": 591,
             });
-            Pop3FetchPollOperation fetch = conn.startPollFetch();
+            Pop3FetchPollOperation fetch = conn.startPollFetch(True);
+            runPollOp(fetch.getStatOp());
+            *Pop3RetrPollOperation retr_op = fetch.createRetrOp();
+            assertTrue(exists retr_op);
+            assertThrows("POP3-MAIL-SIZE-ERROR", sub () {
+                runPollOp(retr_op);
+            });
+            list<string> cmds = server.getCommands();
+            assertTrue(cmds.contains("RETR 1"), "RETR 1 was sent");
+            assertTrue(cmds.contains("RETR 2"), "RETR 2 was sent");
+            assertFalse(cmds.contains("DELE 1"), "DELE 1 must not be sent when total exceeds max_mail_size");
+            assertFalse(cmds.contains("DELE 2"), "DELE 2 must not be sent when total exceeds max_mail_size");
+            assertFalse(cmds.contains("QUIT"), "QUIT must not be sent on size refusal");
+        }
+
+        # 3. M1 happy path: do_delete=True within max_mail_size sends all RETRs before any DELE, then QUIT.
+        {
+            string m1 = makeMail("one", 296);
+            string m2 = makeMail("two", 296);
+            SizeLimitPop3Server server({"1": m1, "2": m2}, {"1": 10, "2": 10});
+            on_exit server.stop();
+
+            Pop3Connection conn("pop3-poll-ok-dele", "test", server.getUrl(), {}, {
+                "max_response_size": 4096,
+                "max_mail_size": 592,
+            });
+            Pop3FetchPollOperation fetch = conn.startPollFetch(True);
             runPollOp(fetch.getStatOp());
             *Pop3RetrPollOperation retr_op = fetch.createRetrOp();
             assertTrue(exists retr_op);
             runPollOp(retr_op);
-            assertThrows("POP3-MAIL-SIZE-ERROR", sub () {
-                fetch.getMail();
+            *hash<auto> mail = fetch.getMail();
+            assertEq(2, mail.size());
+            assertEq("one", mail."1".msg.getSubject());
+            assertEq("two", mail."2".msg.getSubject());
+            list<string> cmds = server.getCommands();
+            int idx_retr2 = -1;
+            int idx_dele1 = -1;
+            int idx_dele2 = -1;
+            int idx_quit = -1;
+            for (int i = 0; i < cmds.size(); ++i) {
+                if (cmds[i] == "RETR 2") { idx_retr2 = i; }
+                else if (cmds[i] == "DELE 1") { idx_dele1 = i; }
+                else if (cmds[i] == "DELE 2") { idx_dele2 = i; }
+                else if (cmds[i] == "QUIT") { idx_quit = i; }
+            }
+            assertTrue(idx_retr2 >= 0 && idx_dele1 > idx_retr2 && idx_dele2 > idx_dele1 && idx_quit > idx_dele2,
+                sprintf("all DELEs sent after last RETR and before QUIT: %y", cmds));
+        }
+
+        # 4. M2: 8 messages with lying LIST and max_mail_size just below 2 messages stops at RETR 2 and never
+        #    fetches messages 3..8.
+        {
+            hash<string, string> msgs;
+            hash<string, int> lies;
+            for (int i = 1; i <= 8; ++i) {
+                msgs{string(i)} = makeMail("m" + string(i), 300);
+                lies{string(i)} = 10;
+            }
+            SizeLimitPop3Server server(msgs, lies);
+            on_exit server.stop();
+
+            Pop3Connection conn("pop3-poll-8msgs", "test", server.getUrl(), {}, {
+                "max_response_size": 4096,
+                "max_mail_size": 500,
             });
+            Pop3FetchPollOperation fetch = conn.startPollFetch(True);
+            runPollOp(fetch.getStatOp());
+            *Pop3RetrPollOperation retr_op = fetch.createRetrOp();
+            assertTrue(exists retr_op);
+            assertThrows("POP3-MAIL-SIZE-ERROR", sub () {
+                runPollOp(retr_op);
+            });
+            list<string> cmds = server.getCommands();
+            assertTrue(cmds.contains("RETR 1"), "RETR 1 sent");
+            assertTrue(cmds.contains("RETR 2"), "RETR 2 sent");
+            assertFalse(cmds.contains("RETR 3"), "RETR 3 must not be sent after limit exceeded");
+            assertFalse(cmds.contains("DELE 1"), "no DELE sent on refusal");
+            assertFalse(cmds.contains("QUIT"), "no QUIT sent on refusal");
         }
     }
 }

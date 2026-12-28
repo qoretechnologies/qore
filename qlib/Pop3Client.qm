@@ -97,6 +97,18 @@ if (!h) {
 
     @section pop3client_relnotes Pop3Client Module Release Notes
 
+    @subsection pop3client_next Pop3Client (unreleased)
+    - added the \c max_mail_size option to @ref Pop3Client::Pop3Client "Pop3Client",
+      @ref Pop3Client::Pop3FetchPollOperation "Pop3FetchPollOperation", and
+      @ref Pop3Client::Pop3RetrPollOperation "Pop3RetrPollOperation" to bound the total size of messages fetched
+      in a single call (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
+    - exposed \c max_response_size and \c max_mail_size as connection options on
+      @ref Pop3Client::Pop3Connection "Pop3Connection"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
+    - closed the underlying socket when a multi-line response or line exceeds its size limit so subsequent commands
+      cannot read desynchronized bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
+
     @subsection pop3client_v2_5 Pop3Client 2.5
     - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
@@ -363,7 +375,8 @@ public class Pop3Client inherits Logger::LoggerWrapper, ConnectionProvider::Opti
         - \c max_mail_size (int): the maximum total size in bytes of all messages retrieved by a single
           @ref getMail() or @ref Pop3FetchPollOperation call (\c 0, the default, means no total limit; each
           individual multi-line response is still bounded by \c max_response_size); a larger total raises
-          \c POP3-MAIL-SIZE-ERROR without keeping more data in memory
+          \c POP3-MAIL-SIZE-ERROR without keeping more data in memory (after \c POP3-MAIL-SIZE-ERROR, the
+          connection can be open or closed — closed if a message was cut off on the wire)
         - \c max_response_size (int): the maximum size in bytes of the data of a multi-line response, such as a
           message (default @ref DefaultMaxResponseSize, \c 0 means the default); a larger response raises
           \c SOCKET-RESPONSE-TOO-LARGE without more of it being kept in memory; the lines of the other responses are
@@ -851,6 +864,7 @@ pop3.connect();
 
         @throw POP3-SERVER-ERROR the POP3 server responded with an error message
         @throw POP3-MAIL-SIZE-ERROR the total size of the retrieved messages exceeds the \c max_mail_size option
+        (after this exception the connection can be open or closed — closed if a message was cut off on the wire)
         @throw SOCKET-RESPONSE-TOO-LARGE a response exceeds the \c max_response_size option
     */
     *hash<auto> getMail() {
@@ -873,12 +887,13 @@ pop3.connect();
                 continue;
             }
             int remaining = max_mail_size - total_bytes;
-            int wire_limit = remaining + 3;
+            # Allow room on the wire for RFC 1939 dot-stuffing (doubled leading dots) and the ".\r\n" terminator;
+            # the exact unstuffed byte count decides below
+            int wire_limit = (remaining < (max_response_size - 3) / 2) ? (remaining * 2 + 3) : max_response_size;
             bool bounded_by_mail = wire_limit < max_response_size;
-            int eff_limit = bounded_by_mail ? wire_limit : max_response_size;
             string raw;
             try {
-                raw = retrRawIntern(id, eff_limit);
+                raw = retrRawIntern(id, wire_limit);
             } catch (hash<ExceptionInfo> ex) {
                 if (bounded_by_mail && ex.err == "SOCKET-RESPONSE-TOO-LARGE") {
                     throw "POP3-MAIL-SIZE-ERROR", sprintf("total mail size exceeds max_mail_size (%d bytes)",
@@ -1621,10 +1636,11 @@ pop3.setEventQueue();
         int total_bytes = 0;
         foreach string id in (keys mih) {
             int remaining = max_mail_size - total_bytes;
-            int wire_limit = remaining + 3;
+            # Allow room on the wire for RFC 1939 dot-stuffing (doubled leading dots) and the ".\r\n" terminator;
+            # the exact unstuffed byte count decides below
+            int wire_limit = (remaining < (max_response_size - 3) / 2) ? (remaining * 2 + 3) : max_response_size;
             bool bounded_by_mail = wire_limit < max_response_size;
-            int eff_limit = bounded_by_mail ? wire_limit : max_response_size;
-            Pop3ConnectedCommandPollOperation op(s, sprintf("RETR %s", id), True, eff_limit);
+            Pop3ConnectedCommandPollOperation op(s, sprintf("RETR %s", id), True, wire_limit);
             try {
                 execPollOperation(op, sprintf("pop3-fetch-retr:%s:%s", connectMsg(), id));
             } catch (hash<ExceptionInfo> ex) {
@@ -1634,7 +1650,10 @@ pop3.setEventQueue();
                 }
                 rethrow;
             }
-            string raw = op.getDataString();
+            *string raw = op.getData();
+            if (!raw.val()) {
+                continue;
+            }
             total_bytes += raw.size();
             if (total_bytes > max_mail_size) {
                 throw "POP3-MAIL-SIZE-ERROR", sprintf("total mail size (%d bytes) exceeds max_mail_size (%d bytes)",
@@ -2654,29 +2673,55 @@ public class Pop3StatPollOperation inherits Qore::PollPipeline {
 
 #! POP3 retrieve poll operation - fetches messages on an already-connected socket
 /** Takes an already-connected and authenticated POP3 socket (from
-    @ref Pop3StatPollOperation) and a list of message IDs, then statically
-    unrolls RETR + optional DELE commands per message, followed by QUIT.
+    @ref Pop3StatPollOperation) and a list of message IDs, then fetches all messages
+    (with optional DELE commands) followed by QUIT.
+
+    When \c max_total_size is set, messages are retrieved one by one with the remaining
+    byte budget, cumulative size is checked after each message, and any \c DELE commands
+    are sent only after all messages have been fetched within the limit; if the limit is
+    exceeded, the socket is closed without sending \c DELE or \c QUIT so the server
+    deletes nothing (RFC 1939 section 6).
 
     @since Pop3Client 2.1
 */
-public class Pop3RetrPollOperation inherits Qore::PollPipeline {
+public class Pop3RetrPollOperation inherits Qore::AbstractPollOperation {
     private {
+        #! Connected POP3 socket
+        Socket my_sock;
         #! Fetched message bodies keyed by message ID
         hash<string, string> messages = {};
-        #! Current message index (for tracking during pipeline execution)
+        #! Message IDs to fetch
         list<string> msg_ids;
-        #! Internal queues receiving the message bodies as they are read, one for each message ID
-        list<int> body_queue_ids = ();
-        #! The character encoding of the message bodies: the encoding of the socket
-        string data_encoding;
+        #! Whether to send DELE after fetching
+        bool do_delete;
+        #! Per-response maximum size in bytes
+        int max_size;
         #! Optional maximum total size in bytes across all fetched messages (0 = no limit)
         int max_total_size = 0;
+        #! The character encoding of the message bodies: the encoding of the socket
+        string data_encoding;
+
+        #! Single unrolled pipeline used when max_total_size == 0
+        *Qore::PollPipeline pipeline;
+        #! Internal queues receiving message bodies in the unrolled pipeline
+        list<int> body_queue_ids = ();
+
+        #! Stepwise state used when max_total_size > 0
+        string phase = "retr";
+        int msg_idx = 0;
+        int total_bytes = 0;
+        *Qore::PollPipeline current_op;
+        int current_queue_id = -1;
+        bool current_bounded_by_mail = False;
+        bool done = False;
+        bool failed = False;
     }
 
     #! Creates the retrieve pipeline
     /** @param sock already-connected POP3 socket
         @param ids list of message IDs to fetch (from LIST output)
-        @param do_delete if True, send DELE after each RETR
+        @param do_delete if True, send DELE for each message (deferred until all RETRs succeed when
+        \a max_total_size is set)
         @param max_size maximum size in bytes of each individual multi-line response
         @param max_total_size maximum total size in bytes across all fetched messages (0 = no limit)
 
@@ -2684,42 +2729,37 @@ public class Pop3RetrPollOperation inherits Qore::PollPipeline {
         start another command
     */
     constructor(Socket sock, list<string> ids, bool do_delete = False, int max_size = DefaultMaxResponseSize,
-            int max_total_size = 0)
-            : PollPipeline(sock) {
+            int max_total_size = 0) {
         map check_line_text($1, "POP3 message ID", "POP3-FETCH-ERROR"), ids;
+        my_sock = sock;
         msg_ids = ids;
+        self.do_delete = do_delete;
+        self.max_size = max_size;
         self.max_total_size = max_total_size;
-        setGoal("retr");
         data_encoding = sock.getEncoding();
 
-        int per_msg_limit = max_size;
-        if (max_total_size > 0 && max_total_size + 3 < per_msg_limit) {
-            per_msg_limit = max_total_size + 3;
-        }
+        if (!max_total_size) {
+            pipeline = new Qore::PollPipeline(sock);
+            foreach string id in (ids) {
+                pipeline.addSend(sprintf("RETR %s\r\n", id));
+                pipeline.addRecvUntilBytes("\n");
+                pipeline.addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+                int queue_id = pipeline.addQueue();
+                body_queue_ids += queue_id;
+                Pop3Client::addRecvMultiLineData(pipeline, queue_id, max_size);
 
-        # Statically unroll RETR per message
-        foreach string id in (ids) {
-            # RETR command
-            addSend(sprintf("RETR %s\r\n", id));
-            # Read +OK response line
-            addRecvUntilBytes("\n");
-            addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
-            # Read the message, up to the line that is only "."
-            int queue_id = addQueue();
-            body_queue_ids += queue_id;
-            Pop3Client::addRecvMultiLineData(self, queue_id, per_msg_limit);
-
-            if (do_delete) {
-                addSend(sprintf("DELE %s\r\n", id));
-                addRecvUntilBytes("\n");
-                addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+                if (do_delete) {
+                    pipeline.addSend(sprintf("DELE %s\r\n", id));
+                    pipeline.addRecvUntilBytes("\n");
+                    pipeline.addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+                }
             }
+            pipeline.addSend("QUIT\r\n");
+            pipeline.addRecvUntilBytes("\n");
+            pipeline.addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+        } else {
+            startNextSubOp();
         }
-
-        # QUIT
-        addSend("QUIT\r\n");
-        addRecvUntilBytes("\n");
-        addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
     }
 
     #! Returns the goal
@@ -2727,6 +2767,23 @@ public class Pop3RetrPollOperation inherits Qore::PollPipeline {
         return "retr";
     }
 
+    #! Returns True when all messages have been fetched (and deleted/quit if configured)
+    bool goalReached() {
+        if (!max_total_size) {
+            return pipeline.goalReached();
+        }
+        return done;
+    }
+
+    #! Returns True if the operation closed or failed
+    bool isClosed() {
+        if (!max_total_size) {
+            return pipeline.isClosed();
+        }
+        return failed || (current_op ? current_op.isClosed() : False);
+    }
+
+    #! Returns the current state
     string getState() {
         if (goalReached()) {
             return "complete";
@@ -2734,34 +2791,152 @@ public class Pop3RetrPollOperation inherits Qore::PollPipeline {
         if (isClosed()) {
             return "error";
         }
-        return PollPipeline::getState();
+        if (!max_total_size) {
+            return pipeline.getState();
+        }
+        return current_op ? current_op.getState() : phase;
+    }
+
+    #! Continues the non-blocking poll operation
+    /** @throw POP3-MAIL-SIZE-ERROR the total size of the fetched messages exceeds \c max_total_size;
+        the socket is closed without sending \c DELE or \c QUIT so the server deletes nothing
+    */
+    *hash<SocketPollInfo> continuePoll() {
+        if (!max_total_size) {
+            return pipeline.continuePoll();
+        }
+
+        while (!done && !failed && current_op) {
+            *hash<SocketPollInfo> pi;
+            try {
+                pi = current_op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                if (phase == "retr" && current_bounded_by_mail && ex.err == "SOCKET-RESPONSE-TOO-LARGE") {
+                    abortSizeLimit();
+                    throw "POP3-MAIL-SIZE-ERROR", sprintf("total mail size exceeds max_mail_size (%d bytes)",
+                        max_total_size);
+                }
+                if (ex.err == "SOCKET-RESPONSE-TOO-LARGE" || ex.err == "SOCKET-LINE-TOO-LARGE") {
+                    try {
+                        my_sock.close();
+                    } catch () {
+                    }
+                }
+                failed = True;
+                delete current_op;
+                rethrow;
+            }
+            if (pi) {
+                return pi;
+            }
+            if (!current_op.goalReached()) {
+                failed = True;
+                delete current_op;
+                return;
+            }
+
+            if (phase == "retr") {
+                *string body = Pop3Client::getMultiLineData(current_op, current_queue_id, data_encoding);
+                if (body.val()) {
+                    total_bytes += body.size();
+                    if (total_bytes > max_total_size) {
+                        abortSizeLimit();
+                        throw "POP3-MAIL-SIZE-ERROR", sprintf("total mail size (%d bytes) exceeds max_mail_size "
+                            "(%d bytes)", total_bytes, max_total_size);
+                    }
+                    messages{msg_ids[msg_idx]} = body;
+                }
+                ++msg_idx;
+                startNextSubOp();
+            } else {
+                done = True;
+                delete current_op;
+                return;
+            }
+        }
+    }
+
+    #! Aborts the operation
+    abort() {
+        if (!max_total_size) {
+            pipeline.abort();
+            return;
+        }
+        failed = True;
+        if (current_op) {
+            current_op.abort();
+        }
+    }
+
+    #! Returns any output from the operation
+    auto getOutput() {
+        if (!max_total_size) {
+            return pipeline.getOutput();
+        }
+        return current_op ? current_op.getOutput() : NOTHING;
     }
 
     #! Returns fetched raw message bodies keyed by message ID
     /** @throw POP3-MAIL-SIZE-ERROR the total size of the fetched messages exceeds \c max_total_size
     */
     hash<string, string> getMessages() {
-        if (!messages.empty()) {
+        if (max_total_size > 0 || !messages.empty()) {
             return messages;
         }
 
-        int total_bytes = 0;
         foreach string id in (msg_ids) {
-            *string body = Pop3Client::getMultiLineData(self, body_queue_ids[$#], data_encoding);
+            *string body = Pop3Client::getMultiLineData(pipeline, body_queue_ids[$#], data_encoding);
             if (!body.val()) {
                 continue;
-            }
-            if (max_total_size > 0) {
-                total_bytes += body.size();
-                if (total_bytes > max_total_size) {
-                    messages = {};
-                    throw "POP3-MAIL-SIZE-ERROR", sprintf("total mail size (%d bytes) exceeds max_mail_size "
-                        "(%d bytes)", total_bytes, max_total_size);
-                }
             }
             messages{id} = body;
         }
         return messages;
+    }
+
+    #! Closes the socket without sending DELE or QUIT and clears buffered messages on size refusal
+    private abortSizeLimit() {
+        try {
+            my_sock.close();
+        } catch () {
+        }
+        messages = {};
+        failed = True;
+        delete current_op;
+    }
+
+    #! Starts the next per-message RETR sub-pipeline or the final DELE+QUIT sub-pipeline
+    private startNextSubOp() {
+        if (msg_idx < msg_ids.size()) {
+            phase = "retr";
+            int remaining = max_total_size - total_bytes;
+            int wire_limit = (remaining < (max_size - 3) / 2) ? (remaining * 2 + 3) : max_size;
+            current_bounded_by_mail = wire_limit < max_size;
+            Qore::PollPipeline op(my_sock);
+            op.addSend(sprintf("RETR %s\r\n", msg_ids[msg_idx]));
+            op.addRecvUntilBytes("\n");
+            op.addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+            current_queue_id = op.addQueue();
+            Pop3Client::addRecvMultiLineData(op, current_queue_id, wire_limit);
+            current_op = op;
+            return;
+        }
+
+        phase = "finish";
+        current_queue_id = -1;
+        current_bounded_by_mail = False;
+        Qore::PollPipeline op(my_sock);
+        if (do_delete) {
+            foreach string id in (msg_ids) {
+                op.addSend(sprintf("DELE %s\r\n", id));
+                op.addRecvUntilBytes("\n");
+                op.addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+            }
+        }
+        op.addSend("QUIT\r\n");
+        op.addRecvUntilBytes("\n");
+        op.addValidateResponsePrefix("+OK", "POP3-FETCH-ERROR");
+        current_op = op;
     }
 }
 
