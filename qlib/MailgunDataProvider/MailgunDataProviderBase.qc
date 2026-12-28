@@ -412,7 +412,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doDelete(string path) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", path));
+        @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", regex_subst(path, "\\?.*$", "")));
         hash<auto> response = rest.restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));

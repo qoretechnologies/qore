@@ -640,6 +640,8 @@ printf("Sent: %s\n", result.id);
     - the signatures of events are verified with the webhook signing key of the connection, if it has one (the
       \c webhook_signing_key option), and with the API key otherwise; if an event is refused with the API key, the log
       says that the webhook signing key is missing in the connection
+    - a trigger that stops removes only its own address from the webhook of the domain; the addresses of other triggers
+      and systems for the same event were removed too
 
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
     - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the

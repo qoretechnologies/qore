@@ -171,12 +171,13 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
 
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
-        # Delete webhook from Mailgun first
-        if (webhook_name && domain) {
+        # Remove this trigger's own address from Mailgun first: a webhook of a domain has up to three addresses, and
+        # the request of version 3 of the API to delete it removes those of other triggers and systems as well
+        if (webhook_name && domain && webhook_info) {
             try {
-                doDelete(sprintf("%s/domains/%s/webhooks/%s", ApiV3, domain, webhook_name));
-                log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: deleted Mailgun webhook %s for domain %s",
-                    webhook_name, domain);
+                doDelete(sprintf("%s/domains/%s/webhooks?url=%s", ApiV4, domain, encode_url(webhook_info.url, True)));
+                log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: deleted the address of this trigger from the "
+                    "Mailgun webhook %s for domain %s", webhook_name, domain);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "MailgunBaseEventDataProvider: error deleting Mailgun webhook: %s",
                     http_get_masked_exception_string(ex));

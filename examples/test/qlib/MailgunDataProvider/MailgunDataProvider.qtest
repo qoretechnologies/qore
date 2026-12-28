@@ -90,6 +90,67 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A local server that keeps the addresses of the webhooks of a domain as Mailgun documents it
+/** An event type has up to three addresses.  Version 3 of the API removes all addresses of one event type, version 4
+    removes the given addresses from all event types
+*/
+class FakeMailgunWebhookHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the addresses of each event type
+        hash<string, list<string>> addresses = {};
+
+        #! the status of the answers to requests that remove addresses
+        int remove_status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string path = decode_url(hdr.path);
+        if (hdr.method == "POST" && path == "v3/domains/mg.example.com/webhooks") {
+            hash<auto> form = map {$1.split("=")[0]: decode_url($1.split("=")[1])}, body.toString().split("&");
+            list<string> urls = addresses{form.id} ?? ();
+            if (urls.size() == 3) {
+                return answer(400, "too many addresses");
+            }
+            addresses{form.id} = cast<list<string>>(urls + form.url);
+            return answer(200, "created");
+        }
+        if (hdr.method != "DELETE") {
+            return answer(404, "not found");
+        }
+        if (remove_status != 200) {
+            return answer(remove_status, "refused");
+        }
+        *string event = (path =~ x/^v3\/domains\/mg\.example\.com\/webhooks\/([a-z_]+)$/)[0];
+        if (event) {
+            if (!addresses{event}) {
+                return answer(404, "not found");
+            }
+            remove addresses{event};
+            return answer(200, "removed");
+        }
+        *string url = (path =~ x/^v4\/domains\/mg\.example\.com\/webhooks\?url=(.+)$/)[0];
+        if (!url || !(map $1, addresses.iterator(), $1.contains(url))) {
+            return answer(404, "not found");
+        }
+        foreach string key in (keys addresses) {
+            addresses{key} = cast<list<string>>(select addresses{key}, $1 != url);
+        }
+        return answer(200, "removed");
+    }
+
+    #! Returns an answer with a message
+    private static hash<HttpResponseInfo> answer(int code, string message) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"message": message}),
+        };
+    }
+}
+
 #! Options with an API key only
 hashdecl MailgunTestKeyOnly {
     string apikey;
@@ -149,6 +210,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("the events of the triggers", \eventTests());
         addTestCase("the signatures of events", \signedEventTests());
+        addTestCase("two triggers for one event", \twoTriggersTest());
 
         # Integration tests (require MAILGUN_API_KEY environment variable or -k option)
         addTestCase("integration tests", \integrationTests());
@@ -783,6 +845,9 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         #! The webhooks of the triggers, as an application registers them
         static list<hash<auto>> webhooks = ();
 
+        #! The addresses of the webhooks of the triggers
+        static list<string> webhook_urls = ();
+
         #! True if the stand-in for the webhook support is registered, which can be done only once
         static bool webhooks_registered = False;
     }
@@ -798,8 +863,11 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         DataProviderWebhook::registerWebhookApis(
             hash<auto> sub (hash<auto> config) {
                 webhooks += config;
+                # the path has a value that nobody else knows, as in an application
+                webhook_urls += sprintf("https://hooks.example.invalid/key%d?part=a&b=%d", webhook_urls.size(),
+                    webhooks.size());
                 return {
-                    "url": sprintf("https://hooks.example.invalid/%d", webhooks.size()),
+                    "url": webhook_urls.last(),
                     "ctx": webhooks.size(),
                 };
             },
@@ -854,7 +922,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         webhooks = ();
         DataProviderDataContextHelper dch({"api_domain": "mg.example.com"});
         AbstractDataProvider rv = provider.getChildProviderPath(path);
-        rv.registerObserver(observer);
+        cast<Observable>(rv).registerObserver(observer);
         cast<DelayedObservable>(rv).observersReady();
         return rv;
     }
@@ -907,6 +975,52 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             assertEq(name == "clicked" ? () : ("1",), (map $1.data.id, observer.events), name);
             cast<DelayedObservable>(source).stopEvents();
         }
+    }
+
+    #! A trigger that stops removes its own address from the webhook of the domain, and no other one
+    twoTriggersTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunWebhookHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("mailgun", "", NOTHING, handler);
+        server.setDefaultHandler("mailgun", handler);
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+        }));
+        CapturingAppender appender();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+
+        foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+            string event = action.action_val;
+            # an address that something else registered for the same event
+            handler.addresses{event} = ("https://other.example.invalid/hook",);
+            webhook_urls = ();
+            list<AbstractDataProvider> sources = map startTrigger(provider, action.path, new TestObserver()),
+                xrange(1, 3);
+            assertEq(2, webhook_urls.size(), event);
+            assertEq(("https://other.example.invalid/hook",) + webhook_urls, handler.addresses{event}, event);
+
+            cast<DelayedObservable>(sources[0]).stopEvents();
+            assertEq(("https://other.example.invalid/hook", webhook_urls[1]), handler.addresses{event}, event);
+            cast<DelayedObservable>(sources[1]).stopEvents();
+            assertEq(("https://other.example.invalid/hook",), handler.addresses{event}, event);
+        }
+
+        # if Mailgun does not remove an address, the log says so without the address
+        hash<DataProviderActionInfo> action = getTriggers()[0];
+        AbstractDataProvider source = startTrigger(provider, action.path, new TestObserver());
+        source.setLogger(logger);
+        handler.remove_status = 500;
+        cast<DelayedObservable>(source).stopEvents();
+        assertRegex("error deleting Mailgun webhook", join("\n", appender.messages));
+        assertNRegex("hooks\\.example\\.invalid(/|%2F)", join("\n", appender.messages));
     }
 
     #! An event is only reported if its signature is right for the webhook signing key
