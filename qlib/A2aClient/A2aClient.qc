@@ -863,10 +863,13 @@ public class A2aClient {
     }
 
     #! Sends a message to the agent
-    /** @param msg the message to send, must include \c role and \c parts
-        @param config optional configuration including \c contextId, \c metadata, etc.
+    /** @param msg the message to send, must include \c role and \c parts; each part gives its type as \c kind, as in
+        the protocol, or as \c type
+        @param config optional configuration including \c contextId, \c metadata, etc.; the context ID is sent in the
+        message, where the protocol has it
 
-        @return the task resulting from the message
+        @return the answer of the agent: the task resulting from the message with \c kind \c "task", or a message with
+        \c kind \c "message" from an agent that answers without a task
 
         @throw A2A-ERROR if the JSON-RPC call fails
     */
@@ -881,7 +884,9 @@ public class A2aClient {
         if (config) {
             params += config;
         }
-        return doRpcCall("message/send", params);
+        hash<auto> rv = doRpcCall("message/send", params);
+        # protocol version 1.0 has no "kind", and some agents leave it out
+        return !rv || rv.kind ? rv : rv + {"kind": rv.status ? "task" : "message"};
     }
 
     #! Sends a message with SSE streaming for real-time updates
@@ -1274,6 +1279,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             if (method == "message/send" && params) {
                 params = a2aTranslateSendMessageParamsToV10(params);
             }
+        } else if (method == "message/send" && params) {
+            params = a2aCompleteSendMessageParamsV03(params);
         }
 
         hash<auto> request = {
@@ -1312,11 +1319,14 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
 
             # Translate v1.0 response back to v0.3 internal format
             if (protocol_version == A2aVersionV10 && rv) {
-                # v1.0 SendMessageResponse can be either Task or Message (oneof)
-                # Task has "status" field; Message has "message" wrapper or "role" field
+                # v1.0 SendMessageResponse can be either Task or Message (oneof), each in a wrapper: "task" or "message"
+                # some agents answer without the wrapper: Task has "status" field; Message has "role" field
                 if (rv.status) {
                     # Task response — translate states/roles/parts
                     rv = a2aTranslateTaskToV03(rv);
+                } else if (rv.task) {
+                    # Task response wrapped: {"task": {...}} — unwrap and translate
+                    rv = a2aTranslateTaskToV03(rv.task);
                 } else if (rv.message) {
                     # Message response wrapped: {"message": {...}} — unwrap and translate
                     rv = a2aTranslateMessageToV03(rv.message);
@@ -1412,6 +1422,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             if (method == "message/stream" && params) {
                 params = a2aTranslateSendMessageParamsToV10(params);
             }
+        } else if (method == "message/stream" && params) {
+            params = a2aCompleteSendMessageParamsV03(params);
         }
 
         hash<auto> request = {

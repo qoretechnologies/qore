@@ -68,6 +68,7 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         addTestCase("push notification providers test", \pushNotificationProvidersTest());
         addTestCase("type verification test", \typeVerificationTest());
         addTestCase("the data provider of a connection", \connectionTest());
+        addTestCase("the action that sends a message", \sendMessageActionTest());
 
         set_return_value(main());
     }
@@ -377,6 +378,53 @@ class A2aClientDataProviderTest inherits QUnit::Test {
             assertEq(("t7", "completed"), (task.id, task.status.state), version);
             assertEq(1, agent.getCardCount());
         }
+    }
+
+    #! The action sends the values of its form as the protocol has them, and returns a task or a message
+    sendMessageActionTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("A2A", "send-message");
+        hash<auto> req = {
+            "role": "user",
+            "parts": action.options.parts.example_value,
+            "messageId": "m7",
+            "contextId": "c7",
+            "metadata": {"a": 1},
+            "configuration": {"historyLength": 2},
+        };
+        assertEq((), keys (req - keys action.options), "the form has every value");
+        A2aStandInAgent agent("0.3");
+        on_exit agent.stop();
+        A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://" + agent.host});
+        AbstractDataProvider prov = conn.getDataProvider().getChildProviderPath(action.path);
+        hash<auto> rv = prov.doRequest(req);
+        assertEq({
+            "message": {
+                "kind": "message",
+                "role": "user",
+                "messageId": "m7",
+                "contextId": "c7",
+                "metadata": {"a": 1},
+                "parts": ({"kind": "text", "text": "Hello, agent!"},),
+            },
+            "configuration": {"historyLength": 2},
+        }, agent.takeCalls()[0].params);
+        AbstractDataProviderType output = action.output_type;
+        assertEq(("task", "t7", "completed"), (rv.kind, rv.id, rv.status.state));
+        assertEq(rv, output.acceptsValue(rv) - (map $1.key, output.getFields().pairIterator(), !exists rv{$1.key}));
+
+        hash<auto> message = {
+            "kind": "message",
+            "role": "agent",
+            "messageId": "a7",
+            "parts": ({"kind": "text", "text": "hello"},),
+        };
+        agent.setResult(message);
+        rv = prov.doRequest(req);
+        assertEq(message, rv);
+        assertEq("message", output.acceptsValue(rv).kind);
+        # an agent with a new kind of answer is no error
+        agent.setResult({"kind": "message", "role": "agent", "parts": (), "new": 1});
+        assertEq(1, output.acceptsValue(prov.doRequest(req)).new);
     }
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)

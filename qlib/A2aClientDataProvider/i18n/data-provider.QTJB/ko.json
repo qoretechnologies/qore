@@ -48,8 +48,8 @@
           "message": "에이전트에 메시지 전송"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.desc": {
-          "source": "Send a message to the A2A agent and get back a task",
-          "message": "A2A 에이전트에 메시지를 보내고 작업을 반환받습니다"
+          "source": "Send a message to the A2A agent and get back its answer: a task, or a message from an agent that answers without a task",
+          "message": "A2A 에이전트에 메시지를 보내고 응답(작업 또는 작업 없이 응답하는 에이전트의 메시지)을 반환받습니다"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cm9sZQ.display_name": {
           "source": "Role",
@@ -96,8 +96,8 @@
           "message": "메시지 파트"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cGFydHM.desc": {
-          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `type` key:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`",
-          "message": "메시지 파트(텍스트, 파일 또는 데이터) 목록입니다.\n\n각 파트는 `type` 키가 포함된 해시입니다:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`"
+          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `kind` key:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`",
+          "message": "메시지 파트(텍스트, 파일 또는 데이터) 목록입니다.\n\n각 파트는 `kind` 키가 포함된 해시입니다:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.bWVzc2FnZUlk.display_name": {
           "source": "Message ID",

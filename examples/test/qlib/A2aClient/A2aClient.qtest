@@ -192,6 +192,7 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("v1.0 method name translation test", \v10MethodNameTest());
         addTestCase("the version of the agent is read before the first call", \detectVersionTest());
         addTestCase("the version is read once by concurrent calls", \detectVersionOnceTest());
+        addTestCase("a message and its answer as the protocol has them", \messageWireTest());
 
         set_return_value(main());
     }
@@ -1015,6 +1016,63 @@ class A2aClientTest inherits QUnit::Test {
         client.sendMessage(msg);
         assertEq("SendMessage", agent.takeCalls()[0].method);
         assertEq(2, agent.getCardCount());
+    }
+
+    #! A message is sent as the specification of the agent's version has it, and each answer that it has is returned
+    messageWireTest() {
+        hash<auto> msg = {
+            "role": "user",
+            "messageId": "m7",
+            "parts": ({"kind": "text", "text": "hi"},),
+        };
+        hash<auto> config = {"contextId": "c7", "configuration": {"historyLength": 2}};
+        hash<auto> task = {"kind": "task", "id": "t7", "contextId": "c7", "status": {"state": "completed"}};
+        hash<auto> answer = {"kind": "message", "role": "agent", "messageId": "a7", "contextId": "c7"};
+        {
+            A2aStandInAgent agent("0.3");
+            on_exit agent.stop();
+            A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+            on_exit client.close();
+            assertEq(task, client.sendMessage(msg, config));
+            hash<auto> sent = {
+                "message": msg + {"kind": "message", "contextId": "c7"},
+                "configuration": {"historyLength": 2},
+            };
+            assertEq(sent, agent.takeCalls()[0].params);
+            # the type of a part that is given as "type" is sent as "kind", too
+            client.sendMessage(msg + {"parts": ({"type": "text", "text": "hi"},)});
+            assertEq(({"type": "text", "kind": "text", "text": "hi"},), agent.takeCalls()[0].params.message.parts);
+            # an answer without a task, and answers without "kind"
+            list<auto> parts = ({"kind": "text", "text": "hello"},);
+            agent.setResult(answer + {"parts": parts});
+            assertEq(answer + {"parts": parts}, client.sendMessage(msg));
+            agent.setResult(answer - "kind" + {"parts": parts});
+            assertEq(answer + {"parts": parts}, client.sendMessage(msg));
+            agent.setResult(task - "kind");
+            assertEq(task, client.sendMessage(msg));
+        }
+
+        A2aStandInAgent agent("1.0");
+        on_exit agent.stop();
+        A2aClient::A2aClient client("http://" + agent.host, {"detect_version": True});
+        on_exit client.close();
+        # version 1.0 has the task in "task"
+        assertEq(task, client.sendMessage(msg, config));
+        assertEq({
+            "message": {
+                "role": "ROLE_USER",
+                "messageId": "m7",
+                "contextId": "c7",
+                "parts": ({"text": "hi"},),
+            },
+            "configuration": {"historyLength": 2},
+        }, agent.takeCalls()[0].params);
+        # an agent that has no wrapper around the task
+        agent.setResult({"id": "t7", "contextId": "c7", "status": {"state": "TASK_STATE_COMPLETED"}});
+        assertEq(task, client.sendMessage(msg));
+        # an answer without a task
+        agent.setResult({"message": answer - "kind" + {"role": "ROLE_AGENT", "parts": ({"text": "hello"},)}});
+        assertEq(answer + {"parts": ({"type": "text", "text": "hello"},)}, client.sendMessage(msg));
     }
 
     #! Concurrent first calls of a client read the agent card once; a copy of a client reads it itself
