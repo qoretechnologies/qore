@@ -168,6 +168,8 @@ class BuiltinNoArgsSweepTest inherits QUnit::Test {
                 statements += stmt;
                 return stmt;
             },
+            # setError() takes values of every type and refuses a call without a description (qore#9945)
+            "Qore::Thread::Promise": object sub () { return new Promise(); },
             # objects of the reflection classes whose methods read extra arguments: their calls with no argument call
             # a builtin of the issue's shape, or one without parameters, with no argument
             "Qore::Reflection::Function": object sub () { return Function::forName("type"); },
