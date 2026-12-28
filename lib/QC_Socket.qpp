@@ -9219,6 +9219,9 @@ nothing Socket::setHttp3ConnectProtocolEnabled(bool enabled = True) [flags=NAMED
     This is designed for HTTP/2 multiplexing where the read operation stays on the I/O
     thread and CONNECT responses are submitted from handler threads.
 
+    If the client has closed or reset the stream already, the response is not sent and no exception is raised; data
+    sent on the stream afterwards raises an exception.
+
     @param stream_id the HTTP/2 stream ID from the CONNECT request
     @param status_code the HTTP status code to send (200 to accept, 4xx to reject); must be a final status
         (200 - 599): an informational (1xx) status raises \c HTTP2-ERROR (qoretechnologies/qore#7212)

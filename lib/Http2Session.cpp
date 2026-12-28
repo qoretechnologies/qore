@@ -4523,6 +4523,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
     set("response_send_results", response_send_results.size());
     set("pending_body_data", pending_body_data.size());
     set("pending_data_providers", pending_data_providers.size());
+    set("streamed_response_rules", streamed_response_rules.size());
     set("stream_input_streams", stream_input_streams_.size());
     set("answered_streams", answered_streams.size());
     set("bound_bodies", bound_bodies.size());
@@ -4752,6 +4753,12 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
     if (!stream->is_connect) {
         xsink->raiseException("HTTP2-ERROR", "stream %d is not a CONNECT request", stream_id);
         return -1;
+    }
+
+    // the client can have reset the stream while its handler made the answer; see submitResponseImpl()
+    if (!isStreamOpenLocked(stream_id)) {
+        printd(5, "submitConnectResponse() stream_id=%d closed before the response; not sent\n", stream_id);
+        return 0;
     }
 
     // Build response headers
