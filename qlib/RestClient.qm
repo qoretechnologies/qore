@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.46";
+    version = "2.47";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_47 RestClient v2.47
+    - @ref RestClient::RestClient::doRequestWithResponseLimit() "RestClient::doRequestWithResponseLimit()" makes the
+      request as @ref RestClient::RestClient::doRequest() "RestClient::doRequest()" does, also with the methods that a
+      subclass overrides: a request of @ref awsrestclientintro "AwsRestClient" with a response size limit was sent
+      without a signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+    - added @ref RestClient::RestClient::getActiveResponseLimit() "RestClient::getActiveResponseLimit()" for subclasses
+      that send requests themselves; it replaces the \a max_response_bytes argument of \c sendAndDecodeResponse()
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @section restclientv2_46 RestClient v2.46
     - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
@@ -1270,6 +1280,11 @@ thread_local *hash<auto> rest_other_origin_copy;
 
 # Per-thread stack of active explicit targets normalized for pre-encoded dispatch without mutating client state (#10013)
 thread_local *list<hash<auto>> rest_client_pre_encoded_target_stack;
+
+# Per-thread stack of the limits of response bodies given with RestClient::doRequestWithResponseLimit(): "obj": the
+# client, "limit": the maximum size, or no value while the client makes other requests than the limited one
+# (qoretechnologies/qore#10003)
+thread_local *list<hash<auto>> rest_client_response_limit_stack;
 
 #! Returns True when HTTPClient's default encoding would alter a target already normalized by encode_http_request_target()
 bool sub rest_target_needs_pre_encoded_send(RestClient::RestClient rc, string path) {
@@ -9444,7 +9459,15 @@ hash<auto> ans = rest.doRequest("DELETE", "/orders/1");
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        checkLogin(\info);
+        {
+            # the limit of doRequestWithResponseLimit() does not apply to a login
+            bool suspended = suspendResponseLimit();
+            # not with a method: the client can be deleted by then
+            on_exit if (suspended) {
+                pop rest_client_response_limit_stack;
+            }
+            checkLogin(\info);
+        }
         return doRequestIntern(m, path, body, \info, decode_errors, hdr);
     }
 
@@ -9456,10 +9479,14 @@ hash<auto> response = rest.doRequestWithResponseLimit("POST", "/v1/traces", trac
     8 * 1024 * 1024);
         @endcode
 
-        This method follows the same request preparation, authentication, redirect, validation, error decoding, and
-        response deserialization path as @ref RestClient::RestClient::doRequest() "doRequest()", but receives the
-        response incrementally into a bounded buffer. The limit is enforced after supported HTTP
-        \c Content-Encoding decoding and before REST response deserialization.
+        This method calls @ref RestClient::RestClient::doRequest() "doRequest()", so the request is prepared,
+        authenticated and signed, redirects are followed, and errors and the response are handled as there, also by
+        subclasses that override it or @ref sendAndDecodeResponse(), but the response is received incrementally into a
+        bounded buffer. The limit is enforced after supported HTTP \c Content-Encoding decoding and before REST
+        response deserialization. It does not apply to the responses of token and login requests that the client makes
+        for the request, nor to requests made by methods that prepare the request, such as @ref signRequest(). It
+        applies to each request that an override of @ref RestClient::RestClient::doRequest() "doRequest()" makes with
+        this client.
 
         @param m the HTTP method to be used; case is ignored
         @param path the URI path to add
@@ -9476,32 +9503,27 @@ hash<auto> response = rest.doRequestWithResponseLimit("POST", "/v1/traces", trac
         argument contains only the configured limit and, when available, the HTTP response code, and never contains
         response body data
 
-        @note Subclasses that override @ref RestClient::RestClient::doRequest() "doRequest()" must also override this
-        method when the bounded request must include behavior implemented only in that override. Normal RestClient
-        request hooks, including request preprocessing and signing, are still applied.
+        @note A subclass with an override of @ref sendAndDecodeResponse() that sends the request itself instead of
+        calling the method of this class must honor the limit given by @ref getActiveResponseLimit().
 
         @since %RestClient 2.6
+        @since %RestClient 2.47 the request is made with @ref RestClient::RestClient::doRequest() "doRequest()", also
+        where a subclass overrides it, and overrides of @ref sendAndDecodeResponse() are called
     */
     hash<auto> doRequestWithResponseLimit(string m, string path, auto body, int max_response_bytes,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
-        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
-        on_error {
-            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
-                return maskDiagnosticException(ex);
-            });
-            if (exists mex) {
-                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
-                set_masked_chain(mex.next);
-                rethrow mex.err, mex.desc, mex.arg;
-            }
-        }
         if (max_response_bytes <= 0) {
             throw "RESTCLIENT-ERROR", sprintf("max_response_bytes must be greater than zero; got %d",
                 max_response_bytes);
         }
-        checkLogin(\info);
-        return doRequestIntern(m, path, body, \info, decode_errors, hdr, NOTHING, NOTHING, NOTHING, NOTHING,
-            max_response_bytes);
+        # the limit is not an argument of the methods that make the request: an override without that argument would be
+        # another variant, which the call would pass by (qoretechnologies/qore#10003)
+        push rest_client_response_limit_stack, {
+            "obj": get_object_unique_hash(self),
+            "limit": max_response_bytes,
+        };
+        on_exit pop rest_client_response_limit_stack;
+        return doRequest(m, path, body, \info, decode_errors, hdr);
     }
 
     #! sends a signed HTTP request to the REST server and returns the response
@@ -9827,6 +9849,23 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private hash<auto> doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info,
             softbool decode_errors = True, *hash<auto> hdr, *string assume_content_type, *string shdr, *code signer,
             *bool no_auth_retry, *int max_response_bytes) {
+        # the argument has the limit if a subclass calls this method itself
+        if (max_response_bytes) {
+            push rest_client_response_limit_stack, {
+                "obj": get_object_unique_hash(self),
+                "limit": max_response_bytes,
+            };
+        }
+        on_exit if (max_response_bytes) {
+            pop rest_client_response_limit_stack;
+        }
+        # the limit of doRequestWithResponseLimit() does not apply to requests made by the methods that prepare this
+        # one
+        bool suspended = suspendResponseLimit();
+        # not with a method: the client can be deleted by then
+        on_exit if (suspended) {
+            pop rest_client_response_limit_stack;
+        }
         prepareMsg(m, path, \body, \hdr);
         on_exit if (exists body) {
             info += {
@@ -9847,8 +9886,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             rethrow mex.err, mex.desc, mex.arg;
         }
 
+        if (suspended) {
+            pop rest_client_response_limit_stack;
+            suspended = False;
+        }
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr, signer,
-            no_auth_retry, max_response_bytes);
+            no_auth_retry);
     }
 
     #! Prepares and processes message parameters for sending without sending the message
@@ -9925,6 +9968,41 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return top.encoded_path;
         }
         return NOTHING;
+    }
+
+    #! Returns the maximum size of the response body of the request being made, if it has one
+    /** The limit is that of a call to @ref doRequestWithResponseLimit() on this client in the current thread.
+
+        @ref sendAndDecodeResponse() of this class enforces it.  A subclass whose override of that method sends the
+        request itself calls this method and rejects a response body that is larger, after its content encoding is
+        decoded, with a \c REST-RESPONSE-BODY-TOO-LARGE exception.
+
+        @return the maximum size of the response body in bytes, or @ref NOTHING if the request has no limit of its own
+
+        @since %RestClient 2.47
+    */
+    final private *int getActiveResponseLimit() {
+        if (!rest_client_response_limit_stack) {
+            return NOTHING;
+        }
+        hash<auto> top = rest_client_response_limit_stack.last();
+        return top.obj == get_object_unique_hash(self) ? top.limit : NOTHING;
+    }
+
+    #! Suspends the limit of the response body of the request being made, if it has one
+    /** The other requests that the client makes in the thread have no limit until the caller removes the entry from
+        \c rest_client_response_limit_stack
+
+        @return @ref True if the limit was suspended, so there is an entry to remove
+    */
+    private:internal bool suspendResponseLimit() {
+        if (!exists getActiveResponseLimit()) {
+            return False;
+        }
+        push rest_client_response_limit_stack, {
+            "obj": get_object_unique_hash(self),
+        };
+        return True;
     }
 
     #! Returns True when sending \a path via a default @ref Qore::HTTPClient "HTTPClient" send overload would alter it
@@ -10739,6 +10817,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         token_request_gate.enter();
         int max_redirects = getMaxRedirects();
         setMaxRedirects(0);
+        suspendResponseLimitForToken();
         return max_redirects;
     }
 
@@ -10762,7 +10841,20 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         int max_redirects = getMaxRedirects();
         setMaxRedirects(0);
+        suspendResponseLimitForToken();
         return max_redirects;
+    }
+
+    #! The limit of doRequestWithResponseLimit() does not apply to the token requests of a thread
+    /** @ref exitTokenRequest() takes the entry away
+    */
+    private:internal suspendResponseLimitForToken() {
+        if (rest_client_response_limit_stack) {
+            push rest_client_response_limit_stack, {
+                "obj": get_object_unique_hash(self),
+                "token": True,
+            };
+        }
     }
 
     #! Leaves a token or credential request of the client: restores its redirect limit and releases the lock
@@ -10771,6 +10863,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private exitTokenRequest(int max_redirects) {
+        if (rest_client_response_limit_stack && rest_client_response_limit_stack.last().token) {
+            pop rest_client_response_limit_stack;
+        }
         setMaxRedirects(max_redirects);
         token_request_gate.exit();
     }
@@ -12428,7 +12523,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! sends the outgoing HTTP message and recodes the response to data
     private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
-            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+            *code signer, *bool no_auth_retry) {
+        # the limit applies to this request, not to the token requests and those of the methods called for it
+        *int max_response_bytes = getActiveResponseLimit();
+        bool suspended = suspendResponseLimit();
+        # not with a method: the client can be deleted by then
+        on_exit if (suspended) {
+            pop rest_client_response_limit_stack;
+        }
         # the header of a signature authenticates the request that it signs: its value is redacted in the diagnostics
         # of this request (qore#8748)
         hash<string, bool> sens = sensitive_headers;

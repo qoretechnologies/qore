@@ -225,7 +225,7 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        *hash<auto> call_opts = getActiveCallOptions();
+        *hash<auto> call_opts = getPendingCallOptions();
         return call_opts
             ? c.restDoRequestWithOptions(method, path, body, hdr, call_opts)
             : c.restDoRequest(method, path, body, hdr);

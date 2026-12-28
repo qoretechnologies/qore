@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.12
-%requires RestClient >= 2.44
+%requires RestClient >= 2.47
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.20";
+    version = "1.21";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -182,6 +182,12 @@ DataStreamClient client({
 client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @endcode
 
+    A request that is made with
+    @ref RestClient::RestClient::doRequestWithResponseLimit() "doRequestWithResponseLimit()" has a limit for all
+    messages of the response together, without their frames and compression.  A response that is not chunked is read
+    whole, up to the \c max_response_body_size option of the client, before the limit is checked, if its header does not
+    give the size of its body, or if it is a stream of messages, whose size includes their frames.
+
     The size of a decompressed message of a response is limited while it is decompressed, to
     @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize" (128 MiB), or to the maximum
     message size if it is larger; there is no limit if the maximum message size is 0.  A larger message raises
@@ -202,6 +208,11 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_21 DataStreamClient v1.21
+    - @ref RestClient::RestClient::doRequestWithResponseLimit() "doRequestWithResponseLimit()" also receives DataStream
+      and Connect responses, with its limit; previously the limit was ignored for such a response
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @subsection datastreamclient_v1_20 DataStreamClient v1.20
     - a streamed request replaces default headers regardless of letter case, including on a protocol retry
@@ -1527,6 +1538,51 @@ rest.setContentEncoding("gzip");
         };
     }
 
+    #! Returns the lower one of a size limit of the client, where 0 is no limit, and that of the request, if any
+    private:internal static int getLowerSizeLimit(int size, *int limit) {
+        return exists limit && (size <= 0 || limit < size) ? limit : size;
+    }
+
+    private:internal {
+        #! What a compressed message or the last record of a stream may have more than the limit of a response
+        /** The compression of a small message can make it larger, and the last record has no data, but the server's
+            error and its trailers: neither is part of the body that the limit is for
+        */
+        const FrameAllowance = 64 * 1024;
+    }
+
+    #! Returns the size that encoded data may have if the data itself may have the given size
+    /** Data that cannot be compressed grows by less than a hundredth with any of the supported encodings
+    */
+    private:internal static int getEncodedLimit(int limit) {
+        return limit < 0x4000000000000000 ? limit + (limit >> 6) + FrameAllowance : limit;
+    }
+
+    #! Returns @ref True if the header of a response gives a body that is larger than the given size
+    /** The size of a body with a content encoding is that of the encoded data: it is too large if it exceeds the limit
+        by more than an encoding adds to it.  The size of a stream of messages says nothing, as each message has a
+        header; the messages are checked when they arrive
+    */
+    private:internal static bool isBodyLargerThan(hash<auto> hdr, string method, int limit) {
+        hash<auto> fields = hdr.headers ?? hdr;
+        *string size = http_get_list_field(fields, "content-length");
+        int status = hdr.status_code ?? 0;
+        # not for a redirect or an authentication challenge, which can be followed by the response
+        return size.val() && method.upr() != "HEAD" && ((status >= 200 && status < 300) || status >= 400)
+            && status != 401 && status != 407
+            && !fields.hasKey(DataStreamContentType.lwr())
+            && (http_get_list_field(fields, "content-type") ?? "") !~ /^\s*application\/connect\+/i
+            && number(size) > ((http_get_list_field(fields, "content-encoding") ?? "identity").lwr() == "identity"
+                ? limit
+                : getEncodedLimit(limit));
+    }
+
+    #! Raises the error of a response body that exceeds the limit of its request
+    private:internal static nothing throwResponseLimitError(int limit) {
+        throw "REST-RESPONSE-BODY-TOO-LARGE",
+            sprintf("HTTP response body exceeds the configured maximum of %d bytes", limit);
+    }
+
     #! sends the outgoing HTTP message and recodes the response to data
     hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
@@ -1550,6 +1606,13 @@ rest.setContentEncoding("gzip");
             we have to intercept the chunked messages here to build the respose data and also capture the headers
             returned
         */
+        # the limit of doRequestWithResponseLimit(), which RestClient::sendAndDecodeResponse() enforces for its own
+        # requests (qoretechnologies/qore#10003)
+        *int limit = getActiveResponseLimit();
+        # the limits of a message and of decompressed data: the lower one of the client's own and that of the request
+        *int frame_limit = exists limit ? getEncodedLimit(limit) : NOTHING;
+        int max_message_size = getLowerSizeLimit(m_max_message_size, frame_limit);
+        int max_decoded_size = getLowerSizeLimit(getMaxDecodedSize(), limit);
         # received data
         auto rmd;
         # chunked response flag (determines if rmd is a list or not)
@@ -1577,13 +1640,24 @@ rest.setContentEncoding("gzip");
         string rs;
         # raw response
         data rrs;
+        # the size of the body received
+        int received = 0;
         on_exit info += {
             "response-body": rrs,
             "response-serialization": rs,
         };
         code body_callback = sub (auto b, string code) {
+            if (exists limit && (received += b.size()) > limit) {
+                throwResponseLimitError(limit);
+            }
             rrs += b;
             rs = code;
+        };
+        # if the exception is an error that the server reported in the body
+        bool remote;
+        code<nothing(auto)> noteRemote = sub (auto arg) {
+            remote = True;
+            RestDiagnostics::noteRemoteError(arg);
         };
         # Create both DataStream v1 and Connect receive callbacks; the adaptive wrapper below
         # delegates to the correct one based on the server's actual response Content-Type.
@@ -1591,9 +1665,9 @@ rest.setContentEncoding("gzip");
         # chunked-transfer trailers are not supported in HTTP/2 binary framing), so even when
         # the client sends DataStream v1 headers, the server may return Connect-framed responses.
         code ds_callback = ds_get_recv(recv_data_callback, eod_callback, body_callback, True,
-            \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+            noteRemote, max_decoded_size, limit ?? 0);
         code connect_callback = connect_get_recv(recv_data_callback, eod_callback, body_callback,
-            True, m_max_message_size, getMaxDecodedSize(), 0, True);
+            True, max_message_size, max_decoded_size, limit ?? 0, True);
         # flag to track whether protocol has been selected from response headers
         bool protocol_selected = False;
         # flag to track whether to use Connect for response parsing
@@ -1619,6 +1693,10 @@ rest.setContentEncoding("gzip");
                     if (ct && ct =~ /^application\/connect\+/) {
                         use_connect_recv = True;
                     }
+                }
+                # a body whose size is given is not used if it is too large
+                if (exists limit && isBodyLargerThan(h.hdr, m, limit)) {
+                    throwResponseLimitError(limit);
                 }
             }
             # Delegate to the appropriate protocol callback
@@ -1665,6 +1743,33 @@ rest.setContentEncoding("gzip");
             rethrow safe.err, safe.desc, safe.arg;
         }
 
+        bool receiving = True;
+        # the errors of the limits above are those of this request's limit where it is the lower one; the unread rest of
+        # the response is dropped with the connection
+        on_error {
+            if (exists limit && receiving && !remote && ($1.err == "REST-RESPONSE-BODY-TOO-LARGE"
+                    || $1.err == "DATASTREAM-RECORD-SIZE-ERROR"
+                    || ($1.err == "CONNECT-MESSAGE-SIZE-ERROR"
+                        && (m_max_message_size <= 0 || limit <= m_max_message_size))
+                    || ($1.err == "DECOMPRESSION-LIMIT-EXCEEDED" && max_decoded_size == limit))) {
+                # no part of the body is given in the information of the request
+                remove rrs;
+                try {
+                    HTTPClient::closeConnections();
+                } catch () {
+                    # the error of the limit is raised in any case
+                }
+                hash<auto> arg = {
+                    "max_response_bytes": limit,
+                };
+                if (exists rhdr.status_code) {
+                    arg.response_code = rhdr.status_code;
+                }
+                rethrow "REST-RESPONSE-BODY-TOO-LARGE",
+                    sprintf("HTTP response body exceeds the configured maximum of %d bytes", limit), arg;
+            }
+        }
+
         if (use_pre_encoded) {
             sendWithRecvCallback(recv_callback, body, m, send_path, hdr, getTimeout(), False, \info, True);
         } else {
@@ -1690,7 +1795,7 @@ rest.setContentEncoding("gzip");
                 ce = fields."content-encoding";
             }
             if (ce) {
-                rrs = ds_get_content_decode(ce, getMaxDecodedSize())(rrs, "utf8");
+                rrs = ds_get_content_decode(ce, max_decoded_size)(rrs, "utf8");
             }
             if (rmd.typeCode() == NT_STRING && ct) {
                 *hash<auto> ddc = DataStreamDeserializationSupport{ct};
@@ -1699,6 +1804,7 @@ rest.setContentEncoding("gzip");
                 }
             }
         }
+        receiving = False;
 
         if (send_aborted) {
             # the response headers can hold a URL with credentials, as in a Location header (qore#8885),
