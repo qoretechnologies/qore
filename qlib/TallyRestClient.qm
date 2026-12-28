@@ -85,6 +85,7 @@ printf("%Y\n", ans.body);
     @subsection TallyRestClientv1_1 TallyRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
+    - the help for the API key says that the API is available on all Tally plans
 
     @subsection TallyRestClientv1_0 TallyRestClient v1.0
     - initial release
@@ -221,7 +222,7 @@ public class TallyRestConnection inherits RestClient::RestConnection {
                         "2. Go to **Settings** → **API**\n"
                         "3. Click **Create API key**\n"
                         "4. Copy the key and paste it in the `apikey` field above\n\n"
-                        "**Note**: API access requires a Tally Pro or Business plan",
+                        "**Note**: The API is available on all Tally plans",
                 },
             ),
         });

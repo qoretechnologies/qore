@@ -25,6 +25,39 @@
 #! contains all public definitions in the TallyDataProvider module
 public namespace TallyDataProvider {
 #! Base class for Tally polling watch providers
+/** Tally's API gives a form's submissions with the time of each one, but does not state their order, nor whether a
+    partial submission keeps its ID and its time when it is completed.  Each poll therefore reads all submissions since
+    a time shortly before the newest one that is known, on as many pages as there are, and compares them with those
+    that were seen:
+    - submissions from before the start, which is the time of the first poll, are not reported.  If the first polls
+      fail, the first one that succeeds reports the submissions since the start.  This compares the clock of this host
+      with Tally's; if the provider is started again before a poll succeeded, the time of the first start is lost
+    - submissions that arrive while the provider is stopped are all reported when it is started again with its
+      checkpoint
+    - a partial submission is reported when it is completed; with \c include_partial, it is also reported when it is
+      first seen
+    - if a partial submission keeps its time when it is completed, this is seen for up to @ref PartialSubmissionWindow
+    - submissions of one poll are reported from the oldest to the newest one
+
+    @note While a partial submission is not completed, each poll reads all submissions since then again, for up to
+    @ref PartialSubmissionWindow, with one request for each @ref MaxPageSize of them.  Tally allows 100 requests a
+    minute for an API key, so use a longer polling interval for a form with thousands of submissions a week if Tally
+    saves its partial submissions.
+
+    @par Checkpoint
+    The checkpoint format is
+    @code{.py}
+{
+    "version": 2,
+    "since": <submissions up to this time are not read any more>,
+    "completed": <the times of the completed submissions since then by ID>,
+    "partial": <the times of the partial submissions since then by ID>,
+}
+    @endcode
+    It is stored after each submission that was reported, so no more than one is reported again after a failure.
+    A checkpoint of version 1, which has no times, is ignored: the first poll then only notes which submissions there
+    are.
+*/
 public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         DataProvider::AbstractWatchDataProviderBase {
     public {
@@ -36,6 +69,14 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "The ID of the form to watch for new submissions",
             },
+            "include_partial": <DataProviderOptionInfo>{
+                "display_name": "Include partial submissions",
+                "short_desc": "Also report submissions that are not completed",
+                "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
+                "desc": "If `True`, a partial submission is reported when it is first seen, and again when it is "
+                    "completed; if `False`, it is reported only when it is completed",
+                "default_value": False,
+            },
             "poll_interval": <DataProviderOptionInfo>{
                 "display_name": "Poll interval",
                 "short_desc": "Polling interval in seconds",
@@ -46,58 +87,81 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
             },
         };
 
-        #! Maximum number of seen IDs to track before pruning
-        const MaxSeenIds = 10000;
+        #! How long before the newest known submission each poll starts, for submissions that Tally lists late
+        const PollOverlap = 1h;
+
+        #! How long a partial submission is looked for until it is completed; also how far the first poll looks back
+        const PartialSubmissionWindow = 7D;
+
+        #! The most submissions that are remembered; if there are more, the oldest ones are not read any more
+        const MaxSeenSubmissions = 10000;
+
+        #! The fields of a submission, and of a response in it, that are dates in the event
+        const TimeFields = ("submittedAt", "createdAt", "updatedAt");
     }
 
     private {
         #! Form ID to watch
-        *string form_id;
+        string form_id;
 
-        #! Last seen submission ID for cursor-based pagination
-        *string last_submission_id;
+        #! If partial submissions are reported
+        bool include_partial;
 
-        #! Set of seen record IDs for deduplication
-        hash<string, bool> seen_ids;
+        #! The time of the first poll, also if it failed
+        *date first_attempt;
 
-        #! Flag to track first poll (seed cursor without firing events)
-        bool first_poll = True;
+        #! Submissions up to this time are not read any more; not set before the first poll that succeeds
+        *date since;
+
+        #! The times of the completed submissions after @ref since by ID
+        hash<string, date> completed = {};
+
+        #! The times of the partial submissions after @ref since by ID
+        hash<string, date> partial = {};
     }
 
     #! Creates the object from a RestClientIo client
     constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
             : TallyDataProviderBase(rest),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        *hash<auto> ctx = DataProviderDataContextHelper::getHash();
-        form_id = options.form_id ?? ctx.form_id ?? "";
+              AbstractWatchDataProviderBase(TallyWatchDataProviderBase::getPollInterval(options)) {
+        setWatchOptions(options);
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options)
             : TallyDataProviderBase(options),
-              AbstractWatchDataProviderBase(
-                  max(options.poll_interval ?? DefaultPollInterval, MinPollInterval)) {
-        *hash<auto> ctx = DataProviderDataContextHelper::getHash();
-        form_id = options.form_id ?? ctx.form_id ?? "";
+              AbstractWatchDataProviderBase(TallyWatchDataProviderBase::getPollInterval(options)) {
+        setWatchOptions(options);
     }
 
-    #! Polls for new submissions
-    #! Tally returns submissions newest-first with no monotonic position to checkpoint against
-    /** Submissions are deduplicated by ID rather than ordered, so no ordering guarantee can be
-        offered. This provider is a documented exemption from the shared ordered template
-        (@ref DataProvider::AbstractOrderedWatchDataProvider) because the API exposes no comparable
-        per-submission position; its cursor is nonetheless durable.
+    #! Returns the polling interval in seconds from the options or from the options of the action
+    private static int getPollInterval(*hash<auto> options) {
+        *softint interval = options.poll_interval ?? DataProviderDataContextHelper::getHash().poll_interval;
+        return max(interval ?? DefaultPollInterval, MinPollInterval);
+    }
+
+    #! Sets the form and the kinds of submissions from the options or from the options of the action
+    private setWatchOptions(*hash<auto> options) {
+        *hash<auto> ctx = DataProviderDataContextHelper::getHash();
+        form_id = options.form_id ?? ctx.form_id ?? "";
+        include_partial = options.include_partial ?? ctx.include_partial ?? False;
+    }
+
+    #! The order in which Tally lists submissions is not documented
+    /** Submissions are compared by ID and time, so no ordering guarantee can be offered beyond a single poll.  This
+        provider is a documented exemption from the shared ordered template
+        (@ref DataProvider::AbstractOrderedWatchDataProvider), because a partial submission can be completed after
+        newer ones were reported; its cursor is nonetheless durable.
     */
     string getSourceOrdering() {
         return WSO_UNORDERED;
     }
 
-    #! Restores the submission cursor
     #! Returns the configuration that defines which submission stream this provider follows
     /** The form is the stream: submissions are scoped to it, so a different form is a different
         stream and its cursor cannot carry over.  The poll interval is excluded: it changes how
-        often the same form is polled, not which submissions it covers.
+        often the same form is polled, not which submissions it covers.  Partial submissions are part of the
+        checkpoint whether they are reported or not, so \c include_partial is excluded too.
 
         @since TallyDataProvider 1.0
     */
@@ -107,100 +171,226 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
         };
     }
 
+    #! Restores the times and IDs of the submissions that were seen
     private restoreCheckpoint(hash<auto> checkpoint) {
-        if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
-                || checkpoint.seen_ids.typeCode() != NT_LIST) {
-            throw "WATCH-CHECKPOINT-ERROR", "invalid Tally watch checkpoint; expecting version 1 and a seen_ids "
-                "list";
+        # version 1 has the IDs of submissions, but not their times: polling starts as without a checkpoint
+        if (checkpoint.version === 1) {
+            return;
         }
-        hash<string, bool> restored = {};
-        foreach auto id in (checkpoint.seen_ids) {
-            if (id.typeCode() != NT_STRING || !id.val()) {
-                throw "WATCH-CHECKPOINT-ERROR", "invalid Tally watch checkpoint; submission IDs must be non-empty "
-                    "strings";
+        if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 2) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("invalid Tally watch checkpoint; expecting version 2, got %y",
+                checkpoint.version);
+        }
+        if (!TallyWatchDataProviderBase::isTime(checkpoint.since)) {
+            throw "WATCH-CHECKPOINT-ERROR", "invalid Tally watch checkpoint; expecting an absolute date in \"since\"";
+        }
+        hash<string, date> restored_completed = TallyWatchDataProviderBase::restoreTimes(checkpoint, "completed");
+        partial = TallyWatchDataProviderBase::restoreTimes(checkpoint, "partial");
+        completed = restored_completed;
+        since = checkpoint.since;
+    }
+
+    #! Returns the times by submission ID under the given key of a checkpoint
+    private static hash<string, date> restoreTimes(hash<auto> checkpoint, string key) {
+        auto times = checkpoint{key};
+        if (exists times && times.typeCode() != NT_HASH) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("invalid Tally watch checkpoint; expecting a hash in %y", key);
+        }
+        hash<string, date> rv = {};
+        foreach hash<auto> i in (times.pairIterator()) {
+            if (!TallyWatchDataProviderBase::isTime(i.value)) {
+                throw "WATCH-CHECKPOINT-ERROR", sprintf("invalid Tally watch checkpoint; expecting absolute dates in "
+                    "%y", key);
             }
-            restored{id} = True;
+            rv{i.key} = i.value;
         }
-        last_submission_id = checkpoint.last_submission_id;
-        seen_ids = restored;
-        # a restored cursor means the baseline has already been established
-        first_poll = False;
+        return rv;
     }
 
-    #! Durably advances the submission cursor
-    private commitCheckpoint(*string submission_id, hash<string, bool> delivered) {
+    #! Returns @ref True if the value is a point in time
+    private static bool isTime(auto value) {
+        return value.typeCode() == NT_DATE && value.absolute();
+    }
+
+    #! Durably stores which submissions were seen, and then remembers them
+    private commitCheckpoint(date since, hash<string, date> completed, hash<string, date> partial) {
         persistCheckpoint({
-            "version": 1,
-            "last_submission_id": submission_id,
-            "seen_ids": keys delivered,
+            "version": 2,
+            "since": since,
+            "completed": completed,
+            "partial": partial,
         });
-        last_submission_id = submission_id;
-        seen_ids = delivered;
+        self.since = since;
+        self.completed = completed;
+        self.partial = partial;
     }
 
-    #! Polls once, advancing the cursor only after every new submission has been delivered
-    /** @note Advancing the cursor after a partial sweep would mark submissions as seen that were
-        never delivered, so the cursor moves only once the whole sweep has succeeded.
+    #! Reports the submissions that are new, and the partial submissions that were completed, since the last poll
+    /** @note A submission counts as seen only after it has been reported successfully.  The first poll that succeeds
+        only notes which submissions there are from before the start.
     */
     private pollOnce() {
         if (!form_id) {
             LoggerWrapper::error("Cannot poll for submissions: form_id not set");
             return;
         }
-        try {
-            list<hash<auto>> records = fetchRecords();
-            hash<string, bool> delivered = seen_ids;
-            if (first_poll) {
-                # on first poll, seed the cursor and seen IDs without firing events
-                foreach hash<auto> record in (records) {
-                    delivered{record.id ?? ""} = True;
-                }
-                commitCheckpoint(records.size() ? records.last().id : last_submission_id, delivered);
-                first_poll = False;
+        date now = now_us();
+        if (!exists first_attempt) {
+            first_attempt = now;
+        }
+        bool first_poll = !exists since;
+        date start = since ?? (first_attempt - PartialSubmissionWindow);
+        list<hash<auto>> submissions = fetchSubmissions(start);
+
+        hash<string, date> new_completed = completed;
+        hash<string, date> new_partial = partial;
+        foreach hash<auto> i in (submissions) {
+            if (isStopping()) {
                 return;
             }
-            foreach hash<auto> record in (records) {
-                if (isStopping()) {
-                    # the cursor stays where it is, so the remaining submissions are swept again
-                    return;
-                }
-                string record_id = record.id ?? "";
-                if (delivered{record_id}) {
-                    continue;
-                }
-                notifyObservers(getEventName(), record);
-                delivered{record_id} = True;
+            string id = i.submission.id;
+            bool is_completed = i.submission.isCompleted ?? True;
+            if (exists new_completed{id} || (!is_completed && exists new_partial{id})) {
+                continue;
             }
-            # prune the delivered set if too large
-            if (delivered.size() > MaxSeenIds) {
-                delivered = {};
+            if (is_completed) {
+                new_completed{id} = i.time;
+                remove new_partial{id};
+            } else {
+                new_partial{id} = i.time;
             }
-            commitCheckpoint(records.size() ? records.last().id : last_submission_id, delivered);
-        } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Error polling for %s events: %s", getEventName(),
-                log_get_masked_exception_summary(ex));
+            if ((!first_poll || i.time > first_attempt) && (is_completed || include_partial)) {
+                notifyObservers(getEventName(), TallyWatchDataProviderBase::getEventData(i.submission));
+                commitCheckpoint(start, new_completed, new_partial);
+            }
+        }
+        # the list is not complete if polling was stopped while it was read
+        if (!isStopping()) {
+            finishPoll(now, start, new_completed, new_partial);
         }
     }
 
-    #! Fetches new submissions using cursor-based pagination
-    private list<hash<auto>> fetchRecords() {
-        string path = "forms/" + form_id + "/submissions?limit=" + MaxPageSize;
-        if (last_submission_id) {
-            path += "&afterId=" + encode_url(last_submission_id, True);
+    #! Moves the start of the next poll forward, and forgets the submissions before it
+    /** @param now the time when the poll started
+        @param start the start of this poll
+        @param completed the completed submissions that were seen
+        @param partial the partial submissions that were seen
+    */
+    private finishPoll(date now, date start, hash<string, date> completed, hash<string, date> partial) {
+        list<auto> times = sort_descending(completed.values() + partial.values());
+        date next = start;
+        if (times) {
+            # a time in the future must not hide the submissions until then
+            next = min(times[0], now) - PollOverlap;
+            # the next poll must find the partial submissions again that may still be completed
+            foreach date time in (partial.values()) {
+                if (time > now - PartialSubmissionWindow && time <= next) {
+                    next = time - 1us;
+                }
+            }
+            next = max(next, start);
+            if (times.size() > MaxSeenSubmissions) {
+                next = max(next, times[MaxSeenSubmissions]);
+            }
         }
-        hash<auto> response = doRestCommand("GET", path);
-        return response.body.submissions ?? ();
+        completed = TallyWatchDataProviderBase::getTimesAfter(next, completed);
+        partial = TallyWatchDataProviderBase::getTimesAfter(next, partial);
+        if (next != since || completed != self.completed || partial != self.partial) {
+            commitCheckpoint(next, completed, partial);
+        }
+    }
+
+    #! Returns the submissions after the given time
+    private static hash<string, date> getTimesAfter(date start, hash<string, date> times) {
+        hash<string, date> rv = {};
+        map rv{$1.key} = $1.value, times.pairIterator(), $1.value > start;
+        return rv;
+    }
+
+    #! Returns all submissions after the given time from the oldest to the newest one
+    /** @param start the time; submissions at exactly this time are not returned
+
+        @return a list of hashes with the keys \c time and \c submission
+    */
+    private list<hash<auto>> fetchSubmissions(date start) {
+        string path = sprintf("forms/%s/submissions?filter=all&limit=%d&startDate=%s&page=", form_id, MaxPageSize,
+            encode_url(TallyWatchDataProviderBase::formatTime(start), True));
+        # by ID, as a submission that arrives meanwhile can move others to the next page
+        hash<string, hash<auto>> found = {};
+        int page = 0;
+        while (True) {
+            hash<auto> response = doRestCommand("GET", path + ++page);
+            *list<auto> submissions = response.body.submissions;
+            foreach hash<auto> submission in (submissions) {
+                *date time = TallyWatchDataProviderBase::getTime(submission.submittedAt);
+                # a submission without an ID or a time cannot be compared with others; Tally documents both as given
+                if (submission.id && exists time && time > start) {
+                    found{submission.id} = {"time": time, "submission": submission};
+                }
+            }
+            if (!submissions || !response.body.hasMore || isStopping()) {
+                break;
+            }
+        }
+        return sort(found.values(), int sub (hash<auto> a, hash<auto> b) {
+            return a.time <=> b.time;
+        });
+    }
+
+    #! Returns the given time in UTC in the ISO 8601 form with "Z", which every reader of this standard takes
+    private static string formatTime(date time) {
+        return gmtime(time).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z";
+    }
+
+    #! Returns the point in time that Tally gives as a string, if it is one
+    private static *date getTime(auto value) {
+        if (value.typeCode() == NT_STRING && value.val()) {
+            try {
+                value = date(value);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+        }
+        return TallyWatchDataProviderBase::isTime(value) ? value : NOTHING;
+    }
+
+    #! Returns a submission with dates where the type of the event has them
+    private static hash<auto> getEventData(hash<auto> submission) {
+        hash<auto> rv = TallyWatchDataProviderBase::convertTimes(submission);
+        if (rv.responses.typeCode() == NT_LIST) {
+            rv.responses = map $1.typeCode() == NT_HASH ? TallyWatchDataProviderBase::convertTimes($1) : $1,
+                rv.responses;
+        }
+        return rv;
+    }
+
+    #! Returns a submission, or a response in it, with its times as dates
+    private static hash<auto> convertTimes(hash<auto> record) {
+        hash<auto> rv = {} + record;
+        foreach string field in (TimeFields) {
+            *date time = TallyWatchDataProviderBase::getTime(record{field});
+            if (exists time) {
+                rv{field} = time;
+            }
+        }
+        return rv;
+    }
+
+    #! Logs an error of a poll
+    private logPollError(hash<ExceptionInfo> ex) {
+        LoggerWrapper::error("Error polling for %s events: %s", getEventName(), log_get_masked_exception_summary(ex));
     }
 
     #! Returns example event data
     private auto getExampleEventDataImpl(string event_id) {
         try {
             # the example data is requested once, without retries
-            list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
-                return fetchRecords();
+            *hash<auto> record = DataProviderRetryUtil::runWithoutRetries(*hash<auto> sub () {
+                return doRestCommand("GET", "forms/" + form_id
+                    + "/submissions?filter=completed&limit=1").body.submissions[0];
             });
-            if (records) {
-                return records[0];
+            if (record) {
+                return TallyWatchDataProviderBase::getEventData(record);
             }
         } catch () {
         }

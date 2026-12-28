@@ -2560,8 +2560,8 @@
           "message": "Спрацьовувати, коли отримано нове надсилання форми"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "Спрацьовує, коли отримано нове надсилання для вказаної форми"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "Спрацьовує, коли отримано нове надсилання для вказаної форми. Про надсилання, зроблені до першого запуску тригера, не повідомляється; про ті, що надходять, поки його зупинено, повідомляється після повторного запуску. Про часткове надсилання повідомляється, коли його завершено."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "ID форми для відстеження нових надсилань"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "Включати часткові надсилання"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "Спрацьовувати також для незавершених надсилань"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "Якщо `True`, тригер спрацьовує також, коли часткове надсилання з’являється вперше, і знову, коли його завершено. Tally зберігає часткові надсилання лише для форм, де це ввімкнено."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

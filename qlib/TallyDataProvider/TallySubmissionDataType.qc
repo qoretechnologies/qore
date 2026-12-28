@@ -64,6 +64,27 @@ public class TallySubmissionDataType inherits HashDataType {
                 "desc": "Timestamp when the submission was last updated",
                 "type": AbstractDataProviderTypeMap."*date",
             },
+            "locale": {
+                "display_name": "Locale",
+                "short_desc": "Language the form was filled in",
+                "desc": "The code of the language in which the respondent filled in the form, such as `nl` or "
+                    "`pt-BR`; no value if it is not known, for example for forms without translations",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "previewUrl": {
+                "display_name": "Preview URL",
+                "short_desc": "Address to view the submission in a browser",
+                "desc": "The signed URL to view the submission in a browser. It has an access token that does not "
+                    "expire: anyone holding it can read the submission.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "pdfUrl": {
+                "display_name": "PDF URL",
+                "short_desc": "Address to download the submission as a PDF",
+                "desc": "The signed URL to download the submission as a PDF. It has an access token that does not "
+                    "expire: anyone holding it can read the submission.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
             "responses": {
                 "display_name": "Responses",
                 "short_desc": "List of question responses",
