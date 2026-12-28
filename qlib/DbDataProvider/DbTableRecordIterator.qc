@@ -56,8 +56,7 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
         on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !release_transaction);
         sqlite_fields = DbTableReadHelper::sqliteFields(table, search_options);
         if (residual) {
-            sqlite_condition = AbstractDataProvider::prepareExpression(sqlite_fields
-                ? DbTableReadHelper::sqlitePredicate(residual, sqlite_fields) : residual);
+            sqlite_condition = AbstractDataProvider::prepareExpression(residual);
         }
     }
 
