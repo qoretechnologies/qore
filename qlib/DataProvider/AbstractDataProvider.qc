@@ -6868,6 +6868,25 @@ if (provider.supportsRequestObservation()) {
         \c condition: code that takes the same arguments as \c impl and returns @ref True, @ref False or
         @ref nothing "NOTHING" for unknown (see evalGenericCondition()); \c impl then returns @ref False for unknown
 
+        The code gets the record, the expression and the template context.  It evaluates an argument at most once with
+        <tt>AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[n], template_context)</tt>, with the
+        template context as it was given.  In a condition, the result is @ref nothing "NOTHING" for a field that the
+        record does not have; @ref nothing "NOTHING" and @ref null are missing values.  The result is data: it is not
+        evaluated again, also if it looks like an expression.
+
+        An implementation that an application has for an operator of this module, or for its definition under another
+        name, follows the rules of evalGenericCondition() for missing values without code of its own.  Under another
+        name, all arguments are evaluated and the result is unknown if one is missing, except for an option of a text
+        operator (for \c contains-any, only one that is written without a value); otherwise the registered code
+        decides, as its meaning can be another one.  With \c condition,
+        another name has only the rules of that code.  A default value in the definition of an
+        argument is for an argument that is left out: one that is written and has no value is missing.
+
+        In a condition, the code gets an option without a value, such as the separators of \c format_number or the last
+        argument of \c starts-with, as @ref nothing "NOTHING", also if it is @ref null.  The code of the ternary
+        operator gets its first argument as @ref True or @ref False, and @ref False if the condition is unknown; it
+        evaluates the other two arguments itself.
+
         @throw DATA-PROVIDER-EXPRESSION-ERROR \a impl has no @ref DataProviderExpressionInfo hash under \c exp named
         \a name, no code under \c impl, or a value that is not code under \c condition
         @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code, or the
@@ -6892,6 +6911,11 @@ if (provider.supportsRequestObservation()) {
         if (exists impl.condition && !(impl.condition instanceof code)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has a value that is "
                 "not code under \"condition\"", name);
+        }
+        # one that replaces a function of this module, such as make_json, needs the same values in a condition
+        *hash<auto> own = extra_expression_implementations{name};
+        if (own.value_args && !impl.condition && !impl.hasKey("value_args")) {
+            impl = dp_replace_implementation(own, impl, False);
         }
         extra_expression_implementations{name} = impl;
     }
@@ -7000,21 +7024,30 @@ if (provider.supportsRequestObservation()) {
             *hash<auto> template_context) {
         hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(exp);
         # in a condition, a function or an operator without a value that it needs has no result
-        if (template_context{DpConditionKey} && (expinfo.value_args || expinfo.has_source)) {
-            *list<auto> args = dp_eval_value_args(rec, exp, expinfo.value_args, template_context);
+        if (template_context{DpConditionKey}
+            && (expinfo.value_args || expinfo.has_source || expinfo.option_args || expinfo.ternary)) {
+            *hash<auto> fields;
+            *list<auto> args = dp_eval_value_args(expinfo, rec, exp, template_context, \fields);
             if (!exists args) {
                 return;
             }
-            exp = <DataProviderExpression>{"exp": exp.exp, "args": args};
+            return AbstractDataProvider::getExpressionResult(expinfo, fields ? dp_add_fields(rec, fields) : rec,
+                <DataProviderExpression>{"exp": exp.exp, "args": args}, template_context);
         }
+        return AbstractDataProvider::getExpressionResult(expinfo, rec, exp, template_context);
+    }
+
+    #! Calls the implementation of an expression and returns its result with the type of the expression
+    private static auto getExpressionResult(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp,
+            *hash<auto> template_context) {
         # an error that evaluating the expression raises keeps its own description; only a result that the return
         # type does not accept is an error in the return value type
-        auto rv = expinfo.impl(rec, exp, template_context);
+        auto rv = expinfo.custom ? (dp_eval_replaced(expinfo, rec, exp, template_context) ?? False)
+            : expinfo.impl(rec, exp, template_context);
         try {
             return expinfo.exp.return_type.acceptsValue(rv);
         } catch (hash<ExceptionInfo> ex) {
-            rethrow ex.err, sprintf("error in return value type %y for %y expression: %s",
-                expinfo.exp.return_type.getName(), expinfo.exp.name, ex.desc), ex.arg;
+            rethrow ex.err, dp_result_type_error(expinfo.exp, ex.desc), ex.arg;
         }
     }
 
@@ -7027,6 +7060,9 @@ if (provider.supportsRequestObservation()) {
         if (!DataProvider::AbstractDataProvider::isEncodingInvalid(exp.exp)) {
             if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
                 expinfo = custom_map{exp.exp};
+                if (expinfo) {
+                    return AbstractDataProvider::getCustomImplementation(exp.exp, expinfo);
+                }
             }
             if (!expinfo) {
                 expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
@@ -7044,6 +7080,27 @@ if (provider.supportsRequestObservation()) {
                     + (extra_expression_implementations ? keys extra_expression_implementations : ()));
         }
         return expinfo;
+    }
+
+    #! Returns an implementation of the application with the rules of this module for missing values
+    /** They apply to an operator of this module that the application replaces, by its name or an alias, and to one
+        whose definition it registers under a name of its own, as long as this takes the same number of arguments and
+        says nothing about unknown results itself.
+    */
+    private static hash<auto> getCustomImplementation(string name, hash<auto> custom) {
+        *string alias = OperatorAliasMap{name};
+        *hash<auto> own = AbstractDataProvider::GenericExpressionImplementations{name}
+            ?? AbstractDataProvider::GenericExpressionImplementations{alias}
+            ?? extra_expression_implementations{name} ?? extra_expression_implementations{alias};
+        if (own) {
+            return dp_replace_implementation(own, custom, False);
+        }
+        own = AbstractDataProvider::GenericExpressionImplementations{custom."exp".name};
+        # an operator with a source can take its arguments in another order under another name
+        return own && !own.has_source && !custom.condition && !custom.hasKey("value_args")
+            && own."exp".args.size() == custom."exp".args.size()
+            ? dp_replace_implementation(own, custom, True)
+            : custom;
     }
 
     #! Returns @ref True if the expression is a condition whose result can be unknown
@@ -7064,6 +7121,8 @@ if (provider.supportsRequestObservation()) {
         - a comparison with a missing value is unknown, also of two missing values
         - "no value" that is written in the condition for \c == or \c != (<tt>\@n == null</tt>) asks if the other value
           is missing, so its result is never unknown; a template reference without a value does the same
+        - \c === and \c !== have the rules of \c == and \c != and compare the type as well: @ref nothing and @ref null
+          have different types, so <tt>\@n == null</tt> is the form that finds both
         - \c ! of unknown is unknown
         - \c && evaluates its arguments from left to right until one is false; if none is false and one is unknown, the
           result is unknown
@@ -7082,6 +7141,12 @@ if (provider.supportsRequestObservation()) {
         record does not have.  An expression that is registered with the key \c condition (see
         registerExpressionImplementation()) is evaluated with that code; without it, the value of the expression is
         taken, and only a missing value is unknown.
+
+        An application can register its own code for an operator of this module.  In a condition, the rules above
+        apply to it as well: \c !, \c && and \c || are always evaluated by this module, and the other
+        operators that give a condition get their arguments as values that are already evaluated.  The registered
+        code is not called if a missing value is involved or if the value of a range is less than its lower bound.
+        See registerExpressionImplementation() for the code of such an operator.
 
         @throw INVALID-OPERATION an operator is not known, or \a cond is a hash that is not one of the types above, such
         as a where hash
@@ -7115,7 +7180,7 @@ if (provider.supportsRequestObservation()) {
         if (cond instanceof hash<DataProviderExpression>) {
             hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(cond);
             if (expinfo.condition) {
-                return expinfo.condition(rec, cond, tc);
+                return expinfo.custom ? dp_cond_replaced(expinfo, rec, cond, tc) : expinfo.condition(rec, cond, tc);
             }
             # a condition that is given as a value stays a condition
             if (cond.exp == DP_EXPR_VALUE && cond.args.size() == 1

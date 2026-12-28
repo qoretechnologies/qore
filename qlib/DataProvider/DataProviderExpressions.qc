@@ -628,6 +628,14 @@ bool sub dp_asks_for_missing(auto arg, auto value) {
     return dp_is_missing(arg) || arg instanceof hash<DataProviderTemplateReference>;
 }
 
+#! Returns True if an argument of a condition is @ref nothing or @ref null as written
+bool sub dp_is_written_missing(auto arg) {
+    while (arg instanceof hash<DataProviderExpression> && arg.exp == DP_EXPR_VALUE && arg.args.size() == 1) {
+        arg = arg.args[0];
+    }
+    return dp_is_missing(arg);
+}
+
 #! The key of the evaluation context that is set while a condition is evaluated; template callbacks do not get it
 /** The value is @ref DpConditionRecord if a key that is not in the record is a missing value in the condition, and
     @ref DpConditionValue otherwise
@@ -667,10 +675,14 @@ const DpSourceOps = {
     DP_OP_TAKEUNTIL: True,
 };
 
+#! The arithmetic operators: in a condition, they have no result without all of their operands
+const DpArithmeticOps = {DP_OP_PLUS: True, DP_OP_MINUS: True, DP_OP_MULT: True, DP_OP_DIV: True};
+
 #! The other arguments that must have a value: in a condition, what is converted or measured is not 0 or empty text
 const DpValueArgPositions = {
     DP_OP_TO_DATE: (0,), DP_OP_TO_INT: (0,), DP_OP_TO_FLOAT: (0,), DP_OP_TO_NUMBER: (0,), DP_OP_TO_STRING: (0,),
-    DP_OP_TO_BOOL: (0,), DP_OP_LENGTH: (0,), DP_OP_SIZE: (0,), DP_OP_FIND_IN: (0, 2),
+    DP_OP_TO_BOOL: (0,), DP_OP_LENGTH: (0,), DP_OP_SIZE: (0,), DP_OP_FIND_IN: (0, 2), DP_FUNC_FORMAT_NUMBER: (0,),
+    DP_FUNC_MAKE_JSON: (0,), DP_FUNC_MAKE_XML: (0,), DP_FUNC_MAKE_YAML: (0,),
 };
 
 #! The types of the arguments that must have a value; a missing condition is not true, and other types take no value
@@ -686,23 +698,42 @@ list<int> sub dp_get_value_args(hash<DataProviderExpressionInfo> info) {
         DpValueArgTypes{$1.type.getName()} || inlist($#, DpValueArgPositions{info.name} ?? ());
 }
 
+#! Returns the positions of the arguments that can be left out or have no value: they have a default
+list<int> sub dp_get_option_args(hash<DataProviderExpressionInfo> info) {
+    list<int> needed = dp_get_value_args(info);
+    return map $#, info.args, !inlist($#, needed) && (($1.type.hasType() && !$1.type.isMandatory())
+        || exists info.arg_info[$#].default_value);
+}
+
 #! Adds the positions of the arguments that need a value to each implementation that is not one of a condition
 hash<auto> sub dp_add_value_args(hash<auto> impls) {
     return map {$1.key: $1.value + ($1.value.condition ? {} : (DpSourceOps{$1.key}
-        ? {"has_source": True} : {"value_args": dp_get_value_args($1.value.exp)}))}, impls.pairIterator();
+        ? {"has_source": True}
+        : {"value_args": dp_get_value_args($1.value.exp), "options": dp_get_option_args($1.value.exp)}))},
+        impls.pairIterator();
 }
 
 #! Evaluates the arguments that an expression in a condition cannot be evaluated without
-/** @param positions the positions of the arguments; without them, the operator has a source
+/** @param expinfo the implementation of the expression, with \c value_args or \c has_source, and for one of the
+    application also with \c option_args or \c ternary; see dp_replace_implementation()
+    @param fields the fields that the record needs for the arguments; see dp_add_literal()
 
     @return the arguments with the values that were evaluated, or @ref nothing if one of them is missing
 */
-*list<auto> sub dp_eval_value_args(hash<auto> rec, hash<DataProviderExpression> exp, *list<int> positions,
-        *hash<auto> tc) {
+*list<auto> sub dp_eval_value_args(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp,
+        *hash<auto> tc, reference<*hash<auto>> fields) {
     # the list of the arguments can be declared for expressions only
     list<auto> args = ();
     map (push args, $1), exp.args;
-    foreach int i in (positions ?? (map $#, args, !DpqlParser::isItemScopedArg(exp, $#))) {
+    if (expinfo.ternary) {
+        # only the condition is evaluated here; one that is unknown takes the last value, as in this module's own code
+        if (args) {
+            args[0] = AbstractDataProvider::evalConditionPart(rec, args[0], tc) ?? False;
+        }
+        return args;
+    }
+    foreach int i in (expinfo.has_source ? (map $#, args, !DpqlParser::isItemScopedArg(exp, $#))
+        : expinfo.value_args) {
         if (i >= args.size()) {
             break;
         }
@@ -710,13 +741,26 @@ hash<auto> sub dp_add_value_args(hash<auto> impls) {
         if (dp_is_missing(value)) {
             return;
         }
-        # data that looks like an expression is not evaluated as one
-        if (!(value instanceof hash<DataProviderExpression>) && !(value instanceof hash<DataProviderFieldReference>)
-            && !(value instanceof hash<DataProviderTemplateReference>)) {
-            args[i] = value;
+        args[i] = dp_add_literal(value, i, \fields);
+    }
+    foreach int i in (expinfo.option_args) {
+        if (i >= args.size()) {
+            break;
+        }
+        if (!DpqlParser::isItemScopedArg(exp, i)) {
+            args[i] = dp_get_option(dp_eval_arg(rec, exp, i, tc), i, \fields);
         }
     }
     return args;
+}
+
+#! Returns an argument for an option that is already evaluated: one that is missing is always @ref nothing "NOTHING"
+/** @param value the value of the option
+    @param index the position of the argument
+    @param fields the field is added here; see dp_add_literal()
+*/
+auto sub dp_get_option(auto value, int index, reference<*hash<auto>> fields) {
+    return dp_is_missing(value) ? NOTHING : dp_add_literal(value, index, \fields);
 }
 
 #! Evaluates an argument of a condition: a condition that is compared can be unknown
@@ -744,6 +788,19 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
     auto arg1 = dp_eval_arg3(rec, exp, 1, tc);
     return dp_eq3(arg0, arg1, dp_asks_for_missing(exp.args[0], arg0) || dp_asks_for_missing(exp.args[1], arg1));
+}
+
+#! Evaluates "===" as a condition: values of different types are not equal
+/** As with "==", "no value" that is written asks for one; @ref nothing and @ref null have different types
+*/
+*bool sub dp_cond_absolute_eq(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
+    auto arg1 = dp_eval_arg3(rec, exp, 1, tc);
+    if ((dp_is_missing(arg0) || dp_is_missing(arg1)) && !dp_asks_for_missing(exp.args[0], arg0)
+        && !dp_asks_for_missing(exp.args[1], arg1)) {
+        return;
+    }
+    return arg0 === arg1;
 }
 
 #! Evaluates "<", "<=", ">" or ">=" as a condition
@@ -788,15 +845,17 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     # the list of the arguments can be declared for expressions only
     list<auto> args = map $1, exp.args;
     list<auto> values = ();
+    *hash<auto> fields;
     foreach int i in (0, 1) {
         auto value = dp_eval_arg3(rec, exp, i, tc);
         if (dp_is_missing(value)) {
             return;
         }
         # a hash is no text; the comparison raises its own error for it
-        push values, value.typeCode() == NT_HASH ? args[i] : value;
+        push values, dp_add_literal(value, i, \fields);
     }
-    return impl(rec, <DataProviderExpression>{"exp": exp.exp, "args": values + args[2..]}, dp_condition_context(tc));
+    return impl(fields ? dp_add_fields(rec, fields) : rec,
+        <DataProviderExpression>{"exp": exp.exp, "args": values + args[2..]}, dp_condition_context(tc));
 }
 
 #! Returns if the list in the first argument has one of the values, or @ref nothing "NOTHING" if that is unknown
@@ -824,6 +883,158 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
         }
     }
     return unknown ? NOTHING : False;
+}
+
+#! How the arguments of a condition that an application replaces are checked for missing values
+/** \c "logic": the module's own code is always used; \c "range": the lower bound can decide; \c "text": the first two
+    arguments must have a value; \c "list": an element of a list can be missing too; any other condition is a
+    comparison of two values
+*/
+const DpReplacedConditions = {
+    DP_OP_AND: "logic", DP_OP_OR: "logic", DP_SEARCH_OP_NOT: "logic",
+    DP_SEARCH_OP_BETWEEN: "range", DP_OP_RANGE: "range",
+    DP_OP_STARTS_WITH: "text", DP_OP_ENDS_WITH: "text", DP_OP_CONTAINS: "text", DP_OP_CONTAINS_ANY: "text",
+    DP_OP_LIKE: "text", DP_SEARCH_OP_REGEX: "text", DP_OP_REGEX_MATCH: "text", DP_OP_REGEX_NMATCH: "text",
+    DP_SEARCH_OP_IN: "list", DP_OP_NOT_IN: "list", DP_OP_LIST_CONTAINS: "list", DP_OP_LIST_CONTAINS_ANY: "list",
+};
+
+#! Returns the text of the error for a result that the return type of an expression does not accept
+string sub dp_result_type_error(hash<DataProviderExpressionInfo> info, string desc) {
+    return sprintf("error in return value type %y for %y expression: %s", info.return_type.getName(), info.name,
+        desc);
+}
+
+#! Returns the implementation of an expression that an application replaces with its own code
+/** A condition keeps the rules of this module for missing values: it has the implementation of this module under
+    \c own and the one of the application under \c custom, for dp_eval_replaced().  A function that needs a value has
+    none in a condition if it is missing.  Only arguments that are written count: one that is left out is for the code
+    of the application, which can have a default value for it.
+
+    @param own the module's own implementation
+    @param custom the implementation of the application
+    @param renamed @ref True if the application uses the definition of the module under a name of its own
+*/
+hash<auto> sub dp_replace_implementation(hash<auto> own, hash<auto> custom, bool renamed) {
+    if (!own.condition) {
+        # the code of the module for arithmetic checks its operands itself, so all of them are checked here
+        if (own.has_source || DpArithmeticOps{own."exp".name}) {
+            return custom + {"has_source": True};
+        }
+        # under another name, the code can have another use for the first argument
+        if (own."exp".name == DP_OP_TERNARY) {
+            return renamed ? custom : custom + {"ternary": True};
+        }
+        return custom + {"value_args": own.value_args, "option_args": own.options ?? own.option_args};
+    }
+    if (!renamed && DpReplacedConditions{own."exp".name} == "logic") {
+        return own;
+    }
+    return {
+        "exp": custom."exp",
+        "condition": own.condition,
+        "own": own,
+        "custom": custom,
+        "renamed": renamed,
+    };
+}
+
+#! Evaluates a condition of this module that an application replaces, and returns the result as one of a condition
+*bool sub dp_cond_replaced(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto rv = dp_eval_replaced(expinfo, rec, exp, tc);
+    if (dp_is_missing(rv)) {
+        return;
+    }
+    try {
+        return expinfo."exp".return_type.acceptsValue(rv) ? True : False;
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow ex.err, dp_result_type_error(expinfo."exp", ex.desc), ex.arg;
+    }
+}
+
+#! Evaluates a condition of this module that an application replaces with its own code
+/** The arguments are evaluated here, from left to right and each at most once.  If one of them is missing, the result
+    is the one of the module's own condition; otherwise the application's code is called with the values.  The second
+    text argument is not evaluated if the first one is missing, and the upper bound of a range is not evaluated if the
+    value is less than the lower one, as in the module's own conditions.
+
+    Under a name of its own, the application's code can have another meaning, so the module only finds that the result
+    is unknown: when an argument is missing, except for an option of a text operator.  An option without a value is
+    given as @ref nothing "NOTHING".  The last argument of \c contains-any is an option without a value only if this is
+    written; otherwise it can be a text to look for.
+
+    @param expinfo the result of dp_replace_implementation()
+
+    @return the result, or @ref nothing "NOTHING" if it is unknown
+*/
+auto sub dp_eval_replaced(hash<auto> expinfo, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    *string kind = DpReplacedConditions{expinfo.own."exp".name};
+    # the only text operator with more than one text to look for
+    bool contains_any = expinfo.own."exp".name == DP_OP_CONTAINS_ANY;
+    list<auto> values = ();
+    bool missing = False;
+    for (int i = 0; i < exp.args.size(); ++i) {
+        auto value = dp_eval_arg3(rec, exp, i, tc);
+        if (dp_is_missing(value) && kind == "text" && i > 1
+            && (!contains_any || (i == exp.args.size() - 1 && dp_is_written_missing(exp.args[i])))) {
+            push values, NOTHING;
+            continue;
+        }
+        push values, value;
+        if (dp_is_missing(value) || ((kind == "list" || contains_any) && value.typeCode() == NT_LIST
+            && (any dp_is_missing($1), value))) {
+            if (expinfo.renamed || (kind == "text" && i < 2 && dp_is_missing(value))) {
+                return;
+            }
+            missing = True;
+        }
+        if (kind == "range" && i == 1 && !expinfo.renamed) {
+            *bool lower = dp_order3(DP_SEARCH_OP_GE, values[0], value);
+            if (exists lower && !lower) {
+                return False;
+            }
+        }
+    }
+    # the values take the place of the arguments
+    *hash<auto> fields;
+    list<auto> args = ();
+    foreach auto value in (values) {
+        push args, dp_add_literal(value, $#, \fields, contains_any ? dp_is_written_missing(exp.args[$#])
+            : dp_asks_for_missing(exp.args[$#], value));
+    }
+    hash<DataProviderExpression> call({"exp": exp.exp, "args": args});
+    if (missing) {
+        return expinfo.own.condition(fields ?? {}, call, dp_condition_context(tc));
+    }
+    code impl = expinfo.custom.condition ?? expinfo.custom.impl;
+    return impl(fields ? dp_add_fields(rec, fields) : rec, call, tc);
+}
+
+#! Returns an argument that gives a value that is already evaluated
+/** Data that looks like an expression would be evaluated as one.  It is given as a field of the record, and so is a
+    missing value, as a written one asks if there is a value.
+
+    @param value the value
+    @param index the position of the argument
+    @param fields the field is added here; the record needs these fields when the argument is evaluated
+    @param asks @ref True if the argument asks if there is a value
+*/
+auto sub dp_add_literal(auto value, int index, reference<*hash<auto>> fields, bool asks = False) {
+    if (asks || (!dp_is_missing(value) && !(value instanceof hash<DataProviderExpression>)
+        && !(value instanceof hash<DataProviderFieldReference>)
+        && !(value instanceof hash<DataProviderTemplateReference>))) {
+        return value;
+    }
+    string key = "dp-argument-" + index;
+    fields{key} = value;
+    return <DataProviderFieldReference>{"field": key, "field_path": (key,)};
+}
+
+#! Returns a record with more fields; the values of the record can have one type, which the fields do not have
+hash<auto> sub dp_add_fields(hash<auto> rec, hash<auto> fields) {
+    hash<auto!> rv = {};
+    rv += rec;
+    rv += fields;
+    return rv;
 }
 
 bool sub dp_eval_locale_string_predicate(softstring value, string op, softstring needle, hash<auto> options) {
@@ -878,11 +1089,17 @@ bool sub dp_text_contains(hash<auto> rec, hash<DataProviderExpression> exp, *has
     return dp_eval_string_predicate(rec, exp, DP_OP_CONTAINS, tc);
 }
 
-#! Compares text with operator @ref DP_OP_CONTAINS_ANY
-bool sub dp_text_contains_any(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+#! Compares text with operator @ref DP_OP_CONTAINS_ANY; unknown if no text is found and one to look for is missing
+/** The result is also unknown if the last argument has no value and this is not written: it can be a text or the option
+*/
+*bool sub dp_text_contains_any(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     string str = dp_eval_arg(rec, exp, 0, tc);
     hash<auto> parsed_args = dp_eval_contains_any_args(rec, exp, tc);
-    list<auto> elems = parsed_args.values;
+    if (parsed_args.unknown) {
+        return;
+    }
+    auto elems = map $1, parsed_args.values, !dp_is_missing($1);
+    auto not_found = elems.size() == parsed_args.values.size() ? False : NOTHING;
     auto options = parsed_args.options;
     *hash<auto> locale_options = dp_get_string_predicate_locale_options(options, DP_OP_CONTAINS_ANY);
     if (locale_options) {
@@ -891,13 +1108,13 @@ bool sub dp_text_contains_any(hash<auto> rec, hash<DataProviderExpression> exp, 
                 return True;
             }
         }
-        return False;
+        return not_found;
     }
     if (options) {
         str = str.upr();
         elems = map $1.upr(), elems;
     }
-    return any str.contains($1), elems;
+    return (any str.contains($1), elems) ? True : not_found;
 }
 
 #! Compares text with operator @ref DP_OP_LIKE
@@ -971,9 +1188,21 @@ hash<auto> sub dp_eval_contains_any_args(hash<auto> rec, hash<DataProviderExpres
     int end = exp.args.size();
     if (end > 2) {
         auto tail = dp_eval_arg(rec, exp, end - 1, tc);
-        if (tail.typeCode() == NT_BOOLEAN || tail.typeCode() == NT_HASH) {
+        if (dp_is_missing(tail)) {
+            # written without a value, the option is not set; otherwise nobody knows what is missing
+            if (!dp_is_written_missing(exp.args[end - 1])) {
+                return {"unknown": True};
+            }
+            --end;
+        } else if (tail.typeCode() == NT_BOOLEAN || tail.typeCode() == NT_HASH) {
             options = tail;
             --end;
+        } else {
+            # the last argument is a value to look for, and it is evaluated already
+            return {
+                "values": (map dp_eval_arg(rec, exp, $1, tc), xrange(1, end - 1)) + (tail,),
+                "options": options,
+            };
         }
     }
     return {"values": dp_eval_varargs_list(rec, exp, 1, end, tc), "options": options};
@@ -2592,7 +2821,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_arg(rec, exp, 0, tc) === dp_eval_arg(rec, exp, 1, tc);
+            return dp_cond_absolute_eq(rec, exp, tc) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_cond_absolute_eq(rec, exp, tc);
         },
     },
     DP_OP_ABSOLUTE_NE: {
@@ -2621,7 +2853,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_eval_arg(rec, exp, 0, tc) !== dp_eval_arg(rec, exp, 1, tc);
+            return dp_not3(dp_cond_absolute_eq(rec, exp, tc)) ?? False;
+        },
+        "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_not3(dp_cond_absolute_eq(rec, exp, tc));
         },
     },
     DP_OP_RANGE: {
@@ -3016,7 +3251,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_CONTAINS_ANY,
             "display_name": "contains any",
             "short_desc": "Returns True if the string contains any of the given substrings",
-            "desc": "Returns `True` if the given string contains any of the given strings",
+            "desc": "Returns `True` if the given string contains any of the given strings.  In a condition, a last "
+                "argument that is written without a value (`null`) leaves the option unset; if a field or another "
+                "expression in this place has no value, the result is unknown",
             "symbol": "containsAny",
             "render_template": "$arg[0] contains-any $arg[1]",
             "groups": "Comparison",
@@ -4652,7 +4889,8 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 "the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string "
                 "taken from a field, a template reference or another expression is an error when the expression "
                 "is validated.  The number of values given must be the number of values that the format string "
-                "takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
+                "takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024.  A "
+                "value that is missing is formatted as such, also in a condition",
             "symbol": "format()",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureStringValueType, DataProviderSignatureAnyType),

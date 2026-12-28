@@ -31,6 +31,8 @@ class MemoryProvider inherits AbstractDataProvider {
         const Fields = {
             "n": new QoreDataField("n", "n", AbstractDataProviderType::get(IntOrNothingType)),
             "items": new QoreDataField("items", "items", AbstractDataProviderType::get(AutoListOrNothingType)),
+            "text": new QoreDataField("text", "text", AbstractDataProviderTypeMap."*string"),
+            "last": new QoreDataField("last", "last", AbstractDataProviderTypeMap."any"),
         };
     }
 
@@ -88,6 +90,19 @@ class MemoryProvider inherits AbstractDataProvider {
     }
 }
 
+#! A data provider whose updates and deletes evaluate conditions with evalGenericCondition(), as searches do
+class GeneralProvider inherits MemoryProvider {
+    constructor(list<hash<auto>> rows) : MemoryProvider(rows) {
+    }
+
+    private int change(*hash<auto> where_cond) {
+        int rv = 0;
+        map ++rv, rows, AbstractDataProvider::evalGenericCondition($1, where_cond) === True;
+        changes += rv;
+        return rv;
+    }
+}
+
 public class MissingValuesTest inherits QUnit::Test {
     private {
         const MissingValues = {"nothing": NOTHING, "null": NULL};
@@ -100,6 +115,9 @@ public class MissingValuesTest inherits QUnit::Test {
 
         const Compare = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
             DP_SEARCH_OP_GE);
+
+        #! The comparisons that compare the type as well
+        const Strict = (DP_OP_ABSOLUTE_EQ, DP_OP_ABSOLUTE_NE);
 
         #! The three results as conditions on Rec: T is true, F is false, U is unknown
         const Conds = {"T": "@five == 5", "F": "@five == 6", "U": "@n == 5"};
@@ -115,6 +133,7 @@ public class MissingValuesTest inherits QUnit::Test {
         addTestCase("truth tables", \truthTables());
         addTestCase("comparisons with a missing value", \comparisons());
         addTestCase("written no value", \writtenNoValue());
+        addTestCase("comparisons of the type as well", \strictComparisons());
         addTestCase("lists and ranges", \listsAndRanges());
         addTestCase("a list with an element without a value", \missingElements());
         addTestCase("text operators", \textOperators());
@@ -129,6 +148,7 @@ public class MissingValuesTest inherits QUnit::Test {
         addTestCase("functions without a value that they need", \functions());
         addTestCase("items of a list", \listItems());
         addTestCase("updates and deletes", \mutations());
+        addTestCase("the last argument of contains-any", \containsAnyLast());
         addTestCase("unknown field names", \unknownNames());
         addTestCase("template references in updates and deletes", \mutationTemplates());
         addTestCase("malformed conditions", \malformed());
@@ -191,7 +211,7 @@ public class MissingValuesTest inherits QUnit::Test {
         hash<DataProviderFieldReference> a({"field": "a"});
         hash<DataProviderFieldReference> b({"field": "b"});
         foreach hash<auto> m in (MissingValues.pairIterator()) {
-            foreach string op in (Compare) {
+            foreach string op in (Compare + Strict) {
                 foreach hash<auto> v in (Values.pairIterator()) {
                     string label = sprintf("%s %s %s", m.key, op, v.key);
                     hash<DataProviderExpression> written({"exp": op, "args": (a, v.value)});
@@ -250,6 +270,23 @@ public class MissingValuesTest inherits QUnit::Test {
                 foreach string op in (Compare[2..]) {
                     check("U", rec, <DataProviderExpression>{"exp": op, "args": (a, w.value)}, label + " " + op);
                 }
+            }
+        }
+        # with "===", the kind of the missing value counts as well, as it did
+        list<list<auto>> rows = (
+            ({"a": NOTHING}, NOTHING, "T"), ({"a": NOTHING}, NULL, "F"), ({"a": NULL}, NULL, "T"),
+            ({"a": NULL}, NOTHING, "F"), ({"a": 0}, NOTHING, "F"), ({"a": 0}, NULL, "F"), ({"a": False}, NULL, "F"),
+            ({"a": ""}, NOTHING, "F"), ({"a": 5}, NOTHING, "F"),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%y, strict, written %y", row[0], row[1]);
+            foreach list<auto> args in (((a, row[1]), (row[1], a))) {
+                hash<DataProviderExpression> eq = op(DP_OP_ABSOLUTE_EQ, args);
+                hash<DataProviderExpression> ne = op(DP_OP_ABSOLUTE_NE, args);
+                check(row[2], row[0], eq, label);
+                check(Not{row[2]}, row[0], ne, label + ", unequal");
+                check(Not{row[2]}, row[0], op(DP_SEARCH_OP_NOT, (eq,)), label + ", not");
+                check(row[2], row[0], op(DP_SEARCH_OP_NOT, (ne,)), label + ", not unequal");
             }
         }
         # the clear forms that find records without a value
@@ -361,6 +398,43 @@ public class MissingValuesTest inherits QUnit::Test {
         }
     }
 
+    #! Checks the comparisons of the type as well with each pair of values
+    strictComparisons() {
+        hash<DataProviderFieldReference> a({"field": "a"});
+        hash<DataProviderFieldReference> b({"field": "b"});
+        foreach hash<auto> v in (Values.pairIterator()) {
+            foreach hash<auto> w in (Values.pairIterator()) {
+                # no two of the values are equal with their types
+                string expected = v.key == w.key ? "T" : "F";
+                string label = sprintf("%s, %s", v.key, w.key);
+                check(expected, {"a": v.value}, op(DP_OP_ABSOLUTE_EQ, (a, w.value)), label);
+                check(Not{expected}, {"a": v.value}, op(DP_OP_ABSOLUTE_NE, (a, w.value)), label + ", unequal");
+                check(expected, {"a": v.value, "b": w.value}, op(DP_OP_ABSOLUTE_EQ, (a, b)), label + ", fields");
+                check(Not{expected}, {"a": v.value, "b": w.value}, op(DP_OP_ABSOLUTE_NE, (a, b)),
+                    label + ", fields, unequal");
+            }
+        }
+        checkDpql("T", "@five === 5");
+        checkDpql("F", "@five === \"5\"");
+        checkDpql("T", "@five !== \"5\"");
+        checkDpql("F", "@five !== 5");
+        checkDpql("T", "@five !== 0");
+        checkDpql("U", "@n !== 5");
+        checkDpql("U", "!(@n === 5)");
+        checkDpql("U", "@n !== @nl");
+        checkDpql("U", "@n === @n");
+        checkDpql("F", "@n !== 5 && @five === 6");
+        checkDpql("T", "@n !== 5 || @five === 5");
+        checkDpql("T", "@n !== 5 || @n == null");
+        checkDpql("U", "(@n === 5) == false");
+        checkDpql("U", "(@n == 5) === false");
+        # by the names that the module has as well
+        foreach string name in ("ABSOLUTE-EQUALS", "ABSOLUTE-NOT-EQUALS") {
+            check("U", {"a": NOTHING}, op(name, (a, 5)), name);
+            check(name == "ABSOLUTE-EQUALS" ? "T" : "F", {"a": 5}, op(name, (a, 5)), name + ", value");
+        }
+    }
+
     #! Checks "in", "not in" and their opposites with the same arguments
     private checkIn(string expected_in, string expected_not, hash<auto> rec, list<auto> args, string label) {
         hash<DataProviderExpression> in_exp = op(DP_SEARCH_OP_IN, args);
@@ -391,6 +465,52 @@ public class MissingValuesTest inherits QUnit::Test {
             }
             # an empty text is a value
             check(i.key == DP_OP_REGEX_NMATCH ? "T" : "F", Rec, cond("empty"), i.key + " with an empty text");
+        }
+        hash<DataProviderFieldReference> text({"field": "text"});
+        foreach hash<auto> m in (MissingValues.pairIterator()) {
+            hash<DataProviderFieldReference> field({"field": m.key == "null" ? "nl" : "n"});
+            foreach auto no_value in ((m.value, field)) {
+                # an option without a value is not set
+                foreach list<auto> row in ((
+                    (DP_OP_STARTS_WITH, "a", "A"), (DP_OP_ENDS_WITH, "c", "C"), (DP_OP_CONTAINS, "b", "B"),
+                    (DP_OP_LIKE, "a%", "A%"),
+                )) {
+                    check("T", Rec, op(row[0], (text, row[1], no_value)), row[0] + ", option: " + m.key);
+                    check("F", Rec, op(row[0], (text, row[2], no_value)), row[0] + ", option, case: " + m.key);
+                    check("T", Rec, op(DP_SEARCH_OP_NOT, (op(row[0], (text, row[2], no_value)),)),
+                        "not " + row[0] + ", option, case: " + m.key);
+                }
+                # one of several texts to look for is missing
+                foreach list<auto> row in ((
+                    ("T", (text, "x", no_value, "b")), ("U", (text, "x", no_value, "y")),
+                    ("U", (text, "x", no_value, False)), ("T", (text, "b", no_value, False)),
+                )) {
+                    check(row[0], Rec, op(DP_OP_CONTAINS_ANY, row[1]), sprintf("contains-any %y", row[1]));
+                    check(Not{row[0]}, Rec, op(DP_SEARCH_OP_NOT, (op(DP_OP_CONTAINS_ANY, row[1]),)),
+                        sprintf("not contains-any %y", row[1]));
+                }
+            }
+            # the last argument of contains-any can be the option or a text: only a written one is the option
+            foreach list<auto> row in ((
+                ("T", "b", m.value), ("F", "B", m.value), ("T", ("x", "b"), m.value),
+                ("F", "B", op(DP_EXPR_VALUE, (m.value,))), ("U", "b", field), ("U", "x", field),
+                ("U", ("x", "b"), field), ("U", "x", <DataProviderFieldReference>{"field": "none"}),
+                ("U", "x", op(DP_EXPR_VALUE, (field,))), ("U", "x", op(DP_OP_TO_UPPER, (field,))),
+            )) {
+                hash<DataProviderExpression> exp = op(DP_OP_CONTAINS_ANY, (text, row[1], row[2]));
+                string label = sprintf("contains-any, %s: %y", m.key, row);
+                assertEq(row[0], tri(AbstractDataProvider::evalGenericCondition(Rec, exp)), label);
+                assertEq(Not{row[0]}, tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_NOT,
+                    (exp,)))), "not " + label);
+            }
+            foreach list<auto> row in ((
+                ("U", (text, ("x", m.value))), ("T", (text, ("b", m.value))), ("U", (text, ("X", m.value), True)),
+                ("T", (text, (m.value, "B"), True)),
+            )) {
+                check(row[0], Rec, op(DP_OP_CONTAINS_ANY, row[1]), sprintf("contains-any %y", row[1]));
+                check(Not{row[0]}, Rec, op(DP_SEARCH_OP_NOT, (op(DP_OP_CONTAINS_ANY, row[1]),)),
+                    sprintf("not contains-any %y", row[1]));
+            }
         }
     }
 
@@ -431,6 +551,14 @@ public class MissingValuesTest inherits QUnit::Test {
         assertEq("F", cond(DP_SEARCH_OP_EQ, five, NOTHING));
         assertEq("T", cond(DP_SEARCH_OP_NE, five, NOTHING));
         assertEq("U", cond(DP_SEARCH_OP_LT, five, NOTHING));
+        # as the last argument of contains-any, it can be a text to look for: it is not a written "no value"
+        hash<DataProviderExpression> any_exp = op(DP_OP_CONTAINS_ANY,
+            (<DataProviderFieldReference>{"field": "text"}, "B", ref));
+        foreach hash<auto> i in ({"U": {}, "T": {"x": True}, "F": {"x": "y"}}.pairIterator()) {
+            assertEq(i.key, tri(AbstractDataProvider::evalGenericCondition(Rec, any_exp, i.value)));
+            assertEq(Not{i.key}, tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_NOT,
+                (any_exp,)), i.value)));
+        }
         # with a value
         assertEq("U", cond(DP_SEARCH_OP_EQ, n, {"x": 5}));
         assertEq("U", cond(DP_SEARCH_OP_NE, n, {"x": 5}));
@@ -589,15 +717,16 @@ public class MissingValuesTest inherits QUnit::Test {
         check("U", Rec, not_range, "not own implementation");
         check("F", {"n": 5}, not_range, "not own implementation with a value");
 
-        # without a condition, the result is taken as it is, and only a missing one is unknown
+        # without a condition, the module decides about missing values, and the registered code about others
         code two_valued = auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             return exists rec.n;
         };
         set_app_registry("dp-custom-expressions", (custom ?? {}) + {
             DP_SEARCH_OP_BETWEEN: {"exp": own."exp", "impl": two_valued},
         });
-        check("F", Rec, range, "two results");
-        check("T", Rec, not_range, "not two results");
+        check("U", Rec, range, "two results");
+        check("U", Rec, not_range, "not two results");
+        check("T", {"n": 10}, range, "two results with a value");
 
         # the condition that is registered with an operator is used, not the module's own
         hash<DataProviderExpressionInfo> unknown_info = own."exp";
@@ -664,7 +793,7 @@ public class MissingValuesTest inherits QUnit::Test {
     }
 
     absentFields() {
-        foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+        foreach string op in ("==", "!=", "===", "!==", "<", "<=", ">", ">=") {
             foreach string value in ("0", "5", "\"\"", "false", "@five") {
                 checkAbsent("U", sprintf("@none %s %s", op, value));
                 checkAbsent("U", sprintf("!(@none %s %s)", op, value));
@@ -674,6 +803,9 @@ public class MissingValuesTest inherits QUnit::Test {
         checkAbsent("T", "@none == null");
         checkAbsent("F", "@none != null");
         checkAbsent("F", "!(@none == null)");
+        checkAbsent("T", "@none === null");
+        checkAbsent("F", "@none !== null");
+        checkAbsent("T", "@none !== 5 || @none == null");
         checkAbsent("T", "@none != 5 || @none == null");
         # DPQL writes a missing value as "null"; NOTHING without quotes is text like any other word
         checkAbsent("U", "@none == NOTHING");
@@ -776,7 +908,8 @@ public class MissingValuesTest inherits QUnit::Test {
             "toNumber(@%s) == 0", "toString(@%s) == \"\"", "toBool(@%s) == false", "length(@%s) == 0",
             "size(@%s) == 0", "join(@%s, \",\") == \"\"", "join((1, 2), @%s) == \"12\"",
             "size((select @%s, @id == 1)) == 0", "toInt(toString(@%s)) == 0", "substr(upr(@%s), 0, 1) == \"A\"",
-            "@five + abs(@%s) > 1",
+            "@five + abs(@%s) > 1", "make_json(@%s) == \"null\"", "make_yaml(@%s) != \"a\"",
+            "format_number(@%s) == \"0.00\"", "format_number(@%s, \",\", \".\", 0) == \"0\"",
         );
         foreach string f in ("n", "nl", "none") {
             foreach string call in (calls) {
@@ -804,6 +937,9 @@ public class MissingValuesTest inherits QUnit::Test {
             checkAbsent("T", sprintf("least(@%s, 5) == 5", f));
             checkAbsent("T", sprintf("format_number(5, @%s, @%s, 0) == \"5\"", f, f));
             checkAbsent("T", sprintf("is_blank(@%s)", f));
+            checkAbsent("T", sprintf("format(\"a%%s\", @%s) like \"a%%\"", f));
+            assertEq("U", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_SEARCH_OP_NE,
+                (op(DP_FUNC_FORMAT, (<DataProviderFieldReference>{"field": f}, 1)), "a")))), "no format");
             # a list of values, as with "in"
             foreach string call in ("listContains(@%s, 5)", "listContainsAny(@%s, 5, 6)") {
                 checkAbsent("U", sprintf(call, f));
@@ -817,6 +953,11 @@ public class MissingValuesTest inherits QUnit::Test {
                 checkAbsent("F", sprintf(call, f), Rec + {"list": ()});
             }
             checkAbsent("T", sprintf("listContainsAny(@list, @%s, 6)", f), Rec + {"list": (5, 6)});
+        }
+        # only the value itself is needed, not each value in it
+        foreach auto value in (({"a": NOTHING}, {"a": NULL}, (1, NOTHING))) {
+            checkAbsent("T", "make_json(@v) like \"%null%\"", Rec + {"v": value});
+            checkAbsent("F", "make_yaml(@v) == \"\"", Rec + {"v": value});
         }
         # empty text, 0 and an empty list are values
         checkAbsent("T", "upr(@empty) == \"\"");
@@ -861,7 +1002,7 @@ public class MissingValuesTest inherits QUnit::Test {
         # an expression that is not a condition gives the value that it gave, or needs one
         foreach hash<auto> i in ({
             "toInt(@n)": 0, "toString(@n)": "", "toBool(@n)": False, "length(@n)": 0, "size(@n)": 0,
-            "join(@n, \",\")": "",
+            "join(@n, \",\")": "", "make_json(@n)": "null",
         }.pairIterator()) {
             assertEq(i.value, AbstractDataProvider::evalGenericExpression(Rec,
                 DataProvider::parseDpqlExpression(i.key)), i.key);
@@ -915,6 +1056,81 @@ public class MissingValuesTest inherits QUnit::Test {
         assertEq(0, p.changes, dpql + ": nothing is changed");
     }
 
+    #! Checks a condition that a search evaluates, and an update and a delete of a provider that evaluates it itself
+    /** An update and a delete with @ref DataProviderCondition refuse it */
+    private checkGeneral(int expected, auto cond, list<hash<auto>> rows) {
+        hash<DataProviderExpression> exp = cond.typeCode() == NT_STRING ? DataProvider::parseDpqlExpression(cond)
+            : cond;
+        string label = sprintf("%y", cond);
+        GeneralProvider general(rows);
+        assertEq(expected, (map $1, general.searchRecords(exp)).lsize(), label + ": search");
+        assertEq(expected, general.updateRecords({"n": 1}, exp), label + ": update");
+        assertEq(expected, general.deleteRecords(exp), label + ": delete");
+        MemoryProvider p(rows);
+        assertThrows("UPDATE-RECORDS-ERROR", "WHERE-ERROR", \p.updateRecords(), ({"n": 1}, exp), label + ": refused");
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR", \p.deleteRecords(), exp, label + ": refused");
+        assertEq(0, p.changes, label + ": nothing is changed");
+    }
+
+    containsAnyLast() {
+        list<hash<auto>> rows = ({"text": "abc", "last": NOTHING}, {"text": "abc", "last": NULL}, {"text": "abc"},
+            {"text": "abc", "last": "b"}, {"text": "abc", "last": "y"}, {"text": "abc", "last": True},
+            {"text": "abc", "last": False}, {"text": NOTHING, "last": "b"});
+        hash<DataProviderFieldReference> text({"field": "text"});
+        hash<DataProviderFieldReference> last({"field": "last"});
+        # the numbers of records for the condition and for "not"
+        foreach list<auto> row in ((
+            # a value of the field is a text or the option; without one, the result is unknown
+            (("x", last), 1, 3), (("B", last), 2, 2), (("b", last), 4, 0),
+            # written without a value: the option is not set
+            (("B", NOTHING), 0, 7), (("B", NULL), 0, 7), (("b", NOTHING), 7, 0), (("b", NULL), 7, 0),
+            (("B", True), 7, 0), (("B", False), 0, 7), (("x", "b"), 7, 0),
+        )) {
+            hash<DataProviderExpression> exp = op(DP_OP_CONTAINS_ANY, list(text) + row[0]);
+            checkGeneral(row[1], exp, rows);
+            checkGeneral(row[2], op(DP_SEARCH_OP_NOT, (exp,)), rows);
+        }
+
+        # each argument is evaluated once, also the last one, which can be a text or the option
+        int calls = 0;
+        DataProvider::setTemplateCallbacks(auto sub (string tmpl_context, string value, *hash<auto> tc) {
+            ++calls;
+            switch (value) {
+                case "option": return True;
+                case "hash": return {"a": 1};
+                case "none": return;
+            }
+            return value;
+        });
+        on_exit DataProvider::clearTemplateCallbacks();
+        foreach list<auto> row in ((
+            (("x", "y"), "F"), (("x", "b"), "T"), (("x", "y", "z"), "F"), (("x", "y", "b"), "T"),
+            (("b", "y"), "T"), (("b", "x", "y"), "T"), (("x", "b", "y"), "T"),
+            (("x", "option"), "F"), (("B", "option"), "T"), (("x", "B", "option"), "T"),
+            # without a value, the last one can be the text that is found or the option
+            (("x", "none"), "U"), (("b", "none"), "U"), (("x", "none", "y"), "U"), (("b", "none", "y"), "T"),
+        )) {
+            calls = 0;
+            list<auto> args = map <DataProviderTemplateReference>{
+                "tmpl_context": "local",
+                "tmpl_value": $1,
+                "raw": "$local:" + $1,
+            }, row[0];
+            assertEq(row[1], tri(AbstractDataProvider::evalGenericCondition({"text": "abc"},
+                op(DP_OP_CONTAINS_ANY, list(text) + args))), sprintf("%y", row[0]));
+            assertEq(row[0].size(), calls, sprintf("%y: evaluated", row[0]));
+        }
+
+        # a hash is no text: it is refused, also without another evaluation
+        hash<DataProviderTemplateReference> ref({"tmpl_context": "local", "tmpl_value": "hash", "raw": "$local:hash"});
+        foreach string name in (DP_OP_STARTS_WITH, DP_OP_CONTAINS, DP_OP_CONTAINS_ANY, DP_OP_REGEX_MATCH) {
+            calls = 0;
+            assertThrows("RUNTIME-TYPE-ERROR", \AbstractDataProvider::evalGenericCondition(),
+                ({}, op(name, (ref, "b"))), name);
+            assertEq(1, calls, name + ": a hash, evaluated");
+        }
+    }
+
     mutations() {
         list<hash<auto>> rows = ({"n": 5}, {"n": 0}, {"n": NOTHING}, {"n": NULL}, {});
         checkProvider(1, "@n == 5", rows);
@@ -936,6 +1152,21 @@ public class MissingValuesTest inherits QUnit::Test {
         checkProvider(4, "@n != 5 || @n == null", rows);
         checkProvider(0, "@n == 5 && @n != 5", rows);
         checkProvider(2, "@n == 5 || @n != 5", rows);
+        # with the type as well; the kind of the missing value counts for a written one
+        checkGeneral(1, "@n === 5", rows);
+        checkGeneral(1, "@n !== 5", rows);
+        checkGeneral(1, "!(@n === 5)", rows);
+        checkGeneral(1, "!(@n !== 5)", rows);
+        checkGeneral(1, "@n === 0", rows);
+        checkGeneral(1, "@n !== 0", rows);
+        checkGeneral(2, "@n !== \"5\"", rows);
+        checkGeneral(2, "@n !== false", rows);
+        checkGeneral(2, "@n === @n", rows);
+        checkGeneral(0, "@n !== @n", rows);
+        checkGeneral(4, "@n !== 5 || @n == null", rows);
+        checkGeneral(0, "@n === 5 && @n !== 5", rows);
+        checkGeneral(2, "@n === null", rows);
+        checkGeneral(3, "@n !== null", rows);
         # the same with a hash of conditions
         foreach hash<auto> i in (({"c": dp_op_ne(5), "e": 1}, {"c": dp_op_not(dp_op_eq(5)), "e": 1},
             {"c": dp_op_eq(NOTHING), "e": 3}, {"c": dp_op_ne(NOTHING), "e": 2}, {"c": NOTHING, "e": 3},
