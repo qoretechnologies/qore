@@ -844,7 +844,7 @@ public class VertexAiTest inherits QUnit::Test {
         assertTrue(info.options.gcp_sa_json.sensitive);
         assertEq("string", info.options.gcp_sa_json.type);
         # both descriptions say which one is used
-        assertRegex("this connection ignores `gcp_sa_json_path`", info.options.gcp_sa_json.desc);
+        assertRegex("`gcp_sa_json_path`.*it is ignored if this option is set", info.options.gcp_sa_json.desc);
         assertRegex("ignored if `gcp_sa_json` is set", info.options.gcp_sa_json_path.desc);
 
         hash<auto> config = {

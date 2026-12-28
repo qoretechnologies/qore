@@ -400,6 +400,12 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         }
         hash<auto> options = ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").options;
         assertFalse(options.gcp_project_id.required ?? False);
+        # the form shows the project and the key first, and says what is needed to sign in
+        assertTrue(options.gcp_project_id.preselected);
+        assertTrue(options.gcp_sa_json.preselected);
+        assertRegex("(?s)needs one of these.*`gcp_sa_json_path`.*Application Default Credentials",
+            options.gcp_sa_json.desc);
+        assertRegex("Without both, the server needs a login", options.gcp_sa_json_path.desc);
         VertexAiRestClient::VertexAiRestConnection conn({
             "name": "vertex-test", "desc": "test", "url": "http://localhost:" + port,
             "opts": {"gcp_sa_json_path": sa_path},

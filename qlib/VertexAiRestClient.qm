@@ -463,6 +463,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "short_desc": "GCP project that owns the Vertex AI workload",
                     "type": "string",
                     "desc": "GCP project ID (required)",
+                    "preselected": True,
                 },
                 "chat-model": <ConnectionOptionInfo>{
                     "display_name": "Chat model",
@@ -488,10 +489,13 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "short_desc": "The text of the service account's JSON key file",
                     "type": "string",
                     "desc": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud "
-                        "creates for the service account, pasted here.\n\nIf this option is set, then this "
-                        "connection ignores `gcp_sa_json_path`.\n\nThe AI features of Qorus itself, such as AI "
-                        "routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
+                        "creates for the service account, pasted here.\n\n**A connection needs one of these to sign "
+                        "in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on "
+                        "the server; it is ignored if this option is set\n- a login of the server itself "
+                        "(Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, "
+                        "read only the key's location: a connection for them needs `gcp_sa_json_path`",
                     "sensitive": True,
+                    "preselected": True,
                 },
                 "gcp_sa_json_path": <ConnectionOptionInfo>{
                     "display_name": "Service-account JSON location",
@@ -502,9 +506,9 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "`FileLocationHandler::getTextFileFromLocation()`, so it may "
                         "be a bare path or any registered scheme (ex: "
                         "`file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if "
-                        "`gcp_sa_json` is set; without both, Application Default Credentials "
-                        "are used.\n\nThe AI features of Qorus itself, such as AI routes, read the key only from "
-                        "this location",
+                        "`gcp_sa_json` is set. Without both, the server needs a login of its own "
+                        "(Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI "
+                        "routes, read the key only from this location",
                     "freeform": True,
                     "sensitive": True,
                 },
