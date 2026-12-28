@@ -61,6 +61,7 @@ public class CsvWriteValuesTest inherits QUnit::Test {
         addTestCase("boolean values", \boolTest());
         addTestCase("missing values", \missingTest());
         addTestCase("values that are not of the type of an optional field", \optionalTest());
+        addTestCase("values that cannot be converted to a number", \notNumericTest());
         addTestCase("lists of one type", \typedListTest());
         addTestCase("the last field of a line", \lastFieldTest());
         set_return_value(main());
@@ -214,6 +215,21 @@ public class CsvWriteValuesTest inherits QUnit::Test {
         }
         assertEq("1,5,2\n", write("*int", 5));
         assertEq("1,5,2\n", write("*int", "5"));
+    }
+
+    private notNumericTest() {
+        foreach hash<auto> i in ({"int": "an integer", "float": "a float", "number": "a number"}.pairIterator()) {
+            foreach string type in ((i.key, "*" + i.key)) {
+                foreach auto v in (({}, {"a": 1}, (), (1, 2), binary(), <01>, new Mutex())) {
+                    assertThrows("CSVSTRINGWRITER-ERROR", "^Line \\(1\\), Column \\(1\\) \"v\": does not contain "
+                        + i.value + " value: ", \write(), (type, v), sprintf("%s %s", type, v.type()));
+                }
+                assertThrows("CSVSTRINGWRITER-ERROR", "does not contain", \write(),
+                    (type, {}, {"number_format": ".,2"}), type);
+            }
+        }
+        # other fields take them as before
+        assertEq("1,[],2\n", write("string", ()));
     }
 
     private typedListTest() {

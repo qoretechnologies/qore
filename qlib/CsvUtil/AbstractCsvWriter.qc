@@ -557,10 +557,15 @@ public namespace CsvUtil {
                 if (v === NULL) {
                     v = NOTHING;
                 }
+                int tc = v.typeCode();
                 if (exists column_name) {
                     spec = m_specs{type}{column_name};
                     if (spec.timezone) {
                         tz = spec.timezone;
+                    }
+                    # lists, hashes, objects and other values that cannot be converted to a number
+                    if (tc >= NT_BINARY && tc != NT_NUMBER) {
+                        checkNotNumericField(spec.type, v, j, column_name);
                     }
                     switch (spec.type) {
                         case "bool":
@@ -655,7 +660,6 @@ public namespace CsvUtil {
                     push lq, getFieldQuote(spec, v);
                 }
 
-                int tc = v.typeCode();
                 bool real = tc == NT_FLOAT || tc == NT_NUMBER;
                 if (real && (v.infp() || v.nanp())) {
                     throw errname, sprintf("Line (%d), Column (%d) %s: cannot write an infinite or undefined number: "
@@ -710,6 +714,23 @@ public namespace CsvUtil {
             writeRawLine(rawValues);
         }
 
+        #! Throws an exception if the field is numeric, for a value that cannot be converted to a number
+        /** @param type the type of the field
+            @param v the value, such as a list or a hash
+            @param j the column number
+            @param column_name the name of the field
+
+            @throw CSV<errname>WRITER-ERROR the field has a numeric type
+        */
+        private checkNotNumericField(string type, auto v, int j, string column_name) {
+            *string text = {"int": "an integer", "float": "a float", "number": "a number"}{replace(type, "*", "")};
+            if (text) {
+                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain %s value: %s", lineNo, j,
+                    DataProvider::AbstractDataProvider::getErrorName(column_name), text,
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            }
+        }
+
         #! Returns True for a value that is written as an empty field: no value or an empty string
         private static bool isMissing(auto v) {
             return !exists v || v === "";
@@ -730,10 +751,14 @@ public namespace CsvUtil {
 
         #! Returns the text of a floating-point value that needs more than 9 digits or has an exponent with them
         private static string getLongFloatText(float f) {
-            string s = abs(f) >= 1e-15 && abs(f) < 1e15
-                ? DataProvider::getNumberText(f)
-                : DataProvider::getFloatText(f);
-            return s =~ /[.e]/ ? s : s + ".0";
+            string s = DataProvider::getFloatText(f);
+            if (s.find("e") >= 0) {
+                if (abs(f) < 1e-15 || abs(f) >= 1e15) {
+                    return s;
+                }
+                s = DataProvider::getNumberText(f);
+            }
+            return s.find(".") < 0 ? s + ".0" : s;
         }
 
         #! Returns the text of an arbitrary-precision number with all its digits

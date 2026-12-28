@@ -157,6 +157,9 @@ module FixedLengthUtil {
       has no room in its field is refused with \c FIELD-INPUT-ERROR, also if 9 digits had room, and so are infinite and
       undefined numbers; see @ref fixedlengthnumericvalues
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the writers write a missing value or \c NULL in a \c float or \c number field with a number format as spaces, as
+      without one; it raised \c RUNTIME-OVERLOAD-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section fixedlengthutil_v1_9_1 Version 1.9.1
     - fixed the writers and the write data provider, which refused a record that is a typed hash

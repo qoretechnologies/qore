@@ -253,9 +253,9 @@ module CsvUtil {
         @ref number_type "number" keeps the digits after ten zeros or nines in a row
       - an empty last field of type \c "string" (<tt>1,2,</tt>) is an empty string, as in the middle of a line
     - the writers refuse values that they wrote as something else: infinite and undefined numbers, every value but
-      \c True, \c False, \c 0 and \c 1 for \c "*bool", decimals for \c "*int" and numbers for \c "*date"; a field of
-      type \c "bool" now takes the integers \c 0 and \c 1 too (see @ref csvwriter_values;
-      <a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+      \c True, \c False, \c 0 and \c 1 for \c "*bool", decimals for \c "*int" and numbers for \c "*date", and lists
+      and hashes for numeric fields; a field of type \c "bool" now takes the integers \c 0 and \c 1 too (see
+      @ref csvwriter_values; <a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - the writers take a list whose elements are declared with one type, such as a list of dates only, which raised
       \c RUNTIME-TYPE-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - a value of a field of type \c "date" that is not a date raises \c FIELD-VALUE-ERROR with the field, its type and

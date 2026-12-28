@@ -25,6 +25,7 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         addTestCase("float values in a short field", \widthTest());
         addTestCase("number values", \numberTest());
         addTestCase("number formats", \formatTest());
+        addTestCase("missing values", \missingTest());
         addTestCase("infinite and undefined numbers", \infiniteTest());
         addTestCase("other values", \otherTest());
         set_return_value(main());
@@ -101,6 +102,9 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         assertEq("      1e-10", write("float", 1e-10, 11));
         assertEq("1234567890.0", write("float", 1234567890.0, 12));
         assertEq(" 1234567890", write("float", 1234567890.0, 11));
+        # the same for the value with 15 digits
+        assertEq("123.0", write("float", 123.00000000000001, 5));
+        assertEq(" 123", write("float", 123.00000000000001, 4));
         # values with more digits than there is room for
         foreach hash<auto> i in ((
             {"v": 99999999.99, "len": 10, "text": "99999999.99"},
@@ -154,6 +158,21 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
                 assertEq(i.text, trim(write(type, i.v, 30, {"format": ",.2"})), sprintf("%s %y", type, i.v));
                 assertEq(i.text, trim(write(type, i.v, 30, NOTHING, {"number_format": ",.2"})),
                     sprintf("%s %y", type, i.v));
+            }
+        }
+    }
+
+    private missingTest() {
+        foreach string type in ("int", "float", "number") {
+            foreach auto v in ((NOTHING, NULL)) {
+                string label = sprintf("%s %y", type, v);
+                string spaces = strmul(" ", 30);
+                assertEq(spaces, write(type, v, 30), label);
+                assertEq(spaces, write(type, v, 30, {"format": ",.2"}), label);
+                assertEq(spaces, write(type, v, 30, NOTHING, {"number_format": ",.2"}), label);
+                # the default of the field, if it has one
+                assertEq(type == "int" ? "7" : "7.00", trim(write(type, v, 30, {"format": ",.2", "default": 7})),
+                    label);
             }
         }
     }

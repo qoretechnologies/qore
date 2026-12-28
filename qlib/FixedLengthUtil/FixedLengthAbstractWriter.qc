@@ -315,11 +315,16 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
     #! Returns the texts that are read back as the given floating-point value, the preferred one first
     private static list<string> getFloatTexts(float f) {
         string s = DataProvider::getFloatText(f);
-        string plain = abs(f) >= 1e-15 && abs(f) < 1e15 ? DataProvider::getNumberText(f) : s;
+        string plain = s;
+        if (s.find("e") < 0) {
+            plain =~ s/\.0\z//;
+        } else if (abs(f) >= 1e-15 && abs(f) < 1e15) {
+            plain = DataProvider::getNumberText(f);
+        }
         return (plain =~ /[.e]/ ? plain : plain + ".0", plain, s);
     }
 
-    #! Returns a value in a number format with all its digits
+    #! Returns a value in a number format with all its digits; a missing value gives an empty string
     /** @param field the name of the field
         @param value the value; a string must be a plain number
         @param fmt the number format
@@ -330,6 +335,9 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
     */
     private static string formatNumericValue(string field, auto value, string fmt) {
         switch (value.typeCode()) {
+            # also for an SQL NULL, which gives the default of the field, if any
+            case NT_NOTHING:
+                return "";
             case NT_STRING:
                 return number(value).format(fmt);
             case NT_INT:
