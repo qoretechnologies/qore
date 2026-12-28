@@ -5788,8 +5788,8 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Refuses a request target that a manager bound to its client's target does not allow (qore#7262)
-    /** Checked for every request, also one that a pooled connection serves (the pool is keyed by host and port), and
-        again when a connection is created
+    /** Checked for every request, also one that a pooled connection serves (the pool key has the host, the port and
+        TLS), and again when a connection is created
     */
     private:internal checkBoundOrigin(hash<auto> url_info, *HttpClientCreatorProof binding) {
         if (binding && !binding.allowsOrigin(url_info.protocol == "https", url_info.host ?? "", url_info.port ?? 0)) {
@@ -5810,7 +5810,8 @@ printf("%d connection(s) migrated\n", migrated);
         redirect to another origin, see @ref verifiesRedirectTarget()) have a key of their own, with the further suffix
         \c "|verified", so that they are never shared with the connections that the opt-out applies to (qore#9124)
 
-        @param url_info the parsed URL
+        @param url_info the parsed URL; the protocol and the port must be set in it: a URL without a scheme gives the
+        key of a connection without TLS
 
         @return the pool key: \c host:port, or \c path:0 for a UNIX domain socket, with the suffix \c "|tls" for an
         \c https URL, followed by \c "|verified" for a target whose server is verified whatever the opt-out of the
@@ -10928,7 +10929,7 @@ printf("%d connection(s) migrated\n", migrated);
                     http_client_msg_host(alt_host), alt_port, http_client_msg_host(origin_host));
                 continue;
             }
-            # Cache key MUST be the origin (host:origin_port), not the Alt-Svc
+            # Cache key MUST be the origin (host and origin_port), not the Alt-Svc
             # alternative port.  getConnection() / getProtocol() look up by
             # (url_info.host, url_info.port) = origin port; a cache keyed by
             # alt_port would never match a subsequent request to the origin.

@@ -334,6 +334,14 @@ class HttpClientSchemePoolsTest inherits QUnit::Test {
                 {"url": "http://a:443", "key": "a:443"}, {"url": "https://a:80", "key": "a:80|tls"}) {
             assertEq(i.key, HttpClientIo::HttpClientConnectionManager::getPoolKey(parse_url(i.url)), i.url);
         }
+        # an IPv6 address and the path of a UNIX domain socket
+        foreach hash<auto> i in ({"host": "::1", "port": 443, "key": "::1:443"},
+                {"host": "/run/a.sock", "port": 0, "key": "/run/a.sock:0"}) {
+            hash<auto> url_info = {"host": i.host, "port": i.port};
+            assertEq(i.key, HttpClientIo::HttpClientConnectionManager::getPoolKey(url_info + {"protocol": "http"}));
+            assertEq(i.key + "|tls",
+                HttpClientIo::HttpClientConnectionManager::getPoolKey(url_info + {"protocol": "https"}));
+        }
     }
 
     #! An error names the host and the port of the URL, not the key of the pool

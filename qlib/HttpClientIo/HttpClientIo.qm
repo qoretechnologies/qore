@@ -341,7 +341,7 @@ if (state == HttpClientConnectionState::Draining) {
     - connections for \c http and \c https URLs with the same host and port are kept in pools of their own: the pool key
       of an \c https URL has the suffix \c "|tls" (see
       @ref HttpClientIo::HttpClientConnectionManager::getPoolKey() "getPoolKey()"), also in the \c per_host statistics;
-      in addition, a request is not sent on a connection that does not match the scheme of its URL
+      in addition, the manager does not send a request on a connection that does not match the scheme of its URL
       (\c HTTPCLIENT-TLS-MISMATCH)
     - \c max_connections_per_host applies to each of these pools, and
       @ref HttpClientIo::HttpClientConnectionManager::getConnectionInfo() "getConnectionInfo()" with a URL returns only
