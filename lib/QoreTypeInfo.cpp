@@ -8934,8 +8934,9 @@ private:
     //! Calls \a add for each type that \a ti is directly built on
     template <typename A>
     DLLLOCAL static void getParts(const QoreTypeInfo* ti, A add) {
-        if (const QoreUnionTypeInfo* uti = QoreTypeInfo::getUnionType(ti)) {
-            for (const QoreTypeInfo* member : uti->getMemberTypes()) {
+        // getUnionType() gives no union if the first member takes any value (ex: union<any, code<X()>>)
+        if (ti->isUnion()) {
+            for (const QoreTypeInfo* member : static_cast<const QoreUnionTypeInfo*>(ti)->getMemberTypes()) {
                 add(member);
             }
         }

@@ -5941,6 +5941,10 @@ public:
     /** addMortal() starts at the whole type and follows its specs, which do not lead to every part of a type: those of
         "? super X" are the specs of any type, and those of a union are copies without the signature of a code type.
         Here each part of the type is visited on its own.  Each part is visited once.
+
+        For user signatures only: the type of a Program-scoped pending class that was bound names the class bound to
+        it, and its placeholder class, which owns the type, is not referenced.  A builtin signature can have such a
+        type; the types of a user signature are looked up by name, and a placeholder class is in no namespace.
     */
     DLLLOCAL void addMortalParts(const QoreTypeInfo* ti);
 
