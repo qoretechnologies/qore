@@ -4126,7 +4126,7 @@ if (provider.supportsRequestObservation()) {
                 continue;
             }
             AbstractDataProvider::addSensitiveFieldValues(\nested, value{key},
-                AbstractDataProvider::getMemberType(type, key), 0);
+                SensitiveOptionEntries::getMemberType(type, key), 0);
         }
         hash<auto!> values = value{keys options};
         if (nested) {
@@ -4144,17 +4144,6 @@ if (provider.supportsRequestObservation()) {
     #! Returns True if a field or its type is sensitive as a whole
     private:internal static bool isSensitiveField(AbstractDataField field) {
         return field.getAttributes().sensitive || field.getType().getTag("sensitive") ? True : False;
-    }
-
-    #! Returns the type of a member of a hash
-    private:internal static *AbstractDataProviderType getMemberType(AbstractDataProviderType type, string key) {
-        *AbstractDataField field = type.getField(key);
-        if (field) {
-            return field.getType();
-        }
-        return type instanceof HashDataType
-            ? cast<HashDataType>(type).getDefaultOtherFieldType()
-            : (type.getFieldType(key) ?? type.getElementType());
     }
 
     #! Adds the values of the sensitive fields in a value to a list
@@ -4180,7 +4169,7 @@ if (provider.supportsRequestObservation()) {
                         push values, i.value;
                     } else {
                         AbstractDataProvider::addSensitiveFieldValues(\values, i.value,
-                            AbstractDataProvider::getMemberType(type, i.key), depth + 1);
+                            SensitiveOptionEntries::getMemberType(type, i.key), depth + 1);
                     }
                 }
                 break;
@@ -4212,7 +4201,7 @@ if (provider.supportsRequestObservation()) {
                 continue;
             }
             *AbstractDataField field = type.getField(i.key);
-            *AbstractDataProviderType member_type = AbstractDataProvider::getMemberType(type, i.key);
+            *AbstractDataProviderType member_type = SensitiveOptionEntries::getMemberType(type, i.key);
             if (i.value.typeCode() != NT_HASH || (field && AbstractDataProvider::isSensitiveField(field))
                     || (member_type && (member_type.getTag("sensitive")
                         # the alternatives of a union can describe the entries
@@ -4224,7 +4213,7 @@ if (provider.supportsRequestObservation()) {
             # describe stay as they are
             hash<auto> described = {};
             foreach hash<auto> h in (i.value.pairIterator()) {
-                if (member_type && AbstractDataProvider::getMemberType(member_type, h.key)
+                if (member_type && SensitiveOptionEntries::getMemberType(member_type, h.key)
                         && !inlist(h.key, info.nested{i.key} ?? ())) {
                     described{h.key} = h.value;
                 }
@@ -4298,7 +4287,7 @@ if (provider.supportsRequestObservation()) {
                             continue;
                         }
                     }
-                    snapshot{key} = snapshotRequestValue(value{key}, AbstractDataProvider::getMemberType(type, key),
+                    snapshot{key} = snapshotRequestValue(value{key}, SensitiveOptionEntries::getMemberType(type, key),
                         \intact, depth + 1);
                 }
                 if (intact) {
@@ -8866,7 +8855,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     /** For a caller that stores, logs or shows option values of a data provider or an action.  The judgement is that
         of @ref SensitiveOptionEntries::get().
 
-        @param options the declarations of the options
+        @param options the declarations of the options: name -> declaration
+        (@ref DataProvider::DataProviderOptionInfo "DataProviderOptionInfo",
+        @ref DataProvider::ActionOptionInfo "ActionOptionInfo" or their forms from the data provider index)
         @param values the values of the options
         @param for_display if @ref True, only the entries that the rules take for credentials are named, for a caller
         that shows the others; if not, every entry is named that is not known to be harmless
@@ -8881,9 +8872,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @since %DataProvider 3.67
     */
-    static *hash<string, hash<SensitiveValueInfo>> getSensitiveEntries(
-            *hash<string, hash<DataProviderOptionInfo>> options, *hash<auto> values, *bool for_display,
-            *hash<auto> url, *list<*hash<auto>> other_values) {
+    static *hash<string, hash<SensitiveValueInfo>> getSensitiveEntries(*hash<auto> options, *hash<auto> values,
+            *bool for_display, *hash<auto> url, *list<*hash<auto>> other_values) {
         return SensitiveOptionEntries::get(options, values, for_display, url, other_values);
     }
 
@@ -9000,7 +8990,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         string detail = "";
                         if (!i.value.sensitive) {
                             if (i.value.sensitive_entries
-                                    || AbstractDataProvider::mayHoldCredentials(type, options{i.key})) {
+                                    || AbstractDataProvider::mayHoldCredentials(type, options{i.key})
+                                    # also another type of the option than the one that refused the value
+                                    || SensitiveOptionEntries::hasSensitiveType(i.value)) {
                                 *list<string> path = AbstractDataProvider::getRefusedFieldPath(type, options{i.key});
                                 if (path) {
                                     detail = sprintf(": field %y refused its value", path.join("."));
@@ -9046,7 +9038,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                     # the value of a sensitive option, or a value that can hold credentials, is never given
                     error("OPTION-VALUE-ERROR", "option %y does not accept %s; possible values: %y",
                         i.key, (i.value.sensitive || i.value.sensitive_entries
-                                || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key}))
+                                || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key})
+                                || SensitiveOptionEntries::hasSensitiveType(i.value))
                             ? "the value given"
                             : AbstractDataProvider::getErrorValueDesc("value", options{i.key}),
                         (map $1.value, i.value.allowed_values));
@@ -9062,9 +9055,13 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         }
                     }
                     if (!allowed) {
-                        # the value of a sensitive option is never given
+                        # the value of a sensitive option, or a value that can hold credentials, is never given; a
+                        # value that cannot be written as text is described without anything of it
                         error("OPTION-VALUE-ERROR", "Option %y does not accept %s; possible element values: %y",
-                            i.key, (i.value.sensitive || i.value.sensitive_entries)
+                            i.key, (i.value.sensitive || i.value.sensitive_entries
+                                    || (AbstractDataProvider::mayHoldCredentials(NOTHING, opt)
+                                        && exists AbstractDataProvider::getValueText(opt))
+                                    || SensitiveOptionEntries::hasSensitiveType(i.value))
                                 ? "an element value given"
                                 : AbstractDataProvider::getErrorValueDesc("element value", opt),
                             (map $1.value, i.value.element_allowed_values));

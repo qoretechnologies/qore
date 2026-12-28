@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.20
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.49
+%requires(reexport) DataProvider >= 3.68
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.16";
+    version = "1.17";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -435,6 +435,35 @@ or a date, and a \c date-time string property of an object alternative a date
     |\c label|<tt>.3,4</tt> or <tt>.3.4</tt>|<tt>.3.4</tt>|<tt>.a,1,b,2</tt> or <tt>.a.1.b.2</tt>|<tt>.a=1.b=2</tt>
     |\c matrix|<tt>;id=3,4</tt>|<tt>;id=3;id=4</tt>|<tt>;id=a,1,b,2</tt>|<tt>;a=1;b=2</tt>
 
+    @section openapi3_sensitive_schemas Credentials in Values
+
+    The \c x-qore-sensitive extension in the schema of a property declares that the value of the property is a
+    credential: every field and option made from the schema then has the declaration, at any depth of a request (see
+    @ref dataprovider_sensitive_entries).  Its value is \c true, or the declaration of the sensitive entries of a hash
+    of headers, ex: \c {"rule": "http-headers"}.  Another value declares the whole value sensitive.  Beside a
+    \c "$ref" it declares this use of the schema that the reference names, and in a member of an \c allOf the value of
+    the composition; what one of several declarations of a value says is sensitive is sensitive.  The extension has no
+    effect in the schema of the elements of an array, of additional properties or of an alternative of an \c anyOf or
+    \c oneOf composition; declare the property that has them.
+
+    The \c sensitive_schemas option gives the declarations for a document that is not changed itself, such as the
+    vendored description of an API.  Its keys are the locations of the properties, and its values are @ref True or a
+    @ref DataProvider::SensitiveEntriesInfo "SensitiveEntriesInfo" hash:
+    @code{.py}
+OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
+    "sensitive_schemas": {
+        "#/components/schemas/Tool/properties/authorization": True,
+        "#/components/schemas/Tool/properties/headers": SensitiveOptionEntries::HttpHeaderEntries,
+    },
+});
+    @endcode
+
+    Only the property at the location is declared, not another one with the same name and schema.  A location that is
+    not that of a property of a component schema is refused with an \c OPENAPI3-OPTION-ERROR exception, and one that the
+    document does not have with \c INVALID-REFERENCE.
+
+    @since OpenApi3 1.17
+
     @section openapi3_security Security Requirements
 
     @ref OpenApi3::OpenApi3Schema::security stores document-level requirements as a list of hashes.
@@ -444,6 +473,10 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_17 OpenApi3 v1.17
+    - added the \c sensitive_schemas option of schemas and the \c x-qore-sensitive extension, which declare that the
+      value of a property is a credential (see @ref openapi3_sensitive_schemas)
 
     @section openapi3_1_16 OpenApi3 v1.16
     - a path parameter whose text is not a value of its type is refused like a query parameter: with an integer \c id,
@@ -894,6 +927,8 @@ public class OpenApi3Loader {
           references, must
           take a string argument (the resource name) and return a string (the resource data)
         - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
+        - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
+          @ref openapi3_sensitive_schemas
 
         @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with JSON module unavailable
 
@@ -933,6 +968,8 @@ public class OpenApi3Loader {
           references, must
           take a string argument (the resource name) and return a string (the resource data)
         - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
+        - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
+          @ref openapi3_sensitive_schemas
 
         @throws EMPTY-SCHEMA-FILE %OpenApi3 file is empty
         @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with the json module unavailable
@@ -972,6 +1009,8 @@ public class OpenApi3Loader {
           references, must
           take a string argument (the resource name) and return a string (the resource data)
         - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
+        - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
+          @ref openapi3_sensitive_schemas
 
         @throws EMPTY-SCHEMA-FILE %OpenApi3 file is empty
         @throws JSON-MODULE-MISSING trying to parse a JSON %OpenApi3 specification with the json module unavailable
@@ -1362,6 +1401,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
+            - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
+              @ref openapi3_sensitive_schemas
             - \c utc_dates: (type *bool) convert Qore date/date-time values in query and path parameters to UTC before formatting
             - \c query_date_format: (type *string) the format string for date-time values in query parameters (does not apply to \c format: \c date or path parameters)
         */
@@ -1371,6 +1412,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
             "document_location": True,
             "try_import": True,
             "parse_flags": True,
+            "sensitive_schemas": True,
             "utc_dates": True,
             "query_date_format": True,
         );
@@ -1454,6 +1496,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
           references, must
           take a string argument (the resource name) and return a string (the resource data)
         - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
+        - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
+          @ref openapi3_sensitive_schemas
 
         @throws OPENAPI3-OPTION-ERROR unsuported options in constructor
         @throws INVALID-OPENAPI3-VERSION invalid or missing OpenApi3 schema version
@@ -1482,6 +1526,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
           references, must
           take a string argument (the resource name) and return a string (the resource data)
         - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
+        - \c sensitive_schemas: (type *hash) the properties whose values are credentials; see
+          @ref openapi3_sensitive_schemas
 
         @throws OPENAPI3-OPTION-ERROR unsuported options in constructor
         @throws INVALID-OPENAPI3-VERSION invalid or missing OpenApi3 schema version
@@ -1494,6 +1540,67 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     public constructor(LoggerInterface logger, string schema_source, hash<auto> oh, *hash<auto> opts)
             : ObjectBase(oh), AbstractRestSchemaValidator(logger)  {
         constructorIntern(schema_source, oh, opts);
+    }
+
+    #! Declares the values of a property sensitive in a document that is not yet read
+    /** The declaration is made in the document, so that a schema with the same name and content at another location,
+        which would else be the same schema object, is not declared
+
+        @param doc the document
+        @param location the location of the property, ex: \c "#/components/schemas/Tool/properties/authorization"
+        @param declaration @ref True if the whole value is sensitive, or the declaration of its sensitive entries
+
+        @return the document with the declaration
+
+        @throw OPENAPI3-OPTION-ERROR the location is not that of a property, or the declaration is invalid
+        @throw INVALID-REFERENCE the document has no such property
+    */
+    private static hash<auto> declareSensitiveSchema(hash<auto> doc, string location, auto declaration) {
+        if (location !~ /^#\/components\/schemas\/[^\/]+(\/.+)?\/properties\/[^\/]+$/) {
+            throw "OPENAPI3-OPTION-ERROR", sprintf("option \"sensitive_schemas\": location %y is not that of a "
+                "property of a component schema", location);
+        }
+        if (declaration.typeCode() == NT_HASH) {
+            on_error rethrow "OPENAPI3-OPTION-ERROR", sprintf("option \"sensitive_schemas\": %y: %s: %s", location,
+                $1.err, $1.desc);
+            # checked, and written as the plain data of a document
+            declaration = map {$1.key: $1.value}, SensitiveOptionEntries::getDeclaration(declaration).pairIterator(),
+                exists $1.value;
+        } else if (declaration !== True) {
+            throw "OPENAPI3-OPTION-ERROR", sprintf("option \"sensitive_schemas\": %y: expecting True or the "
+                "declaration of sensitive entries; got type %y", location, declaration.type());
+        }
+        list<string> tokens = map OpenApi3Schema::unescapeLocationToken($1), location.substr(2).split("/");
+        return OpenApi3Schema::declareSensitiveSchemaIntern(doc, tokens, location, declaration);
+    }
+
+    #! Returns a value of a document with the declaration at the given location in it
+    private:internal static auto declareSensitiveSchemaIntern(auto value, list<string> tokens, string location,
+            auto declaration) {
+        if (!tokens) {
+            if (value.typeCode() == NT_HASH) {
+                hash<auto!> rv = value;
+                rv."x-qore-sensitive" = declaration;
+                return rv;
+            }
+            throw "OPENAPI3-OPTION-ERROR", sprintf("option \"sensitive_schemas\": the property at %y is not declared "
+                "by a schema", location);
+        }
+        string token = shift tokens;
+        if (value.typeCode() == NT_HASH && value.hasKey(token)) {
+            # the hashes and lists of a document given as a hash can have types that do not take the declaration
+            hash<auto!> rv = value;
+            rv{token} = OpenApi3Schema::declareSensitiveSchemaIntern(value{token}, tokens, location, declaration);
+            return rv;
+        }
+        if (value.typeCode() == NT_LIST && token =~ /^[0-9]{1,9}$/ && token.toInt() < value.size()) {
+            list<auto!> rv = value;
+            rv[token.toInt()] = OpenApi3Schema::declareSensitiveSchemaIntern(value[token.toInt()], tokens, location,
+                declaration);
+            return rv;
+        }
+        throw "INVALID-REFERENCE", sprintf("option \"sensitive_schemas\": schema location %y: the document has no %y "
+            "there", location, token);
     }
 
     #! Runs a publication of values that reach this schema with its type build lock held
@@ -1527,6 +1634,14 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         opt_flags = remove opts.parse_flags;
         utc_dates = remove opts.utc_dates;
         query_date_format = remove opts.query_date_format;
+        *hash<auto> sensitive_schemas = remove opts.sensitive_schemas;
+        if (sensitive_schemas) {
+            # the document is another one with these declarations
+            hash_str = sprintf("%s %y", hash_str, sensitive_schemas).toSHA256();
+            foreach hash<auto> i in (sensitive_schemas.pairIterator()) {
+                oh = OpenApi3Schema::declareSensitiveSchema(oh, i.key, i.value);
+            }
+        }
 
         # the files of the document's references are read only through these, with the directory of the document
         # (qore#9182)
@@ -1975,8 +2090,13 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
-        if (refstr !~ /^#\//)
-            return SchemaObject::newSchemaObject(name, getExternalReference(refstr), self, NOTHING, NOTHING, refstr);
+        if (refstr !~ /^#\//) {
+            SchemaObject external = SchemaObject::newSchemaObject(name, getExternalReference(refstr), self, NOTHING,
+                NOTHING, refstr);
+            return oh."x-qore-sensitive"
+                ? external.copyForUse(self, NOTHING, oh."x-qore-sensitive")
+                : external;
+        }
         if (refstr !~ /^#\/components\/schemas\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
         string rstr = (refstr =~ x/^#\/components\/schemas\/(.*)$/)[0];
@@ -1989,10 +2109,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y (%y)", name, refstr);
             }
         }
-        # Only the XML override needs a copy of the referenced schema.
+        # Only an XML override and the declaration of a sensitive value need a copy of the referenced schema.
         if (oh.hasKey("xml")) {
             hash<auto> xmlObj = checked_field_value("OpenApi", oh, "xml", NT_HASH);
-            ref = ref.copyWithXml(self, new XmlObject(xmlObj));
+            ref = ref.copyForUse(self, new XmlObject(xmlObj), oh."x-qore-sensitive");
+        } else if (oh."x-qore-sensitive") {
+            ref = ref.copyForUse(self, NOTHING, oh."x-qore-sensitive");
         }
         return ref;
     }
@@ -6311,7 +6433,7 @@ public class ParameterObject inherits ParameterBase {
         @throw SCHEMA-VALIDATION-ERROR the text does not have the form of the parameter's style or cannot be read as
         the type declared for it
 
-        @since OpenApi3 1.16
+        @since OpenApi3 1.17
     */
     auto convertPathArg(string path, string method, string raw) {
         if (content) {
@@ -7790,6 +7912,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! The schema that this one is a copy of, until the outermost schema is read (qore#9810)
         transient *SchemaObject pending_copy;
 
+        #! @ref True if a copy that is not complete has an XML description of its own
+        transient *bool xml_override;
+
         #! The data type of the schema as a union alternative, if it differs from its data type
         *AbstractDataProviderType alternativeDataType;
 
@@ -8281,6 +8406,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             # allOf composition is only meaningful for object schemas.
             foreach SchemaObject member in (allOf) {
                 composeWith(member);
+                # the value is one of every member, so what any of them declares applies to it
+                addSensitiveDeclaration(member.vendorExtensions."x-qore-sensitive");
             }
             if (type == "any" && properties) {
                 type = "object";
@@ -8377,26 +8504,39 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
-    #! Returns a copy of the schema with another XML description
+    #! Returns a copy of the schema with what a reference to it has beside the reference
     /** The schema can still be read, so its copy is completed when the outermost schema is read (qore#9810)
+
+        @param doc the document
+        @param xml another XML description, if any
+        @param sensitive the value of the \c x-qore-sensitive extension beside the reference, if any
     */
-    SchemaObject copyWithXml(OpenApi3Schema doc, XmlObject xml) {
+    SchemaObject copyForUse(OpenApi3Schema doc, *XmlObject xml, auto sensitive) {
         SchemaObject rv = copy();
-        rv.xml = xml;
+        if (xml) {
+            rv.xml = xml;
+            rv.xml_override = True;
+        }
+        rv.addSensitiveDeclaration(sensitive);
         remove rv.pending_composition;
         rv.pending_copy = self;
         if (!doc.addPendingComposition(rv)) {
             remove rv.pending_copy;
+            remove rv.xml_override;
         }
         return rv;
     }
 
-    #! Takes over everything but the XML description from the schema that this one is a copy of
+    #! Takes over everything but what the reference has from the schema that this one is a copy of
     private:internal completeCopy(SchemaObject source) {
         source.completeComposition();
-        XmlObject own_xml = xml;
+        *XmlObject own_xml = xml;
+        auto declared = vendorExtensions."x-qore-sensitive";
         self += source.getState();
-        xml = own_xml;
+        if (remove xml_override) {
+            xml = own_xml;
+        }
+        addSensitiveDeclaration(declared);
     }
 
     #! Returns the members of the schema without its document, which a schema refers to weakly
@@ -9248,7 +9388,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         outer.completeComposition();
         inner.completeComposition();
         if (!outer.properties || !inner.properties) {
-            return outer;
+            return outer.withSensitiveDeclaration(inner);
         }
         # the outer schema may be a "$ref" target shared with every other use of it, so the composition is
         # made on a copy; mutating it in place would change a schema this composition does not own
@@ -9264,6 +9404,78 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # the composition declares more than the schema the outer declaration refers to, so it is a schema of its
         # own, with a type of its own
         rv.described_reference = False;
+        return rv.withSensitiveDeclaration(inner);
+    }
+
+    #! Returns this schema, or a copy with the declaration of another schema that its value is sensitive
+    private SchemaObject withSensitiveDeclaration(SchemaObject other) {
+        auto declared = vendorExtensions."x-qore-sensitive";
+        auto both = SchemaObject::joinSensitiveDeclarations(declared, other.vendorExtensions."x-qore-sensitive");
+        if (both.typeCode() == declared.typeCode() && both == declared) {
+            return self;
+        }
+        SchemaObject rv = self.copy();
+        rv.setSensitiveDeclaration(both);
+        rv.described_reference = False;
+        return rv;
+    }
+
+    #! Adds a declaration that the value is sensitive to the one of this schema, which is not yet complete
+    private:internal addSensitiveDeclaration(auto declaration) {
+        if (declaration) {
+            setSensitiveDeclaration(SchemaObject::joinSensitiveDeclarations(vendorExtensions."x-qore-sensitive",
+                declaration));
+        }
+    }
+
+    #! Sets the declaration that the value is sensitive
+    private:internal setSensitiveDeclaration(auto declaration) {
+        # the hash of the extensions of a schema can have a type that does not take the declaration
+        hash<auto!> extensions = vendorExtensions ?? {};
+        extensions."x-qore-sensitive" = declaration;
+        vendorExtensions = extensions;
+    }
+
+    #! Returns the declaration of a value that has two values of the \c x-qore-sensitive extension
+    /** What one of them says is sensitive is sensitive: a declaration of the whole value says more than one of its
+        entries, two with the same rule are one with the names of both, and two that cannot be one make the whole value
+        sensitive
+    */
+    private:internal static auto joinSensitiveDeclarations(auto declared, auto more) {
+        if (!more) {
+            return declared;
+        }
+        if (!declared) {
+            return more;
+        }
+        # a hash compared with True is equal, so the types are checked first
+        if (declared.typeCode() != NT_HASH || more.typeCode() != NT_HASH) {
+            return True;
+        }
+        if (declared == more) {
+            return declared;
+        }
+        hash<SensitiveEntriesInfo> first;
+        hash<SensitiveEntriesInfo> second;
+        try {
+            first = SensitiveOptionEntries::getDeclaration(declared);
+            second = SensitiveOptionEntries::getDeclaration(more);
+        } catch (hash<ExceptionInfo> ex) {
+            # not the declaration of entries: the whole value is sensitive
+            return True;
+        }
+        if (first.rule != second.rule || (first.names_option && second.names_option
+                && first.names_option != second.names_option)) {
+            return True;
+        }
+        # plain data, as in a document
+        hash<auto!> rv = {"rule": first.rule};
+        if (*list<string> names = (first.names ?? ()) + (second.names ?? ())) {
+            rv.names = keys (map {$1: True}, names);
+        }
+        if (*string names_option = first.names_option ?? second.names_option) {
+            rv.names_option = names_option;
+        }
         return rv;
     }
 
@@ -9274,6 +9486,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (!resolved) {
                 continue;
             }
+            addSensitiveDeclaration(resolved.vendorExtensions."x-qore-sensitive");
             if (source && source.type != resolved.type) {
                 # the members disagree; nothing can satisfy the intersection, so do not invent a type
                 return;
@@ -9994,6 +10207,36 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 "names before using it", name);
         }
         vendorExtensions."x-enumNames" = map display_names{$1} ?? $1, keys enumValues;
+    }
+
+    #! Returns the attributes of a field, with the declaration of a sensitive value
+    /** @param required whether the use declares the field required
+
+        @return the attributes to add to the field's info, or @ref nothing if it needs none
+    */
+    private *hash<auto> getFieldPresenceInfo(bool required) {
+        *hash<auto> rv = AbstractRestSchemaObject::getFieldPresenceInfo(required);
+        auto declared = vendorExtensions."x-qore-sensitive";
+        if (declared) {
+            hash<auto!> attr = rv.attr ?? {};
+            attr += SchemaObject::getSensitiveAttributes(declared);
+            rv = (rv ?? {}) + {"attr": attr};
+        }
+        return rv;
+    }
+
+    #! Returns the field attributes for the value of the \c x-qore-sensitive extension
+    /** What is not the declaration of sensitive entries makes the whole value sensitive
+    */
+    private static hash<auto> getSensitiveAttributes(auto declared) {
+        if (declared.typeCode() == NT_HASH) {
+            try {
+                return {"sensitive_entries": SensitiveOptionEntries::getDeclaration(declared)};
+            } catch (hash<ExceptionInfo> ex) {
+                # the whole value is sensitive
+            }
+        }
+        return {"sensitive": True};
     }
 
     #! Returns the positional item schemas of a JSON Schema 2020-12 tuple, if any

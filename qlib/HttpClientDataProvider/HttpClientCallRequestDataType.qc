@@ -42,6 +42,7 @@ public class HttpClientCallRequestDataType inherits HashDataType {
                 "display_name": "HTTP headers",
                 "type": AutoHashOrNothingType,
                 "desc": "Any headers to include in the request",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
         };
     }

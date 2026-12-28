@@ -199,6 +199,7 @@ public class TallyFormSettingsDataType inherits HashDataType {
                 "short_desc": "Form access password",
                 "desc": "Optional password required to access the form",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "submissionsDataRetentionDuration": {
                 "display_name": "Data retention duration",

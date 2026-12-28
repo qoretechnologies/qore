@@ -74,6 +74,7 @@ public class TallyUpdateWebhookRequestDataType inherits HashDataType {
                 "short_desc": "Updated signing secret",
                 "desc": "Updated secret for payload signing",
                 "type": AbstractDataProviderTypeMap."*string",
+                "sensitive": True,
             },
             "httpHeaders": {
                 "display_name": "HTTP headers",
