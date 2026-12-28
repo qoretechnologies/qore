@@ -1938,6 +1938,17 @@
     output definition has mandatory flag: False</tt>): remove the key (see @ref dataprovider_v3_64
     "DataProvider v3.64"; <a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>).
 
+    @par Conditions on Missing Values Are Unknown, as in SQL
+    @parblock
+    Where the DataProvider module evaluates a condition, a comparison with a missing value or field is unknown, also
+    with \c != and when it is negated; write <tt>\@n != 5 || \@n == null</tt> to find the records without a value as
+    well (see @ref dpql_missing_values "Missing Values in Conditions";
+    <a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>).
+
+    A list written as a condition is refused, where it was true for every record: combine its elements with \c && or
+    \c ||.  In a search that a database evaluates, a missing value in \c && was ignored and finds nothing now.
+    @endparblock
+
     @par A Mapper Applies the Limits of Integer Types
     An output field whose type has the option \c number.min or \c number.max, such as a byte type, gets the nearest
     limit for an integer outside of them; a @ref mapperintro "Mapper" copied the integer unchanged (see

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.67";
+    version = "3.68";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1288,10 +1288,11 @@ pipeline.append(new QoreFilterRecordsProcessor({
     In a search, a template reference without a value is the same as a written \c null; in an update or a delete it is
     refused before anything is changed.
 
-    The strict comparisons \c === and \c !== and \c exists are always \c true or \c false.  So are \c any and \c all for
-    a list, where an item for which the condition is unknown is not accepted; without a list they are unknown.  An
-    expression that is evaluated for its value, such as a field of a mapping, is \c false where a condition is unknown,
-    and its \c +, \c -, \c * and <tt>/</tt> take a missing operand as \c 0 or empty text (see
+    The strict comparisons \c === and \c !== follow the rules of \c == and \c != and compare the types as well.
+    \c exists is always \c true or \c false.  So are \c any and \c all for a list, where an item for which the condition
+    is unknown is not accepted; without a list they are unknown.  An expression that is evaluated for its value, such
+    as a field of a mapping, is \c false where a condition is unknown, and its \c +, \c -, \c * and <tt>/</tt> take a
+    missing operand as \c 0 or empty text (see
     @ref DataProvider::AbstractDataProvider::evalGenericCondition() "AbstractDataProvider::evalGenericCondition()").
 
     A condition that a database or a service evaluates follows the rules of that system.  The function
@@ -2591,6 +2592,32 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_68 DataProvider v3.68
+    - behaviour change: a condition on a missing value is unknown, as in SQL, in searches, updates, deletes and filters:
+      a record without a value fits neither a comparison, also not \c != and <tt>not in</tt>, nor its negation, and a
+      field that a record does not have is a missing value and no error; <tt>\@n != 5 || \@n == null</tt> finds the
+      records without a value as well (see @ref dpql_missing_values)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a list with elements that is written as a condition, or as an argument of \c &&, \c || or \c !,
+      is refused; it was true for every record
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a search that a database evaluates no longer leaves out a value that is written as a condition
+      in \c &&: no record fits a missing value, and a list is refused; without them, more records were found
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: a condition on a field that the record type of a data provider does not have is refused with
+      \c INVALID-FIELD before anything is read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: in a condition, an operator that an application registers in place of one of this module gets
+      its arguments evaluated and is not called for a missing value; \c !, \c && and \c || are always those of this
+      module (see
+      @ref DataProvider::AbstractDataProvider::registerExpressionImplementation() "registerExpressionImplementation()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - added @ref DataProvider::AbstractDataProvider::evalGenericCondition()
+      "AbstractDataProvider::evalGenericCondition()", which tells an unknown condition from one that is false,
+      @ref DataProvider::AbstractDataProvider::evalGenericConditionOperand() "evalGenericConditionOperand()" and
+      @ref DataProvider::AbstractDataProvider::getUnknownField() "getUnknownField()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section dataprovider_v3_67 DataProvider v3.67
     - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
