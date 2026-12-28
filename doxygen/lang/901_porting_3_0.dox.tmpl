@@ -2066,10 +2066,10 @@
     see @ref csvutil_rfc4180 "Quoting and RFC 4180".
 
     @par CsvUtil Refuses Values That Are Not of the Type of Their Field
-    The @ref csvutilintro "CsvUtil" readers raise \c FIELD-VALUE-ERROR for an empty value of a \c "date" field, which
-    was \c 1970-01-01Z; use \c "*date" for a field that can be empty (see
-    @ref abstractcsviterator_option_field_types "Option Field Types";
-    <a href="https://github.com/qoretechnologies/qore/issues/10410">issue 10410</a>).
+    The @ref csvutilintro "CsvUtil" readers raise \c FIELD-VALUE-ERROR for an empty \c "date" value, which was
+    \c 1970-01-01Z, and for an empty \c "bool" value or a text that is no boolean value, which were @ref False "False".
+    Use \c "*date" or \c "*bool" for a field that can be empty; see
+    @ref abstractcsviterator_option_field_types "Option Field Types" (issues #10410 and #10411).
 
     @par OpenAI Assistants API Removed
     OpenAiDataProvider removes the retired Assistants API providers and actions. See

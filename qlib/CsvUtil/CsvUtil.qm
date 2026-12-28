@@ -25,7 +25,7 @@
 # minimum required Qore version
 %requires qore >= 2.0
 
-%requires Util
+%requires Util >= 3.0
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.27
@@ -237,6 +237,10 @@ module CsvUtil {
     - an empty value, or a missing one at the end of a line, of a field of type \c "date" raises
       \c FIELD-VALUE-ERROR, as with \c "int", \c "float" and \c "number"; it was \c 1970-01-01Z.  A field of type
       \c "*date" has no value then (<a href="https://github.com/qoretechnologies/qore/issues/10410">issue 10410</a>)
+    - a value of a field of type \c "bool" or \c "*bool" that is no boolean value, such as \c "x" or \c "ja", and an
+      empty value of a field of type \c "bool" raise \c FIELD-VALUE-ERROR; they were @ref False "False" (see
+      @ref abstractcsviterator_option_field_types "Option Field Types";
+      <a href="https://github.com/qoretechnologies/qore/issues/10411">issue 10411</a>)
     - the option \c verify_columns counts an empty field after a separator at the end of a line, with or without quotes:
       <tt>1,</tt> has two fields and was refused with a header of two columns, and <tt>1,2,</tt> has three and was
       accepted.  With the option, a header line that ends with a separator, such as <tt>A,B,</tt>, has a last column

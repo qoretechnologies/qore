@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The values of the "bool" and "*bool" fields of the CSV readers (qore#10411): a text that is no boolean value raises
+# a field error that names the field and the line, and is not read as False.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires CsvUtil
+
+%exec-class CsvBoolValuesTest
+
+public class CsvBoolValuesTest inherits QUnit::Test {
+    public {
+        #! the texts that are read as True
+        const TrueTexts = ("true", "True", "TRUE", "on", "ON", "yes", "Yes", "y", "Y", "enable", "Enabled", "1", "+1",
+            "-1", "7", "007", "1.0", "1e1", "18446744073709551616");
+
+        #! the texts that are read as False
+        const FalseTexts = ("false", "False", "FALSE", "off", "Off", "no", "NO", "n", "N", "disable", "Disabled", "0",
+            "00", "-0", "0.0");
+
+        #! the texts that are refused; all but the last four were read as False
+        const OtherTexts = ("x", "ja", "nein", "si", "wahr", "falsch", "t", "f", "tru", "yess", "none", "NULL", "-",
+            "?", "0.5", "áno", "да", "1abc", "1.5", "1,5", "enable1");
+    }
+
+    constructor() : Test("CsvBoolValuesTest", "1.0") {
+        addTestCase("the known texts", \knownTest());
+        addTestCase("every other text", \otherTest());
+        addTestCase("white space", \whitespaceTest());
+        addTestCase("text that is not ASCII-compatible", \encodingTest());
+        addTestCase("values written by the CSV writers", \writerTest());
+        addTestCase("the first error of the data", \positionTest());
+        set_return_value(main());
+    }
+
+    #! Returns the value of the "bool" field of the given data as read by each reader, or the error
+    private hash<auto> read(string csv, hash<auto> opts, *string encoding) {
+        TmpFile file("csv-bool");
+        file.file.setEncoding(csv.encoding());
+        file.file.write(csv);
+        file.file.close();
+        *hash<auto> enc = encoding ? {"encoding": encoding} : NOTHING;
+        hash<string, code> readers = {
+            "CsvIterator": AbstractCsvIterator sub () {
+                return new CsvIterator(new StringInputStream(csv), csv.encoding(), opts);
+            },
+            "CsvDataIterator": AbstractCsvIterator sub () { return new CsvDataIterator(csv, opts); },
+            "CsvFileIterator": AbstractCsvIterator sub () { return new CsvFileIterator(file.path, opts + enc); },
+        };
+        hash<auto> rv;
+        foreach hash<auto> reader in (readers.pairIterator()) {
+            rv{reader.key} = value(auto sub () {
+                AbstractCsvIterator i = reader.value();
+                i.next();
+                return i.getValue().v;
+            });
+        }
+        return rv + {
+            "CsvReadDataProvider": value(auto sub () {
+                return (map $1.v, (new CsvReadDataProvider(opts + {"data": csv})).searchRecords()).first();
+            }),
+        };
+    }
+
+    #! Returns the result of the code or the error and its description
+    private static auto value(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Checks one text with both types, with and without a header line, with and without quotes, in every reader
+    private check(string text, auto expected, hash<auto> more = {}, *string encoding) {
+        foreach string type in ("bool", "*bool") {
+            foreach bool header in (True, False) {
+                foreach bool quoted in (True, False) {
+                    if (!quoted && text =~ /,/) {
+                        continue;
+                    }
+                    string field = quoted ? "\"" + text + "\"" : text;
+                    string csv = (header ? "v,n\n" : "") + field + ",1\n";
+                    if (encoding) {
+                        csv = convert_encoding(csv, encoding);
+                    }
+                    hash<auto> opts = {"fields": {"v": type, "n": "int"}}
+                        + (header ? {"header_names": True} : {"headers": ("v", "n")}) + more;
+                    auto exp = expected ?? sprintf("FIELD-VALUE-ERROR: field \"v\" of type \"%s\" on line %d: invalid "
+                        "bool value: %y", type, header ? 2 : 1, text);
+                    foreach hash<auto> i in (read(csv, opts, encoding).pairIterator()) {
+                        assertEq(exp, i.value, sprintf("%s %s %y header: %y", i.key, type, field, header));
+                    }
+                }
+            }
+        }
+    }
+
+    private knownTest() {
+        map check($1, True), TrueTexts;
+        map check($1, False), FalseTexts;
+    }
+
+    private otherTest() {
+        map check($1, NOTHING), OtherTexts;
+    }
+
+    private whitespaceTest() {
+        # removed from a value without quotes by default
+        foreach hash<auto> i in ({" yes ": True, " no ": False, " 1 ": True, " 0 ": False}.pairIterator()) {
+            CsvDataIterator it("1," + i.key + "\n", {"headers": ("n", "v"), "fields": {"n": "int", "v": "bool"}});
+            assertTrue(it.next(), i.key);
+            assertEq(i.value, it.getValue().v, i.key);
+        }
+        # kept: a number is read as with "int"; other texts are not trimmed
+        hash<auto> keep = {"ignore_whitespace": False};
+        check(" 1", True, keep);
+        check("0 ", False, keep);
+        check(" yes", NOTHING, keep);
+        check("no ", NOTHING, keep);
+    }
+
+    private encodingTest() {
+        foreach string encoding in ("UTF-16LE", "UTF-16BE") {
+            check("yes", True, NOTHING, encoding);
+            check("off", False, NOTHING, encoding);
+            check("0", False, NOTHING, encoding);
+        }
+    }
+
+    private writerTest() {
+        CsvStringWriter w({"headers": ("v", "n"), "fields": {"v": "bool", "n": "int"}});
+        w.writeLine({"v": True, "n": 1});
+        w.writeLine({"v": False, "n": 2});
+        CsvDataIterator i(w.getContent(), {"header_names": True, "fields": {"v": "bool", "n": "int"}});
+        assertEq(({"v": True, "n": 1}, {"v": False, "n": 2}), (map $1, i));
+    }
+
+    private positionTest() {
+        CsvDataIterator i("v,n\nyes,1\nno,2\nja,3\nno,4\n", {"header_names": True,
+            "fields": {"v": "*bool", "n": "int"}});
+        assertTrue(i.next());
+        assertEq({"v": True, "n": 1}, i.getValue());
+        assertTrue(i.next());
+        assertEq({"v": False, "n": 2}, i.getValue());
+        assertTrue(i.next());
+        assertThrows("FIELD-VALUE-ERROR", "^field \"v\" of type \"\\*bool\" on line 4: invalid bool value: \"ja\"$",
+            \i.getValue());
+        # the reader goes on after the refused value
+        assertTrue(i.next());
+        assertEq({"v": False, "n": 4}, i.getValue());
+    }
+}
