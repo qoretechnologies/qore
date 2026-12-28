@@ -952,18 +952,29 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     @subsection dataprovider_bulk_empty_records Bulk Blocks of Records With No Fields or With Different Fields
 
     The bulk APIs give and take the same records as the per-record APIs:
-    - <b>Records with different fields are aligned</b>: a hash-of-lists block built from records that do not all
-      have the same fields has a column for each field of any of its records, with one value for each record; a field
-      that a record does not have is @ref nothing in its row.  This applies to the blocks of
+    - <b>Records with different fields are aligned for creates and reads</b>: a hash-of-lists block built from records
+      that do not all have the same fields has a column for each field of any of its records, with one value for each
+      record; a field that a record does not have is @ref nothing in its row.  This applies to the blocks of
       @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface", to lists of records given to
       @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" and
-      @ref DataProvider::AbstractDataProviderBulkOperation::queueData() "AbstractDataProviderBulkOperation::queueData()",
+      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()" and
+      @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter",
       to lists of records submitted to a pipeline and to the results of bulk creates; see
       @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "AbstractDataProcessor::alignedRecordsToHashList()".
       A value that is not a hash is refused.
+    - <b>Records with different fields are grouped for bulk upserts</b>: lists of records given to
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" (with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords") and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter" are split into neighbouring groups of records with
+      the same set of fields, in order, and each group is upserted with only its own fields; a field omitted from a
+      record is never padded with @ref nothing (which would overwrite stored data with SQL \c NULL), while an explicit
+      @ref nothing or @ref null value is still written as \c NULL.  For database providers, the transaction covers one
+      block of records, not the blocks of a whole stream.  Columnar blocks
+      (@ref DataProvider::DataProviderShape::HashOfLists "HashOfLists",
+      @ref DataProvider::DataProviderShape::BufferColumns "BufferColumns", and
+      @ref DataProvider::DataProviderShape::DataFrameBlock "DataFrameBlock") already have a fixed column schema and
+      are upserted as given.
     - <b>No record is lost</b>: a hash of lists with no columns cannot give the number of its records, so a bulk
       read block whose records all have no fields is a @ref DataProvider::DataProviderShape::RowRecords "RowRecords"
       list of empty hashes, such as <tt>({}, {})</tt>
@@ -2434,6 +2445,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_64 DataProvider v3.64
+    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
+      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
+      order and each group is upserted with only its own fields (columnar blocks stay as given; see
+      @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
     - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
       expressions \c encrypt and \c decrypt use: with an authenticated cipher such as \c "aes256", the value ends with a
       16-byte tag that is checked when it is decrypted, and starts with a random nonce if no initialization vector is

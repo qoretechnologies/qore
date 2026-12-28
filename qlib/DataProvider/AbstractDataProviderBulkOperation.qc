@@ -99,8 +99,29 @@ public class AbstractDataProviderBulkOperation {
     queueData(hash<auto> recs) {
         # a hash with no fields is one record with no fields, as for the per-record API (qore#7980)
         if (!recs) {
+            if (groupByFieldSet() && buf) {
+                if (buf_rows) {
+                    flushIntern();
+                }
+                delete buf;
+            }
             queueEmptyRecords(1);
             return;
+        }
+
+        if (groupByFieldSet()) {
+            if (buf_rows) {
+                if (!buf) {
+                    # flush buffered empty records before starting a non-empty field set (qore#10403)
+                    flushIntern();
+                } else if (!AbstractDataProcessor::sameFieldSet(buf, recs)) {
+                    # flush buffered records with the previous field set before switching (qore#10403)
+                    flushIntern();
+                    delete buf;
+                }
+            } else if (buf && !AbstractDataProcessor::sameFieldSet(buf, recs)) {
+                delete buf;
+            }
         }
 
         # prepare buffer hash if necessary
@@ -153,6 +174,10 @@ public class AbstractDataProviderBulkOperation {
         if (!recs) {
             return;
         }
+        if (groupByFieldSet()) {
+            queueGroupedRecords(recs);
+            return;
+        }
         # records with no fields have no hash-of-lists form; each is one record (qore#7980)
         if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
             queueEmptyRecords(recs.size());
@@ -179,6 +204,10 @@ public class AbstractDataProviderBulkOperation {
                 }
                 case NT_LIST: {
                     if (!recs) {
+                        return;
+                    }
+                    if (groupByFieldSet()) {
+                        queueGroupedRecords(recs);
                         return;
                     }
                     # a list of records, which may have different fields, or a block of records with no fields given
@@ -283,6 +312,34 @@ map op2.queueData($1), data2.iterator();
 
     #! flushes queued data to the database
     abstract private flushImpl();
+
+    #! Returns True if buffered records must be flushed when the field set changes instead of padding missing fields
+    /** Upsert operations return @ref True so that omitted fields are not written as @ref nothing / SQL \c NULL
+        (which would overwrite stored values).
+
+        @since DataProvider 3.64
+    */
+    private bool groupByFieldSet() {
+        return False;
+    }
+
+    #! Queues a list of records split into neighbouring same-field-set groups
+    private queueGroupedRecords(list<auto> recs) {
+        foreach auto group in (AbstractDataProcessor::groupRecordsByFieldSet(recs)) {
+            if (group.typeCode() == NT_LIST) {
+                if (buf) {
+                    if (buf_rows) {
+                        flushIntern();
+                    }
+                    delete buf;
+                }
+                queueEmptyRecords(group.size());
+            } else {
+                hash<auto> h = group;
+                queueData(h);
+            }
+        }
+    }
 
     #! Writes records with no fields that were buffered when the buffer had no columns
     /** A hash of lists with no columns cannot give the number of its records, so flushImpl() is not called for such

@@ -67,6 +67,11 @@ public class ElasticSearchBulkOperation inherits DataProvider::AbstractDataProvi
         self.refresh = options.refresh;
     }
 
+    #! Flushes the buffer when the field set changes on index/update operations so omitted fields are not sent as null
+    private bool groupByFieldSet() {
+        return optype == "index" || optype == "update";
+    }
+
     #! Flushes queued data to ElasticSearch using the bulk API
     private flushImpl() {
         # Build NDJSON payload

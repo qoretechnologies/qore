@@ -425,6 +425,9 @@ module OpenSearchDataProvider {
     @section opensearchdataprovider_relnotes Release Notes
 
     @subsection opensearchdataprovider_v1_4 OpenSearchDataProvider v1.4
+    - @ref OpenSearchDataProvider::OpenSearchBulkOperation "OpenSearchBulkOperation" now flushes its buffer when the
+      field set changes on \c index and \c update operations instead of padding omitted fields with \c null
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
     - names of indexes and pipelines, IDs of documents and the values of query arguments are encoded in the URI, so that
       each stays one value; commas and \c "*" in names of indexes are kept; values must be given without URI encoding,
       and a name or ID that is empty, \c "." or \c ".." raises \c PATH-ERROR

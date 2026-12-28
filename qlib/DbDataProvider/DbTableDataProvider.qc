@@ -797,6 +797,11 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     */
     string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
         DbOperationTransactionHelper trans(table);
+        return upsertRecordNoTrans(rec, upsert_options);
+    }
+
+    #! Upserts a single record without opening its own transaction helper
+    private string upsertRecordNoTrans(hash<auto> rec, *hash<auto> upsert_options) {
         return DbUpsertMap{table.upsert(rec,
             AbstractTable::UpsertStrategyDescriptionMap{remove upsert_options.upsert_strategy}
             ?? AbstractTable::UpsertAuto, upsert_options)};
@@ -812,6 +817,25 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     */
     private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
         DbOperationTransactionHelper db(table);
+        return upsertRecordsBulkNoTrans(recs, upsert_options);
+    }
+
+    #! Upserts neighbouring same-field-set groups atomically in a single transaction
+    private *list<string> upsertRecordsGroupsImpl(list<auto> groups, *hash<auto> upsert_options) {
+        DbOperationTransactionHelper db(table);
+        list<string> rv = ();
+        foreach auto group in (groups) {
+            if (group.typeCode() == NT_LIST) {
+                rv += map upsertRecordNoTrans($1, upsert_options), group;
+            } else {
+                rv += upsertRecordsBulkNoTrans(group, upsert_options);
+            }
+        }
+        return rv;
+    }
+
+    #! Upserts a hash-of-lists block without opening its own transaction helper
+    private *list<string> upsertRecordsBulkNoTrans(hash<auto> recs, *hash<auto> upsert_options) {
         # Map string upsert_strategy to integer constant (same as upsertRecordImpl)
         int strategy = AbstractTable::UpsertStrategyDescriptionMap{remove upsert_options.upsert_strategy}
             ?? AbstractTable::UpsertAuto;
