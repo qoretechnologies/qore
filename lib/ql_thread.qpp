@@ -2549,16 +2549,16 @@ static QoreValue parallel_exec(const ResolvedCallReferenceNode* callable, const 
             bool spawner_held = true;
             bool active = true;
 
-            DLLLOCAL explicit ParallelWorkerStopGuard(ParallelExecState& s) : state(s) {
+            explicit ParallelWorkerStopGuard(ParallelExecState& s) : state(s) {
             }
-            DLLLOCAL void releaseSpawner() {
+            void releaseSpawner() {
                 if (spawner_held) {
                     spawner_held = false;
                     ExceptionSink dec_xs;
                     state.counter.dec(&dec_xs);
                 }
             }
-            DLLLOCAL void stopAndWait() {
+            void stopAndWait() {
                 if (active) {
                     active = false;
                     state.has_error.store(true, std::memory_order_release);
@@ -2566,10 +2566,10 @@ static QoreValue parallel_exec(const ResolvedCallReferenceNode* callable, const 
                     qore_counter_ops(state.counter).waitForZero();
                 }
             }
-            DLLLOCAL void dismiss() {
+            void dismiss() {
                 active = false;
             }
-            DLLLOCAL ~ParallelWorkerStopGuard() {
+            ~ParallelWorkerStopGuard() {
                 stopAndWait();
             }
         } worker_guard(state);
