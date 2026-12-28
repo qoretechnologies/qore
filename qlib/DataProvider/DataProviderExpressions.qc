@@ -683,8 +683,53 @@ bool sub dp_ge(auto a, auto b) {
 
 #! Returns True if the value equals an element of the list, as with inlist(), comparing with dp_eq()
 bool sub dp_inlist(auto value, auto values) {
+    # Prepare the left operand only at the first numeric comparison. Text against text still compares the
+    # original strings, and a match before the first numeric element needs no conversion (#10228).
+    int value_kind = value.typeCode();
+    bool text = value_kind == NT_STRING;
+    bool floating = value_kind == NT_FLOAT;
+    bool large_whole = floating && value.abs() >= 1e15 && value - value == 0.0 && value == floor(value);
+    auto prepared;
+    bool outside;
     foreach auto v in (values) {
-        if (dp_eq(value, v)) {
+        int kind = v.typeCode();
+        if (kind == value_kind) {
+            if (value == v) {
+                return True;
+            }
+        } else if (text && (kind == NT_INT || kind == NT_NUMBER || kind == NT_FLOAT)) {
+            if (!exists prepared) {
+                outside = exists dp_range_order(value, v);
+                prepared = outside ? value : dp_cmp_text(value, v);
+            }
+            # A string left unchanged by dp_cmp_text() leaves the other operand unchanged too.
+            if (!outside && (prepared.typeCode() == NT_STRING ? prepared == v
+                    : prepared == dp_cmp_operand(v, prepared))) {
+                return True;
+            }
+        } else if (large_whole && (kind == NT_INT || kind == NT_NUMBER)) {
+            # For a whole float with at least 16 digits the exact conversion is independent of the other number.
+            if (!exists prepared) {
+                prepared = dp_cmp_operand(value, v);
+            }
+            if (prepared == v) {
+                return True;
+            }
+        } else if (floating && kind == NT_NUMBER) {
+            # dp_cmp_operand also accepts the 16- or 17-digit form of a fraction that rounds to this float.
+            if (v.toFloat() == value && v != floor(v)) {
+                if (dp_eq(value, v)) {
+                    return True;
+                }
+            } else {
+                if (!exists prepared) {
+                    prepared = DataProvider::floatToNumber(value);
+                }
+                if (prepared == v) {
+                    return True;
+                }
+            }
+        } else if (dp_eq(value, v)) {
             return True;
         }
     }
