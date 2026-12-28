@@ -948,7 +948,7 @@
       beyond the documented limits raise \c SPRINTF-ERROR
     - fixed splitting quoted fields with @ref Qore::AbstractLineIterator::getSplitLine() "getSplitLine()" and
       @ref Qore::zzz8stringzzz9::split() "<string>::split()"; the new \c quote_escape parameter selects RFC 4180
-      splitting
+      splitting; for a quoted field that is never closed, the error names the line where its record starts, not line 0
     - fixed reading lines in encodings that are not ASCII-compatible, such as UTF-16, ending only at
       <tt>&quot;\\n&quot;</tt>
     - with a single-byte default encoding (ex: \c ISO-8859-1), @ref Qore::format_number() "format_number()",

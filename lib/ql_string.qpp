@@ -478,7 +478,7 @@ static size_t count_quotes(const char*& str, size_t& len, const char* quote, siz
 }
 
 QoreListNode* split_with_quote(ExceptionSink* xsink, const QoreString* sep, const QoreString* str,
-        const QoreString* quote, bool trim_unquoted, AbstractIteratorHelper* h, const QoreString* eol,
+        const QoreString* quote, bool trim_unquoted, LineRecordIteratorHelper* h, const QoreString* eol,
         bool keep_trailing_empty, const QoreString* quote_escape, QoreLineTerminatorSource* lts) {
     // convert pattern encoding to string encoding if necessary
     TempEncodingHelper pat(sep, str->getEncoding(), xsink);
@@ -505,7 +505,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const QoreString* sep, cons
 }
 
 QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t patlen, const QoreString* str,
-        const char* quote, size_t quotelen, bool trim_unquoted, AbstractIteratorHelper* h, const QoreString* eol,
+        const char* quote, size_t quotelen, bool trim_unquoted, LineRecordIteratorHelper* h, const QoreString* eol,
         bool keep_trailing_empty, const char* esc, size_t esclen, QoreLineTerminatorSource* lts) {
     const QoreEncoding* enc = str->getEncoding();
     if (!enc->isAsciiCompat()) {
@@ -638,7 +638,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                             line_end = lts->getRemovedLineTerminator();
                         }
                         // advance line index to add the next line to the current one
-                        if (!h->next(xsink)) {
+                        if (!h->nextLine(xsink)) {
                             if (!*xsink) {
                                 xsink->raiseException("SPLIT-ERROR", "cannot find closing quote '%s' in field " QLLD
                                     " (starting with 1); no more line content in iterator", quote, (int64)(l->size() + 1));
