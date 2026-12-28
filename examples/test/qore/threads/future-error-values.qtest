@@ -165,6 +165,20 @@ class FutureErrorValuesTest inherits QUnit::Test {
         f = p.getFuture();
         p.setError(description: ("d",), error: {"a": 1}, argument: NOTHING);
         assertEq(direct(({"a": 1}, ("d",), NOTHING)), caught(sub () { f.get(timeout_ms: 10s); }));
+        # NOTHING is a value as any other, so an error code or a description that is left out by name is NOTHING
+        p = new Promise<int>();
+        f = p.getFuture();
+        p.setError(error: "TEXT", argument: 7);
+        assertEq(direct(("TEXT", NOTHING, 7)), caught(sub () { f.get(timeout_ms: 10s); }));
+        p = new Promise<int>();
+        f = p.getFuture();
+        p.setError(description: "text", argument: 7);
+        assertEq(direct((NOTHING, "text", 7)), caught(sub () { f.get(timeout_ms: 10s); }));
+        # with one name, the call gives one argument
+        p = new Promise<int>();
+        f = p.getFuture();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "gives 1 argument", sub () { p.setError(error: "TEXT"); });
+        assertFalse(f.isDone());
     }
 
     callAsyncTest() {

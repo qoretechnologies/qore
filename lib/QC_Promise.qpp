@@ -224,6 +224,9 @@ nothing Promise::set(T value) [flags=NAMED_ARGS] {
 p.setError(error: "MY-ERROR", description: "something went wrong");
     @endcode
 
+    @note In a call with named arguments, an error code or a description that is left out before a later argument is
+    @ref nothing.
+
     @throw PROMISE-ERROR Promise has already been resolved or rejected
     @throw RUNTIME-OVERLOAD-ERROR the call does not give both an error code and a description
  */
