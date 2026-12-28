@@ -27,14 +27,14 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) VertexAiRestClient >= 1.5
-%requires(reexport) GcpAuth >= 1.5
+%requires(reexport) GcpAuth >= 1.6
 %requires(reexport) GeminiBodyShape
 %requires RestClientIo
 
 module VertexAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Google Vertex AI — "
         "Gemini :generateContent + Gecko :predict embeddings via regional "
         "endpoints with Application Default Credentials / service-account "
@@ -173,6 +173,10 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section vertexaidataproviderrelnotes Release Notes
+
+    @subsection vertexaidataprovider_v1_3 VertexAiDataProvider v1.3
+    - "Make an API call" fails if the server's login is one of Google Cloud and cannot be read for the moment; before,
+      the request was sent without a login
 
     @subsection vertexaidataprovider_v1_2 VertexAiDataProvider v1.2
     - the actions of the application can be used with \c vertex-ai connections
