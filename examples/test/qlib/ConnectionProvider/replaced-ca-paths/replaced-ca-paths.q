@@ -27,11 +27,16 @@
 
 const ConnInfo = {"name": "c", "display_name": "c", "short_desc": "c", "desc": "c"};
 
+# In the native modes, the tests compile each function in the thread that calls it first (see ExecModeHarness), also in
+# the server: the first request can take minutes on a busy host, far more than the default limits of 45 seconds.  A
+# request that hangs still ends with an error before the time limit of the whole test.
+const Timeouts = {"connect_timeout": 10m, "timeout": 10m};
+
 #! sends a request with a data provider of a connection with CA certificates given by variables
 sub send_request(string cls, string scheme, string kind, hash<auto> opts) {
     create_object(cls, ConnInfo + {
         "url": sprintf("%s://127.0.0.1:%d/", scheme, servers{kind}.port),
-        "opts": {"http_version": "1.1"} + opts,
+        "opts": {"http_version": "1.1"} + Timeouts + opts,
     }).getDataProvider().getChildProviderEx("get").doRequest({"path": "/"});
 }
 
@@ -124,7 +129,7 @@ code sub get_websocket_case(bool connect) {
     return sub () {
         WebSocketClient::WebSocketClient c = create_object("WebSocketConnectionObject", ConnInfo + {
             "url": sprintf("wss://127.0.0.1:%d/", ws_port),
-            "opts": {"ssl_verify_cert": True, "ssl_ca_file": "$TEST_CA_DIR/removed.pem"},
+            "opts": Timeouts + {"ssl_verify_cert": True, "ssl_ca_file": "$TEST_CA_DIR/removed.pem"},
         }).get(connect);
         if (!connect) {
             c.connect();
