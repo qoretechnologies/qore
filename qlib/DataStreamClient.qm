@@ -134,10 +134,12 @@ printf("Protocol: %s\n", detected);  # "connect" or "datastream"
     A request that a server without the Connect protocol explicitly refuses (HTTP 415, 406, or 501) is made again with
     the DataStream v1 protocol, except for a request with a send callback that has been called: the data that the
     callback has given cannot be sent again.  The caller gets the error then, and the following requests are made with
-    the DataStream v1 protocol.  A successful response (HTTP 2xx) with another content type (or with body data and no
+    the DataStream v1 protocol.  A successful response (HTTP 200) with another content type (or with body data and no
     \c Content-Type header) is not retried: the connection is closed and \c CONNECT-PROTOCOL-ERROR is raised, naming the
     content type and the \c protocol option (\c "datastream").  Once the server has answered in the Connect protocol, or
     a callback of the caller has got a part of the response, a request is never made again.
+
+    A Connect stream requires HTTP 200. Other statuses, including 204, are errors even with a Connect content type.
 
     @subsection datastreamclientexplicit Explicit Protocol Selection
 
@@ -208,13 +210,13 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
 
     @subsection datastreamclient_v1_19 DataStreamClient v1.19
-    - Connect responses with a success status that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record
+    - Connect responses with HTTP status 200 that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record
       now report
       @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" instead of looking complete
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
     - in \c "auto" protocol mode, requests are only retried with DataStream v1 when the server explicitly refuses
-      Connect with HTTP 415, 406, or 501 (never on HTTP 2xx with a non-Connect or missing content type, or on
-      \c CONNECT-FRAMING-ERROR / \c CONNECT-MESSAGE-SIZE-ERROR); HTTP 2xx with a non-Connect or missing content type
+      Connect with HTTP 415, 406, or 501 (never on HTTP 200 with a non-Connect or missing content type, or on
+      \c CONNECT-FRAMING-ERROR / \c CONNECT-MESSAGE-SIZE-ERROR); HTTP 200 with a non-Connect or missing content type
       (with body) closes the connection and raises \c CONNECT-PROTOCOL-ERROR naming the content type and the
       \c protocol option
       (<a href="https://github.com/qoretechnologies/qore/issues/10140">issue 10140</a>)
