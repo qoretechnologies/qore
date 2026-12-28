@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.21";
+    version = "2.22";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -476,6 +476,15 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_22 v2.22
+    - <b>Security fix, compatibility</b>: \c disconnect(), \c reconnect(), \c connect() and \c startPollConnect() raise
+      \c PERMISSION-DENIED if the client has a connection that the calling code may not close, such as code in a sandbox
+      that the client is lent to, also if that code made the connection; \c connectAsync() gives the error to its
+      queue.  The client keeps its connection, its connection manager and its TLS options then.  Before, these calls
+      took the connection from the client and dropped the error
+    - added the \c checkTlsOptionsChange() method for subclasses that change the TLS options of the client
+    - an error when the connections of a connection manager are closed is logged
 
     @section wsc_v2_21 v2.21
     - a client that is disconnected or destroyed on a callback worker or in a task of the async I/O controller no
@@ -1007,6 +1016,10 @@ public hashdecl WscAsyncIoResources {
     *string owner;
     #! the HttpClientIo connection manager of the connection
     *HttpClientIo::HttpClientConnectionManager mgr;
+    #! closes the connections of \a mgr, if the code that took the connection may close them; it does not keep \a mgr
+    *code<nothing()> mgr_closer;
+    #! the code of the error if the code that took the connection may not close the connections of \a mgr
+    *string mgr_refused;
     #! the HttpClientIo stream of the connection
     *HttpClientIo::HttpClientStreamHandle stream;
     #! with HTTP/1.1, the socket taken from the HttpClientIo connection after the upgrade
@@ -3348,6 +3361,8 @@ ws.connect();
         option hash
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the connect timeout; see
         @ref websocketclient_lifecycle
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's current
+        connection, which the call would replace; the client is not changed then (since WebSocketClient 2.22)
         @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED with the \c http_version option set to \c "2.0", the HTTP/2 server did
         not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441), so it does not support WebSocket connections over
         HTTP/2; this is not retried; with \c http_version \c "auto", the client tries an HTTP/1.1 Upgrade instead
@@ -3380,6 +3395,8 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the connect timeout; see
         @ref websocketclient_lifecycle
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's current
+        connection, which the call would replace; the client is not changed then (since WebSocketClient 2.22)
         @throw HTTP2-EXTENDED-CONNECT-UNSUPPORTED with the \c http_version option set to \c "2.0", the HTTP/2 server did
         not advertise \c SETTINGS_ENABLE_CONNECT_PROTOCOL (RFC 8441); see
         @ref WebSocketClient::WebSocketClient::connect() "WebSocketClient::connect()"
@@ -3423,6 +3440,8 @@ ws.connect();
             acquireActionUnlocked(getConnectActionTimeout());
             on_exit releaseActionUnlocked();
 
+            # a refusal changes nothing
+            checkMayCloseUnlocked();
             replaced = closeAllConnectionsUnlocked();
 
             # the connect belongs to the client's run of the close contract (qore#8815)
@@ -3476,6 +3495,8 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the connect timeout; see
         @ref websocketclient_lifecycle
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's current
+        connection, which the call would replace; the client is not changed then (since WebSocketClient 2.22)
 
         @since WebSocketClient 2.4
     */
@@ -3757,12 +3778,14 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the I/O timeout; see
         @ref websocketclient_lifecycle
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection;
+        the client is not changed then (since WebSocketClient 2.22)
     */
     bool reconnect() {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
-        return reconnectIntern();
+        return reconnectIntern(NOTHING, True);
     }
 
     #! Reconnects the given connection, or the current one
@@ -3772,10 +3795,12 @@ ws.connect();
 
         @return as for @ref reconnect(); @ref False also if \a cid is given and that connection is no longer the
         client's
+        @param explicit @ref True if called by @ref reconnect(): the call raises an exception and changes nothing if
+        the calling code may not close the client's connection (since WebSocketClient 2.22)
 
         @since WebSocketClient 2.5
     */
-    private bool reconnectIntern(*int cid) {
+    private bool reconnectIntern(*int cid, *bool explicit) {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
         WscActionCall action_call(action_wait_count, action_call_key);
         on_exit remove action_call;
@@ -3811,6 +3836,10 @@ ws.connect();
                 logInfo("reconnect for connection %d not made: the client's connection is %d", cid,
                     conn ? conn.cid : -1);
                 return False;
+            }
+
+            if (explicit) {
+                checkMayCloseUnlocked();
             }
 
             self.reconnect_stopping = False;
@@ -3898,6 +3927,8 @@ ws.connect();
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the I/O timeout; see
         @ref websocketclient_lifecycle
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection;
+        the client is not changed then (since WebSocketClient 2.22)
 
         @note
         - over HTTP/2 and HTTP/3, the close frame waits for flow-control credit as a message that is sent does,
@@ -4061,6 +4092,8 @@ ws.connect();
             on_exit releaseActionUnlocked();
 
             if (!reconnecting) {
+                # a refusal changes nothing
+                checkMayCloseUnlocked();
                 self.reconnect_stopping = False;
                 self.stop = 0;
             }
@@ -4447,6 +4480,8 @@ ws.connect();
             }
 
             if (explicit) {
+                # a refusal changes nothing
+                checkMayCloseUnlocked();
                 # do not reconnect after an explicit disconnect; set once the action is held, so a disconnect that
                 # times out waiting for the action changes nothing
                 reconnect = False;
@@ -6072,9 +6107,31 @@ ws.setEventQueue();
         if (async_owner.val()) {
             res.owner = async_owner;
         }
-        res.mgr = remove hcio_mgr;
+        if (res.mgr = remove hcio_mgr) {
+            # the right to close is decided here, by the code that ends the connection.  The end of a connection, an
+            # automatic reconnect and the destructor must not fail: releaseAsyncIo() logs a refusal
+            try {
+                res.mgr_closer = res.mgr.getCloser();
+            } catch (hash<ExceptionInfo> ex) {
+                res.mgr_refused = ex.err;
+            }
+        }
         res.stream = remove hcio_stream;
         return res;
+    }
+
+    #! Checks that the calling code may close the connection manager of the client
+    /** Called before a call that closes the client's connection changes anything; a call that takes the connection
+        holds \c m from this check on, so that the manager that was checked is the one that is closed
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager
+
+        @since WebSocketClient 2.22
+    */
+    private checkMayCloseUnlocked() {
+        if (*HttpClientIo::HttpClientConnectionManager mgr = hcio_mgr) {
+            mgr.getCloser();
+        }
     }
 
     #! Captures the close code, reason, and cause from a detached poll operation into \a res; must be called with \c m held
@@ -6149,13 +6206,28 @@ ws.setEventQueue();
             # Clean up HttpClientIo resources — shut down the connection manager
             # so its pooled connections are removed from the async I/O controller's
             # cache, preventing cache leaks across test runs
-            if (res.mgr) {
-                try {
-                    res.mgr.closeAll();
-                } catch () {
-                }
+            if (res.mgr_closer) {
+                closeManager(res.mgr_closer);
+            } else if (res.mgr_refused) {
+                logWarn("the code that ended the connection may not close its connection manager (%s): it is closed "
+                    "when it is deleted", res.mgr_refused);
             }
         });
+    }
+
+    #! Closes the connections of a manager that the client does not use any more; an error is logged
+    /** @param closer the closure from the manager's
+        @ref HttpClientIo::HttpClientConnectionManager::getCloser() "getCloser()"; the caller keeps the manager
+
+        @since WebSocketClient 2.22
+    */
+    private closeManager(code<nothing()> closer) {
+        try {
+            closer();
+        } catch (hash<ExceptionInfo> ex) {
+            # without the description, which can name the server
+            logError("error closing the connection manager of a connection: %s", ex.err);
+        }
     }
 
     #! Waits until the data queued on the stream of a connection taken from the client has been sent
@@ -7570,13 +7642,29 @@ ws.setEventQueue();
     /** For a subclass whose client connects to a URL of another origin than the one that it was given, to which the
         client certificate of its options is not presented (qore#9124)
 
+        @throw PERMISSION-DENIED see @ref checkTlsOptionsChange(); the options are not changed then
+
         @since WebSocketClient 2.6
     */
     private removeClientCertificate() {
+        checkTlsOptionsChange();
         client_tls = {};
         remove http_opts{"ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
             "ssl_key_der", "ssl_key_password"};
         tlsOptionsChanged();
+    }
+
+    #! Checks that the calling code may change the TLS options of the later connections of the client
+    /** A connection manager that was created with the options before is closed; a subclass calls this method before it
+        changes \c http_opts, so that a client keeps its options if it keeps its manager
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        manager
+
+        @since WebSocketClient 2.22
+    */
+    private checkTlsOptionsChange() {
+        checkMayCloseUnlocked();
     }
 
     #! Makes the next connection of the client use the TLS options as changed by a subclass
@@ -7584,6 +7672,8 @@ ws.setEventQueue();
         of another origin, calls it, so that a connection manager that was created with the options before is not used
         for the next connection (qore#9124); the end of a connection, also of one that failed, discards its manager
         already, so this is defence in depth for a manager that a connection would otherwise keep
+
+        Call @ref checkTlsOptionsChange() before the options are changed.
 
         @since WebSocketClient 2.6
     */
@@ -7710,17 +7800,20 @@ ws.setEventQueue();
     */
     private ensureHcioMgr(*string force_protocol) {
         # a manager created with TLS options that changed since is not used for a new connection (qore#9124)
-        if (hcio_mgr_stale) {
-            hcio_mgr_stale = False;
-            if (*HttpClientIo::HttpClientConnectionManager old = remove hcio_mgr) {
-                old.closeAll();
-            }
+        if (hcio_mgr && !hcio_mgr_stale) {
+            return;
         }
-        if (!hcio_mgr) {
-            # the code that created the client decides (qore#7262)
-            hcio_mgr = creator_proof
-                ? new HttpClientIo::HttpClientConnectionManager(buildHcioOpts(force_protocol), creator_proof)
-                : new HttpClientIo::HttpClientConnectionManager(buildHcioOpts(force_protocol));
+        # a refusal, or a manager that cannot be made, changes nothing; the variable keeps the old manager until it is
+        # closed, which the closure does not
+        *HttpClientIo::HttpClientConnectionManager old = hcio_mgr;
+        *code<nothing()> closer = old ? old.getCloser() : NOTHING;
+        # the code that created the client decides (qore#7262)
+        hcio_mgr = creator_proof
+            ? new HttpClientIo::HttpClientConnectionManager(buildHcioOpts(force_protocol), creator_proof)
+            : new HttpClientIo::HttpClientConnectionManager(buildHcioOpts(force_protocol));
+        hcio_mgr_stale = False;
+        if (closer) {
+            closeManager(closer);
         }
     }
 
