@@ -28,6 +28,7 @@ public namespace DataProviderML {
 /** Accumulates records in windows and uses the ML::GMM algorithm to
     assign each record to a cluster with probability scores.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -132,12 +133,24 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Retained GMM instance for online learning
         *ML::GMM gmm_model;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists gmm_model;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove gmm_model;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)

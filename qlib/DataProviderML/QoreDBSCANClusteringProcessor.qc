@@ -142,6 +142,10 @@ public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProces
         bool configured = False;
     }
 
+    private discardWindowImpl() {
+        buffer = ();
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }

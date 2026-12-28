@@ -29,6 +29,7 @@ public namespace DataProviderML {
     assign each record to a cluster centroid. Supports online learning:
     the first window fits the model, subsequent windows update it incrementally.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -145,6 +146,7 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Retained KMeans instance for online learning
         *ML::KMeans kmeans;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
@@ -163,6 +165,17 @@ public class QoreKMeansProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists kmeans;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove kmeans;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)
