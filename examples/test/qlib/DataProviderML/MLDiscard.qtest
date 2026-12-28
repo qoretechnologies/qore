@@ -86,6 +86,12 @@ public class MLDiscardTest inherits QUnit::Test {
             addTestCase(name + " restores the previous window", \running(), (name, options{name}));
         }
         addTestCase("Holt-Winters keeps only previously fitted fields", \holtWinters());
+        foreach string name in (("KMeans", "GMM", "LinearRegression", "LogisticRegression")) {
+            auto opts = options{name};
+            opts.online = False;
+            addTestCase(name + " restores the previous offline model", \offline(), (name, opts));
+        }
+        addTestCase("Holt-Winters restores partial training history", \history(), (options.HoltWinters,));
         set_return_value(main());
     }
 
@@ -185,5 +191,58 @@ public class MLDiscardTest inherits QUnit::Test {
         auto y = proc.submitAndCollect({"y": 42});
         assertEq(2, x[0].forecast.size());
         assertEq(0, y[0].forecast.size());
+    }
+
+    offline(string name, hash<auto> opts) {
+        Class cls = Class::forName("DataProviderML::Qore" + name + "Processor");
+        AbstractDataProcessor proc = cls.newObject(opts);
+        string member = name == "KMeans" ? "kmeans" : name == "GMM" ? "gmm_model" : "model";
+        NormalMember model = cast<NormalMember>(cls.getMember(member));
+        for (int i = 1; i <= opts.window_size; ++i) {
+            proc.submitAndCollect(row(i));
+        }
+        proc.flushAndCollect();
+        object saved = model.getValue(proc);
+        for (int i = 1; i <= opts.window_size; ++i) {
+            proc.submitAndCollect(row(i + 10));
+        }
+        assertEq(False, saved === model.getValue(proc));
+        proc.discardPending();
+        assertEq(True, saved === model.getValue(proc));
+
+        # Pass a ragged matrix directly to the shared row and bulk fit path.
+        NormalMethod fit = cast<NormalMethod>(cls.getMethod("fitOrUpdate"));
+        list<list<float>> matrix = ((1.0, 2.0), (3.0,));
+        string err = "";
+        try {
+            if (name == "LinearRegression" || name == "LogisticRegression") {
+                fit.call(proc, matrix, (0.0, 1.0));
+            } else {
+                fit.call(proc, matrix);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("ML-DATA-ERROR", err);
+        assertEq(True, saved === model.getValue(proc));
+    }
+
+    history(hash<auto> opts) {
+        QoreHoltWintersProcessor clean(opts);
+        QoreHoltWintersProcessor reused(opts);
+        foreach QoreHoltWintersProcessor proc in ((clean, reused)) {
+            for (int i = 11; i <= 13; ++i) {
+                proc.submitAndCollect(row(i));
+            }
+            proc.flushAndCollect();
+        }
+        reused.discardPending();
+        for (int i = 14; i <= 18; ++i) {
+            auto expected = clean.submitAndCollect(row(i));
+            assertEq(expected, reused.submitAndCollect(row(i)));
+            if (i == 18) {
+                assertEq(2, expected[0].forecast.size());
+            }
+        }
     }
 }

@@ -133,7 +133,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
 
         #! Retained GMM instance for online learning
         *ML::GMM gmm_model;
-        bool model_at_flush = False;
+        *ML::GMM model_at_flush;
 
         #! Accumulated records
         list<hash<auto>> buffer;
@@ -142,15 +142,27 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    #! Keep the previous model until its replacement has successfully fitted
+    private fitOrUpdate(list<list<float>> matrix) {
+        if (gmm_model && online) {
+            gmm_model.updateMatrix(matrix);
+        } else {
+            auto candidate = new ML::GMM({
+                "n_components": n_components,
+                "covariance_type": covariance_type,
+            });
+            candidate.fitMatrix(matrix);
+            gmm_model = candidate;
+        }
+    }
+
     private saveProcessorStateImpl() {
-        model_at_flush = exists gmm_model;
+        model_at_flush = gmm_model;
     }
 
     private discardWindowImpl() {
         buffer = ();
-        if (!model_at_flush) {
-            remove gmm_model;
-        }
+        gmm_model = model_at_flush;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -253,22 +265,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
             push matrix, row;
         }
 
-        # fit or update the model
-        if (!gmm_model) {
-            gmm_model = new ML::GMM({
-                "n_components": n_components,
-                "covariance_type": covariance_type,
-            });
-            gmm_model.fitMatrix(matrix);
-        } else if (online) {
-            gmm_model.updateMatrix(matrix);
-        } else {
-            gmm_model = new ML::GMM({
-                "n_components": n_components,
-                "covariance_type": covariance_type,
-            });
-            gmm_model.fitMatrix(matrix);
-        }
+        fitOrUpdate(matrix);
 
         # predict cluster assignments
         list<hash<ML::GMMResult>> predictions = gmm_model.predictMatrix(matrix);
@@ -328,21 +325,7 @@ public class QoreGMMProcessor inherits AbstractDataProviderMLProcessor {
         list<list<float>> matrix = AbstractDataProviderMLProcessor::fieldValueListsToMatrix(
             field_values, fields, offset, count);
 
-        if (!gmm_model) {
-            gmm_model = new ML::GMM({
-                "n_components": n_components,
-                "covariance_type": covariance_type,
-            });
-            gmm_model.fitMatrix(matrix);
-        } else if (online) {
-            gmm_model.updateMatrix(matrix);
-        } else {
-            gmm_model = new ML::GMM({
-                "n_components": n_components,
-                "covariance_type": covariance_type,
-            });
-            gmm_model.fitMatrix(matrix);
-        }
+        fitOrUpdate(matrix);
 
         list<hash<ML::GMMResult>> predictions = gmm_model.predictMatrix(matrix);
 

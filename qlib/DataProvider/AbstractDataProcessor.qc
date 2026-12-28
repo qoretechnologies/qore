@@ -1384,8 +1384,11 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         override this method to discard unwritten data.
 
         Restore running state to the last completed flush, or to the initial state before the first flush.
-        Drop pending records, partial training data, window sums and the shape of buffered output. Keep configuration,
-        thread-local settings and previously fitted models. A completed update to an existing model can stand.
+        If a later processor fails, a processor that has already completed its own flush keeps the state saved by
+        that flush. Drop pending records, partial training data of the failed run, window sums and the shape of
+        buffered output.
+        Keep configuration, thread-local settings and previously fitted models. A completed update to an existing
+        model can stand.
         The pipeline holds its lock during this call. Do not call the pipeline, emit output or raise an exception.
 
         @since %DataProvider 3.62

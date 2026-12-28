@@ -3177,6 +3177,10 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "single-window compact tensor path should run through reusable I/O binding once");
         assertEq(("Y",), diagnostics.io_binding.bound_outputs,
             "reusable I/O binding should bind model outputs for compact tensor path");
+        proc.discardPending();
+        assertEq((), proc.getDiagnostics().io_binding.bound_outputs);
+        auto rebound = proc.processRecordsShape(df, DataProviderShape::DataFrameBlock);
+        assertEq(outputs, rebound.getColumn("Y"));
     }
 
     onnxModelDataFramePartialColumnOutput() {
