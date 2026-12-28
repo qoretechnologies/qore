@@ -599,6 +599,12 @@ public class A2aClient {
         #! The maximum length of the content type of a response in the text of an exception
         const MaxErrorContentTypeLength = 100;
 
+        #! The maximum length of the interfaces of an agent card in the text of an exception
+        const MaxInterfacesLength = 300;
+
+        #! The JSON-RPC error code for a method that the server does not know
+        const JsonRpcMethodNotFound = -32601;
+
         #! Default agent card path
         const AgentCardPath = "/.well-known/agent-card.json";
 
@@ -653,6 +659,9 @@ public class A2aClient {
 
         #! Detected/configured A2A protocol version
         string protocol_version = A2aVersionV03;
+
+        #! The addresses in the agent card if it has interfaces, but none for the client; see getInterfaceVersion()
+        *string other_interfaces;
 
         #! True if the agent card must be read before the first call to get the protocol version
         bool detect_version = False;
@@ -778,6 +787,7 @@ public class A2aClient {
     */
     setProtocolVersion(string version) {
         protocol_version = version;
+        remove other_interfaces;
         detect_version = False;
     }
 
@@ -847,11 +857,14 @@ public class A2aClient {
 
             # Auto-detect protocol version from card structure
             if (card.supportedInterfaces) {
-                protocol_version = getInterfaceVersion(card.supportedInterfaces) ?? other_version;
+                *string version = getInterfaceVersion(card.supportedInterfaces);
+                protocol_version = version ?? other_version;
+                other_interfaces = version ? NOTHING : describeInterfaces(card.supportedInterfaces);
                 # Translate v1.0 card to v0.3 internal format
                 card = a2aTranslateAgentCardToV03(card);
             } else {
                 protocol_version = A2aVersionV03;
+                remove other_interfaces;
             }
             detect_version = False;
 
@@ -899,6 +912,14 @@ public class A2aClient {
             }
         }
         return version;
+    }
+
+    #! Returns the addresses and the versions of the interfaces in an agent card for an error message
+    private:internal static string describeInterfaces(softlist<auto> interfaces) {
+        list<string> l = map sprintf("%s (%s %s)", $1.url ?? "no address", $1.protocolBinding ?? "JSONRPC",
+            $1.protocolVersion ?? A2aVersionV10), interfaces, $1.typeCode() == NT_HASH;
+        string rv = l.join(", ");
+        return rv.length() > MaxInterfacesLength ? rv.substr(0, MaxInterfacesLength) + "..." : rv;
     }
 
     #! Returns the server and the path of an address to compare them, or @ref nothing if it is no address
@@ -958,13 +979,16 @@ public class A2aClient {
     }
 
     #! Makes a call with the protocol version of the agent
-    /** @param call makes the call
+    /** If the call fails because of its version, or can have failed because of it, the error says how the version was
+        found
+
+        @param call makes the call
 
         @return the return value of the call
     */
     private:internal auto callWithVersion(code<auto ()> call) {
         *string reason = detectProtocolVersion();
-        if (!reason) {
+        if (!reason && !other_interfaces) {
             return call();
         }
         try {
@@ -972,6 +996,15 @@ public class A2aClient {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err !~ /^A2A-/) {
                 rethrow;
+            }
+            if (!reason) {
+                # an agent that does not know the method of the call can have another version at another address
+                if (ex.arg.code !== JsonRpcMethodNotFound) {
+                    rethrow;
+                }
+                rethrow ex.err, sprintf("%s (version %s of the protocol was used, as the agent card has no JSON-RPC "
+                    "interface with the address of this client; it has: %s)", ex.desc, protocol_version,
+                    other_interfaces), ex.arg;
             }
             rethrow ex.err, sprintf("%s (version %s of the protocol was used, as the agent card could not be read: %s)",
                 ex.desc, protocol_version, reason), ex.arg;
