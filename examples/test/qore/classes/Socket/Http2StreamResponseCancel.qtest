@@ -56,6 +56,11 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
                 \testSecondResponse(), ended);
         }
         addTestCase("a second stream for a response", \testSecondStream());
+        # 200 opens the tunnel, and the session keeps a rule for the body of 204
+        foreach int code in (200, 204) {
+            addTestCase(sprintf("a tunnel that the client has reset before the answer %d", code), \testResetTunnel(),
+                code);
+        }
         set_return_value(main());
     }
 
@@ -121,9 +126,16 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
     }
 
     #! Reads the next request and returns its stream ID
-    private static int readRequest(Socket s) {
-        AbstractPollOperation op = s.startPollReadHttp2Request();
+    /** @param headers_only @ref True for a tunnel, whose request has no end
+    */
+    private static int readRequest(Socket s, bool headers_only = False) {
+        AbstractPollOperation op = s.startPollReadHttp2Request({"headers_only": headers_only});
+        int end = clock_get_monotonic_us() + Limit.durationMicroseconds();
         while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (clock_get_monotonic_us() > end) {
+                op.abort();
+                throw "TEST-TIMEOUT", "no request: " + op.getState();
+            }
             Socket::poll((info,), 1s);
         }
         return op.getOutput().stream_id;
@@ -266,6 +278,63 @@ class Http2StreamResponseCancelTest inherits QUnit::Test {
         # it is still the caller's, which takes it back for its thread
         body.reassignThread();
         assertEq("second", body.read(100).toString());
+    }
+
+    #! The session keeps nothing for the answer to a CONNECT request whose stream the client has reset
+    testResetTunnel(int code) {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug library");
+        }
+        Socket s;
+        RawHttp2Client client;
+        {
+            Socket ls();
+            on_exit ls.close();
+            ls.bindINET("127.0.0.1", "0", True);
+            ls.listen();
+            client = new RawHttp2Client(ls.getSocketInfo(False).port, False, 65535, Limit);
+            s = ls.accept(Limit);
+        }
+        on_exit {
+            client.close();
+            s.close();
+        }
+        assertEq(1, client.connectWebSocket("/"));
+        assertEq(1, readRequest(s, True));
+        client.sendReset(1);
+        # the session has the reset when it has the next request
+        assertEq(3, client.connectWebSocket("/next"));
+        assertEq(3, readRequest(s, True));
+        assertEq(2, getRecords(s, "streams"), "premise: the session has the records of both requests");
+
+        s.submitHttp2ConnectResponse(1, code, {});
+        foreach string kind in ("pending_data_providers", "streamed_response_rules", "answered_streams") {
+            assertEq(0, getRecords(s, kind), kind + ": nothing is kept for the closed stream");
+        }
+        # the handler learns of the reset when it sends
+        assertThrows("HTTP2-STREAM-RESET", \s.sendHttp2StreamData(), (1, <00>, False));
+
+        # the other request gets its answer
+        s.submitHttp2ConnectResponse(3, 200, {});
+        assertEq(1, getRecords(s, "pending_data_providers"));
+        assertThrows("HTTP2-ERROR", "response already submitted for stream 3", \s.submitHttp2ConnectResponse(),
+            (3, 200, {}));
+        Queue next();
+        background sub () {
+            try {
+                next.push(readRequest(s, True));
+            } catch (hash<ExceptionInfo> ex) {
+                next.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        *hash<auto> f = client.readUntil(bool sub (hash<auto> f) { return f.type == FrameHeaders; }, Limit);
+        assertEq(3, f.stream_id, "the client gets no answer for the stream that it has reset");
+        # :status 200 in the static table
+        assertEq(0x88, f.payload[0]);
+        client.sendReset(3);
+        assertEq(5, client.get("/last"));
+        assertEq(5, next.get(Limit));
+        assertEq(0, getRecords(s, "pending_data_providers"), "the answer's records go with the stream");
     }
 
     #! Returns the server's end of a new connection whose client has reset the request on stream 1
