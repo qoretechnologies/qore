@@ -681,6 +681,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         Counter stop();
         code accept_loop = sub (Socket l, bool tls) {
             on_exit running.dec();
+            # the test waits for an outcome for each connection: an error of this thread is one, too
+            on_error {
+                if (tls) {
+                    tls_done.push($1);
+                }
+            }
             while (True) {
                 *Socket s = l.accept(60s);
                 if (stop.getCount()) {
@@ -778,7 +784,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # whether the TLS handshake completed: the client completes it before the server does, and a client
                     # whose deadline passed in the negotiation does not complete it, so the outcome tells the phase in
                     # which the deadline passed
-                    bool tls_completed = tls_done.get();
+                    bool tls_completed = getResult(tls_done);
                     if (c.hold) {
                         assertFalse(tls_completed, msg + ": the handshake was held");
                     }
@@ -808,8 +814,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # code catching the documented error - including QUnit::Test::isConnectionError(), which tests use to
         # skip when an external service is unavailable - would not recognize the timeout.
         Socket listener();
-        listener.bind("localhost:0");
-        listener.listen();
+        listenLocal(listener);
         int port = listener.getSocketInfo().port;
 
         # the peer accepts the connection and never answers, so the client's own timeout is what fires
@@ -1381,8 +1386,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket proxy();
-                proxy.bind("localhost:0");
-                proxy.listen();
+                listenLocal(proxy);
                 q.push(proxy.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(proxy, 15s);
@@ -1397,7 +1401,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
         }();
 
-        int proxy_port = q.get();
+        int proxy_port = getResult(q);
         HTTPClient hc({
             "url": "http://socket=" + encoded_path,
             "proxy": "http://localhost:" + proxy_port,
@@ -1429,8 +1433,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket server();
-                server.bind("localhost:0");
-                server.listen();
+                listenLocal(server);
                 q.push(server.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(server, 15s);
@@ -1445,7 +1448,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
         }();
 
-        int port = q.get();
+        int port = getResult(q);
         HTTPClient hc({"url": "http://socket=" + encoded_path, "timeout": 5s});
         hc.setURL("http://localhost:" + port);
 
@@ -1467,8 +1470,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket server();
-                server.bind("localhost:0");
-                server.listen();
+                listenLocal(server);
                 origin_q.push(server.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(server, 15s);
@@ -1487,8 +1489,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket proxy();
-                proxy.bind("localhost:0");
-                proxy.listen();
+                listenLocal(proxy);
                 proxy_q.push(proxy.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(proxy, 15s);
@@ -1503,8 +1504,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
         }();
 
-        int origin_port = origin_q.get();
-        int proxy_port = proxy_q.get();
+        int origin_port = getResult(origin_q);
+        int proxy_port = getResult(proxy_q);
         HTTPClient hc({
             "url": "http://localhost:" + origin_port,
             "proxy": "http://localhost:" + proxy_port,
@@ -1539,8 +1540,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket server();
-                server.bind("localhost:0");
-                server.listen();
+                listenLocal(server);
                 q.push(server.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(server, 15s);
@@ -1565,7 +1565,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
         }();
 
-        int port = q.get();
+        int port = getResult(q);
         HTTPClient hc({"url": "http://localhost:" + port, "timeout": 5s});
         *string body = hc.get("/", {"Host": "override.example", "Connection": "close"});
         assertEq("ok", body);
@@ -1584,8 +1584,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket server();
-                server.bind("localhost:0");
-                server.listen();
+                listenLocal(server);
                 q.push(server.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(server, 15s);
@@ -1598,7 +1597,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
         }();
 
-        int port = q.get();
+        int port = getResult(q);
         HTTPClient hc({"url": "http://localhost:" + port, "timeout": 5s});
         hc.setUseConnectionManager(False);
         assertTrue(hc.getUseConnectionManager(), "conn_mgr disabling should be ignored");
@@ -1623,8 +1622,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             try {
                 Socket server();
-                server.bind("localhost:0");
-                server.listen();
+                listenLocal(server);
                 q.push(server.getSocketInfo().port);
 
                 Socket peer = TestConnectionCount::acceptOwn(server, 15s);
@@ -1642,7 +1640,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
         }();
 
-        int port = q.get();
+        int port = getResult(q);
         HTTPClient hc({
             "url": "http://localhost:" + port,
             "timeout": 5s,
@@ -1962,7 +1960,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             on_exit done.dec();
             background sslReadClientCertTest(q, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, True, done);
             # wait for server to be listening and get port
-            int port = q.get();
+            int port = getResult(q);
 
             HTTPClient hc({
                 "url": "https://localhost:" + port,
@@ -1971,7 +1969,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 "ssl_key_path": cert.getPath(),
             });
             hc.send(NOTHING, "GET");
-            SSLCertificate x509_remote = q.get();
+            SSLCertificate x509_remote = getResult(q);
             binary sig_remote = x509_remote.getSignature();
             #printf("%s <=> %s: %y\n", sig_local.toHex(), sig_remote.toHex(), sig_local <=> sig_remote);
             assertEq(sig_local, sig_remote);
@@ -1983,7 +1981,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             background sslReadClientCertTest(q, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, False, done);
 
             # wait for server to be listening and get port
-            int port = q.get();
+            int port = getResult(q);
 
             HTTPClient hc({
                 "url": "https://localhost:" + port,
@@ -2001,7 +1999,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             background sslReadClientCertTest(q, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, False, done);
 
             # wait for server to be listening and get port
-            int port = q.get();
+            int port = getResult(q);
 
             HTTPClient hc({
                 "url": "http://localhost:" + port,
@@ -2349,7 +2347,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sslReadError(q);
 
         # wait for server to be listening and get port
-        int port = q.get();
+        int port = getResult(q);
 
         HTTPClient hc(("url": "https://localhost:" + port));
         try {
@@ -2462,30 +2460,55 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         assertTrue(True);  # Just verify no exception
     }
 
+    #! Binds a server to a free port of the name localhost; bind() and listen() return an error and do not raise it
+    private listenLocal(Socket s) {
+        if (s.bind("localhost:0")) {
+            throw "BIND-ERROR", strerror();
+        }
+        if (s.listen()) {
+            throw "LISTEN-ERROR", strerror();
+        }
+    }
+
+    #! Returns what a server thread put in the queue, or raises the exception that it put there
+    /** The threads hand over their exceptions, as the test would wait forever for a port that never comes
+    */
+    private auto getResult(Queue q) {
+        auto rv = q.get();
+        if (rv.typeCode() == NT_HASH && rv.hasKey("err")) {
+            throw rv.err, "in the server thread: " + rv.desc, rv.arg;
+        }
+        return rv;
+    }
+
     sslReadError(Queue q) {
         Socket s();
-        s.bind("localhost:0");
-        s.listen();
-        s.setCertificate(TestCert);
-        s.setPrivateKey(TestCert);
-        q.push(s.getSocketInfo().port);
+        try {
+            listenLocal(s);
+            s.setCertificate(TestCert);
+            s.setPrivateKey(TestCert);
+            q.push(s.getSocketInfo().port);
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex);
+            return;
+        }
         Socket ns = s.acceptSSL(15s);
         ns.bind("localhost:0");
     }
 
     sslReadClientCertTest(Queue q, int verify_mode, bool accept_all, Counter done) {
         Socket s();
-        s.setSslVerifyMode(verify_mode);
-        if (accept_all) {
-            s.acceptAllCertificates();
-        }
-        s.captureRemoteCertificates();
-        s.bind("localhost:0");
-        s.listen();
-        s.setCertificate(TestCert);
-        s.setPrivateKey(TestCert);
-        q.push(s.getSocketInfo().port);
         try {
+            s.setSslVerifyMode(verify_mode);
+            if (accept_all) {
+                s.acceptAllCertificates();
+            }
+            s.captureRemoteCertificates();
+            listenLocal(s);
+            s.setCertificate(TestCert);
+            s.setPrivateKey(TestCert);
+            q.push(s.getSocketInfo().port);
+
             Socket ns = s.acceptSSL(15s);
             q.push(ns.getRemoteCertificate());
             # an HTTP server only responds to a request: the client rejects data that arrives on a connection before
