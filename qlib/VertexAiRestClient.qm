@@ -215,6 +215,8 @@ provider.deleteCachedContent(cache.name);
 
     @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
     - a \c vertex-ai connection uses HTTPS
+    - a \c vertex-ai connection returns the data provider for Vertex AI with the project, the region, and the credential
+      location of the connection; its option \c gcp_project_id is required
     - the location of the key file (\c gcp_sa_json_path) of a \c vertex-ai connection is not shown
 
     @subsection vertexairestclient_v1_4 VertexAiRestClient v1.4
@@ -411,6 +413,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Vertex AI workload",
                     "type": "string",
+                    "required": True,
                     "desc": "GCP project ID (required)",
                 },
                 "chat-model": <ConnectionOptionInfo>{
@@ -492,6 +495,26 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
 
     string getType() {
         return "vertex-ai";
+    }
+
+    #! returns a data provider object for this connection
+    /** @param constructor_options any additional constructor options for the data provider
+
+        @return a \c VertexAiDataProvider object with the project, the region, and the credential location of this
+        connection
+
+        @throw CONSTRUCTOR-ERROR the connection has no \c gcp_project_id option
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # for restricted code that was lent the connection: its creator's file path options, and no data provider
+        # options that name files (qore#7327)
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
+        # to avoid circular dependencies, this object loads the VertexAiDataProvider module and creates the data
+        # provider object dynamically
+        load_module("VertexAiDataProvider");
+        return create_object("VertexAiDataProvider::VertexAiDataProvider", (constructor_options ?? {})
+            + src.getConnectionOptions(){"gcp_project_id", "gcp_region", "gcp_sa_json_path"}
+            + {"restclient": getAsync()});
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

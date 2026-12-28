@@ -107,6 +107,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         addTestCase("Bearer token from GcpAuth flows through to outbound calls",
             \authTest());
         addTestCase("child providers discoverable",       \childrenTest());
+        addTestCase("the data provider of a connection",  \connectionTest());
 
         try { setupServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -334,6 +335,61 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         list<string> names = root.getChildProviderNames();
         assertTrue(inlist("generate-content", names));
         assertTrue(inlist("embed", names));
+    }
+
+    private connectionTest() {
+        if (!http) {
+            testSkip("no fake server");
+        }
+        GcpAuth::clearTokenCache();
+        hash<auto> config = {
+            "name": "vertex-test",
+            "desc": "test",
+            "url": "http://localhost:" + port,
+            "opts": {
+                "gcp_project_id": "connection-project",
+                "gcp_region": "europe-west4",
+                "gcp_sa_json_path": sa_path,
+            },
+        };
+        VertexAiRestClient::VertexAiRestConnection conn(config);
+        assertTrue(conn.hasDataProvider());
+        DataProvider::AbstractDataProvider prov = conn.getDataProvider();
+        # every action of the application starts at this data provider
+        list<hash<DataProvider::DataProviderActionInfo>> actions
+            = DataProvider::DataProviderActionCatalog::getActions("VertexAI");
+        assertEq(3, actions.size());
+        foreach hash<DataProvider::DataProviderActionInfo> action in (actions) {
+            assertTrue(prov.getChildProviderEx(action.path[1..]).supportsRequest(), action.action);
+        }
+        # with the project, the region, and the credentials of the connection
+        hash<auto> req = {
+            "model": "gemini-2.0-flash",
+            "contents": (
+                {"role": "user", "parts": ({"text": "ping"},)},
+            ),
+        };
+        auto resp = prov.getChildProviderEx("generate-content").doRequest(req);
+        assertEq("Hello from Vertex DP", resp.candidates[0].content.parts[0].text);
+        assertRegex("projects/connection-project/locations/europe-west4/", handler.last_path);
+        assertEq("Bearer fake-vertex-token", handler.last_authorization);
+        # the paths of the generic data provider, which the connection returned before, are accepted and not offered
+        assertEq(("__call__", "embed", "generate-content"), sort(prov.getChildProviderNames()));
+        foreach string name in ("call", "delete", "get", "head", "options", "patch", "post", "put") {
+            assertEq(name, prov.getChildProviderEx(name).getName());
+        }
+        assertNothing(prov.getChildProvider("other"));
+        # the default region
+        remove config.opts.gcp_region;
+        new VertexAiRestClient::VertexAiRestConnection(config).getDataProvider()
+            .getChildProviderEx("generate-content").doRequest(req);
+        assertRegex("projects/connection-project/locations/us-central1/", handler.last_path);
+        # the form asks for the project; a connection that was saved without one can be loaded, but not used
+        assertTrue(ConnectionProvider::ConnectionSchemeCache::getSchemeEx("vertex-ai").options.gcp_project_id
+            .required);
+        remove config.opts.gcp_project_id;
+        VertexAiRestClient::VertexAiRestConnection incomplete(config);
+        assertThrows("CONSTRUCTOR-ERROR", "gcp_project_id", \incomplete.getDataProvider());
     }
 
     private hash<auto> buildOptions() {

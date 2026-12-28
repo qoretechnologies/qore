@@ -63,7 +63,9 @@ public class VertexAiDataProvider inherits VertexAiDataProviderCommon {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
-            return;
+            # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
+            load_module("RestClientDataProvider");
+            return create_object("RestClientDataProvider::RestClientDataProvider", rest).getChildProvider(name);
         }
         # forward state via a fresh constructor call
         return cls.newObject(rest, project_id, region, sa_json_path, scopes);
