@@ -6,7 +6,9 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
+%requires FsUtil
 %requires DataProvider
 %requires ConnectionProvider
 %requires RestClient
@@ -18,7 +20,12 @@
 %requires GoogleCloudStorageRestClient
 %requires UnstructuredRestClient
 %requires VoyageRestClient
+%requires ConnectDataProvider
+%requires GoogleRestClient
+%requires DiscordRestClient
 %requires MailMessage
+
+%include ../../qore/classes/FtpServer.qc
 
 %exec-class ConnectionExternalIoPollingTest
 
@@ -46,7 +53,17 @@ class PlainHttpBasedConnection inherits HttpBasedConnection {
     }
 }
 
-#! Tests that the polling methods of a connection, and those that give a client, check the caller as get() does
+#! A Discord connection of a program, which registers no app; the gateway is the server of the connection
+class PlainDiscordConnection inherits DiscordRestConnection {
+    constructor(hash<auto> config) : DiscordRestConnection(config) {
+    }
+
+    private *string getGatewayUrl() {
+        return replace(url, "http://", "ws://");
+    }
+}
+
+#! Tests that the methods of a connection that poll, or give a client or a data provider, check the caller as get() does
 /** A method that is called for its result is named by the connection class of the fixture and the method; the same
     calls are made by code in a sandbox, which is refused, by the host, and by the same code in a sandbox with a
     connection class whose module registers no app with uncontrolled external I/O
@@ -68,15 +85,24 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             "Smtp": ("getPollImpl", "startPollConnect", "startPollSend"),
             "Pop3": ("getPollImpl", "startPollConnect", "startPollFetch"),
             "Imap": ("getPollImpl", "startPollConnect"),
-            "Sse": ("getPollImpl", "startPollConnect"),
-            "WebSocket": ("getPollImpl", "startPollConnect"),
-            "Gcs": ("getPollImpl", "startPollConnect", "startPollRequest", "getAccessToken"),
+            "Sse": ("getPollImpl", "startPollConnect", "getDataProvider"),
+            "WebSocket": ("getPollImpl", "startPollConnect", "getDataProvider"),
+            "Gcs": ("getPollImpl", "startPollConnect", "startPollRequest", "getAccessToken", "getDataProvider"),
             "Unstructured": ("getPollImpl", "startPollConnect", "startPollRequest", "getPlatformClient"),
             "Voyage": ("getPollImpl", "startPollConnect", "startPollRequest"),
+            "Connect": ("getDataProvider",),
+            "File": ("getDataProvider",),
+            "FileSubtype": ("getSubtypeProvider",),
+            "Ftp": ("getSubtypeProvider",),
+            "Gmail": ("getSubtypeProvider",),
+            "Discord": ("getSubtypeProvider",),
         };
 
-        #! The calls that make no client: the class makes the poll operation, or gives the token, without one
-        const WithoutClient = {
+        #! The calls without a client that the fixture counts
+        /** The class makes the poll operation, or gives the token, without one, or the data provider makes it from the
+            options of the connection
+        */
+        const NotCounted = {
             "Http": ("startPollRequest",),
             "HttpBased": ("startPollRequest",),
             "Rest": ("startPollRequest",),
@@ -85,9 +111,23 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             "RestRequest": ("startPollConnect",),
             "Sse": ("startPollConnect",),
             "WebSocket": ("startPollConnect",),
-            "Gcs": ("startPollRequest", "getAccessToken"),
+            "Gcs": ("startPollRequest", "getAccessToken", "getDataProvider"),
             "Unstructured": ("startPollRequest",),
             "Voyage": ("startPollConnect", "startPollRequest"),
+            "Connect": ("getDataProvider",),
+            "File": ("getDataProvider",),
+            "FileSubtype": ("getSubtypeProvider",),
+            "Ftp": ("getSubtypeProvider",),
+            "Gmail": ("getSubtypeProvider",),
+            "Discord": ("getSubtypeProvider",),
+        };
+
+        #! The data provider subtypes of the connections, and the options of the data providers
+        const Subtypes = {
+            "file": {"name": "filepoller"},
+            "ftp": {"name": "ftppoller", "opts": {"remote_file_disposition": "NONE"}},
+            "gmail": {"name": "pop3", "opts": {"username": "test"}},
+            "discord": {"name": "discordws"},
         };
 
         #! The connection classes whose modules register no such app
@@ -103,6 +143,11 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             "Gcs": "GoogleCloudStorageRestConnection",
             "Unstructured": "UnstructuredRestConnection",
             "Voyage": "VoyageRestConnection",
+            "Connect": "ConnectConnection",
+            "File": "FilesystemConnection",
+            "Ftp": "FtpConnection",
+            "Gmail": "GmailRestConnection",
+            "Discord": "PlainDiscordConnection",
         };
 
         #! The options for a ping with a request
@@ -121,14 +166,25 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             "Gcs": {"opts": {"gcp_project_id": "test", "gcp_access_token": "test-token"}},
             "Unstructured": {"opts": {"platform_url": True, "apikey": "test"}},
             "Voyage": {"opts": {"apikey": "test"}},
+            # without discovery, so that its data provider makes no request when it is created
+            "Connect": {"scheme": "connect", "opts": {"use_discovery": False}},
+            "File": {"url": "file://" + normalize_dir(get_script_dir())},
+            "FileSubtype": {"class": "File", "url": "file://" + normalize_dir(get_script_dir())},
+            "Ftp": {"scheme": "ftp", "login": "user:password@", "path": "/tmp"},
+            "Gmail": {"opts": {"token": "test"}},
+            "Discord": {"opts": {"token": "test"}},
         };
     }
 
     constructor() : Test("ConnectionProvider external I/O sandbox: polling", "1.0") {
-        addTestCase("a sandboxed caller is refused before a client is created", \refusedTest());
+        # a case for each kind, so that each one shows its own result
+        foreach string kind in (keys Calls) {
+            addTestCase("a sandboxed caller is refused before a client is created: " + kind, \refusedTest(), kind);
+        }
         addTestCase("the host uses the same connections", \hostTest());
         addTestCase("a sandboxed caller uses an allowed connection", \allowedTest());
         addTestCase("the pings of HTTP-based connections", \pingTest());
+        addTestCase("a refused call of ping() and a refused ping of a monitor", \monitorTest());
         set_return_value(main());
     }
 
@@ -140,6 +196,8 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
     private static Program getSandboxed() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        # for the connection to the directory
+        sm.addFilesystemAllowedPath(normalize_dir(get_script_dir()), QSEC_READ);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("auto sub through(code c) { return c(); }", "connection-external-io-polling-sandbox");
@@ -158,7 +216,7 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
 
     #! Returns True if a call that is not refused makes a client; hostTest() checks it for each call
     private static bool makesClient(string kind, string method) {
-        return !inlist(method, WithoutClient{kind} ?? ());
+        return !inlist(method, NotCounted{kind} ?? ());
     }
 
     #! Makes a socket that takes TCP connections
@@ -173,10 +231,11 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
     /** @param kind the kind of the connection
         @param external if it is a connection of the fixture
         @param listener the socket
+        @param port the port of a server to connect to in place of the socket
     */
-    private static AbstractConnection getConnection(string kind, bool external, Socket listener) {
+    private static AbstractConnection getConnection(string kind, bool external, Socket listener, *int port) {
         hash<auto> config = Config{kind} ?? {};
-        string address = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+        string address = sprintf("127.0.0.1:%d", port ?? listener.getSocketInfo().port);
         hash<auto!> opts = config.opts ?? {};
         if (opts.platform_url) {
             opts.platform_url = "http://" + address;
@@ -185,9 +244,21 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
         return Class::forName(external ? "PollingFixture" + cls : PlainClasses{cls}).newObject({
             "name": "external-io-" + kind,
             "desc": "external I/O polling",
-            "url": sprintf("%s://%s%s", config.scheme ?? "http", config.login, address),
+            "url": config.url ?? sprintf("%s://%s%s%s", config.scheme ?? "http", config.login, address,
+                config.path),
             "opts": opts,
         });
+    }
+
+    #! Returns an FTP server for the kind that needs one: its data provider logs in when it is created
+    private static *FtpServer getServer(string kind) {
+        if (kind != "Ftp") {
+            return;
+        }
+        FtpServer rv(0, 0, "127.0.0.1");
+        rv.setDirect();
+        rv.setLogin("user", "password");
+        return rv;
     }
 
     #! Calls a method
@@ -200,6 +271,10 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
                 message.addTO("b@example.com");
                 message.setBody("test");
                 return call_object_method(conn, method, message);
+            }
+            case "getSubtypeProvider": {
+                hash<auto> subtype = Subtypes{conn.getType()};
+                return conn.getDataProvider(subtype.name, subtype.opts);
             }
         }
         return call_object_method(conn, method);
@@ -218,6 +293,10 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             case "startPollFetch":
                 assertEq("Pop3FetchPollOperation", result.className(), label);
                 break;
+            case "getDataProvider":
+            case "getSubtypeProvider":
+                assertTrue(result instanceof AbstractDataProvider, label);
+                break;
             default:
                 assertTrue(result instanceof AbstractPollOperation, label);
         }
@@ -233,43 +312,45 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
         return op.goalReached();
     }
 
-    refusedTest() {
+    refusedTest(string kind) {
         Program p = getSandboxed();
-        foreach hash<auto> i in (Calls.pairIterator()) {
-            Socket listener = getListener();
-            AbstractConnection conn = getConnection(i.key, True, listener);
-            string status = conn.status;
-            foreach string method in (("get", "ping") + i.value) {
-                string label = i.key + " " + method + "()";
-                int count = clientCount();
-                int admitted = admittedCount();
-                assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, sub () {
-                    p.callFunction("through", auto sub () { return callMethod(conn, method); });
-                }, NOTHING, label);
-                # not for ping(): what it uses depends on the class, and hostTest() does not call it
-                if (method != "ping" && makesClient(i.key, method)) {
-                    assertEq(count, clientCount(), label + ": no client is created");
-                }
-                if (i.key == "Voyage") {
-                    assertEq(admitted, admittedCount(), label + ": no request is taken from a rate limiter");
-                }
+        Socket listener = getListener();
+        AbstractConnection conn = getConnection(kind, True, listener);
+        string status = conn.status;
+        foreach string method in (("get", "ping") + Calls{kind}) {
+            string label = kind + " " + method + "()";
+            int count = clientCount();
+            int admitted = admittedCount();
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, sub () {
+                p.callFunction("through", auto sub () { return callMethod(conn, method); });
+            }, NOTHING, label);
+            # not for ping(): what it uses depends on the class, and hostTest() does not call it
+            if (method != "ping" && makesClient(kind, method)) {
+                assertEq(count, clientCount(), label + ": no client is created");
             }
-            assertFalse(listener.isDataAvailable(0), i.key + ": no connection is made");
-            assertEq(status, conn.status, i.key + ": the status is unchanged");
+            if (kind == "Voyage") {
+                assertEq(admitted, admittedCount(), label + ": no request is taken from a rate limiter");
+            }
         }
+        assertFalse(listener.isDataAvailable(0), kind + ": no connection is made");
+        assertEq(status, conn.status, kind + ": the status is unchanged");
     }
 
     hostTest() {
         foreach hash<auto> i in (Calls.pairIterator()) {
             Socket listener = getListener();
-            AbstractConnection conn = getConnection(i.key, True, listener);
+            *FtpServer server = getServer(i.key);
+            on_exit if (server) {
+                server.shutdown();
+            }
+            AbstractConnection conn = getConnection(i.key, True, listener, server ? server.getPort() : NOTHING);
             foreach string method in (i.value) {
                 string label = i.key + " " + method + "()";
                 int count = clientCount();
                 int admitted = admittedCount();
                 checkResult(method, callMethod(conn, method), label);
                 # the counters that refusedTest() reads count these calls
-                assertEq(makesClient(i.key, method), clientCount() > count, label + ": a client is created");
+                assertEq(makesClient(i.key, method) ? 1 : 0, clientCount() - count, label + ": clients created");
                 assertEq((i.key == "Voyage" && method == "startPollConnect") ? 1 : 0, admittedCount() - admitted,
                     label + ": requests taken from a rate limiter");
             }
@@ -282,7 +363,11 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             "the caller is restricted");
         foreach hash<auto> i in (Calls.pairIterator()) {
             Socket listener = getListener();
-            AbstractConnection conn = getConnection(i.key, False, listener);
+            *FtpServer server = getServer(i.key);
+            on_exit if (server) {
+                server.shutdown();
+            }
+            AbstractConnection conn = getConnection(i.key, False, listener, server ? server.getPort() : NOTHING);
             foreach string method in (i.value) {
                 checkResult(method, p.callFunction("through", auto sub () { return callMethod(conn, method); }),
                     i.key + " " + method + "()");
@@ -307,5 +392,61 @@ public class ConnectionExternalIoPollingTest inherits QUnit::Test {
             assertTrue(p.callFunction("through", auto sub () { return conn.ping().ok; }), kind
                 + ": the ping of an allowed connection");
         }
+    }
+
+    #! A refused call of ping() leaves the status alone; a monitor's own ping that is refused is a failed ping
+    monitorTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("
+class RefusedMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+        events.push(ex.err);
+    }
+}
+
+auto sub through(code c) { return c(); }
+object sub monitor(ConnectionProvider::AbstractConnection conn, Queue events) {
+    RefusedMonitor rv(events);
+    rv.add(conn);
+    return rv;
+}
+sub stop(object monitor) { monitor.stop(); }", "connection-external-io-monitor");
+
+        Socket listener = getListener();
+        AbstractConnection conn = getConnection("Http", True, listener);
+        assertTrue(conn.ping().ok, "the host's ping");
+        assertTrue(conn.up, "the connection is up");
+        string status = conn.status;
+        # the connection of the host's ping
+        listener.accept(10s).close();
+
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", AppName, sub () {
+            p.callFunction("through", auto sub () { return conn.ping(); });
+        });
+        assertTrue(conn.up, "a refused call of ping(): the connection is up");
+        assertEq(status, conn.status, "a refused call of ping(): the status is unchanged");
+
+        Queue events();
+        object monitor = p.callFunction("monitor", conn, events);
+        on_exit p.callFunction("stop", monitor);
+        assertEq("APP-SANDBOX-ACCESS-DENIED", events.get(30s), "the ping of the monitor is refused");
+        assertFalse(conn.up, "a refused ping of a monitor: the connection is down");
+        assertRegex("APP-SANDBOX-ACCESS-DENIED", conn.status, "the status gives the reason");
+        assertFalse(listener.isDataAvailable(0), "no connection is made");
+
+        assertTrue(conn.ping().ok, "the host's next ping");
+        assertTrue(conn.up, "the connection is up again");
     }
 }

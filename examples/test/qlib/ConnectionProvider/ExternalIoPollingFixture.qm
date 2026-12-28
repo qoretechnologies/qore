@@ -1,6 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # ExternalIoPollingFixture.qm registers an app with external I/O that is not sandbox-aware, and defines a connection of
-# each connection class with polling methods or a client of its own, for ConnectionExternalIoPolling.qtest
+# each connection class with polling methods, or a client or a data provider of its own, for
+# ConnectionExternalIoPolling.qtest
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -17,6 +18,9 @@
 %requires GoogleCloudStorageRestClient
 %requires UnstructuredRestClient
 %requires VoyageRestClient
+%requires ConnectDataProvider
+%requires GoogleRestClient
+%requires DiscordRestClient
 %requires QoreRagTypes
 
 module ExternalIoPollingFixture {
@@ -40,9 +44,10 @@ module ExternalIoPollingFixture {
 }
 
 #! Counts the clients that the fixture's connections create, and the requests that their rate limiters admit
-/** A client is counted where the connection class creates it: in getImpl(), and for the Platform API client of the
-    Unstructured connection in the method that gives its options.  A poll operation that a class makes from the URL and
-    the options of the connection, without a client, is not counted
+/** A client is counted where the connection class creates it: in getImpl(), for the server-sent events connection also
+    in getAsyncImpl(), and for the Platform API client of the Unstructured connection in the method that gives its
+    options.  A poll operation that a class makes from the URL and the options of the connection, without a client, is
+    not counted, nor is the client that a data provider makes from them
 */
 public class PollingFixtureClients {
     public {
@@ -160,6 +165,11 @@ public class PollingFixtureSse inherits ServerSentEventConnection {
         ++PollingFixtureClients::count;
         return ServerSentEventConnection::getImpl(connect, rtopts);
     }
+
+    private ServerSentEventClientIo getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        ++PollingFixtureClients::count;
+        return ServerSentEventConnection::getAsyncImpl(connect, rtopts);
+    }
 }
 
 public class PollingFixtureWebSocket inherits WebSocketConnectionObject {
@@ -214,5 +224,40 @@ public class PollingFixtureVoyage inherits VoyageRestConnection {
             PollingFixtureClients::addLimiter(rv.limiter);
         }
         return rv;
+    }
+}
+
+#! A connection whose data provider makes the client from the options of the connection
+public class PollingFixtureConnect inherits ConnectConnection {
+    constructor(hash<auto> config) : ConnectConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureFile inherits FilesystemConnection {
+    constructor(hash<auto> config) : FilesystemConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureFtp inherits FtpConnection {
+    constructor(hash<auto> config) : FtpConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureGmail inherits GmailRestConnection {
+    constructor(hash<auto> config) : GmailRestConnection(config) {
+    }
+}
+
+#! A connection with a data provider subtype
+public class PollingFixtureDiscord inherits DiscordRestConnection {
+    constructor(hash<auto> config) : DiscordRestConnection(config) {
+    }
+
+    #! The gateway is the server of the connection, so it is not asked for at Discord
+    private *string getGatewayUrl() {
+        return replace(url, "http://", "ws://");
     }
 }

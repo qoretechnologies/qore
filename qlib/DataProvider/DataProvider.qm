@@ -798,9 +798,9 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
       or creating it); reading its info is not refused
     - every connection method that does I/O (\c ConnectionProvider::AbstractConnection::get(), \c getAsync(),
       \c getPollImpl(), \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect(), and
-      the polling methods of the connection classes, such as \c startPollConnect()) refuses a connection whose class
-      belongs to such a module, also when trusted code created the connection; a refused ping does not change the
-      connection's status for its other users
+      the polling methods of the connection classes, such as \c startPollConnect()), and \c getDataProvider(), refuses
+      a connection whose class belongs to such a module, also when trusted code created the connection; a refused
+      call of \c ping() does not change the connection's status for its other users
 
     These checks use @ref DataProvider::DataProviderSandboxCheck "DataProviderSandboxCheck", which a module's own
     objects that do I/O for their callers can use too.  The declarations of a deferred app

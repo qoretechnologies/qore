@@ -921,8 +921,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       provider app with external I/O that is not sandbox-aware (\c APP-SANDBOX-ACCESS-DENIED), also when trusted code
       created the connection: @ref ConnectionProvider::AbstractConnection::get() "AbstractConnection::get()",
       \c getAsync(), \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect() check it first, the
-      polling methods of a connection make the same access check as \c get(), and a refused ping does not change the
-      connection's status; added
+      polling methods of a connection and \c getDataProvider() make the same access check as \c get(), and a refused
+      call of \c ping() does not change the connection's status (for a monitor's pings, see
+      @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor"); added
       @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()" for
       subclasses and for code that serves a sandboxed caller on a thread that no sandbox governs; the module requires
       DataProvider 3.12

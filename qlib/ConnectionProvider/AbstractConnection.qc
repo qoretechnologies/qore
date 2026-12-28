@@ -664,13 +664,14 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         is refused it, also when trusted code created the connection: get(), getAsync(), getPollImpl(), ping(),
         getFileLocationHandler() and getFileLocationRedirect() call this method first, and so do the methods of the
         connection classes delivered with %Qore that start a poll operation (ex: \c startPollConnect(),
-        \c startPollRequest()) or give out another client or a token.  The connection's class hierarchy decides, as
-        DataProvider::DataProviderSandboxCheck describes, so a subclass defined elsewhere is refused like the class
-        that it inherits.
+        \c startPollRequest()), give out another client or a token, or return a data provider (getDataProvider(), before
+        a client is created).  The connection's class hierarchy decides, as DataProvider::DataProviderSandboxCheck
+        describes, so a subclass defined elsewhere is refused like the class that it inherits.
 
-        A connection subclass calls this method in any other public method that does I/O.  Code that serves a
-        sandboxed caller on a thread that no sandbox governs (ex: a request of a sandboxed user handled by a server
-        thread) calls it with @p sandboxed set to @ref True.
+        A connection subclass calls this method in any other public method that does I/O; its getDataProvider() makes
+        the check with get(), getAsync() or getLentDataProviderSource().  Code that serves a sandboxed caller on a
+        thread that no sandbox governs (ex: a request of a sandboxed user handled by a server thread) calls it with
+        @p sandboxed set to @ref True.
 
         @param sandboxed whether the caller is sandboxed; if not given, Qore::SandboxManager::isRestricted() decides
 
@@ -3295,9 +3296,12 @@ conn.checkSandboxAccess(True);
         @return a data provider object for this connection, if supported
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see checkSandboxAccess()
 
         This base class method throws a \c DATA-PROVIDER-ERROR exception by default; to support the data provider
-        API, override this method in child classes
+        API, override this method in child classes; the version of a child class creates the data provider's client
+        with get() or getAsync(), or calls getLentDataProviderSource() first, which make the access check
 
         @see hasDataProvider()
 
@@ -3316,6 +3320,8 @@ conn.checkSandboxAccess(True);
         @return a data provider object for the connection and subtype passed as an argument
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not valid
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see checkSandboxAccess()
 
         @see
         - hasDataProvider()
@@ -3971,16 +3977,25 @@ conn.checkSandboxAccess(True);
         domain of its clients, the data provider's constructor options may hold only options that do not change its
         target (see LentRuntimeOptions), as the data provider creates its client from them
 
+        It makes the same access check as get(), so an implementation of getDataProvider() that does not take the
+        client with get() or getAsync() calls this method before it does anything else.
+
         @param constructor_options the constructor options of the data provider
 
         @return the object to take the members that the data provider is created from
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see checkSandboxAccess()
         @throw PERMISSION-DENIED the calling code is restricted from a domain of the connection's clients, and the
         connection's members are not the ones that its creator set, or the constructor options can change the target
 
         @since %ConnectionProvider 3.1
     */
     final private AbstractConnection getLentDataProviderSource(*hash<auto> constructor_options) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         AbstractConnection src = SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)
             ? getLentSource(constructor_options, "data provider option(s)")
             : self;

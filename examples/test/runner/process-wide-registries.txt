@@ -253,6 +253,7 @@ gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCrea
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorRestrictions  # the connection domains only
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getFileLocationHandler
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getFileLocationRedirect
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLentDataProviderSource
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLentFileDomainNames  # the file system and network only, for a message
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLentRestrictedDomainNames  # the connection domains only, for a message
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPollImpl  # the connection's own domains (getModuleClientDomains())
