@@ -321,6 +321,7 @@ struct QuicStreamingBodyData {
     size_t front_acked = 0;          //!< bytes of sent_bufs.front() already acknowledged
     uint64_t acked_total = 0;        //!< bytes of the stream acknowledged by the peer so far (never decreases)
     bool eof = false;                //!< InputStream signaled EOF
+    bool has_input_stream = false;   //!< the content comes from an InputStream, also once it has ended
     bool deferred = false;           //!< WOULDBLOCK returned, waiting for resume
     bool no_end_stream = false;      //!< Keep stream open after data exhausted (CONNECT tunnels)
     //! the limit of the staged data set with QuicSession::setStreamSendLimit(), 0 for the default
@@ -2351,8 +2352,9 @@ public:
         bool is_regular_file = false;
 
         StreamInputStreamInfo() = default;
+        //! Takes a reference of its own to the stream
         StreamInputStreamInfo(InputStream* is, std::atomic<int>& unknown_count)
-            : unknown_values(is, unknown_count), input_stream(is),
+            : unknown_values(is, unknown_count), input_stream((is->ref(), is)),
               stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
               is_pollable(stream_fd >= 0) {
             if (is_pollable) {

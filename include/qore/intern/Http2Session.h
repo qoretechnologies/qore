@@ -1834,6 +1834,19 @@ private:
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamedResponseRule> streamed_response_rules;
 
+    //! The open streams on which the server has submitted a response, also once the record of the request has gone
+    // erased when the stream closes; bounded by the streams that the session may have open (qore#7750)
+    std::unordered_set<int32_t> answered_streams;
+
+    //! Returns True if nghttp2 has the stream and it is not idle or closed; the caller holds the lock
+    DLLLOCAL bool isStreamOpenLocked(int32_t stream_id) const;
+
+    //! Submits a response and records it, so that a second one is refused; the caller holds the lock
+    /** @return 0 for OK, or the error code of nghttp2
+    */
+    DLLLOCAL int submitResponseLocked(int32_t stream_id, const std::vector<nghttp2_nv>& nva,
+        const nghttp2_data_provider* data_prd);
+
     //! Checks a server response's header block against the body rules; returns -1 with an exception if it is refused
     /** The caller holds the lock
 
@@ -1888,8 +1901,9 @@ private:
         int64_t bytes_sent = 0;
 
         StreamInputStreamInfo() = default;
+        //! Takes a reference of its own to the stream
         StreamInputStreamInfo(InputStream* is, std::atomic<int>& unknown_count)
-            : unknown_values(is, unknown_count), input_stream(is),
+            : unknown_values(is, unknown_count), input_stream((is->ref(), is)),
               stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
               is_pollable(stream_fd >= 0) {
             if (is_pollable) {

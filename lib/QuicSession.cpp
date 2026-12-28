@@ -9808,14 +9808,42 @@ void QuicSession::setStreamInputStream(int64_t stream_id, InputStream* is, Excep
             "InputStream reports non-blocking I/O support but returned no pollable descriptor");
         return;
     }
-    stream_input_streams_.emplace(stream_id, StreamInputStreamInfo(is, unknown_stream_values_));
+    // the stream sends the content of a response whose headers were submitted for streaming, which has had no stream
+    // and whose content has not ended: if this raises an exception, the caller's reference stays with the caller, and
+    // the content that is being sent is not changed.  A body that has ended is not in the map any more, but its data
+    // can still be in the staging buffer
+    auto sit = streaming_body_data_.find(stream_id);
+    if (sit == streaming_body_data_.end()) {
+        if (isClosedStreamLocked(stream_id)) {
+            xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send an InputStream on stream " QLLD ": the stream "
+                "is closed", (int64)stream_id);
+            return;
+        }
+        if (!responseSubmittedLocked(stream_id)) {
+            xsink->raiseException("QUIC-HTTP3-ERROR", "no streaming response for stream " QLLD, (int64)stream_id);
+            return;
+        }
+    }
+    if (sit == streaming_body_data_.end() || sit->second.has_input_stream || sit->second.eof
+            || stream_input_streams_.count(stream_id)) {
+        xsink->raiseException("QUIC-ERROR", "response already submitted for stream " QLLD, (int64)stream_id);
+        return;
+    }
+    auto it = stream_input_streams_.try_emplace(stream_id, is, unknown_stream_values_).first;
+    try {
+        // the body is charged to its client until the client has acknowledged it (qore#7653)
+        addBoundBody(stream_id, 0);
+    } catch (...) {
+        stream_input_streams_.erase(it);
+        throw;
+    }
+    sit->second.has_input_stream = true;
     has_active_input_streams_.store(true, std::memory_order_release);
-    // the body is charged to its client until the client has acknowledged it (qore#7653)
-    addBoundBody(stream_id, 0);
+    // the caller's reference; the session has its own
+    is->deref(xsink);
     updateKeepAliveAfterStreamStateChangeLocked();
     printd(5, "QuicSession::setStreamInputStream() stream_id=" QLLD " pollable=%d fd=%d\n",
-        (int64)stream_id, stream_input_streams_[stream_id].is_pollable,
-        stream_input_streams_[stream_id].stream_fd);
+        (int64)stream_id, it->second.is_pollable, it->second.stream_fd);
 }
 
 bool QuicSession::hasActiveStreamInputStreams() const {

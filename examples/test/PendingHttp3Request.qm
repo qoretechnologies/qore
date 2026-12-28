@@ -49,6 +49,7 @@ public class PendingRequest {
         Socket udp();
         list<HttpClientIo::HttpClientConnectionManager> mgrs();
         Counter clients();
+        Queue responses();
     }
 
     #! starts the operation and reads the request of the first client
@@ -76,6 +77,11 @@ public class PendingRequest {
         return !clients.getCount();
     }
 
+    #! returns the response to the request of the first client that has ended, or "err" and "desc" if it failed
+    hash<auto> getResponse() {
+        return responses.get(60s);
+    }
+
     #! sends another request on the connection of the first client and reads it
     /** @return the stream of the request
     */
@@ -99,7 +105,7 @@ public class PendingRequest {
         return clients.getCount();
     }
 
-    #! starts a client on a connection of its own; its request gets no response
+    #! starts a client on a connection of its own; its request gets no response from this class
     startClient() {
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h3",
@@ -113,9 +119,10 @@ public class PendingRequest {
         background sub () {
             on_exit clients.dec();
             try {
-                mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+                responses.push(mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING));
             } catch (hash<ExceptionInfo> ex) {
                 # the request ends with the connection
+                responses.push({"err": ex.err, "desc": ex.desc});
             }
         }();
     }

@@ -9153,8 +9153,8 @@ int Socket::submitHttp2PushPromise(int stream_id, string path, *hash<auto> heade
     @param headers hash of response headers
     @param body the response body (optional)
 
-    @throw HTTP2-ERROR no HTTP/2 session active or submission failed, or a \c content-length header that does not
-    match the length of a non-empty body (qoretechnologies/qore#7212)
+    @throw HTTP2-ERROR no HTTP/2 session active or submission failed, a response was already submitted for the stream,
+    or a \c content-length header that does not match the length of a non-empty body (qoretechnologies/qore#7212)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9224,7 +9224,7 @@ nothing Socket::setHttp3ConnectProtocolEnabled(bool enabled = True) [flags=NAMED
         (200 - 599): an informational (1xx) status raises \c HTTP2-ERROR (qoretechnologies/qore#7212)
     @param headers hash of response headers
 
-    @throw HTTP2-ERROR no HTTP/2 session active or submission failed
+    @throw HTTP2-ERROR no HTTP/2 session active, a response was already submitted for the stream, or submission failed
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9392,7 +9392,8 @@ int Socket::waitForHttp2StreamFlushed(int stream_id, timeout timeout_ms = 5s) [f
         (200 - 599): an informational (1xx) status raises \c HTTP2-ERROR (qoretechnologies/qore#7212)
     @param headers response headers
 
-    @throw HTTP2-ERROR if no HTTP/2 session is active or submission fails
+    @throw HTTP2-ERROR if no HTTP/2 session is active, if a response was already submitted for the stream, or if
+    submission fails
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9631,6 +9632,10 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     \c THREAD-CANCELLED exception from this wait does not mean that the response was not submitted: the caller must not
     send another response on the stream.
 
+    If the call fails, the body can be assigned to no thread: a caller that uses it again calls
+    @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" first; after a \c THREAD-CANCELLED
+    exception, it must not, as the session can have the body.
+
     @param stream_id the HTTP/2 stream ID
     @param status_code the HTTP status code
     @param headers optional response headers
@@ -9639,7 +9644,8 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     @return 0 = accepted for I/O thread streaming; 1 = not I/O-thread-safe, caller should
     use handler-thread fallback
 
-    @throw HTTP2-ERROR if no HTTP/2 session is available or submission fails
+    @throw HTTP2-ERROR if no HTTP/2 session is available, if a response was already submitted for the stream, or if
+    submission fails
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -11386,6 +11392,10 @@ nothing Socket::setQuicInputStreamSendBound(int session_id, int min_rate, timeou
     returns \c 1 without submitting headers, so the caller can fall back to handler-thread
     streaming.
 
+    If the call fails, the body can be assigned to no thread: a caller that uses it again calls
+    @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" first, but not after a
+    \c THREAD-CANCELLED exception, as the session can have the body.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
     @param status_code the HTTP status code
@@ -11396,8 +11406,9 @@ nothing Socket::setQuicInputStreamSendBound(int session_id, int min_rate, timeou
     use handler-thread fallback
 
     @throw QUIC-ERROR if the session or stream is not found or submission fails
-    @throw QUIC-STREAM-CLOSED the stream has closed before the response, as when the client reset it
-    (qoretechnologies/qore#7803)
+    @throw QUIC-HTTP3-ERROR invalid status code, or a response was already submitted for the stream
+    @throw QUIC-STREAM-CLOSED the stream has closed before the response or its body was taken, as when the client
+    reset it (qoretechnologies/qore#7803)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
