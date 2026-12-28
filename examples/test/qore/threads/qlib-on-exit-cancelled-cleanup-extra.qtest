@@ -58,6 +58,8 @@ class CancelDebugProgramControl inherits DebugProgramControl::DebugProgramContro
     public {
         Counter wait_entered(1);
         Counter wait_hold(1);
+        Counter run_hold(1);
+        Counter run_done(1);
         Counter bcast_entered(1);
         Counter bcast_hold(1);
         bool pause_on_broadcast = False;
@@ -79,6 +81,12 @@ class CancelDebugProgramControl inherits DebugProgramControl::DebugProgramContro
             bcast_hold.waitForZero();
         }
         return DebugProgramControl::getDataBreakpointInfoById(pgm, id);
+    }
+
+    private *int runAndDetach(Program pgm) {
+        on_exit run_done.dec();
+        run_hold.waitForZero();
+        return NOTHING;
     }
 
     private waitForProgramEntry(Counter started) {
@@ -269,8 +277,14 @@ class QlibOnExitCancelledCleanupExtraTest inherits QUnit::Test {
         Program pgm(PO_NEW_STYLE);
         pgm.parse("sub f() {}", "cancel-dpc-test");
         string pgm_id = string(pgm.getProgram().getProgramId());
-        on_exit if (dpc.wait_hold.getCount() > 0) {
-            dpc.wait_hold.dec();
+        on_exit {
+            if (dpc.wait_hold.getCount() > 0) {
+                dpc.wait_hold.dec();
+            }
+            if (dpc.run_hold.getCount() > 0) {
+                dpc.run_hold.dec();
+            }
+            dpc.run_done.waitForZero(10s);
         }
 
         Queue q();

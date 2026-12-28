@@ -215,7 +215,7 @@ class CancelHttpAsyncController inherits HttpServerAsyncIo::HttpAsyncSocketIoCon
         return True;
     }
 
-    private submitConnectionOp(string uh, hash<HttpServerAsyncIo::HttpActiveConnectionInfo> cinfo) {
+    private submitConnectionOp(string uh, hash<auto> cinfo) {
         conn_entered.dec();
         conn_hold.waitForZero();
     }
@@ -555,7 +555,7 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
         });
         setPrivateMember(handler, "McpServerHandler::McpServerHandler", "cancelledRequestTombstones", {
             sid: {
-                "9": now_us(),
+                "9": True,
             },
         });
 
