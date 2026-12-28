@@ -1784,17 +1784,17 @@
     1 January 1970, or passed to the database, and other records could be changed; see
     @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()".
 
+    @par DataProvider Conditions Refuse Unknown Operators
+    A condition value that is a hash with the keys \c op and \c arg and an unknown operator raises \c WHERE-ERROR;
+    before, it was compared as data.  An empty regular expression is refused in updates and deletes
+    (<a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>).
+
     @par SqlUtil Refuses a List as a Compared Value
     @parblock
     In @ref sqlutilintro "SqlUtil", a list as a compared value, as in <tt>{"id": ids}</tt> or <tt>op_gt(ids)</tt>,
     raises \c WHERE-ERROR, also if it has a single element or none; a list with one element was taken as its element.
     Use <tt>{"id": op_in(ids)}</tt> in a where clause or in the condition of a join to find the rows with any value of
     a list (see @ref where_clauses_lists "Lists as Compared Values").
-
-    @par DataProvider Conditions Refuse Unknown Operators
-    A condition value that is a hash with the keys \c op and \c arg and an unknown operator raises \c WHERE-ERROR;
-    before, it was compared as data.  An empty regular expression is refused in updates and deletes
-    (<a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>).
 
     A list as a value to set raises \c UPDATE-ERROR.
 
