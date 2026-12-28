@@ -366,4 +366,145 @@ hash<string, list<string>> parts = WebhookSignature::parseKeyValueHeader(hdr);
     }
 }
 
+#! Reads the deliveries of a webhook that is created with \c signature_headers
+/** A webhook endpoint gets whatever is sent to its address, so a trigger uses a delivery only after its signature has
+    been checked over the bytes that arrived.  This class has the steps that are the same for all services that sign the
+    body with a shared secret; the caller logs why a delivery is refused.
+
+    @par Example:
+    @code{.py}
+string refusal;
+*hash<auto> payload = WebhookDelivery::getSignedJson(request, webhook_secret, "x-hub-signature-256", \refusal);
+if (!payload) {
+    log(LoggerLevel::ERROR, "dropping a delivery: %s", refusal);
+    return;
+}
+    @endcode
+
+    @see @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()"
+
+    @since %DataProvider 3.71
+*/
+public class WebhookDelivery {
+    #! Returns a new secret for a webhook
+    /** The secret has 256 random bits as 64 hexadecimal digits: services that filter or decode special characters in
+        the secret that they are given leave it as it is.
+
+        @return the new secret
+    */
+    static string makeSecret() {
+        return get_random_bytes(32).toHex();
+    }
+
+    #! Returns the body of a delivery as it arrived
+    /** @param request the argument of the callback of the webhook
+
+        @return the body, or @ref nothing if there is only a parsed body, whose signature cannot be checked
+    */
+    static *data getRawBody(hash<auto> request) {
+        # the infrastructure may present the unparsed body under either name
+        foreach string key in (("body_raw", "body-raw", "raw_body", "body")) {
+            auto value = request{key};
+            switch (value.typeCode()) {
+                case NT_STRING:
+                case NT_BINARY:
+                    return value;
+            }
+        }
+    }
+
+    #! Returns a header of a delivery
+    /** @param request the argument of the callback of the webhook
+        @param name the name of the header; upper and lower case are the same
+
+        @return the value of the header, or @ref nothing if the request does not have it, or has it more than once
+    */
+    static *string getHeader(hash<auto> request, string name) {
+        auto hdr = request.hdr ?? request.headers;
+        if (hdr.typeCode() != NT_HASH) {
+            return;
+        }
+        name = name.lwr();
+        *string rv;
+        foreach hash<auto> i in (hdr.pairIterator()) {
+            if (i.key.lwr() == name) {
+                if (exists rv || i.value.typeCode() != NT_STRING) {
+                    return;
+                }
+                rv = i.value;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the JSON object of a delivery whose body is signed with a shared secret
+    /** The body is parsed only if its signature is right.
+
+        @param request the argument of the callback of the webhook
+        @param secret the secret that the service signs with, or @ref nothing if the webhook is not registered yet; no
+        delivery can be verified then
+        @param header the name of the header with the signature
+        @param refusal the reason, if the delivery is refused; it has no value of the delivery and not the secret
+        @param encoding the encoding of the signature: \c "hex" or \c "base64"
+        @param prefix a text that the service writes before the signature, such as \c "sha256="; a signature without it
+        is refused
+        @param algorithm the digest algorithm
+
+        @return the object, which has at least one key, or @ref nothing if the delivery is refused
+    */
+    static *hash<auto> getSignedJson(hash<auto> request, *string secret, string header, reference<string> refusal,
+            string encoding = "hex", string prefix = "", string algorithm = "sha256") {
+        if (!secret.val()) {
+            refusal = "it was received while the webhook was not registered, so it cannot be verified";
+            return;
+        }
+        *data body = WebhookDelivery::getRawBody(request);
+        if (!exists body) {
+            refusal = "its raw body is not available; the signature covers the bytes as sent and cannot be checked "
+                "against a parsed body: the webhook infrastructure must support \"signature_headers\"";
+            return;
+        }
+        *string signature = WebhookDelivery::getHeader(request, header);
+        if (!signature.val()) {
+            refusal = sprintf("it does not have one %y header with a signature", header);
+            return;
+        }
+        if (prefix && !signature.equalPartial(prefix)) {
+            refusal = sprintf("its %y header does not have the form of a signature of the service", header);
+            return;
+        }
+        if (!WebhookSignature::verify(<WebhookSignatureInfo>{
+            "secret": secret,
+            "payload": body,
+            "signatures": signature.substr(prefix.size()),
+            "algorithm": algorithm,
+            "encoding": encoding,
+        })) {
+            refusal = sprintf("the signature in its %y header is not right; if the secret of the webhook was changed "
+                "at the service, restart the trigger, which registers a new webhook with a new secret", header);
+            return;
+        }
+        auto parsed;
+        try {
+            parsed = parse_json(body.toString(), json_peer_parse_options());
+        } catch (hash<ExceptionInfo> ex) {
+            # only a body that is not valid is refused: a cancelled thread, for example, stops here
+            if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
+                rethrow;
+            }
+            refusal = "its body is not valid JSON";
+            return;
+        }
+        if (parsed.typeCode() != NT_HASH) {
+            refusal = sprintf("its body is not a JSON object (type %y)", parsed.type());
+            return;
+        }
+        if (!parsed) {
+            refusal = "its body is an empty JSON object";
+            return;
+        }
+        return parsed;
+    }
+}
+
 } # namespace DataProvider

@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class WebhookSignedJsonTest
+
+#! The body of a delivery is parsed only if its signature is right
+class WebhookSignedJsonTest inherits QUnit::Test {
+    constructor() : Test("WebhookSignedJson test", "1.0") {
+        addTestCase("getHeader()", \headerTest());
+        addTestCase("getSignedJson()", \signedJsonTest());
+        set_return_value(main());
+    }
+
+    headerTest() {
+        assertEq("a", WebhookDelivery::getHeader({"hdr": {"X-Sig": "a"}}, "x-sig"));
+        assertEq("a", WebhookDelivery::getHeader({"headers": {"x-sig": "a"}}, "X-SIG"));
+        assertNothing(WebhookDelivery::getHeader({"hdr": {"x-other": "a"}}, "x-sig"));
+        assertNothing(WebhookDelivery::getHeader({}, "x-sig"));
+        assertNothing(WebhookDelivery::getHeader({"hdr": "x-sig"}, "x-sig"));
+        # more than one value
+        assertNothing(WebhookDelivery::getHeader({"hdr": {"x-sig": ("a", "b")}}, "x-sig"));
+        assertNothing(WebhookDelivery::getHeader({"hdr": {"x-sig": "a", "X-Sig": "b"}}, "x-sig"));
+    }
+
+    signedJsonTest() {
+        string secret = WebhookDelivery::makeSecret();
+        string body = "{\"a\": 1}";
+        string digest = WebhookSignature::sign(secret, body);
+        string refusal = "none";
+        hash<auto> request = {"hdr": {"sig": "v0=" + digest}, "body": body};
+        assertEq({"a": 1}, WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "hex", "v0="));
+        assertEq("none", refusal);
+        # a signature without the prefix, and the prefix alone
+        request.hdr.sig = digest;
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "hex", "v0="));
+        assertRegex("form of a signature", refusal);
+        request.hdr.sig = "v0=";
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "hex", "v0="));
+        # an empty secret is none
+        request.hdr.sig = WebhookSignature::sign("", body);
+        assertNothing(WebhookDelivery::getSignedJson(request, "", "sig", \refusal));
+        assertRegex("not registered", refusal);
+        # another algorithm
+        request.hdr.sig = WebhookSignature::sign(secret, body, "sha1", "base64");
+        assertEq({"a": 1}, WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "base64", "", "sha1"));
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal, "base64"));
+        # an object without a key is refused with a reason too
+        request = {"hdr": {"sig": WebhookSignature::sign(secret, "{}")}, "body": "{}"};
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));
+        assertRegex("empty JSON object", refusal);
+        # bytes that are no text
+        binary raw = <7b2261223a2022ff227d>;
+        request = {"hdr": {"sig": WebhookSignature::sign(secret, raw)}, "body": raw};
+        assertNothing(WebhookDelivery::getSignedJson(request, secret, "sig", \refusal));
+        assertRegex("not valid JSON", refusal);
+        assertEq(-1, refusal.find(secret));
+    }
+}
