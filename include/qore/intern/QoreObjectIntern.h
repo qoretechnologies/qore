@@ -3280,18 +3280,24 @@ public:
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
     //! marks the object as deleted, and detaches and releases its members and private data; no destructor is called
-    /** @param sl holds the object's write lock, which is released before the values
+    /** @param sl holds the object's rsection; it is released before the values are released, or, when this object
+        was in a valid recursive set, handed over to cleanupInValidSet() (stay_locked()), which releases it
     */
     DLLLOCAL void invalidateIntern(QoreSafeVarRWWriteLocker& sl, ExceptionSink* xsink);
 
     //! Releases the members of an object deleted in a valid recursive set and rechecks the set's other members
-    /** Called by a deletion with the object's lock held, which it releases; takes the object out of its set and
-        invalidates the set, keeping the other members, releases the object's members and rechecks the members kept
-        (see RSetOrphans).  A function of its own, so that the deletion of an object outside a valid set runs the
-        instructions that it ran before (qore#9077).
+    /** Called by a deletion after it marked the object deleted and detached its members, with the object's rsection
+        still held exclusively and handed over by the caller (QoreSafeVarRWWriteLocker::stay_locked()); takes the
+        object out of its set and invalidates the set with the rsection held, keeping the other members, then releases
+        the rsection itself and releases the object's members and rechecks the members kept (see RSetOrphans).  A
+        function of its own, which owns the kept members (an array) and releases the rsection, so that the deletion of
+        an object outside a valid set neither passes its locker to this out-of-line call nor puts the kept members on
+        its frame, and so runs the instructions that it ran before, with no larger a frame nor a stack-protector check
+        (qore#9077, qore#9506).  The rsection is held continuously from the caller through the invalidation, so there
+        is no release/retake window.
     */
-    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void cleanupInValidSet(QoreSafeVarRWWriteLocker& sl,
-            ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid);
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void cleanupInValidSet(ExceptionSink* xsink, KeyList* pd,
+            QoreHashNode* td, QoreInternalDataSet* tid);
 
     //! Consume the failed construction's reference, including the usual cycle check.
     /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
