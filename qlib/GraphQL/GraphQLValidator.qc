@@ -66,8 +66,8 @@ public class GraphQLValidator {
         list<auto> errors;
         #! the names of fragments referenced (used) anywhere
         hash<string, bool> used_fragments;
-        #! the variable names used in the operation currently being validated
-        hash<string, bool> used_vars;
+        #! variable names and expected type shapes (empty for uses in opaque values)
+        hash<string, string> used_vars;
         #! the running field count for the complexity budget
         int complexity;
         #! memoized minimum field+directive+literal complexity per fragment definition (variable refs counted as 1)
@@ -83,7 +83,7 @@ public class GraphQLValidator {
         #! direct child fragment spreads inside each fragment that transitively reference a composite variable
         hash<string, list<string>> fragment_comp_spreads;
         #! memoized used variables per validated fragment definition
-        hash<string, hash<string, bool>> fragment_used_vars;
+        hash<string, hash<string, string>> fragment_used_vars;
         #! saturation cap for complexity counts in this validation run
         int complexity_cap = MaxTrackedComplexity;
         #! saturation cap for argument/variable value counting (stops walking once the complexity limit is exceeded)
@@ -828,7 +828,7 @@ public class GraphQLValidator {
         }
 
         # variable definitions: uniqueness + input-type + directive check
-        hash<string, bool> declared();
+        hash<string, string> declared();
         used_vars = {};
         if (op.directives) {
             validateDirectives(op.directives);
@@ -841,7 +841,10 @@ public class GraphQLValidator {
             if (declared{vd.name}) {
                 addError(sprintf("there can be only one variable named %y", vd.name));
             }
-            declared{vd.name} = True;
+            declared{vd.name} = replace(GraphQLSchema::typeRefToString(vd.type), "!", "");
+            if (exists vd.defaultValue) {
+                validateInput(vd.defaultValue, vd.type, sprintf("default of variable %y", vd.name));
+            }
             string tname = GraphQLSchema::getNamedTypeName(vd.type);
             *hash<GraphQLTypeDef> td = all_types{tname};
             if (!td) {
@@ -868,10 +871,12 @@ public class GraphQLValidator {
         foreach string uv in (keys used_vars) {
             if (!declared{uv}) {
                 addError(sprintf("variable %y is used but not declared", uv));
+            } else if (used_vars{uv} && used_vars{uv} != declared{uv}) {
+                addError(sprintf("variable %y of type %s cannot be used as %s", uv, declared{uv}, used_vars{uv}));
             }
         }
         foreach string dv in (keys declared) {
-            if (!used_vars{dv}) {
+            if (!exists used_vars{dv}) {
                 addError(sprintf("variable %y is declared but never used", dv));
             }
         }
@@ -931,13 +936,8 @@ public class GraphQLValidator {
                     }
                     *hash<GraphQLTypeDef> ct = all_types{frag.typeCondition};
                     if (ct) {
-                        if (exists fragment_used_vars{fs.name}) {
-                            # fragment already validated; propagate its variable usages in place
-                            if (fragment_used_vars{fs.name}) {
-                                used_vars += fragment_used_vars{fs.name};
-                            }
-                        } else {
-                            hash<string, bool> saved_vars = used_vars;
+                        if (!exists fragment_used_vars{fs.name}) {
+                            hash<string, string> saved_vars = used_vars;
                             used_vars = {};
                             if (frag.directives) {
                                 validateDirectives(frag.directives);
@@ -949,16 +949,115 @@ public class GraphQLValidator {
                                     \visited);
                             }
                             fragment_used_vars{fs.name} = used_vars;
-                            # mutate saved_vars in place (refcount 1) to avoid O(|saved_vars|) hash copy per fragment
-                            if (fragment_used_vars{fs.name}) {
-                                saved_vars += fragment_used_vars{fs.name};
-                            }
                             used_vars = saved_vars;
+                        }
+                        foreach string var in (keys fragment_used_vars{fs.name}) {
+                            expectVariable(var, fragment_used_vars{fs.name}{var});
                         }
                     }
                     break;
                 }
             }
+        }
+    }
+
+    #! Checks literal kinds before valueFromAst loses the distinction between enum and string.
+    private validateInput(hash<GraphQLNode> node, hash<GraphQLNode> type, string ctx, int level = 0) {
+        if (level > MaxDepth) {
+            addError(sprintf("%s exceeds the maximum input nesting depth of %d", ctx, MaxDepth));
+            return;
+        }
+        if (type.kind == NK_NON_NULL_TYPE) {
+            if (node.kind == NK_NULL) {
+                addError(sprintf("%s must not be null", ctx));
+                return;
+            }
+            type = cast<hash<GraphQLNonNullType>>(type).type;
+        }
+        if (node.kind == NK_NULL) {
+            return;
+        }
+        if (node.kind == NK_VARIABLE) {
+            # Variable values are already coerced to their declared type at execution time.
+            string name = cast<hash<GraphQLVariable>>(node).name;
+            expectVariable(name, replace(GraphQLSchema::typeRefToString(type), "!", ""));
+            return;
+        }
+        if (type.kind == NK_LIST_TYPE) {
+            hash<GraphQLNode> inner = cast<hash<GraphQLListType>>(type).type;
+            if (node.kind == NK_LIST) {
+                foreach hash<GraphQLNode> item in (cast<hash<GraphQLListValue>>(node).values) {
+                    validateInput(item, inner, ctx, level + 1);
+                }
+            } else {
+                validateInput(node, inner, ctx, level + 1);
+            }
+            return;
+        }
+        string name = cast<hash<GraphQLNamedType>>(type).name;
+        switch (name) {
+            case "Int": {
+                if (node.kind != NK_INT) {
+                    addError(sprintf("%s must be an integer", ctx));
+                } else {
+                    int iv = cast<hash<GraphQLIntValue>>(node).value;
+                    if (iv < -2147483648 || iv > 2147483647) {
+                        addError(sprintf("%s is outside the 32-bit range of the Int scalar", ctx));
+                    }
+                }
+                return;
+            }
+            case "Float": {
+                if (node.kind == NK_INT) {
+                    return;
+                }
+                if (node.kind == NK_FLOAT) {
+                    float f = cast<hash<GraphQLFloatValue>>(node).value;
+                    if (!f.nanp() && !f.infp()) {
+                        return;
+                    }
+                }
+                break;
+            }
+            case "String":
+                if (node.kind == NK_STRING) {
+                    return;
+                }
+                break;
+            case "Boolean":
+                if (node.kind == NK_BOOLEAN) {
+                    return;
+                }
+                break;
+            case "ID":
+                if (node.kind == NK_INT || node.kind == NK_STRING) {
+                    return;
+                }
+                break;
+            default: {
+                *hash<GraphQLTypeDef> td = all_types{name};
+                if (td && td.kind == TYPE_INPUT_OBJECT && node.kind == NK_OBJECT) {
+                    foreach hash<GraphQLNode> fn in (cast<hash<GraphQLObjectValue>>(node).fields) {
+                        hash<GraphQLObjectField> f = cast<hash<GraphQLObjectField>>(fn);
+                        if (td.inputFields{f.name}) {
+                            validateInput(f.value, td.inputFields{f.name}.type, ctx, level + 1);
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        addError(sprintf("%s cannot use %s as %s", ctx, node.kind, name));
+    }
+
+    #! Keep the required type with each variable use when memoizing a fragment across operations.
+    private expectVariable(string name, string expected) {
+        if (expected && used_vars{name} && used_vars{name} != expected) {
+            addError(sprintf("variable %y is used with incompatible types %s and %s", name,
+                used_vars{name}, expected));
+        }
+        if (expected || !exists used_vars{name}) {
+            used_vars{name} = expected;
         }
     }
 
@@ -989,6 +1088,8 @@ public class GraphQLValidator {
             seen{a.name} = True;
             if (!fieldDef.args{a.name}) {
                 addError(sprintf("unknown argument %y on field %y", a.name, field.name));
+            } else {
+                validateInput(a.value, fieldDef.args{a.name}.type, sprintf("argument %y", a.name));
             }
         }
         foreach hash<GraphQLInputValueDef> argDef in (fieldDef.args.iterator()) {
@@ -1031,6 +1132,10 @@ public class GraphQLValidator {
                 bool has_if = False;
                 foreach hash<GraphQLNode> an in (d.arguments) {
                     if (cast<hash<GraphQLArgument>>(an).name == "if") {
+                        validateInput(cast<hash<GraphQLArgument>>(an).value,
+                            <GraphQLNonNullType>{"kind": NK_NON_NULL_TYPE,
+                                "type": <GraphQLNamedType>{"kind": NK_NAMED_TYPE, "name": "Boolean"}},
+                            "directive condition");
                         has_if = True;
                         break;
                     }
@@ -1058,7 +1163,7 @@ public class GraphQLValidator {
             hash<GraphQLNode> cur = pop stack;
             switch (cur.kind) {
                 case NK_VARIABLE:
-                    used_vars{cast<hash<GraphQLVariable>>(cur).name} = True;
+                    expectVariable(cast<hash<GraphQLVariable>>(cur).name, "");
                     break;
                 case NK_LIST:
                     foreach hash<GraphQLNode> v in (cast<hash<GraphQLListValue>>(cur).values) {
