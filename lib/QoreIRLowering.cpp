@@ -8807,7 +8807,9 @@ static bool isConstKeyHashSubscript(const std::unordered_set<const LocalVar*>& e
     // Object-typed containers (e.g., `self`) require the lvalue path for correct
     // member type-aware initialization (NOTHING → typed list/hash) via evalPlusEquals.
     // The load-compute-store pattern in emitHashKeyCompoundOp cannot handle this.
-    if (lv && QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()) != nullptr) {
+    // Selecting a union member for a newly created hash needs the structured lvalue path (qore#10310).
+    if (lv && (QoreTypeInfo::getUnionType(lv->getTypeInfo())
+            || QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()))) {
         return false;
     }
     // the variable of a foreach loop can hold a weak reference, which a store changes through the variable itself,
@@ -8851,7 +8853,9 @@ static bool isDynamicKeyHashSubscript(const std::unordered_set<const LocalVar*>&
     if (qore_ir_local_may_hold_reference(lv)) {
         return false;
     }
-    if (lv && QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()) != nullptr) {
+    // Selecting a union member for a newly created hash needs the structured lvalue path (qore#10310).
+    if (lv && (QoreTypeInfo::getUnionType(lv->getTypeInfo())
+            || QoreTypeInfo::getUniqueReturnClass(lv->getTypeInfo()))) {
         return false;
     }
     // the variable of a foreach loop can hold a weak reference, which a store changes through the variable itself,
@@ -9165,7 +9169,7 @@ static bool isConstIndexListSubscript(const std::unordered_set<const LocalVar*>&
         const QoreTypeInfo* container_ti = reinterpret_cast<const LocalVar*>(vr->ref.id)->getTypeInfo();
         // A union can hold a non-list alternative. Use the same lvalue path as a dynamic index so that
         // the write creates a typed list and restores the old value on failure (qore#9993).
-        if (qore_union_list_member(container_ti)) {
+        if (QoreTypeInfo::getUnionType(container_ti)) {
             return false;
         }
         if (QoreTypeInfo::isType(container_ti, NT_BUFFER)
