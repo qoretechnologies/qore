@@ -132,6 +132,21 @@ list<DocT> MongoCursor::toList() {
     return cursor->toList(xsink);
 }
 
+//! Returns the remaining documents if their total BSON size does not exceed the limit
+/** @param max_bytes the maximum sum of the BSON document lengths, in bytes, or zero for no limit
+    @return all remaining documents
+    @throw MONGODB-RESULT-LIMIT the limit is negative or the result exceeds it. The first document that exceeds
+    the limit has already been read from the cursor. No partial result is returned.
+    @throw MONGODB-CURSOR-ERROR the cursor is closed or the driver reported an error
+*/
+list<DocT> MongoCursor::toList(int max_bytes) {
+    if (max_bytes < 0) {
+        xsink->raiseException("MONGODB-RESULT-LIMIT", "the BSON byte limit must be nonnegative");
+        return QoreValue();
+    }
+    return cursor->toList(xsink, max_bytes);
+}
+
 //! Closes the cursor and releases resources
 /** @par Example:
     @code{.py}
