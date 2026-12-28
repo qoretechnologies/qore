@@ -51,6 +51,15 @@ class OpensslMissingProviderTest inherits QUnit::Test {
             "report(\"SHA256-HMAC\", string sub () { return SHA256_hmac(\"abc\", \"key\"); });\n"
             "report(\"MD4\", string sub () { return MD4(\"abc\"); });\n"
             "report(\"MD4-HMAC\", string sub () { return MD4_hmac(\"abc\", \"key\"); });\n"
+            # the tables have only what this OpenSSL provides
+            "foreach string name in (keys DigestMap) {\n"
+            "    report(\"DIGEST:\" + name, string sub () { return digest(name, \"abc\").toHex(); });\n"
+            "}\n"
+            "foreach string name in (keys CipherMap) {\n"
+            "    report(\"CIPHER:\" + name, string sub () {\n"
+            "        return CipherMap{name} == get_cipher_info(name) ? \"same\" : \"different\";\n"
+            "    });\n"
+            "}\n"
             "print(\"DONE\\n\");\n";
 
         #! The SHA-256 digest of "abc"
@@ -123,6 +132,27 @@ class OpensslMissingProviderTest inherits QUnit::Test {
                     i.key));
             }
         }
+
+        # the tables of digests and ciphers have no name that cannot be used
+        foreach string prefix in ("DIGEST", "CIPHER") {
+            hash<auto> all = map {$1.key: $1.value}, normal.results.pairIterator(), $1.key.substr(0, 7) == prefix + ":";
+            hash<auto> found = map {$1.key: $1.value}, child.results.pairIterator(), $1.key.substr(0, 7) == prefix + ":";
+            assertGt(10, found.size(), prefix);
+            foreach hash<auto> i in (found.pairIterator()) {
+                assertTrue(i.value.ok, sprintf("%s: %y", i.key, i.value));
+                assertEq(all{i.key}, i.value, i.key);
+            }
+            foreach string name in (keys all) {
+                # the legacy provider has these; an OpenSSL can have it built in
+                if (!found.hasKey(name)) {
+                    assertRegex(":(md2|md4|mdc2|whirlpool|rmd160|ripemd160|blowfish|bf-|cast5|des|idea|rc[245]|seed)",
+                        name);
+                }
+            }
+        }
+        assertEq(child.results.MD4.ok, child.results.hasKey("DIGEST:md4"), "md4 in the table");
+        assertTrue(child.results.hasKey("DIGEST:sha1"));
+        assertTrue(child.results.hasKey("CIPHER:aes256"));
 
         # the provider that could not be loaded leaves no error behind for an unrelated OpenSSL call to report
         *hash<auto> cert = child.results.CERT;

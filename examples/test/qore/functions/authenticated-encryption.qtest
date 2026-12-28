@@ -144,7 +144,6 @@ class AuthenticatedEncryptionTest inherits QUnit::Test {
 
     constructor() : Test("AuthenticatedEncryptionTest", "1.0", \ARGV) {
         foreach string alg in (keys get_crypto_info()) {
-            # an alias such as "aes128" names the cipher that the functions use only here
             if (alg =~ /-hmac-/) {
                 tls += alg;
             } else if (get_cipher_info(alg).aead) {
@@ -166,6 +165,8 @@ class AuthenticatedEncryptionTest inherits QUnit::Test {
         addTestCase("ciphers that need all data at once", \oneCallTest());
         addTestCase("ciphers without authentication", \noAuthenticationTest());
         addTestCase("ciphers for TLS records", \tlsCipherTest());
+        addTestCase("names of ciphers", \cipherNameTest());
+        addTestCase("table of ciphers", \cipherTableTest());
 
         set_return_value(main());
     }
@@ -534,6 +535,91 @@ class AuthenticatedEncryptionTest inherits QUnit::Test {
             assertThrows("DECRYPT-ERROR", desc, \decrypt_to_string(), (alg, "data", key, iv, get_random_bytes(16)),
                 alg);
             assertThrows("DECRYPT-ERROR", desc, \get_decryptor(), (alg, key, iv), alg);
+        }
+    }
+
+    #! The short names of Qore are compared exactly, those of OpenSSL without regard to case
+    cipherNameTest() {
+        foreach int bits in (128, 192, 256) {
+            hash<auto> info = get_cipher_info("aes" + bits);
+            assertEq(sprintf("AES-%d-GCM", bits), info.name);
+            assertTrue(info.aead, info.name);
+            foreach string name in ("AES" + bits, "Aes" + bits) {
+                info = get_cipher_info(name);
+                assertEq(sprintf("AES-%d-CBC", bits), info.name, name);
+                assertFalse(info.aead, name);
+            }
+            assertEq(get_cipher_info(sprintf("aes-%d-gcm", bits)), get_cipher_info(sprintf("AES-%d-GCM", bits)));
+        }
+
+        # the other short names are unknown in capitals
+        hash<string, string> short_names = {
+            "blowfish-cfb": "BF-CFB",
+            "blowfish-ofb": "BF-OFB",
+            "cast5": "CAST5-CBC",
+            "desede": "DES-EDE-CBC",
+            "desede-cfb": "DES-EDE-CFB",
+            "desede-ofb": "DES-EDE-OFB",
+            "desede3": "DES-EDE3-CBC",
+            "desede3-cfb": "DES-EDE3-CFB",
+            "desede3-ofb": "DES-EDE3-OFB",
+        };
+        foreach hash<auto> i in (short_names.pairIterator()) {
+            # OpenSSL can be built without the older algorithms
+            *hash<auto> info = get_cipher_info(i.key);
+            if (info) {
+                assertEq(i.value, info.name, i.key);
+            }
+            assertEq(NOTHING, get_cipher_info(i.key.upr()), i.key.upr());
+        }
+    }
+
+    #! Each entry of the table of ciphers describes the cipher that the functions use for its name
+    cipherTableTest() {
+        hash<auto> table = get_crypto_info();
+        assertEq(table, CipherMap);
+        assertGt(50, table.size());
+        hash<string, bool> names;
+        foreach hash<auto> i in (table.pairIterator()) {
+            assertEq(get_cipher_info(i.key), i.value, i.key);
+            names{i.value.name} = True;
+        }
+
+        foreach int bits in (128, 192, 256) {
+            string short_name = "aes" + bits;
+            assertEq({"name": sprintf("AES-%d-GCM", bits), "type": "GCM", "key_len": bits / 8, "iv_len": -1,
+                "aead": True}, table{short_name}{"name", "type", "key_len", "iv_len", "aead"}, short_name);
+            string cbc = sprintf("aes-%d-cbc", bits);
+            assertEq({"name": cbc.upr(), "type": "CBC", "key_len": bits / 8, "iv_len": 16, "aead": False},
+                table{cbc}{"name", "type", "key_len", "iv_len", "aead"}, cbc);
+            # the GCM mode has its entry under its name of OpenSSL as well
+            assertEq(table{short_name}, table{sprintf("id-aes%d-gcm", bits)}, short_name + " GCM");
+        }
+
+        # a short name that encrypt() accepts has an entry, and no other
+        foreach string name in ("aes128", "aes192", "aes256", "blowfish-cfb", "blowfish-ofb", "cast5", "desede",
+            "desede-cfb", "desede-ofb", "desede3", "desede3-cfb", "desede3-ofb") {
+            bool accepted = True;
+            try {
+                if (name =~ /^aes/) {
+                    binary tag;
+                    encrypt(name, "data", get_random_bytes(32), get_random_bytes(12), \tag, 16);
+                } else {
+                    encrypt(name, "data", get_random_bytes(32), get_random_bytes(16));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("^unknown encryption algorithm", ex.desc, name);
+                accepted = False;
+            }
+            assertEq(accepted, table.hasKey(name), name + " in the table");
+        }
+
+        # each cipher that the functions know under these names is in the table
+        foreach string name in ("aes-256-ctr", "aes-256-ecb", "aes-256-ccm", "chacha20-poly1305", "camellia-256-cbc",
+            "bf-cbc", "des-cbc", "des-ede3-cbc", "cast5-cbc") {
+            if (*hash<auto> info = get_cipher_info(name)) {
+                assertTrue(names{info.name} ?? False, name);
+            }
         }
     }
 

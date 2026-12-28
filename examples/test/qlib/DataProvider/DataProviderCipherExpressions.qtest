@@ -80,6 +80,7 @@ public class DataProviderCipherExpressionsTest inherits QUnit::Test {
         addTestCase("errors", \errorTest());
         addTestCase("ciphers without authentication", \unchangedTest());
         addTestCase("strings and binary data", \dataTest());
+        addTestCase("call stack of errors", \callStackTest());
         addTestCase("dpql", \dpqlTest());
         addTestCase("missing arguments", \missingTest());
         addTestCase("descriptions", \descriptionTest());
@@ -278,6 +279,8 @@ public class DataProviderCipherExpressionsTest inherits QUnit::Test {
                 assertEq(binary(text), eval_expr("decrypt", args), label + " decrypted " + value.type());
             }
         }
+        # "AES256" is another cipher than "aes256": a name of OpenSSL for the CBC mode
+        assertEq(dp_encrypt("aes-256-cbc", Text, Key, Iv16), dp_encrypt("AES256", Text, Key, Iv16));
         # the errors are those of the library functions
         assertThrows("ENCRYPT-ERROR", "^cannot create .* size 8; 16 bytes are required", \eval_expr(),
             ("encrypt", (Text, "aes-256-cbc", Key)));
@@ -300,6 +303,24 @@ public class DataProviderCipherExpressionsTest inherits QUnit::Test {
         # an encrypted value that is given as a string
         string latin1 = binary_to_string(dp_encrypt("aes256", Text, Key), "ISO-8859-1");
         assertEq(binary(Text), eval_expr("decrypt", (latin1, "aes256", Key)));
+    }
+
+    #! An error of the library keeps its call stack
+    private callStackTest() {
+        foreach hash<auto> h in (
+            {"call": \dp_encrypt(), "function": "encrypt", "args": (Text, "short key")},
+            {"call": \dp_decrypt(), "function": "decrypt_to_binary", "args": (get_random_bytes(40), Key)},
+        ) {
+            hash<ExceptionInfo> ex;
+            try {
+                call_function(h."call", "aes256", h.args[0], h.args[1]);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertRegex("^(en|de)crypt: ", ex.desc, h.function);
+            list<string> functions = map $1.function, ex.callstack, $1.function.val();
+            assertTrue(inlist(h.function, functions), sprintf("%s() is in the call stack: %y", h.function, functions));
+        }
     }
 
     private dpqlTest() {
@@ -348,7 +369,7 @@ public class DataProviderCipherExpressionsTest inherits QUnit::Test {
     private descriptionTest() {
         hash<string, hash<DataProviderExpressionInfo>> info = dp_get_all_expression_info();
         foreach string name in ("encrypt", "decrypt") {
-            assertRegex("authenticated algorithm .* tag .* nonce", info{name}.desc, name);
+            assertRegex("authenticated algorithm such as aes256.* tag .* nonce", info{name}.desc, name);
         }
     }
 
