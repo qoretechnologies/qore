@@ -4580,8 +4580,8 @@
           "message": "Automaticky číta text z PDF, obrázkov a naskenovaných dokumentov"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.desc": {
-          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP): runs OCR directly\n- **SVG files**: renders to image first, then OCR\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, and 100+ other formats), `cairo` (for SVGs).",
-          "message": "Extrahuje text z akéhokoľvek formátu dokumentu, ktorý vaši používatelia môžu nahrať — súbory PDF, fotografie dokumentov, naskenované obrázky, snímky obrazovky a ďalšie.\n\nProcesor automaticky rozpozná typ súboru a použije najlepšiu stratégiu extrakcie:\n- **PDF**: extrahuje digitálnu textovú vrstvu (rýchle); naskenované strany sa automaticky rastrojú a spracujú pomocou OCR\n- **Obrázky** (PNG, JPEG, TIFF, BMP, GIF, WebP): spúšťa OCR priamo\n- **Súbory SVG**: najprv vykreslí na obrázok, potom aplikuje OCR\n\nKaždý záznam je obohatený o:\n- `document_text` — úplný extrahovaný text\n- `document_format` — zistený formát (napr. `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — počet strán\n- `document_ocr_pages` — koľko strán vyžadovalo OCR\n- `document_confidence` — priemerné skóre strán (digitálny text 1,0, OCR podľa spoľahlivosti rozpoznania, prázdne alebo neúplne prečítané strany PDF 0,0)\n- `document_page_results` — text, stav, spoľahlivosť a prípadná diagnostika pre každú stranu\n- `document_review_pages` — indexy čiastočne prečítaných alebo nečitateľných strán, číslované od nuly\n\n**Voliteľné moduly:** `pdf` (pre PDF), `imagemagick` (pre WebP, HEIC a viac ako 100 ďalších formátov), `cairo` (pre SVG)."
+          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): runs OCR directly\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, AVIF, and ICO).",
+          "message": "Extrahuje text z akéhokoľvek formátu dokumentu, ktorý vaši používatelia môžu nahrať — súbory PDF, fotografie dokumentov, naskenované obrázky, snímky obrazovky a ďalšie.\n\nProcesor automaticky rozpozná typ súboru a použije najlepšiu stratégiu extrakcie:\n- **PDF**: extrahuje digitálnu textovú vrstvu (rýchle); naskenované strany sa automaticky rastrojú a spracujú pomocou OCR\n- **Obrázky** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): spúšťa OCR priamo\n\nKaždý záznam je obohatený o:\n- `document_text` — úplný extrahovaný text\n- `document_format` — zistený formát (napr. `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — počet strán\n- `document_ocr_pages` — koľko strán vyžadovalo OCR\n- `document_confidence` — priemerné skóre strán (digitálny text 1,0, OCR podľa spoľahlivosti rozpoznania, prázdne alebo neúplne prečítané strany PDF 0,0)\n- `document_page_results` — text, stav, spoľahlivosť a prípadná diagnostika pre každú stranu\n- `document_review_pages` — indexy čiastočne prečítaných alebo nečitateľných strán, číslované od nuly\n\n**Voliteľné moduly:** `pdf` (pre PDF), `imagemagick` (pre WebP, HEIC, AVIF a ICO)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
           "source": "Document field",
@@ -4592,8 +4592,8 @@
           "message": "Ktoré pole obsahuje binárne údaje dokumentu"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.desc": {
-          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, and any other format supported by ImageMagick.",
-          "message": "Názov poľa v každom zázname obsahujúceho dokument ako binárne údaje. Podporované formáty: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG a akýkoľvek iný formát podporovaný ImageMagick."
+          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, and ICO.",
+          "message": "Názov poľa v každom zázname obsahujúceho dokument ako binárne údaje. Podporované formáty: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF a ICO."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
           "source": "MIME type field",
@@ -4666,6 +4666,18 @@
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.desc": {
           "source": "If a PDF page has fewer than this many characters of extractable text, it is treated as scanned and OCR is applied. Default: `50`.",
           "message": "Ak má stránka PDF menej ako tento počet znakov extrahovateľného textu, považuje sa za naskenovanú a použije sa OCR. Predvolené: `50`."
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.display_name": {
+          "source": "Page limit",
+          "message": "Limit stránok"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.short_desc": {
+          "source": "The most pages that a document can have",
+          "message": "Najvyšší počet stránok, ktorý môže dokument mať"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.desc": {
+          "source": "A PDF or TIFF document with more pages is refused with an error before any page is read. From 1 to 65,535. Default: `1000`.",
+          "message": "Dokument PDF alebo TIFF s viacerými stránkami sa odmietne s chybou skôr, než sa prečíta ktorákoľvek stránka. Od 1 do 65 535. Predvolené: `1000`."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.display_name": {
           "source": "Analyze images with vision AI",
