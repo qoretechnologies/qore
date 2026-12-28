@@ -637,6 +637,10 @@ printf("Sent: %s\n", result.id);
     @subsection mailgundataproviderv1_7 MailgunDataProvider v1.7
     - the triggers for permanent and temporary delivery failures can be used, and report the events that Mailgun sends
       as \c failed with a \c severity; events with this name were ignored
+    - the signatures of events are verified with the webhook signing key of the connection, if it has one (the
+      \c webhook_signing_key option), and with the API key otherwise; if an event is refused with the API key, the log
+      says that the webhook signing key is missing in the connection
+
     @subsection mailgundataproviderv1_6 MailgunDataProvider v1.6
     - a provider created from the \c mailgunrestclient or \c mailgunrestclient_options option takes the API key and the
       webhook signing key from the client, and the domain and region from the client's options, unless they are given

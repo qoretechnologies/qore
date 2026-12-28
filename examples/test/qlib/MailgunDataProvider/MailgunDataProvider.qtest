@@ -148,6 +148,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("the events of the triggers", \eventTests());
+        addTestCase("the signatures of events", \signedEventTests());
 
         # Integration tests (require MAILGUN_API_KEY environment variable or -k option)
         addTestCase("integration tests", \integrationTests());
@@ -187,6 +188,30 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq(rest, prov.getRestClient());
         assertEq("k1", prov.getWebhookSigningKey());
         assertEq("mg.example.com", prov.getApiDomain());
+
+        # a webhook signing key of the client comes before every API key, and an empty one is none
+        foreach *string key in ("s1", "", NOTHING) {
+            string label = sprintf("%y", key);
+            hash<auto> key_opts = client_opts + {"webhook_signing_key": key};
+            MailgunRestClient::MailgunRestClientIo key_rest(key_opts);
+            foreach hash<auto> i in ((
+                    {"prov": new MailgunDataProvider::MailgunDataProvider(key_rest), "apikey": "k1"},
+                    {"prov": new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient": key_rest}),
+                        "apikey": "k1"},
+                    {"prov": new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient": key_rest,
+                        "apikey": "k2"}), "apikey": "k2"},
+                    {"prov": new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient_options": key_opts}),
+                        "apikey": "k1"},
+                    {"prov": new MailgunRestClient::MailgunRestConnection("test", "test", "mailgun://127.0.0.1:1", {},
+                        key_opts - "api_region").getDataProvider(), "apikey": "k1"},
+                )) {
+                assertEq(key.val() ? key : i.apikey, i.prov.getWebhookSigningKey(), sprintf("%s, %d", label, $#));
+            }
+            # the requests are made with the API key
+            assertEq("k1", key_rest.getConstructorOptions().password, label);
+        }
+        expected.setWebhookSigningKey("s2");
+        assertEq("s2", expected.getWebhookSigningKey());
 
         # the options of the client
         prov = new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient_options": client_opts});
@@ -884,6 +909,60 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! An event is only reported if its signature is right for the webhook signing key
+    signedEventTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+
+        hash<string, hash<auto>> events = getEvents();
+        foreach *string signing_key in ("test-signing-key", "", NOTHING) {
+            MailgunRestClient::MailgunRestClientIo rest({
+                "apikey": "test-api-key",
+                "url": "http://127.0.0.1:" + port,
+                "webhook_signing_key": signing_key,
+            });
+            MailgunDataProvider::MailgunDataProvider provider(rest);
+            string right_key = signing_key.val() ? signing_key : "test-api-key";
+            string wrong_key = signing_key.val() ? "test-api-key" : "test-signing-key";
+
+            foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+                string label = sprintf("%s with the key %y", action.action, signing_key);
+                TestObserver observer();
+                AbstractDataProvider source = startTrigger(provider, action.path, observer);
+                CapturingAppender appender();
+                Logger logger("test", LoggerLevel::getLevelInfo());
+                logger.addAppender(appender);
+                source.setLogger(logger);
+
+                hash<auto> event = events{action.action_val};
+                call_function(webhooks[0].callback, signEvent(event, right_key));
+                assertEq((action.action_val,), (map $1.event_id, observer.events), label);
+                assertEq((), appender.messages, label);
+
+                # an event with a signature of another key, one of another token, and one without are refused
+                call_function(webhooks[0].callback, signEvent(event, wrong_key));
+                string log_text = join("\n", appender.messages);
+                if (signing_key.val()) {
+                    assertNRegex("missing in the connection", log_text, label);
+                } else {
+                    assertRegex("the webhook signing key is missing in the connection", log_text, label);
+                    assertRegex("Settings > API Security", log_text, label);
+                }
+                hash<auto> signed = signEvent(event, right_key);
+                signed.signature.token = "other";
+                call_function(webhooks[0].callback, signed);
+                call_function(webhooks[0].callback, {"event-data": event});
+                assertEq(1, observer.events.size(), label);
+                assertNRegex("test-(api|signing)-key", join("\n", appender.messages), label);
+                cast<DelayedObservable>(source).stopEvents();
+            }
+        }
+    }
+
     #! Connection tests - verify connection scheme registration
     connectionTests() {
         checkJson();
@@ -894,6 +973,9 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertTrue(scheme.options.hasKey("api_region"));
         assertTrue(scheme.options.hasKey("api_domain"));
         assertTrue(scheme.options."apikey".sensitive);
+        assertTrue(scheme.options.webhook_signing_key.sensitive);
+        assertRegex("Settings > API Security", scheme.options.webhook_signing_key.desc);
+        assertEq("apikey", scheme.required_options);
 
         # Check API region allowed values
         assertTrue(scheme.options.api_region.allowed_values.size() == 2);
@@ -1481,6 +1563,23 @@ public class MailgunDataProviderTest inherits QUnit::Test {
 
         if (m_options.verbose) {
             printf("\n--- Webhook Trigger tests completed ---\n");
+        }
+    }
+}
+
+#! An appender that keeps every message
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push messages, params.toString();
         }
     }
 }

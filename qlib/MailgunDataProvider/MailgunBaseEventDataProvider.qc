@@ -248,7 +248,8 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
     }
 
     #! Verifies the Mailgun webhook signature
-    /** Mailgun signs webhooks using HMAC-SHA256 with the webhook signing key (typically the API key).
+    /** Mailgun signs webhooks using HMAC-SHA256 with the webhook signing key of the account, which is another key than
+        the API key in most accounts.
         The signature is computed as: HMAC-SHA256(timestamp + token, signing_key)
 
         @param payload the webhook payload containing the signature block
@@ -289,7 +290,14 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             "payload": timestamp + token,
             "signatures": signature,
         })) {
-            log(LoggerLevel::WARN, "verifyWebhookSignature: signature mismatch");
+            if (has_signing_key) {
+                log(LoggerLevel::WARN, "verifyWebhookSignature: signature mismatch with the webhook signing key of the "
+                    "connection");
+            } else {
+                log(LoggerLevel::ERROR, "verifyWebhookSignature: signature mismatch with the API key: the webhook "
+                    "signing key is missing in the connection; copy the HTTP webhook signing key from Settings > API "
+                    "Security in Mailgun to the \"webhook_signing_key\" option of the connection");
+            }
             return False;
         }
 

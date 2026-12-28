@@ -98,6 +98,9 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
         #! The webhook signing key (defaults to API key)
         *string webhook_signing_key;
+
+        #! True if the webhook signing key is a key of its own, False if it is the API key
+        bool has_signing_key = False;
     }
 
     #! Creates the object with no arguments for child classes
@@ -111,7 +114,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         self.api_domain = api_domain;
         # Default webhook signing key to the API key from the REST client, which is the HTTP basic
         # authentication password
-        self.webhook_signing_key = rest.getConstructorOptions().password;
+        hash<auto> rest_opts = rest.getConstructorOptions();
+        initSigningKey(rest_opts, rest_opts.password);
         # the key is the client's: the provider has no owner of its own (qore#7945)
         remove secret_owner;
     }
@@ -125,14 +129,15 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         # Get options from connection
         hash<auto> conn_opts = conn.getConnectionOptions();
         api_domain = conn_opts.api_domain;
-        webhook_signing_key = conn_opts.apikey;
+        initSigningKey(conn_opts, conn_opts.apikey);
     }
 
     #! Creates the object with options
     /** The \c apikey option is only required if neither the \c mailgunrestclient option nor an API key in the
-        \c mailgunrestclient_options option is given.  The webhook signing key is the \c apikey option, if given, or the
-        API key of the REST client; the domain and the region are those of the REST client's options unless they are
-        given.  An option without a value counts as not given
+        \c mailgunrestclient_options option is given.  The webhook signing key is the \c webhook_signing_key option of
+        the REST client, if it has a value, or the \c apikey option, if given, or the API key of the REST client; the
+        domain and the region are those of the REST client's options unless they are given.  An option without a value
+        counts as not given
     */
     constructor(*hash<auto> options) {
         hash<string, hash<DataProviderOptionInfo>> supported = BaseConstructorOptions;
@@ -150,10 +155,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
             rest = copts.mailgunrestclient;
             hash<auto> rest_opts = rest.getConstructorOptions();
             api_domain = copts.api_domain ? copts.api_domain : rest_opts.api_domain;
-            if (copts.apikey) {
-                webhook_signing_key = copts.apikey;
-            } else {
-                webhook_signing_key = rest_opts.password;
+            initSigningKey(rest_opts, copts.apikey ? copts.apikey : rest_opts.password);
+            if (has_signing_key || !copts.apikey) {
                 # the key is the client's: the provider has no owner of its own (qore#7945)
                 remove secret_owner;
             }
@@ -166,7 +169,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         # nor does an option without a value replace the client's
         client_opts += map {$1: copts{$1}}, ("apikey", "api_domain"), copts{$1};
         rest = new MailgunRestClient::MailgunRestClientIo(client_opts);
-        webhook_signing_key = client_opts.apikey;
+        initSigningKey(client_opts, client_opts.apikey);
         api_domain = client_opts.api_domain;
     }
 
@@ -195,7 +198,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Returns the webhook signing key
-    /** Used for verifying Mailgun webhook signatures. Defaults to the API key.
+    /** Used for verifying Mailgun webhook signatures.  It is the \c webhook_signing_key option of the connection or of
+        the REST client, if it has a value, and the API key otherwise
     */
     *string getWebhookSigningKey() {
         return webhook_signing_key;
@@ -206,6 +210,16 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     setWebhookSigningKey(string key) {
         webhook_signing_key = key;
+        has_signing_key = True;
+    }
+
+    #! Sets the webhook signing key from the options of the connection or of the REST client
+    /** @param opts the options of the connection or of the REST client
+        @param apikey the API key, which is the signing key if the options have none
+    */
+    private initSigningKey(hash<auto> opts, *string apikey) {
+        has_signing_key = opts.webhook_signing_key.val();
+        webhook_signing_key = has_signing_key ? opts.webhook_signing_key : apikey;
     }
 
     #! Sets the logger of the data provider and of its REST client
