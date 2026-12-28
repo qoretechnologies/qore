@@ -5781,10 +5781,10 @@ hash<auto> sub myTool(*hash<auto> args) {
             smap{sessionId}.pendingRequests{requestId} = pending;
         }
 
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoWriteLock al(rwl);
             remove smap{sessionId}.pendingRequests{requestId};
-        }
+        });
 
         # Send the request
         conn.sendRequestWithId(id, method, params);

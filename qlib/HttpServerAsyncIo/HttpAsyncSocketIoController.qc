@@ -2100,10 +2100,12 @@ public class HttpAsyncSocketIoController {
         # the controller can have been deleted (the wait of a stop that ended with an error): the pin, the lock and the
         # count are in the try block
         try {
-            # pinned for the method: see @ref httpasyncio_lock_pin
-            RWLock m_pin = m;
-            AutoWriteLock al(m_pin);
-            --stop_task_waiters;
+            defer_thread_cancel(sub () {
+                # pinned for the method: see @ref httpasyncio_lock_pin
+                RWLock m_pin = m;
+                AutoWriteLock al(m_pin);
+                --stop_task_waiters;
+            });
         } catch (hash<ExceptionInfo> ex) {
         }
     }
@@ -2616,10 +2618,10 @@ public class HttpAsyncSocketIoController {
                 w.release();
             }
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoWriteLock al(m_pin);
             remove pool_stop_wait;
-        }
+        });
         # True if no thread could be started for the stop of the pool
         bool no_thread;
         # test hook (a debug build of the library only)
@@ -2660,10 +2662,10 @@ public class HttpAsyncSocketIoController {
                 }
             }
             if (!released) {
-                on_exit {
+                on_exit defer_thread_cancel(sub () {
                     AutoWriteLock al(m_pin);
                     pool_wait_direct = False;
-                }
+                });
                 # test hook (a debug build of the library only)
                 if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
                     callStopPhaseHook("pool-stop-direct");
@@ -4189,12 +4191,12 @@ public class HttpAsyncSocketIoController {
             remove removed_listeners{http_listener_hash};
         }
         # Remove listener from map if submitQuicAcceptOp fails
-        on_error {
+        on_error defer_thread_cancel(sub () {
             AutoWriteLock al(m_pin);
             remove listeners{lhash};
             remove listener_states{lhash};
             remove quic_listener_hash_by_http_listener{http_listener_hash};
-        }
+        });
 
         # Submit QUIC accept operation
         submitQuicAcceptOp(listener, target, lhash);
@@ -5413,13 +5415,13 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
-        on_error {
+        on_error defer_thread_cancel(sub () {
             AutoWriteLock al(m_pin);
             int cnt = accept_counts{owner} ?? 0;
             if (cnt > 0) {
                 accept_counts{owner} = cnt - 1;
             }
-        }
+        });
         string op_key = sprintf("accept:%s:%d", owner, seq);
 
         # Get the effective HTTP version - respect global HTTP/2 mode at runtime
@@ -6465,13 +6467,13 @@ public class HttpAsyncSocketIoController {
         # listener's
         on_error {
             # first: with this operation in the listener's entry, the listener would not get another one
-            {
+            defer_thread_cancel(sub () {
                 AutoWriteLock al(m_pin);
                 if (listeners{owner}.h3op === h3op) {
                     remove listeners{owner}.h3op;
                     remove listeners{owner}.h3_conn.stream_op;
                 }
-            }
+            });
             # the error that is being handled is the one to report
             try {
                 h3op.abort();
@@ -13565,9 +13567,11 @@ class HttpPoolStopWait {
 
     #! The pool has stopped
     setDone() {
-        AutoLock al(lck);
-        done = True;
-        cond.broadcast();
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            done = True;
+            cond.broadcast();
+        });
     }
 
     #! A task of the pool waits for the stop

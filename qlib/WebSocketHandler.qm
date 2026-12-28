@@ -3373,12 +3373,12 @@ class WebSocketStreamProcessor {
                 return;
             }
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(notify_lock);
             processing = False;
             left = pending_cleanup_work;
             pending_cleanup_work = ();
-        }
+        });
         markClosedOnce();
     }
 
@@ -6110,11 +6110,11 @@ handler.setCloseTimeout(2s);
             # Safety net: clean up any pending extension data for this connection
             remove pending_extensions{cid};
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             rwl_pin.writeLock();
             on_exit rwl_pin.writeUnlock();
             remove ending{cid};
-        }
+        });
         try {
             # a connection that the application has deleted has no hooks
             if (!WebSocketConnection::isDeleted(wsc)) {

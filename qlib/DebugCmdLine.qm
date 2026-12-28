@@ -2134,19 +2134,19 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             string tid = string(data.tid);
             list<string> others = beginResume(pid, tid, resumesWithWait(data));
             # a wait that the command did not take over, as after an error before it was sent, ends
-            on_exit {
+            on_exit defer_thread_cancel(sub () {
                 AutoLock al(stopLock);
                 if (stopArmed) {
                     stopArmed = False;
                     stopPending = False;
                     stopCond.broadcast();
                 }
-            }
+            });
             # a thread that the debug server does not resume, as one that is not stopped, is no longer resumed
-            on_error {
+            on_error defer_thread_cancel(sub () {
                 AutoLock al(stopAllLock);
                 remove resumingThreads{pid}{tid};
-            }
+            });
             foreach string other in (others) {
                 if (other == tid) {
                     continue;
@@ -3328,10 +3328,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool rv = True;
             string output;
             try {
-                on_exit {
+                on_exit defer_thread_cancel(sub () {
                     AutoLock al(commandOutputLock);
                     output = remove commandOutput{tid};
-                }
+                });
                 rv = processCmdLineIntern(line);
             } catch (hash<ExceptionInfo> ex) {
                 # the error is given in the result
