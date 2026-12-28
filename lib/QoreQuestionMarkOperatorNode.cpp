@@ -151,7 +151,7 @@ int QoreQuestionMarkOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext
 
     // see if all arguments are constant values, then eval immediately and substitute this node with the result
     if (!err && e[0].isValue() && e[1].isValue() && e[2].isValue()) {
-        SimpleRefHolder<QoreQuestionMarkOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);

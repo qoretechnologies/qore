@@ -148,7 +148,7 @@ int QoreBinaryOrOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pa
 
     // see if both arguments are constant values, then eval immediately or substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {
-        SimpleRefHolder<QoreBinaryOrOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);

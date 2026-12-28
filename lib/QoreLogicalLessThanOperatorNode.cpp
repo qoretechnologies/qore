@@ -175,7 +175,7 @@ int QoreLogicalLessThanOperatorNode::parseInitIntern(const char* name, QoreValue
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {
-        SimpleRefHolder<QoreLogicalLessThanOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         val = doLessThan(left, right, *xsink);
         set_binary_analysis_lt(parse_context, left_analysis, right_analysis);

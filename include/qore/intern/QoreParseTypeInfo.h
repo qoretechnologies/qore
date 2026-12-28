@@ -253,9 +253,18 @@ public:
         bool& recheck);
 
     // static version of method, checking for null pointer
-    DLLLOCAL static const QoreTypeInfo* resolveAndDelete(QoreParseTypeInfo* pti, const QoreProgramLocation* loc,
+    //! Resolves the type, deletes \a pti and clears the owner's pointer to it
+    /** The owner keeps the type and deletes it if a C++ exception (such as std::bad_alloc) leaves the call (qore#9202)
+    */
+    DLLLOCAL static const QoreTypeInfo* resolveAndDelete(QoreParseTypeInfo*& pti, const QoreProgramLocation* loc,
             int& err) {
-        return pti ? pti->resolveAndDelete(loc, err) : nullptr;
+        if (!pti) {
+            return nullptr;
+        }
+        const QoreTypeInfo* rv = pti->resolve(loc, err);
+        delete pti;
+        pti = nullptr;
+        return rv;
     }
 
     // static version of method, checking for null pointer
@@ -371,8 +380,6 @@ private:
     DLLLOCAL const QoreTypeInfo* resolve(const QoreProgramLocation* loc, int& err) const;
     // also resolves base types
     DLLLOCAL const QoreTypeInfo* resolveAny(const QoreProgramLocation* loc, int& err) const;
-    // resolves the current type to an QoreTypeInfo pointer and deletes itself
-    DLLLOCAL const QoreTypeInfo* resolveAndDelete(const QoreProgramLocation* loc, int& err);
     DLLLOCAL const QoreTypeInfo* resolveSubtype(const QoreProgramLocation* loc, int& err) const;
 
     DLLLOCAL const QoreTypeInfo* resolveRuntime() const;

@@ -104,7 +104,7 @@ int QoreElementsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pa
 
     // see the argument is a constant value, then eval immediately and substitute this node with the result
     if (!err && exp.isValue()) {
-        SimpleRefHolder<QoreElementsOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, &xsink);
         QoreValue result = v.takeReferencedValue();

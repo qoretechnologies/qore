@@ -179,7 +179,7 @@ int QoreHashMapOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     if (qore_type_contains_type_parameter(returnTypeInfo)) {
         // the result of a hash map in a generic callable has the type argument of the call in place of the type
         // parameter; other hash maps keep their code path (issue #5988)
-        ReferenceHolder<> holder(this, nullptr);
+        ParseNodeReplaceHolder holder(this, val);
         QoreHashMapOperatorNode* generic_map = getSemanticPolicy().needsFilter()
             ? static_cast<QoreHashMapOperatorNode*>(new QoreGenericHashMapOperatorNode<true>(*this))
             : new QoreGenericHashMapOperatorNode<false>(*this);

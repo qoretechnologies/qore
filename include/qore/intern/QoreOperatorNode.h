@@ -402,7 +402,7 @@ public:
     DLLLOCAL QoreSingleExpressionOperatorNode* makeSpecialization() {
         QoreValue e = exp;
         exp = QoreValue();
-        SimpleRefHolder<QoreSingleExpressionOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this);
         O* rv = new O(this->loc, e);
         if (!this->ref_rv)
             rv->ignoreReturnValue();
@@ -468,7 +468,7 @@ public:
     DLLLOCAL QoreSingleValueExpressionOperatorNode* makeSpecialization() {
         QoreValue e = exp;
         exp.clear();
-        SimpleRefHolder<QoreSingleValueExpressionOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this);
         O* rv = new O(this->loc, e);
         if (!this->ref_rv)
             rv->ignoreReturnValue();
@@ -534,7 +534,7 @@ public:
     DLLLOCAL QoreBinaryOperatorNode* makeSpecialization() {
         QoreValue l = left, r = right;
         left = right = QoreValue();
-        SimpleRefHolder<QoreBinaryOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this);
         U* rv = new U(this->loc, l, r);
         if (!this->ref_rv)
             rv->ignoreReturnValue();

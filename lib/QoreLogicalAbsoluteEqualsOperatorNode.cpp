@@ -117,7 +117,7 @@ int QoreLogicalAbsoluteEqualsOperatorNode::parseInitImpl(QoreValue& val, QorePar
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {
-        SimpleRefHolder<QoreLogicalAbsoluteEqualsOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         val = hardEqual(left, right, nullptr);
         set_binary_analysis_abs_eq(parse_context, left_analysis, right_analysis);
         return 0;

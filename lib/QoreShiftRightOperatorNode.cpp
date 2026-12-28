@@ -86,7 +86,7 @@ int QoreShiftRightOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
 
     // see if both arguments are constant values, then eval immediately and substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {
-        SimpleRefHolder<QoreShiftRightOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);

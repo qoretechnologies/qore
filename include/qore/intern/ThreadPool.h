@@ -117,7 +117,14 @@ public:
         delete this;
     }
 
-    DLLLOCAL QoreValue run(ExceptionSink* xsink) {
+    //! Runs the task's code
+    /** @param xsink for the exceptions of the code
+        @param entry set to the thread count that the task took in its Program, if any: the worker keeps it until all
+        that the task leaves behind has been released (its result, its code and data, and the thread-local data), so
+        that all of its destructors can run in the Program, also if one of them deletes it (qore#9890); it is then
+        left with qore_program_private::decThreadCount()
+    */
+    DLLLOCAL QoreValue run(ExceptionSink* xsink, QoreReferenceProgramEntry& entry) {
         // Get the program from the call reference and set up program context
         // This ensures tlpd is set up for thread pool threads
         // a call reference to builtin code has no Program: it runs in the context of the worker
@@ -154,7 +161,10 @@ public:
                 qore_module_cleanup_task_running = prev;
             }
         } cleanup_task_scope(module_cleanup_work);
-        return code->invoke(0, xsink);
+        ValueHolder rv(code->invoke(0, xsink), xsink);
+        // no other entry is made: the count that this one took is handed over
+        entry = pch.takeCountedEntry();
+        return rv.release();
     }
 
     //! Returns true if the task is part of the module cleanup; see qore_module_cleanup_delegation()

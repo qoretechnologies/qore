@@ -85,7 +85,7 @@ int QoreModuloOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
     // see if both arguments are constant values and the right side is > 0, then eval immediately and substitute this
     // node with the result
     if (!err && left.isValue() && right.isValue() && right.getAsBigInt()) {
-        SimpleRefHolder<QoreModuloOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);
