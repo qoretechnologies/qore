@@ -1611,8 +1611,9 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
     #! the host gives a data provider of the code a logger; the code then puts a client into the provider that trusted
     #! code created for the code, for other code or for the host, which keeps its logger; after a failed change of the
     #! host (or of a closure of the host that the code calls) the provider gets back the host's logger and the client
-    #! its own, not the provider's; a client of the host refuses the provider's logger, so that the change fails
-    #! after the provider took it (qore#9623)
+    #! its own, not the provider's; a provider using setLoggerAndGiveTo() skips a client of the host cleanly, while a
+    #! forwarder that calls setLoggerOf() directly without mayGiveLoggerTo() fails there with
+    #! SANDBOX-OBJECT-ACCESS-ERROR after taking the logger and still gets back the host's logger (qore#9623, qore#10282)
     restoreOwnClientLoggerTest() {
         foreach string kind in (Governed) {
             hash<string, *Program> creators = {"the code": pgms{kind}, "other code": others{kind}, "the host": NOTHING};
@@ -1649,13 +1650,47 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
                                 err = ex.err;
                             }
                         }
-                        # the provider of the code cannot give its logger to a client of the host: then the change
-                        # fails there, after the provider took the logger
-                        assertEq(c.value ? "REFUSED" : "SANDBOX-OBJECT-ACCESS-ERROR", err,
-                            what + ": the error of the failed change");
+                        # SwaggerDataProvider uses setLoggerAndGiveTo(), so it skips a client of the host cleanly and
+                        # fails at the refusing sibling instead
+                        assertEq("REFUSED", err, what + ": the error of the failed change");
                         assertTrue(baseLogger(loggerOf(prov)) === prov_log,
                             what + ": the provider gets back the host's logger");
                         assertTrue(clientLogger(rest) === client_log, what + ": the client gets back its own logger");
+
+                        if (!c.value) {
+                            # a forwarder that calls setLoggerOf() without asking mayGiveLoggerTo() cannot give its
+                            # logger to a client of the host: then the change fails there, after the forwarder took
+                            # the logger, and rollback restores the forwarder's logger (qore#9623)
+                            FixtureForwarder fwd = pgms{kind}.callFunction("via", FixtureForwarder sub () {
+                                return new FixtureForwarder();
+                            });
+                            fwd.setLogger(prov_log);
+                            fwd.setChild(rest);
+                            *string fwd_err;
+                            if (by_closure) {
+                                fwd_err = pgms{kind}.callFunction("via", *string sub () {
+                                    try {
+                                        FixtureHolder outer(fwd, new FixtureRefusing());
+                                        LoggerWrapper::setLoggerOf(outer, next);
+                                    } catch (hash<ExceptionInfo> ex) {
+                                        return ex.err;
+                                    }
+                                });
+                            } else {
+                                try {
+                                    HostGiver g();
+                                    g.give(next, (fwd, new ErrorWrapper()));
+                                } catch (hash<ExceptionInfo> ex) {
+                                    fwd_err = ex.err;
+                                }
+                            }
+                            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", fwd_err,
+                                what + ": direct forwarder fails with SANDBOX-OBJECT-ACCESS-ERROR");
+                            assertTrue(baseLogger(loggerOf(fwd)) === prov_log,
+                                what + ": direct forwarder gets back the host's logger");
+                            assertTrue(clientLogger(rest) === client_log,
+                                what + ": the host client still keeps its own logger");
+                        }
                     }
                 }
             }
@@ -2121,10 +2156,12 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
         }
     }
 
-    #! a REST client of a class of other code that reports another logger than its own is held by a Mews data
-    #! provider of the code, which passes its logger on to it without asking mayGiveLoggerTo(): a failed change of the
-    #! host never gives it the logger that it reports, which the rollback may not give it, and the schema data provider
-    #! after it gets back its logger (qore#9623)
+    #! a REST client of a class of other code that reports another logger than its own:
+    #! - a Mews data provider of the code (using setLoggerAndGiveTo()) skips the foreign client cleanly and restores
+    #!   its own logger and its schema data provider after a failed change of the host (qore#10282)
+    #! - a forwarder of the code that passes its logger on without asking mayGiveLoggerTo() calls the client, and a
+    #!   failed change of the host never gives it the logger that it reports, which the rollback may not give it, and
+    #!   the object after it gets back its logger (qore#9623)
     restoreMisreportTest() {
         foreach string kind in (Governed) {
             SwaggerSchema schema("doc", MinimalSwagger);
@@ -2145,12 +2182,36 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
                 err = ex.err;
             }
             assertEq("REFUSED", err, kind + ": the error of the failed change");
+            list<auto> mews_calls = others{kind}.callFunction("reported_calls", rest);
+            assertEq((), mews_calls, kind + ": Mews provider skips foreign client via setLoggerAndGiveTo()");
+            assertTrue(baseLogger(loggerOf(prov)) === prov_log, kind + ": the provider gets back its logger");
+            assertTrue(loggerOf(sdp) === sdp_log, kind + ": the schema data provider after it gets back its logger");
+
+            # direct forwarder without mayGiveLoggerTo() exercises rollback against a misreporting client (qore#9623)
+            FixtureForwarder fwd = pgms{kind}.callFunction("via", FixtureForwarder sub () {
+                FixtureForwarder f();
+                f.setChild(rest);
+                f.setSecond(sdp);
+                return f;
+            });
+            fwd.setLogger(prov_log);
+            sdp_log = loggerOf(sdp);
+            err = NOTHING;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (fwd, new ErrorWrapper()));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, kind + ": direct forwarder error of the failed change");
             list<auto> calls = others{kind}.callFunction("reported_calls", rest);
+            assertTrue(calls.size() > 0, kind + ": direct forwarder reached the misreporting client");
             foreach auto l in (calls) {
                 assertFalse(baseLogger(l) === claim, kind + ": the client is never given the logger that it reports");
             }
-            assertTrue(baseLogger(loggerOf(prov)) === prov_log, kind + ": the provider gets back its logger");
-            assertTrue(loggerOf(sdp) === sdp_log, kind + ": the schema data provider after it gets back its logger");
+            assertTrue(baseLogger(loggerOf(fwd)) === prov_log, kind + ": direct forwarder gets back its logger");
+            assertTrue(loggerOf(sdp) === sdp_log,
+                kind + ": direct forwarder restores the schema data provider after the misreporting client");
         }
     }
 
