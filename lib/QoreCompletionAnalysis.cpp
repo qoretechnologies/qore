@@ -612,8 +612,11 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
         // the case that a constant value matches, which is nullptr if it matches no case and there is no default
         // case
         const CaseNode* target = nullptr;
+        // the case that ends the search: the target, if it is not the default case
+        const CaseNode* match = nullptr;
         bool constant = !sexp.needsEval();
-        // a constant value can match a case whose value the commit computes
+        // a constant value can match a case before the target whose value the commit computes: no case is certain to
+        // be the one that it matches then
         bool pending = false;
         if (constant) {
             ExceptionSink xsink;
@@ -621,12 +624,10 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
                 // the value of a case that the commit computes is not known yet, and is not computed here
                 if (w->hasPendingValue()) {
                     pending = true;
-                    constant = false;
-                    target = nullptr;
-                    break;
+                    continue;
                 }
                 if (!w->isDefault() && w->matches(sexp, &xsink)) {
-                    target = w;
+                    target = match = w;
                     break;
                 }
                 if (xsink) {
@@ -638,7 +639,7 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
                 xsink.clear();
                 constant = false;
                 target = nullptr;
-            } else if (constant && !target) {
+            } else if (!target) {
                 for (const CaseNode* w = ss->getCases(); w; w = w->next) {
                     if (w->isDefault()) {
                         target = w;
@@ -647,11 +648,19 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
                 }
             }
         }
+        // how a case that the value can match is entered
+        qore_reach_e matched = pending ? qcr_min(dispatched, QR_MAYBE) : dispatched;
+        // true if the value can match a case at this place with a value that the commit computes
+        bool searching = constant && pending;
         QoreCompletion cases = QoreCompletion::unreached();
         // a case block that completes falls through to the next one
         qore_reach_e fall_through = QR_NO;
         for (const CaseNode* w = ss->getCases(); w; w = w->next) {
-            qore_reach_e entry = qcr_max(constant && w != target ? QR_NO : dispatched, fall_through);
+            if (w == match) {
+                searching = false;
+            }
+            bool possible = !constant || w == target || (searching && w->hasPendingValue());
+            qore_reach_e entry = qcr_max(possible ? matched : QR_NO, fall_through);
             QoreCompletion c = optionalBlock(w->code).reachedWith(entry);
             fall_through = c.normal;
             c.normal = QR_NO;
@@ -660,7 +669,7 @@ QoreCompletion QoreCompletionAnalyzer::statement(const AbstractStatement* s) {
         // a value that matches no case leaves the switch statement
         qore_reach_e no_match;
         if (constant) {
-            no_match = target ? QR_NO : dispatched;
+            no_match = target ? QR_NO : matched;
         } else if (!pending && ss->noMatchIsPossible()) {
             no_match = dispatched;
         } else {

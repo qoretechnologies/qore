@@ -644,7 +644,8 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
                 continue;
             }
 
-            if (qore_program_private::get(*parse_context.pgm)->defersCaseValues()) {
+            // a default case, a case with a regular expression and "case NOTHING" have no expression to compute
+            if (!w->val.isNothing() && qore_program_private::get(*parse_context.pgm)->defersCaseValues()) {
                 // the expression can use a constant of this parse: the commit computes the value after the constants
                 // (commitCaseValues())
                 QoreDeferredCaseValueNode* n = new QoreDeferredCaseValueNode(w->loc, w->val);

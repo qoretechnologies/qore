@@ -48,6 +48,25 @@ class MissingReturnTest inherits QUnit::Test {
             "constant switch value that matches no case": "int sub f() { switch (2) { case 1: return 1; } }",
             "constant switch value that matches a case that completes":
                 "int sub f() { switch (1) { case 1: break; default: return 2; } }",
+            "constant switch value that matches the default case, which completes":
+                "int sub f() { switch (2) { case 1: return 1; default: break; } }",
+            "constant switch value that matches a case after the default case":
+                "int sub f() { switch (2) { default: return 1; case 2: break; } }",
+            "constant switch value that matches a case that falls through to a default case that completes":
+                "int sub f() { switch (1) { case 1: default: break; } }",
+            "constant switch value that matches a regular expression case that completes":
+                "int sub f() { switch (\"ab\") { case /a/: break; default: return 2; } }",
+            "constant switch value that matches a negated regular expression case that completes":
+                "int sub f() { switch (\"ab\") { case !~ /x/: break; default: return 2; } }",
+            "constant switch value that matches the default case after a regular expression case":
+                "int sub f() { switch (\"ab\") { case /x/: return 1; default: break; } }",
+            "constant switch value that matches a case after case NOTHING":
+                "int sub f() { switch (2) { case NOTHING: return 1; case 2: break; default: return 3; } }",
+            "constant switch value that matches a case before a case that the commit computes":
+                "int sub n() { return 1; } const N = n(); "
+                "int sub f() { switch (2) { case 2: break; case N: return 1; default: return 3; } }",
+            "call of a function whose constant switch value matches the default case":
+                "int sub g() { switch (2) { case 1: break; default: return 2; } } int sub f() { g(); }",
             "try block that completes":
                 "int sub f() { try { printf(\"\"); } catch (hash<ExceptionInfo> ex) { rethrow; } }",
             "on_exit handler": "int sub f() { on_exit { printf(\"\"); } }",
@@ -115,6 +134,61 @@ class MissingReturnTest inherits QUnit::Test {
                 "int sub f() { switch (1) { case 1: return 1; } }",
             "constant switch value that matches the default case":
                 "int sub f() { switch (2) { case 1: break; default: return 2; } }",
+            "constant switch value that matches a default case that is first":
+                "int sub f() { switch (2) { default: return 2; case 1: break; } }",
+            "constant switch value that matches a default case in the middle":
+                "int sub f() { switch (2) { case 1: break; default: return 2; case 3: break; } }",
+            "constant switch value that matches a case with a default case that completes":
+                "int sub f() { switch (2) { case 2: return 2; default: break; } }",
+            "constant switch value that matches a case that falls through to the default case":
+                "int sub f() { switch (1) { case 1: default: return 2; } }",
+            "constant switch value that matches the default case after a regular expression case that completes":
+                "int sub f() { switch (\"ab\") { case /x/: break; default: return 2; } }",
+            "constant switch value that matches the default case after a case with =~":
+                "int sub f() { switch (\"ab\") { case =~ /x/: break; default: return 2; } }",
+            "constant switch value that matches the default case after a negated regular expression case":
+                "int sub f() { switch (\"ab\") { case !~ /a/: break; default: return 2; } }",
+            "constant switch value that matches a case after a regular expression case that completes":
+                "int sub f() { switch (\"ab\") { case /x/: break; case \"ab\": return 2; } }",
+            "constant switch value that matches a case after case NOTHING, which completes":
+                "int sub f() { switch (2) { case NOTHING: break; case 2: return 2; } }",
+            "constant switch value that matches the default case after case NOTHING":
+                "int sub f() { switch (2) { case NOTHING: break; default: return 2; } }",
+            # the value of N is computed when the parse is committed: it is not known which case the value matches
+            "case that the commit computes before a default case that returns":
+                "int sub n() { return 1; } const N = n(); "
+                "int sub f() { switch (2) { case N: break; default: return 2; } }",
+            "case that the commit computes after a default case that returns":
+                "int sub n() { return 1; } const N = n(); "
+                "int sub f() { switch (2) { default: return 2; case N: break; } }",
+            "case that the commit computes that returns, with a default case that completes":
+                "int sub n() { return 2; } const N = n(); "
+                "int sub f() { switch (2) { case N: return 1; default: break; } }",
+            "case that the commit computes that falls through to the default case":
+                "int sub n() { return 2; } const N = n(); "
+                "int sub f() { switch (2) { case N: default: return 2; } }",
+            "case that the commit computes before a matching case that returns":
+                "int sub n() { return 1; } const N = n(); "
+                "int sub f() { switch (2) { case N: break; case 2: return 2; } }",
+            "case that the commit computes after a matching case that returns":
+                "int sub n() { return 1; } const N = n(); "
+                "int sub f() { switch (2) { case 2: return 2; case N: break; } }",
+            "case that the commit computes without a default case":
+                "int sub n() { return 2; } const N = n(); int sub f() { switch (2) { case N: return 1; } }",
+            "case that the commit computes that throws in a try block":
+                "int sub n() { return 1; } const N = n(); "
+                "int sub f() { try { switch (2) { case N: throw \"X\"; default: return 2; } } catch () {} }",
+            "method with a case that the commit computes":
+                "int sub n() { return 1; } const N = n(); "
+                "class C { int m() { switch (2) { case N: break; default: return 2; } } }",
+            "closure with a case that the commit computes":
+                "int sub n() { return 1; } const N = n(); "
+                "sub f() { code c = int sub () { switch (2) { case N: break; default: return 2; } }; }",
+            "call of a function whose constant switch value matches a default case that throws":
+                "sub g() { switch (2) { case 1: break; default: throw \"X\"; } } int sub f() { g(); }",
+            "call of a function with a case that the commit computes and a default case that throws":
+                "int sub n() { return 1; } const N = n(); "
+                "sub g() { switch (2) { case N: break; default: throw \"X\"; } } int sub f() { g(); }",
             "builtin method of the same name as Qore::exec()":
                 "class D inherits Datasource { constructor() : Datasource(\"pgsql:a/b@c\") {} "
                 "int m() { Datasource::exec(\"x\"); } }",
