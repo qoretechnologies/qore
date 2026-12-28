@@ -2208,6 +2208,12 @@
     @ref fixedlengthnumericvalues "Numeric Field Values" (<a
     href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
 
+    @par Swagger Path and Query Parameters Must Be Values of Their Type
+    A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
+    type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with
+    \c SCHEMA-VALIDATION-ERROR; they were taken as \c 0 or @ref False (see @ref swagger_2_24 "Swagger v2.24";
+    <a href="https://github.com/qoretechnologies/qore/issues/10342">issue 10342</a>).
+
     @section porting_3_0_sandboxing Sandboxing and Restricted Code
 
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes

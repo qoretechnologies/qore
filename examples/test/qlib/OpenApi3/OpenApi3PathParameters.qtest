@@ -1,0 +1,432 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires HttpServer
+%requires RestHandler
+%requires RestClientIo
+%requires json
+
+%exec-class OpenApi3PathParametersTest
+
+#! Returns the argument v of the request, which is the path parameter, for every path below it
+class EchoClass inherits AbstractRestClass {
+    private {
+        string class_name;
+    }
+
+    constructor(string class_name) {
+        self.class_name = class_name;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
+        return self;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> args) {
+        return RestHandler::makeResponse(200, {"type": args.v.type(), "value": args.v});
+    }
+}
+
+#! Path parameters are read in their style and checked like query parameters (qore#10342)
+class OpenApi3PathParametersTest inherits QUnit::Test {
+    private {
+        const Refused = "SCHEMA-VALIDATION-ERROR";
+
+        #! For each schema: the texts that are accepted with their values, and those that are refused
+        /** These rows are for path and query parameters
+        */
+        const Scalars = {
+            "integer": {
+                "schema": {"type": "integer"},
+                "ok": {
+                    "0": 0, "1": 1, "-5": -5, "+5": 5, "%2B5": 5, "007": 7, "-0": 0, "%31": 1,
+                    "9223372036854775807": 9223372036854775807,
+                    "-9223372036854775808": -9223372036854775807 - 1,
+                    "00000000000000000000000000000012": 12,
+                },
+                "refused": ("abc", "1abc", "a1", "1.0", "1.5", "1e3", "0x10", "%201", "1%20", "%20", "1%0A", "%00",
+                    "1%00", "+", "-", "--1", "1,2", "9223372036854775808", "-9223372036854775809",
+                    "123456789012345678901234567890", "x2024-01-01", "P2024-01-01",
+                    "2024-01-01x", "2024-13-45", "%D9%A1"),
+            },
+            "integer with bounds": {
+                "schema": {"type": "integer", "minimum": 0, "maximum": 9, "exclusiveMinimum": True},
+                "ok": {"1": 1, "9": 9},
+                "refused": ("0", "-1", "10", "abc"),
+            },
+            "integer enumeration": {
+                "schema": {"type": "integer", "enum": (0, 2)},
+                "ok": {"0": 0, "2": 2},
+                "refused": ("1", "abc", "2x"),
+            },
+            "referenced integer": {
+                "schema": {"$ref": "#/components/schemas/Id"},
+                "ok": {"3": 3},
+                "refused": ("0", "abc", "3x"),
+            },
+            "integer in allOf": {
+                "schema": {"allOf": ({"$ref": "#/components/schemas/Id"},)},
+                "ok": {"3": 3},
+                "refused": ("0", "abc", "3x"),
+            },
+            "unix-time": {
+                "schema": {"type": "integer", "format": "unix-time"},
+                "ok": {"5": 1970-01-01T00:00:05Z, "2024-01-02T03:04:05Z": 2024-01-02T03:04:05Z},
+                "refused": ("abc", "5x", "2024-13-45", "x2024-01-02"),
+            },
+            "number": {
+                "schema": {"type": "number"},
+                "ok": {
+                    "1": 1.0, "0": 0.0, "1.5": 1.5, "-1.5E-2": -0.015, "1e3": 1000.0, "1e%2B3": 1000.0, ".5": 0.5,
+                    "5.": 5.0, "%2B2.5": 2.5, "007.5": 7.5,
+                },
+                "refused": ("abc", "1abc", "1n", "inf", "nan", "@nan@", "1e999", "-1e999", "0x10", "%201.5", "1.5%20",
+                    "1.5%0A", "1,5", ".", "e5", "1e", "1.2.3", "%20"),
+            },
+            "float with bounds": {
+                "schema": {"type": "number", "format": "float", "minimum": 0.5, "maximum": 1.5},
+                "ok": {"0.5": 0.5, "15e-1": 1.5},
+                "refused": ("0", "0.4", "1.6", "x"),
+            },
+            "boolean": {
+                "schema": {"type": "boolean"},
+                "ok": {"true": True, "false": False, "True": True, "1": True, "0": False, "yes": True, "no": False},
+                "refused": ("abc", "t", "truex", "%20true", "true%0A", "1.0", "%20"),
+            },
+            "string": {
+                "schema": {"type": "string"},
+                "ok": {"abc": "abc", "1": "1", "a%2Fb": "a/b", "a,b": "a,b", "%20a%20": " a ", ".a": ".a"},
+                "refused": (),
+            },
+            "date": {
+                "schema": {"type": "string", "format": "date"},
+                "ok": {"2024-01-02": 2024-01-02},
+                "refused": ("abc", "2024-13-45", "2024-02-30", "2024-01-02x"),
+            },
+            "date-time": {
+                "schema": {"type": "string", "format": "date-time"},
+                "ok": {
+                    "2024-01-02T03:04:05Z": 2024-01-02T03:04:05Z,
+                    "2024-01-02T03:04:05%2B02:00": 2024-01-02T03:04:05+02:00,
+                },
+                "refused": ("abc", "2024-01-02T25:00:00Z"),
+            },
+            "uuid": {
+                "schema": {"type": "string", "format": "uuid", "minLength": 36, "maxLength": 36},
+                "ok": {"123e4567-e89b-12d3-a456-426614174000": "123e4567-e89b-12d3-a456-426614174000"},
+                "refused": ("123",),
+            },
+            "byte": {
+                "schema": {"type": "string", "format": "byte"},
+                "ok": {"YWJj": <616263>},
+                "refused": ("%25%25", "a"),
+            },
+            "string enumeration": {
+                "schema": {"type": "string", "enum": ("a", "1")},
+                "ok": {"a": "a", "1": "1"},
+                "refused": ("b", "A", "a%20"),
+            },
+            "pattern": {
+                "schema": {"type": "string", "pattern": "^[a-z]{2,3}$"},
+                "ok": {"ab": "ab"},
+                "refused": ("a", "abcd", "a1"),
+            },
+        };
+
+        const IntArray = {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 3};
+        const StringArray = {"type": "array", "items": {"type": "string"}};
+        const Rgb = {
+            "type": "object",
+            "required": ("R",),
+            "properties": {"R": {"type": "integer"}, "on": {"type": "boolean"}, "name": {"type": "string"}},
+            "additionalProperties": False,
+        };
+        const RgbValue = {"R": 100, "on": True, "name": "a,b"};
+
+        #! Style, explode, schema, the texts that are accepted with their values, and those that are refused
+        const Styles = (
+            ("simple", False, IntArray, {"3": (3,), "3,4,5": (3, 4, 5)},
+                ("a", "3,b", "3,0", "3,,4", "3,", ",3", "1,2,3,4", "3%2C4", "3.4", "3;4", "3,%204")),
+            ("simple", True, IntArray, {"3,4": (3, 4)}, ("3,b",)),
+            ("simple", False, StringArray, {"a": ("a",), "a,b": ("a", "b"), "a%2Cb,c": ("a,b", "c"), "a,": ("a", "")},
+                ()),
+            ("simple", False, {"type": "array", "items": {"type": "number"}}, {"1.5,2e1": (1.5, 20.0)}, ("1.5,x",)),
+            ("simple", False, Rgb, {"R,100,on,true,name,a%2Cb": RgbValue, "R,1": {"R": 1}},
+                ("R", "R,x", "R,1,on", "R,1,on,x", "on,true", "R=1", "R,1,x,1", "R%2C1")),
+            ("simple", True, Rgb, {"R=100,on=true,name=a%2Cb": RgbValue, "R=1,name=a=b": {"R": 1, "name": "a=b"}},
+                ("R,1", "R=x", "R=1,on", "=1", "on=true")),
+            ("label", False, {"type": "integer"}, {".5": 5, ".-5": -5}, ("5", ".", ".x", "..5", ".5.6", ";v=5")),
+            ("label", False, {"type": "number"}, {".1.5": 1.5}, ("1.5", ".x")),
+            ("label", False, {"type": "string"}, {".a": "a", ".a.b": "a.b"}, ("a",)),
+            ("label", False, IntArray, {".3": (3,), ".3,4": (3, 4), ".3.4": (3, 4)}, ("3,4", ".3,x", ".3.x")),
+            ("label", True, IntArray, {".3.4": (3, 4)}, (".3,4", "3.4")),
+            ("label", False, Rgb, {".R,100,on,true,name,a%2Cb": RgbValue, ".R.1.on.false": {"R": 1, "on": False}},
+                ("R,1", ".R", ".R,x")),
+            ("label", True, Rgb, {".R=100.on=true.name=a%2Cb": RgbValue}, (".R,1", ".R.1", ".R=x")),
+            ("matrix", False, {"type": "integer"}, {";v=5": 5, ";v=%2B5": 5},
+                ("5", ";5", ";v", ";v=", ";v=x", ";w=5", "v=5", ";v=5;v=6", ".5")),
+            ("matrix", False, {"type": "string"}, {";v=a": "a", ";v=a=b": "a=b", ";v": "", ";%76=a": "a"},
+                ("a", ";w=a")),
+            ("matrix", False, IntArray, {";v=3": (3,), ";v=3,4": (3, 4)}, ("3,4", ";v=3;v=4", ";v=3,x", ";w=3")),
+            ("matrix", True, IntArray, {";v=3": (3,), ";v=3;v=4": (3, 4)},
+                (";v=3,4", ";v=3;w=4", ";v=3;4", ";v=3;v=x", ";v=3;")),
+            ("matrix", False, Rgb, {";v=R,100,on,true,name,a%2Cb": RgbValue}, (";R=1", ";v=R", ";v=R,x")),
+            ("matrix", True, Rgb, {";R=100;on=true;name=a%2Cb": RgbValue}, (";v=R,1", ";R", ";R=x", "R=1")),
+        );
+
+        #! Location, schema, the accepted texts with their values, and the refused texts; all as before qore#10342
+        const SeveralTypes = (
+            ("path", {"type": ("integer", "string")},
+                {"abc": 0, "1abc": 1, "5": 5, "007": 7, "9223372036854775808": 9223372036854775807}, ()),
+            ("path", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
+            ("path", {"type": ("number", "string")}, {"abc": 0.0, "1.5x": 1.5}, ()),
+            ("path", {"type": ("number", "null", "string")}, {"abc": 0.0}, ()),
+            ("path", {"type": ("boolean", "string")}, {"auto": False, "true": True}, ()),
+            ("path", {"type": ("boolean", "integer")}, {"1": True, "5": True, "x": False}, ()),
+            ("path", {"type": ("integer", "string"), "minimum": 1}, {"1abc": 1}, ("abc",)),
+            ("path", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": 0.0}, ()),
+            ("path", {"$ref": "#/components/schemas/a~1b"}, {"abc": 0}, ()),
+            ("path", {"allOf": ({"$ref": "#/components/schemas/NumberOrString"},)}, {"abc": 0.0}, ()),
+            ("query", {"type": ("integer", "string")},
+                {"5": 5, "9223372036854775808": 9223372036854775807, "2024-01-02T03:04:05Z": 1704164645}, ("abc", "")),
+            ("query", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
+            ("query", {"type": ("number", "string")}, {"abc": 0.0, "": 0.0}, ()),
+            ("query", {"type": ("boolean", "string")}, {"auto": False, "true": True}, ()),
+            ("query", {"type": ("boolean", "integer")}, {"1": True, "x": False}, ()),
+            ("query", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": 0.0}, ()),
+            ("query", {"type": "array", "items": {"type": ("number", "string")}}, {"1,x": (1.0, 0.0)}, ()),
+            ("query", {"type": "array", "items": {"$ref": "#/components/schemas/NumberOrString"}}, {"x": (0.0,)}, ()),
+            ("query", {"type": ("array", "string"), "items": {"type": "boolean"}}, {"true,x": (True, False)}, ()),
+            ("header", {"type": ("integer", "string")}, {}, ("abc", "5")),
+            ("header", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
+            ("header", {"type": ("number", "string")}, {}, ("abc",)),
+            ("header", {"type": ("boolean", "string")}, {}, ("auto",)),
+            ("header", {"type": ("boolean", "integer")}, {}, ("1",)),
+            ("cookie", {"type": ("integer", "string")}, {"5": 5}, ("abc",)),
+            ("cookie", {"type": ("string", "integer")}, {"5": "5"}, ()),
+            ("cookie", {"type": ("number", "string")}, {"1.5": 1.5}, ("abc",)),
+            ("cookie", {"type": ("boolean", "string")}, {"true": True}, ("auto",)),
+            ("cookie", {"type": ("boolean", "integer")}, {"1": True}, ("5",)),
+        );
+    }
+
+    constructor() : Test("OpenApi3PathParametersTest", "1.0", \ARGV) {
+        addTestCase("path parameters by type", \scalarTest(), "path");
+        addTestCase("query parameters by type", \scalarTest(), "query");
+        addTestCase("dates for integers", \integerDateTest());
+        addTestCase("empty query values", \emptyQueryTest());
+        addTestCase("styles, arrays and objects", \styleTest());
+        addTestCase("path parameters with content", \contentTest());
+        addTestCase("OpenAPI 3.1 types", \nullableTest());
+        addTestCase("lists of several types", \severalTypesTest());
+        addTestCase("server and client", \serverTest());
+        set_return_value(main());
+    }
+
+    private OpenApi3Schema getSchema(string loc, hash<auto> declaration, string version = "3.0.3") {
+        return new OpenApi3Schema("", {
+            "openapi": version,
+            "info": {"title": "parameters", "version": "1"},
+            "paths": {(loc == "path" ? "/a/{v}" : "/a"): {"get": {
+                "parameters": ({"name": "v", "in": loc, "required": loc == "path"} + declaration,),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+            "components": {"schemas": {
+                "Id": {"type": "integer", "minimum": 1},
+                "NumberOrString": {"type": ("number", "string")},
+                "a/b": {"type": ("integer", "string")},
+            }},
+        });
+    }
+
+    #! Returns the code of the exception that a call raises, if any
+    private static *string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Checks the values and refused texts with the schema, as a server and as a client
+    private check(OpenApi3Schema schema, string pfx, hash<auto> ok, list<string> refused, string label) {
+        hash<auto> hdr;
+        foreach hash<auto> i in (ok.pairIterator()) {
+            string path = pfx + i.key;
+            hash<RestRequestServerInfo> req;
+            assertNothing(getError(sub () { req = schema.parseRequest("GET", path, NOTHING, \hdr); }),
+                label + " server " + path);
+            auto value = req.path_args ? req.path_args.v : req.query.v;
+            assertEq(i.value, value, label + " server " + path);
+            assertEq(i.value.typeCode(), value.typeCode(), label + " server type " + path);
+            assertNothing(getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
+        }
+        foreach string text in (refused) {
+            string path = pfx + text;
+            assertEq(Refused, getError(sub () { schema.parseRequest("GET", path, NOTHING, \hdr); }),
+                label + " server " + path);
+            assertEq(Refused, getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
+        }
+    }
+
+    scalarTest(string loc) {
+        foreach hash<auto> i in (Scalars.pairIterator()) {
+            check(getSchema(loc, {"schema": i.value.schema}), loc == "path" ? "/a/" : "/a?v=", i.value.ok,
+                i.value.refused, i.key);
+        }
+    }
+
+    #! A date is an integer in a query, as before, but not in a path, except for the format unix-time
+    integerDateTest() {
+        hash<auto> declaration = {"schema": {"type": "integer"}};
+        check(getSchema("path", declaration), "/a/", {}, ("2024-01-02", "2024-01-02T03:04:05Z"), "path");
+        check(getSchema("query", declaration), "/a?v=", {"2024-01-02T03:04:05Z": 1704164645}, (), "query");
+    }
+
+    #! An empty number or boolean is accepted only with allowEmptyValue
+    emptyQueryTest() {
+        foreach hash<auto> i in ({"number": 0.0, "boolean": False}.pairIterator()) {
+            hash<auto> declaration = {"schema": {"type": i.key}};
+            check(getSchema("query", declaration), "/a?v=", {}, ("",), i.key);
+            check(getSchema("query", declaration + {"allowEmptyValue": True}), "/a?v=", {"": i.value}, ("x",), i.key);
+        }
+        check(getSchema("query", {"schema": {"type": "integer"}}), "/a?v=", {}, ("",), "integer");
+    }
+
+    styleTest() {
+        foreach list<auto> row in (Styles) {
+            string label = sprintf("%s %s explode: %y", row[0], row[2].type, row[1]);
+            check(getSchema("path", {"style": row[0], "explode": row[1], "schema": row[2]}), "/a/", row[3], row[4],
+                label);
+            if (!row[1]) {
+                # "explode" is not set by default
+                check(getSchema("path", {"style": row[0], "schema": row[2]}), "/a/", row[3], row[4],
+                    label + " by default");
+            }
+        }
+    }
+
+    contentTest() {
+        OpenApi3Schema schema = getSchema("path", {"content": {"application/json": {"schema": Rgb}}});
+        check(schema, "/a/", {encode_url("{\"R\":1}", True): {"R": 1}}, (encode_url("{\"R\":\"x\"}", True),),
+            "content");
+    }
+
+    nullableTest() {
+        check(getSchema("path", {"schema": {"type": ("integer", "null")}}, "3.1.0"), "/a/", {"1": 1}, ("abc", "1abc"),
+            "nullable");
+        check(getSchema("path", {"schema": {"type": ("null", "integer")}}, "3.1.0"), "/a/", {"1": 1}, ("abc", "1abc"),
+            "null first");
+        check(getSchema("query", {"schema": {"type": ("number", "null")}}, "3.1.0"), "/a?v=", {"1.5": 1.5}, ("abc",),
+            "nullable number");
+    }
+
+    #! A text for a list of several types is converted to the first one without a check, as before (qore#10388)
+    severalTypesTest() {
+        foreach list<auto> row in (SeveralTypes) {
+            hash<auto> declaration = {"schema": row[1]};
+            string label = sprintf("%s %y", row[0], row[1]);
+            OpenApi3Schema schema = getSchema(row[0], declaration, "3.1.0");
+            if (row[0] == "path" || row[0] == "query") {
+                check(schema, row[0] == "path" ? "/a/" : "/a?v=", row[2], row[3], label);
+                continue;
+            }
+            # the text of a header or cookie
+            foreach hash<auto> i in ((row[2] + (map {$1: Refused}, row[3])).pairIterator()) {
+                hash<auto> hdr = row[0] == "header" ? {"v": i.key} : {"Cookie": "v=" + i.key};
+                *string expected = i.value === Refused ? Refused : NOTHING;
+                assertEq(expected, getError(sub () { schema.processRequest("GET", "/a", NOTHING, hdr); }),
+                    label + " client " + i.key);
+                assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                    label + " server " + i.key);
+                if (!expected && row[0] == "header") {
+                    assertEq(i.value, hdr.v, label + " value " + i.key);
+                }
+            }
+        }
+
+        # the rule is kept by a schema restored from serialized data and by a copy of a parameter; its flags are private
+        hash<auto> number = {"type": ("number", "string")};
+        foreach hash<auto> i in ({
+            "severalTypes": (number, {"abc": 0.0, "5": 5.0}),
+            "severalItemTypes": ({"type": "array", "items": number}, {"5,x": (5.0, 0.0)}),
+        }.pairIterator()) {
+            OpenApi3Schema original = getSchema("query", {"schema": i.value[0]}, "3.1.0");
+            check(cast<OpenApi3Schema>(Serializable::deserialize(original.serialize())), "/a?v=", i.value[1], (),
+                "restored " + i.key);
+            ParameterObject parameter = original.paths.match("/a", "get").getOperation("get", "/a").parameters.v;
+            foreach object obj in (parameter, parameter.copy()) {
+                string text = i.value[1].firstKey();
+                auto value = text;
+                obj.check(False, True, "/a", "get", "v", \value);
+                assertEq(i.value[1]{text}, value, i.key);
+                assertThrows("PRIVATE-MEMBER", auto sub () { return obj{i.key}; }, NOTHING, i.key);
+            }
+        }
+
+        # a list in a schema that an external reference names
+        OpenApi3Schema schema("", {
+            "openapi": "3.1.0",
+            "info": {"title": "parameters", "version": "1"},
+            "paths": {"/a/{v}": {"get": {
+                "parameters": ({"name": "v", "in": "path", "required": True, "schema": {"$ref": "ids.json#/Id"}},),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        }, {"try_import": string sub (string name) { return "{\"Id\": {\"type\": [\"integer\", \"string\"]}}"; }});
+        check(schema, "/a/", {"abc": 0, "5": 5}, (), "external reference");
+    }
+
+    #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it
+    serverTest() {
+        hash<auto> ok = {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object"}}}}};
+        hash<auto> paths = map {
+            "/" + $1.key + "/{v}": {"get": {
+                "parameters": ({"name": "v", "in": "path", "required": True} + $1.value,),
+                "responses": ok,
+            }},
+        }, {
+            "integer": {"schema": {"type": "integer"}},
+            "label": {"style": "label", "schema": {"type": "integer"}},
+            "matrix": {"style": "matrix", "schema": IntArray},
+        }.pairIterator();
+        OpenApi3Schema schema("", {
+            "openapi": "3.0.3", "info": {"title": "server", "version": "1"}, "paths": paths,
+        });
+        RestHandler handler(NOTHING, schema);
+        map handler.addClass(new EchoClass($1)), ("integer", "label", "matrix");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("rest", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = "http://127.0.0.1:" + port;
+
+        RestClientIo plain({"url": url, "data": "json", "error_passthru": True});
+        RestClientIo checked({"url": url, "data": "json", "validator": schema});
+        foreach hash<auto> i in ({
+            "/integer/1": 1, "/integer/%2B7": 7, "/label/.5": 5, "/matrix/;v=3,4": (3, 4),
+        }.pairIterator()) {
+            hash<RestResponseInfo> response = plain.restDoRawRequestTarget("GET", <RestRequestTarget>{"path": i.key});
+            assertEq(200, response.status_code, i.key);
+            assertEq({"type": i.value.type(), "value": i.value}, parse_json(response.response_body_raw.toString()),
+                i.key);
+            response = checked.restDoRequestTarget("GET", <RestRequestTarget>{"path": i.key});
+            assertEq(200, response.status_code, "checked " + i.key);
+        }
+        foreach string path in ("/integer/abc", "/integer/1abc", "/integer/1%20", "/label/5", "/matrix/;v=3,x") {
+            hash<RestResponseInfo> response = plain.restDoRawRequestTarget("GET", <RestRequestTarget>{"path": path});
+            assertEq(400, response.status_code, path);
+            assertRegex("^SCHEMA-VALIDATION-ERROR: Parameter \"v\"", response.response_body_raw.toString(), path);
+            assertEq(Refused, getError(sub () {
+                checked.restDoRequestTarget("GET", <RestRequestTarget>{"path": path});
+            }), "checked " + path);
+        }
+    }
+}

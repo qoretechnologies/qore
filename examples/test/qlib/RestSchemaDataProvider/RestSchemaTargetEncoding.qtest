@@ -1134,8 +1134,8 @@ class RestSchemaTargetEncodingTest inherits QUnit::Test {
         # (b): label and matrix serialized values pass through as documented
         oa3_lbl.doRequest(NOTHING, {"path_vars": {"id": ".blue"}});
         assertEq("/v1/lbl/.blue/details", handler.popLast().raw_path, "OpenApi3 label path_vars");
-        oa3_mtx.doRequest(NOTHING, {"path_vars": {"id": ";color=blue"}});
-        assertEq("/v1/mtx/;color=blue/details", handler.popLast().raw_path, "OpenApi3 matrix path_vars");
+        oa3_mtx.doRequest(NOTHING, {"path_vars": {"id": ";id=blue"}});
+        assertEq("/v1/mtx/;id=blue/details", handler.popLast().raw_path, "OpenApi3 matrix path_vars");
 
         # (c) & S3: "." and ".." dot segments — and percent-encoded dot segments in raw label/matrix path_vars —
         # are refused across all 3 providers with ZERO HTTP sends

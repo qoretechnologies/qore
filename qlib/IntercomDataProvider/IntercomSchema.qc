@@ -97,6 +97,9 @@ public hashdecl IntercomSchemaProvenanceInfo {
     \c x-qore-normalized.  \c "GET /tags", \c "GET /admins" and \c "GET /contacts/{contact_id}/tags" are
     left alone: they answer envelopes with no \c pages object at all, so they are genuinely unpaged.
 
+    The IDs of the contact are declared as a UUID of 24 characters for a new conversation, and as an integer for a new
+    note, although they are 24 hexadecimal digits; the import corrects both.
+
     The schema is parsed once, when the module loads and registers its actions, whose options are derived from
     the requests; each action's output type is built when it is first needed (see
     @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types").

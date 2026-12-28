@@ -473,7 +473,7 @@ public class IntercomDataProviderTest inherits QUnit::Test {
 
         # Intercom's description types this one path variable as an integer and types the same value as a
         # string everywhere else, including on the very next path; its own example for this operation is a
-        # 24-character hex string.  Left alone the option would reject every real contact ID
+        # 24-character hex string.  Without the repair of the import every real contact ID is refused
         rest.reset();
         intercom.getChildProviderEx("createNote").doRequest({
             "contact_id": "6762f0ad1bb69f9f2193bb62",
@@ -481,6 +481,9 @@ public class IntercomDataProviderTest inherits QUnit::Test {
         });
         assertEq("/contacts/6762f0ad1bb69f9f2193bb62/notes", rest.last().path,
             "a hex contact ID reaches Create Note, whose parameter Intercom declares as an integer");
+        rest.reset();
+        intercom.getChildProviderEx("createNote").doRequest({"contact_id": 123, "body": "spoke to them"});
+        assertEq("/contacts/123/notes", rest.last().path, "a number is also accepted as the contact ID");
 
         # Intercom writes every timestamp as a count of seconds since the epoch, so a date option is
         # converted when the request is built
