@@ -2331,6 +2331,8 @@ module WooCommerceDataProvider {
       the parsed body alone each delivery is refused; install the server's part no later than this module
     - the triggers of custom actions read a resource only if the argument of the action is an integer above zero
     - a subclass of the base class of the triggers can no longer override \c handleWebhookEvent()
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
 
     @subsection woocommercedataproviderv1_5 WooCommerceDataProvider v1.5
     - orders, products, customers, and coupons can be searched by \c id, so that the actions "Get order", "Get product",

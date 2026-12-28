@@ -1094,6 +1094,8 @@ printf("Created order: %d\n", result.orderId);
     - a redirect of the API is not followed when the data of an event are read
     - a trigger for one store drops the orders and shipments of any other store, and the events have the number of the
       store
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
 
     @subsection shipstationdataproviderv1_4_2 ShipStationDataProvider v1.4.2
     - fixed receiving the events of one store only

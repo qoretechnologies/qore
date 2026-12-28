@@ -143,7 +143,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         *hash<auto> webhook_info;
 
         #! The ID of the hook created on the repository
-        *int hook_id;
+        *string hook_id;
 
         #! The secret the hook was created with
         *string webhook_secret;
@@ -233,11 +233,12 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             registerGitHubHook(webhook_info.url);
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url, webhook_secret);
+            remove webhook_secret;
             # the local endpoint is live from the moment it is created, so it must not be left behind when
             # GitHub refuses the hook; otherwise a URL nobody verifies stays reachable
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
-        log(LoggerLevel::INFO, "%s: webhook %d created on %s/%s at %y for GitHub event %y", self.className(),
+        log(LoggerLevel::INFO, "%s: webhook %s created on %s/%s at %y for GitHub event %y", self.className(),
             hook_id, owner, repo, DataProviderWebhook::getMaskedUrl(webhook_info.url), getGitHubEvent());
     }
 
@@ -287,13 +288,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 "insecure_ssl": "0",
             },
         });
-        *int id = resp.body.id;
-        if (!exists id) {
-            remove webhook_secret;
-            throw "GITHUB-WEBHOOK-ERROR", sprintf("GitHub returned no hook ID when registering a webhook on "
-                "%s/%s for %y; it could not be removed again", owner, repo, getGitHubEvent());
-        }
-        hook_id = id;
+        hook_id = DataProvider::WebhookDelivery::getRegistrationId(resp.body);
     }
 
     #! Returns the path of the repository's webhook collection
@@ -305,9 +300,9 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
     private stopEventsIntern() {
         if (exists hook_id && rest) {
             try {
-                rest.restDel(getHooksPath() + "/" + hook_id);
+                rest.restDel(getHooksPath() + "/" + encode_url(hook_id, True));
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::WARN, "%s: could not delete GitHub webhook %d on %s/%s: %s",
+                log(LoggerLevel::WARN, "%s: could not delete GitHub webhook %s on %s/%s: %s",
                     self.className(), hook_id, owner, repo, http_get_masked_exception_string(ex));
             }
             remove hook_id;

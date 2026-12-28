@@ -84,17 +84,19 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
 
         try {
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();
-            hash<auto> result = doGraphQL(CreateWebhookMutation, {
+            auto result = doGraphQLRequest(CreateWebhookMutation, {
                 "input": getWebhookScope() + {
                     "url": webhook_info.url,
                     "label": sprintf("Qorus %s webhook", getName()),
                     "secret": webhook_secret,
                 },
             });
-            if (!result.webhookCreate.success) {
+            auto created = result.typeCode() == NT_HASH ? result.webhookCreate : NOTHING;
+            if (created.typeCode() == NT_HASH && !created.success) {
                 throw "LINEAR-WEBHOOK-ERROR", "Failed to create webhook with Linear";
             }
-            linear_webhook_id = result.webhookCreate.webhook.id;
+            linear_webhook_id = DataProvider::WebhookDelivery::getRegistrationId(
+                created.typeCode() == NT_HASH ? created.webhook : NOTHING);
             log(LoggerLevel::INFO, "%s: registered webhook %y with Linear (ID: %s)", self.className(),
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
         } catch (hash<ExceptionInfo> ex) {
@@ -112,7 +114,7 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
         # Delete webhook from Linear first
-        if (linear_webhook_id) {
+        if (exists linear_webhook_id) {
             try {
                 doGraphQL(DeleteWebhookMutation, {"id": linear_webhook_id});
                 log(LoggerLevel::INFO, "%s: deleted Linear webhook %s", self.className(), linear_webhook_id);

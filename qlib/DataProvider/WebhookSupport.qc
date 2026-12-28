@@ -110,6 +110,9 @@ public class DataProviderWebhook {
         - \c hdr (hash): the named headers that the request has, with their names in lower case
         - \c body (data): the body of the request, not parsed; if the request is compressed, the decompressed body
 
+        The callback should return quickly: the infrastructure can answer the service only after the callback has
+        returned, and a service that waits too long for the answer can send the same delivery again.
+
         An infrastructure that does not know the key ignores it, and the callback gets the parsed body; it must then
         refuse the delivery, because it cannot verify it.
 
@@ -398,6 +401,44 @@ public class WebhookDelivery {
         return get_random_bytes(32).toHex();
     }
 
+    #! Returns the ID that a service gave a webhook in its answer to the registration
+    /** The service needs the ID to delete the webhook.  One service sends it as a number, another one as text, and the
+        same service can change that.
+
+        @par Example:
+        @code{.py}
+webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).body);
+        @endcode
+
+        @param answer the answer of the service, normally a hash
+        @param names the names that the ID can have there; the first one with a value that can be used counts
+
+        @return the ID as text
+
+        @throw WEBHOOK-REGISTRATION-ERROR the answer is not a hash, or it has no ID that is an integer or a text that
+        can be a part of a path; the service can have made the webhook in spite of this, so the description says that
+        it may be left there
+
+        @since %DataProvider 3.71
+    */
+    static string getRegistrationId(auto answer, list<string> names = ("id",)) {
+        if (answer.typeCode() == NT_HASH) {
+            foreach string name in (names) {
+                # the answer can be a hash with a declared type that does not have the name
+                auto id = answer.hasKey(name) ? answer{name} : NOTHING;
+                if (id.typeCode() == NT_INT) {
+                    return id.toString();
+                }
+                # a path with "." or ".." as a part is another path
+                if (id.typeCode() == NT_STRING && id.val() && id != "." && id != "..") {
+                    return id;
+                }
+            }
+        }
+        throw "WEBHOOK-REGISTRATION-ERROR", "the answer of the service to the registration has no ID that can be used; "
+            "a webhook may be left at the service: delete it in its settings if it is there";
+    }
+
     #! Raises the exception of a registration that failed again, without the address and the secret of the webhook
     /** The \c arg value of the exception of a REST client has the body of the request and the answer of the service,
         which can repeat it.  The new exception has only the status of the answer there.
@@ -433,7 +474,9 @@ public class WebhookDelivery {
                     WebhookDelivery::maskValues(ex0.err, values), WebhookDelivery::maskValues(ex0.desc, values));
             }
         }
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ex.arg{("status", "status_code", "status_message")} : {};
+        # the argument can be a hash with a declared type that does not have the keys
+        *hash<auto> arg = map {$1: ex.arg{$1}}, ("status", "status_code", "status_message"),
+            ex.arg.typeCode() == NT_HASH && ex.arg.hasKey($1);
         if (exists arg.status_message) {
             arg.status_message = WebhookDelivery::maskValues(arg.status_message, values);
         }

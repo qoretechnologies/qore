@@ -37,7 +37,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         *hash<auto> webhook_info;
 
         #! Customer.io reporting webhook ID
-        *int webhook_id;
+        *string webhook_id;
     }
 
     #! Creates the object with a REST client
@@ -78,12 +78,13 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
                 "events": (getMetricName(),),
             };
 
-            hash<auto> response = doPost("/reporting_webhooks", body);
+            hash<auto> response = rest.restPost("/reporting_webhooks", body);
+            checkResponse(response);
 
             # Customer.io returns the webhook ID
-            webhook_id = response.id;
+            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(response.body);
 
-            log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
+            log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url,);
@@ -207,10 +208,10 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
         # Delete reporting webhook from Customer.io first
-        if (webhook_id) {
+        if (exists webhook_id) {
             try {
-                doDelete(sprintf("/reporting_webhooks/%d", webhook_id));
-                log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: deleted Customer.io webhook %d",
+                doDelete(sprintf("/reporting_webhooks/%s", encode_url(webhook_id, True)));
+                log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: deleted Customer.io webhook %s",
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "CustomerIoBaseEventDataProvider: error deleting webhook: %s",

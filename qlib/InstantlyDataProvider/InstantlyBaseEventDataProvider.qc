@@ -120,8 +120,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
                 body.campaign = campaign_id;
             }
 
-            hash<auto> response = doPost("/webhooks", body);
-            webhook_id = response.id;
+            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(doPost("/webhooks", body));
 
             log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
@@ -192,9 +191,9 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
 
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
-        if (webhook_id) {
+        if (exists webhook_id) {
             try {
-                doDelete(sprintf("/webhooks/%s", webhook_id));
+                doDelete(sprintf("/webhooks/%s", encode_url(webhook_id, True)));
                 log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: deleted Instantly webhook %s",
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {

@@ -122,14 +122,10 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
                 path += "?" + buildQueryString({"campaignId": campaignId});
             }
 
-            hash<auto> response = doPost(path, body);
+            auto answer = doPost(path, body);
 
             # Lemlist returns the webhook ID
-            webhook_id = response._id ?? response.id;
-            if (!webhook_id) {
-                log(LoggerLevel::WARN, "LemlistBaseEventDataProvider: webhook registered but no ID returned "
-                    "(response keys: %y) — webhook cannot be cleaned up on stop", keys response);
-            }
+            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(answer, ("_id", "id"));
 
             log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
@@ -200,7 +196,7 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
     #! Stops the webhook and cleans up
     private stopEventsIntern() {
         # Delete webhook from Lemlist first
-        if (webhook_id) {
+        if (exists webhook_id) {
             try {
                 doDelete(sprintf("/hooks/%s", encode_url(webhook_id, True)));
                 log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s", webhook_id);

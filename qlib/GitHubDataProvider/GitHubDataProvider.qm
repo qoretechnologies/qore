@@ -392,6 +392,8 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
     @section githubdataproviderv1_7 GitHubDataProvider v1.7
     - the error of a trigger whose webhook GitHub refuses has neither the address nor the secret of the webhook,
       and only the status of the answer in \c arg
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
 
     @section githubdataproviderv1_6 GitHubDataProvider v1.6
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

@@ -741,6 +741,8 @@ module LemlistDataProvider {
 
     @subsection lemlistdataproviderv1_7 LemlistDataProvider v1.7
     - each webhook that a trigger registers gets a new secret, and the trigger drops a delivery that does not have it
+    - the ID of a new webhook can be a number or a text; a trigger does not start if the answer to the registration has
+      no ID that can be used, and the error says that a webhook may be left at the service
 
     @subsection lemlistdataproviderv1_5 LemlistDataProvider v1.5
     - the actions of the application can be used with \c lemlist connections

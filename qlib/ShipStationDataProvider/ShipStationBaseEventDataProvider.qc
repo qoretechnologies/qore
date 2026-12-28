@@ -79,7 +79,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         *hash<auto> webhook_info;
 
         #! ShipStation webhook ID (returned when subscribing)
-        *int webhook_id;
+        *string webhook_id;
 
         #! The number of times that the trigger was stopped; a delivery that is being processed ends when it changes
         int stop_count = 0;
@@ -140,12 +140,13 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 body.store_id = store_id;
             }
 
-            hash<auto> response = doPost("/webhooks/subscribe", body);
+            hash<auto> response = rest.restPost("/webhooks/subscribe", body);
+            checkResponse(response);
 
             # ShipStation returns the webhook ID
-            webhook_id = response.id;
+            webhook_id = DataProvider::WebhookDelivery::getRegistrationId(response.body);
 
-            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
+            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             list<auto> hidden = (webhook_info.url,);
@@ -188,10 +189,10 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         ++stop_count;
 
         # Delete webhook from ShipStation first
-        if (webhook_id) {
+        if (exists webhook_id) {
             try {
-                doDelete(sprintf("/webhooks/%d", webhook_id));
-                log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %d",
+                doDelete(sprintf("/webhooks/%s", encode_url(webhook_id, True)));
+                log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s",
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",

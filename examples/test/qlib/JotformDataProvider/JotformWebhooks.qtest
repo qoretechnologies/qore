@@ -15,6 +15,7 @@
 %requires Mime
 %requires RestHandler
 %requires json
+%requires reflection
 
 %exec-class JotformWebhooksTest
 
@@ -417,6 +418,8 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertEq(0, done.waitForZero(60s));
         assertEq((third,), api.hooks);
         assertEq(-1, log.text.find("another client"), log.text);
+        # nothing is kept for a form when no trigger deletes its webhook
+        assertEq({}, Class::forName("JotformWebhookEventDataProvider").getStaticMember("form_locks").getValue());
     }
 
     eventTest(string name) {

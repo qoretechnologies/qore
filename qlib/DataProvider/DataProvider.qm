@@ -2569,6 +2569,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       webhook deliveries but send a shared secret with them, and
       @ref DataProvider::WebhookDelivery::rethrowRegistrationError() "WebhookDelivery::rethrowRegistrationError()",
       which leaves the address and the secret of the webhook out of the error of a registration that failed
+    - added @ref DataProvider::WebhookDelivery::getRegistrationId() "WebhookDelivery::getRegistrationId()", which takes
+      the ID of a new webhook from the answer of the service whether it is a number or text
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
       delivery over its bytes and then parses it
 

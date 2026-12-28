@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires GitHubRestClient
+%requires GitHubDataProvider
+%requires InstantlyRestClient
+%requires InstantlyDataProvider
+%requires LemlistRestClient
+%requires LemlistDataProvider
+%requires LinearRestClient
+%requires LinearDataProvider
+%requires ShipStationRestClient
+%requires ShipStationDataProvider
+%requires WooCommerceRestClient
+%requires WooCommerceDataProvider
+%requires json
+
+%exec-class WebhookRegistrationIdTest
+
+#! The API of a service: it gives each new webhook an ID
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the ID of the next webhook
+        auto id;
+        #! the text of the answer to a registration, if it is another one
+        *string answer;
+        #! the number of the registrations
+        int registered = 0;
+        #! the ID of each webhook that was deleted, as it is in the request
+        list<string> deleted = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "DELETE") {
+            # the path as it was sent
+            deleted += (cx.raw_path =~ x/([^\/?]*)([?].*)?$/)[0];
+            return makeReply({});
+        }
+        if (hdr.path =~ /graphql/) {
+            hash<auto> request = parse_json(body.toString());
+            if (request.query =~ /DeleteWebhook/) {
+                deleted += request.variables.id;
+                return makeReply({"data": {"webhookDelete": {"success": True}}});
+            }
+            ++registered;
+            if (exists answer) {
+                return makeTextReply(answer);
+            }
+            return makeReply({"data": {"webhookCreate": {"success": True, "webhook": {"id": id}}}});
+        }
+        ++registered;
+        return exists answer ? makeTextReply(answer) : makeReply({"id": id});
+    }
+
+    private hash<HttpResponseInfo> makeReply(hash<auto> body) {
+        return makeTextReply(make_json(body));
+    }
+
+    private hash<HttpResponseInfo> makeTextReply(string body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": body};
+    }
+}
+
+#! A trigger can delete its webhook whatever form its ID has
+class WebhookRegistrationIdTest inherits QUnit::Test {
+    private {
+        const Services = ("Customer.io", "GitHub", "Instantly", "Lemlist", "Linear", "ShipStation", "WooCommerce");
+
+        #! The address of the webhook, which knows who may deliver
+        const Address = "https://hooks.example.invalid/7f3a9c-random-part";
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        string url;
+        #! the number of the webhooks that the infrastructure has
+        int webhooks = 0;
+    }
+
+    constructor() : Test("WebhookRegistrationId test", "1.0") {
+        server.setDefaultHandler("test", api);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            ++webhooks;
+            return {"url": Address};
+        }, sub (hash<auto> info) {
+            --webhooks;
+        });
+        foreach string service in (Services) {
+            addTestCase(service + ": the ID is a number or a text", \idTest(), (service,));
+            addTestCase(service + ": an answer without an ID that can be used", \noIdTest(), (service,));
+            addTestCase(service + ": an answer that is no object", \otherAnswerTest(), (service,));
+        }
+        addTestCase("Lemlist: the ID has one of two names", \namesTest());
+        addTestCase("the error of a registration", \errorTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private DelayedObservable makeTrigger(string service) {
+        switch (service) {
+            case "Customer.io":
+                return new CustomerIoDataProvider::CustomerIoEmailSentEventDataProvider(
+                    new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": "invented", "url": url}));
+            case "GitHub":
+                return new GitHubDataProvider::GitHubNewIssueDataProvider(
+                    new GitHubRestClient::GitHubRestClientIo({"token": "invented", "url": url}),
+                    {"owner": "o", "repo": "r"});
+            case "Instantly":
+                return new InstantlyDataProvider::InstantlyReplyReceivedEventDataProvider(
+                    new InstantlyRestClient::InstantlyRestClientIo({"apikey": "invented", "url": url}));
+            case "Lemlist":
+                return new LemlistDataProvider::LemlistEmailRepliedEventDataProvider(
+                    new LemlistRestClient::LemlistRestClientIo({"apikey": "invented", "url": url}));
+            case "Linear":
+                return new LinearDataProvider::LinearCommentEventDataProvider(
+                    new LinearRestClient::LinearRestClientIo({"token": "invented", "url": url + "/graphql"}));
+            case "ShipStation":
+                return new ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider(
+                    new ShipStationRestClient::ShipStationRestClientIo({
+                        "api_key": "invented",
+                        "api_secret": "invented",
+                        "url": url,
+                    }));
+            case "WooCommerce":
+                return new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(
+                    new WooCommerceRestClient::WooCommerceRestClientIo({
+                        "store_url": url,
+                        "consumer_key": "ck_invented",
+                        "consumer_secret": "cs_invented",
+                    }));
+        }
+        throw "TEST-ERROR", service;
+    }
+
+    idTest(string service) {
+        # an ID is one part of a path, whatever it has
+        foreach hash<auto> row in (
+            {"id": 12, "path": "12"},
+            {"id": 0, "path": "0"},
+            {"id": "0", "path": "0"},
+            {"id": 9007199254740993, "path": "9007199254740993"},
+            {"id": "12", "path": "12"},
+            {"id": "wh_1-a", "path": "wh_1-a"},
+            {"id": "a/../b?c", "path": service == "Linear" ? "a/../b?c" : "a%2F..%2Fb%3Fc"},
+        ) {
+            api.id = row.id;
+            api.deleted = ();
+            DelayedObservable trigger = makeTrigger(service);
+            trigger.observersReady();
+            assertEq(1, webhooks);
+            assertEq((), api.deleted);
+            trigger.stopEvents();
+            assertEq((row.path,), map $1.upr() == row.path.upr() ? row.path : $1, api.deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! Checks a registration whose answer has no ID that can be used
+    /** The webhook of the infrastructure is deleted, and the error tells the user to look at the service; the same
+        trigger can be started again.
+    */
+    private checkRefused(string service) {
+        api.deleted = ();
+        api.registered = 0;
+        DelayedObservable trigger = makeTrigger(service);
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBHOOK-REGISTRATION-ERROR", ex.err, ex.desc);
+            assertRegex("a webhook may be left at the service", ex.desc);
+            assertEq(-1, ex.desc.find("4711"), ex.desc);
+        }
+        assertEq(1, api.registered);
+        assertEq(0, webhooks);
+        # there is nothing left to stop
+        trigger.stopEvents();
+        assertEq((), api.deleted);
+        assertEq(0, webhooks);
+
+        api.id = 12;
+        remove api.answer;
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(("12",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    otherAnswerTest(string service) {
+        foreach string answer in (("[]", "[{\"id\": 4711}]", "\"4711\"", "4711", "null", "{}", "")) {
+            api.answer = answer;
+            checkRefused(service);
+        }
+        if (service == "Linear") {
+            foreach string answer in (("{\"data\": [4711]}", "{\"data\": {\"webhookCreate\": [4711]}}",
+                    "{\"data\": {\"webhookCreate\": {\"success\": true, \"webhook\": \"4711\"}}}")) {
+                api.answer = answer;
+                checkRefused(service);
+            }
+        }
+    }
+
+    namesTest() {
+        foreach hash<auto> row in (
+            {"answer": {"_id": "a", "id": "b"}, "id": "a"},
+            {"answer": {"_id": "", "id": "b"}, "id": "b"},
+            {"answer": {"_id": NOTHING, "id": 7}, "id": "7"},
+        ) {
+            api.answer = make_json(row.answer);
+            on_exit remove api.answer;
+            api.deleted = ();
+            DelayedObservable trigger = makeTrigger("Lemlist");
+            trigger.observersReady();
+            trigger.stopEvents();
+            assertEq((row.id,), api.deleted);
+        }
+        # a hash with a declared type that does not have the name
+        assertThrows("WEBHOOK-REGISTRATION-ERROR", \WebhookDelivery::getRegistrationId(),
+            <HttpResponseInfo>{"code": 1});
+    }
+
+    noIdTest(string service) {
+        foreach auto id in ((NOTHING, "", ".", "..", True, 1.5, ("Note-4711",), {"id": "Note-4711"})) {
+            api.id = id;
+            checkRefused(service);
+        }
+    }
+
+    errorTest() {
+        # the argument of a type error has a declared type without a status
+        hash<ExceptionInfo> error;
+        try {
+            auto value = {"id": 12};
+            string id = value.id;
+            fail(id);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("RUNTIME-TYPE-ERROR", error.err);
+        assertFalse(error.arg.hasKey("status_code"));
+        hash<ExceptionInfo> raised = getRaised(error);
+        assertEq("RUNTIME-TYPE-ERROR", raised.err);
+        assertEq(error.desc, raised.desc);
+        assertNothing(raised.arg);
+
+        # only the status is taken from an answer
+        foreach auto arg in (
+            {"status_code": 400, "body": Address},
+            {"status": "failed", "status_message": "no " + Address, "headers": {"a": 1}},
+            {"other": 1},
+            "text",
+            NOTHING,
+        ) {
+            try {
+                throw "TEST-ERROR", "text", arg;
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            raised = getRaised(error);
+            assertEq(arg.typeCode() != NT_HASH || arg.other ? NOTHING : arg.status_code ? {"status_code": 400}
+                : {"status": "failed", "status_message": "no <masked>"}, raised.arg);
+        }
+
+        # the address in each form that an answer can have
+        foreach string form in ((Address, replace(Address, "/", "\\/"), encode_url(Address, True),
+                make_json({"url": Address}))) {
+            try {
+                throw "TEST-ERROR", "refused: " + form;
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            raised = getRaised(error);
+            assertRegex("refused: .*<masked>", raised.desc);
+            assertEq(-1, raised.desc.find("7f3a9c"), raised.desc);
+        }
+    }
+
+    private hash<ExceptionInfo> getRaised(hash<ExceptionInfo> error) {
+        try {
+            WebhookDelivery::rethrowRegistrationError(error, (Address,));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception";
+    }
+}

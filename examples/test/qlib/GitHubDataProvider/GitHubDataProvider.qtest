@@ -175,7 +175,7 @@ class TestGitHubIssueEventProvider inherits GitHubDataProvider::GitHubNewIssueDa
     }
 
     #! Returns the ID of the hook created on the repository
-    *int hookId() {
+    *string hookId() {
         return hook_id;
     }
 
@@ -660,7 +660,7 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         # could be verified
         assertRegex("^[0-9a-f]{64}$", sent.config.secret, "a hook is registered with a generated secret");
         assertEq(sent.config.secret, p.secret());
-        assertEq(4242, p.hookId());
+        assertEq("4242", p.hookId());
 
         p.stopEvents();
         assertEq("DELETE", rest.last().method);
