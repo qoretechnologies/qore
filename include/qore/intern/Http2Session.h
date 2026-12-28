@@ -206,6 +206,9 @@ struct Http2StreamInfo {
         credited when it is received.
     */
     bool credit_on_consume = false;
+    //! The deferred stream credit is granted by the consume hook of a frame state that the data is fed to, not when
+    //! the data is taken from the stream (setStreamCreditByHook())
+    bool credit_by_hook = false;
     bool headers_streamed = false; //!< True after a headers-only event has been pushed for a non-CONNECT streaming
                                    //!< response.  Separate from @c dispatched because we do NOT want to inhibit
                                    //!< markStreamComplete's callback (which still needs to fire on END_STREAM to
@@ -330,6 +333,8 @@ private:
 };
 
 //! HTTP/2 Session wrapper using nghttp2
+class HttpStreamAdvanceBudget;
+
 class Http2Session : public std::enable_shared_from_this<Http2Session> {
 public:
     //! Compaction threshold for the send buffer (bytes consumed before erasing)
@@ -582,6 +587,19 @@ public:
         deferred; the connection credit is granted as the data is received.
     */
     DLLLOCAL void setStreamCreditOnConsume(int32_t stream_id);
+
+    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state reports it
+    /** The frame state's hook (HttpStreamConsumeHook) grants the credit as the handler takes the messages made from the
+        data, and in advance for a message in progress, within the connection's budget
+        (getWebSocketAdvanceBudget()); data taken from the stream (takeStreamData()) is not credited then.
+
+        @return the bytes of the stream's data that are buffered and were credited when they arrived; the caller feeds
+        them to the frame state before installing the hook
+    */
+    DLLLOCAL size_t setStreamCreditByHook(int32_t stream_id);
+
+    //! Returns the advance budget of the WebSocket messages in progress of the session's streams
+    DLLLOCAL std::shared_ptr<HttpStreamAdvanceBudget> getWebSocketAdvanceBudget();
 
     //! Fails a client stream: its response is the error given, and the stream is canceled (issue #5859)
     /** The data already received and the data still arriving are discarded and credited; the stream ends with the
@@ -1656,6 +1674,8 @@ private:
     //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, size_t> deferred_stream_credit;
+    //! Server: the advance budget of the WebSocket messages in progress of the streams (getWebSocketAdvanceBudget())
+    std::shared_ptr<HttpStreamAdvanceBudget> ws_advance_budget;
 
     //! The latest pong of a stream whose send buffer was full, buffered when the buffer falls under its limit;
     //! erased with the stream (issue #5900)

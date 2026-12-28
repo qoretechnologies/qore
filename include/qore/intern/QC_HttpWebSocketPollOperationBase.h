@@ -166,11 +166,13 @@ public:
     static constexpr int64 DefaultCloseTimeoutMs = 5000;
 
     //! The operation stops receiving when this much received data waits to be processed (bytes)
-    static constexpr int64 ReceiveStopBytes = 1024 * 1024;
+    static constexpr int64 ReceiveStopBytes = 256 * 1024;
     //! The operation goes on receiving when less than this waits (bytes)
     static constexpr int64 ReceiveResumeBytes = ReceiveStopBytes / 2;
-    //! What each received frame that waits counts in addition to its data (bytes)
-    static constexpr int64 ReceiveFrameBytes = 512;
+    //! What each received frame that waits counts in addition to its data (bytes), so that empty messages are bounded
+    //! too: its hash, with its keys and values, and its queue entry take about 1040 bytes (measured in a debug build on
+    //! x86_64); the same as what a waiting message of an HTTP/2 or HTTP/3 stream counts with
+    static constexpr int64 ReceiveFrameBytes = 1280;
 
     //! WebSocket connection states
     enum class WsState {

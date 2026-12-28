@@ -2386,7 +2386,7 @@ public:
                 break;
 
             case Action::RegisterConnectFrameState:
-                session->registerConnectStreamFrameState(stream_id, queue);
+                session->registerConnectStreamFrameState(stream_id, queue, sock->getIoIdentityHash());
                 queue = nullptr;
                 output = 0;
                 break;

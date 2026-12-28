@@ -4,8 +4,8 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The I/O operation of a WebSocketHandler connection over HTTP/1.1 stops receiving when 1 MiB of received data waits to
-# be processed, and goes on when less than half of it waits.  Each frame that waits counts with its data and 512 bytes.
+# The I/O operation of a WebSocketHandler connection over HTTP/1.1 stops receiving when 256 KiB of received data waits to
+# be processed, and goes on when less than half of it waits.  Each frame that waits counts with its data and 1280 bytes.
 # In echo mode, the answers that wait for the client to read count in the same way.  Of the PINGs that arrive while a
 # write is active, only the last one is answered.
 #
@@ -31,13 +31,13 @@
 const HangGuard = 60s;
 
 #! The operation stops receiving when this much waits
-const StopBytes = 1024 * 1024;
+const StopBytes = 256 * 1024;
 
 #! The operation goes on when less than this waits
 const ResumeBytes = StopBytes / 2;
 
-#! What each frame that waits counts in addition to its data
-const FrameBytes = 512;
+#! What each frame that waits counts in addition to its data (HttpWebSocketPollOperationPriv::ReceiveFrameBytes)
+const FrameBytes = 1280;
 
 #! The size of the data of a message
 const Size = 1000;
@@ -54,8 +54,8 @@ const ResumeCount = (ResumeBytes - 1) / MessageBytes;
 #! The number of messages sent: more than twice as many as the operation takes at once
 const Messages = 1600;
 
-#! The number of empty messages with which the operation stops
-const StopCountEmpty = StopBytes / FrameBytes;
+#! The number of empty messages with which the operation stops: the first with which what waits reaches the limit
+const StopCountEmpty = (StopBytes + FrameBytes - 1) / FrameBytes;
 
 #! The number of empty messages sent at once
 const EmptyMessages = 5000;

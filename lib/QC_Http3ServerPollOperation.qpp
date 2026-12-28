@@ -43,6 +43,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QorePollOperationValues.h"
@@ -518,6 +519,10 @@ QoreValue Http3ServerPollOperationPriv::getOutput() const {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http3ServerPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // the I/O thread writes what the sessions have to send at the end of the cycle: the stream credit that the
+    // consume hooks of the WebSocket frame states grant meanwhile needs no wake-up (HttpStreamWakeDeferral); declared
+    // before the release scope, so it also covers the credit that the release grants
+    HttpStreamWakeDeferral wake_deferral(sock_obj ? &sock_obj->getIoIdentityHash() : nullptr);
     // a call of continuePoll() on the object does not come from the shared entry of the steps, which has a scope: what
     // the step ends is released once the locks of the operation and of its socket are free (qore#9742)
     QuicReleaseScope release_scope;

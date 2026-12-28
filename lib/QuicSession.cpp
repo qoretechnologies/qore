@@ -1393,7 +1393,7 @@ QuicSession::~QuicSession() {
     }
     // the credit deferred for streams still open when the session ends is settled with them (issue #5820)
     for (auto& i : deferred_stream_credit_) {
-        qore_dbg_stream_credit_stats.settled.fetch_add(i.second, std::memory_order_relaxed);
+        qore_dbg_stream_credit_settled(i.second);
     }
     {
         std::lock_guard<std::mutex> g(quic_test_settings_m);
@@ -5408,18 +5408,35 @@ QoreValue QuicSession::readConnectStreamData(int64_t stream_id, ExceptionSink* x
         bin->append(data.data(), data.size());
         return bin.release();
     }
-    std::lock_guard<std::mutex> lg(connect_data_mutex_);
-    // Extract data with swap — avoids copy and releases vector memory
-    std::vector<uint8_t> data = takeConnectStreamDataLocked(stream_id);
-    if (data.empty()) {
-        return QoreValue();  // NOTHING
+    std::vector<uint8_t> data;
+    {
+        // mtx_ first, then connect_data_mutex_, as for a registration: the stream credit of the data buffered without
+        // a registration was deferred when it arrived (h3RecvDataCallback()), and is granted now that it is consumed
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        std::lock_guard<std::mutex> lg(connect_data_mutex_);
+        // Extract data with swap — avoids copy and releases vector memory
+        data = takeConnectStreamDataLocked(stream_id);
+        if (data.empty()) {
+            return QoreValue();  // NOTHING
+        }
+        size_t credit = takeDeferredStreamCreditLocked(stream_id, data.size());
+        if (credit && conn_) {
+            grantConnectQueueCreditLocked(stream_id, credit);
+            if (credit_due) {
+                *credit_due = true;
+            }
+        }
     }
+    // the value is made without the session's locks
     SimpleRefHolder<BinaryNode> bin(new BinaryNode());
     bin->append(data.data(), data.size());
     return bin.release();
 }
 
 void QuicSession::registerConnectStreamQueue(int64_t stream_id, Queue* queue, const std::string& wake_hash) {
+    // the stream credit that a frame state's hook grants when its stream ends wakes the I/O thread after the
+    // session's locks are released (HttpStreamWakeDeferral)
+    HttpStreamWakeDeferral wake_deferral;
     std::string wake = registerConnectStreamQueueIntern(stream_id, queue, wake_hash);
     // the I/O thread sends the stream credit granted; woken without the session's locks (issue #5877)
     if (!wake.empty()) {
@@ -5468,7 +5485,8 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
     e.queue = queue_holder.release();
 
     // the data taken from an earlier registration is pushed first, then the data buffered before the registration,
-    // whose stream credit was granted when it arrived
+    // whose stream credit a server defers when it arrives (h3RecvDataCallback()): it is withheld from here on like that
+    // of data the queue has no room for, and granted when the queue takes it
     uint64_t credit = 0;
     while (!earlier.empty()) {
         ConnectQueueData& d = earlier.front();
@@ -5487,7 +5505,11 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
             bin->append(buffered.data(), buffered.size());
             printd(5, "QuicSession::registerConnectStreamQueue() stream_id=" QLLD
                 " flushing %d buffered bytes to Queue\n", (int64)stream_id, (int)buffered.size());
-            pushConnectQueueLocked(e, bin.release(), false);
+            size_t deferred = takeDeferredStreamCreditLocked(stream_id, buffered.size());
+            assert(deferred == buffered.size() || !is_server_);
+            if (pushConnectQueueLocked(e, bin.release(), deferred != 0) != ConnectQueuePush::Pending) {
+                credit += deferred;
+            }
         }
     }
     eraseConnectStreamDataLocked(stream_id);
@@ -5596,6 +5618,22 @@ uint64_t QuicSession::takeConnectQueuePendingLocked(ConnectStreamQueue& e, std::
         e.pending.pop_front();
     }
     return withheld_bytes;
+}
+
+size_t QuicSession::takeDeferredStreamCreditLocked(int64_t stream_id, size_t len) {
+    auto i = deferred_stream_credit_.find(stream_id);
+    if (i == deferred_stream_credit_.end()) {
+        return 0;
+    }
+    size_t take = std::min(len, i->second);
+    if (!(i->second -= take)) {
+        deferred_stream_credit_.erase(i);
+    }
+#ifdef DEBUG
+    // the credit leaves the deferred accounting; a queue that has no room for the data withholds it from here on
+    qore_dbg_stream_credit_credited(take);
+#endif
+    return take;
 }
 
 void QuicSession::grantConnectQueueCreditLocked(int64_t stream_id, uint64_t credit) {
@@ -5734,15 +5772,23 @@ void QuicSession::deregisterConnectStreamQueue(int64_t stream_id) {
     }
 }
 
-void QuicSession::registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue) {
-    std::string wake_hash = registerConnectStreamFrameStateIntern(stream_id, msg_queue);
+void QuicSession::registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue,
+        const std::string& wake_hash_arg) {
+    std::string wake_hash;
+    {
+        // the credit that the data fed at the registration has granted wakes the I/O thread after the session's locks
+        // are released (when this deferral ends)
+        HttpStreamWakeDeferral deferral;
+        wake_hash = registerConnectStreamFrameStateIntern(stream_id, msg_queue, wake_hash_arg);
+    }
     // the I/O thread sends the stream credit granted; woken without the session's locks (issue #5877)
     if (!wake_hash.empty()) {
         qore_http_stream_wake_socket(wake_hash);
     }
 }
 
-std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue) {
+std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue,
+        const std::string& wake_hash_arg) {
     ExceptionSink xsink;
     std::string wake_hash;
     // mtx_ first, then connect_data_mutex_: the stream credit of the data that a raw Queue registration had no room
@@ -5792,6 +5838,19 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     auto frame_state = std::make_shared<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ is_server_);
+    // a server takes the stream's data only as fast as the handler takes its messages: the stream credit is granted
+    // when a message is taken (and in advance for a message in progress, within the connection's budget); installed
+    // before any data is fed
+    if (is_server_) {
+        if (!ws_advance_budget_) {
+            ws_advance_budget_ = std::make_shared<HttpStreamAdvanceBudget>(WS_DEFAULT_MAX_FRAME_SIZE);
+        }
+        frame_state->setConsumeHook(std::make_shared<HttpStreamConsumeHook<QuicSession, int64_t>>(weak_from_this(),
+            stream_id, wake_hash_arg, ws_advance_budget_));
+        // the messages that wait for the handler are bounded too: their number, by the stream's window
+        frame_state->setMessageBound(QUIC_SERVER_INITIAL_MAX_STREAM_DATA / WebSocketStreamFrameState::WaitingMessageCost,
+            std::make_shared<HttpStreamQueueRoomListener>(wake_hash_arg, ws_resume_));
+    }
     // once the client has ended the connection, a send that waits for room in the stream's buffer ends
     // (waitForStreamDrain()); called with connect_data_mutex_ held for the end of the stream, so it takes no lock of
     // the session but that of the drain waiters
@@ -5804,6 +5863,9 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     // data through the new state machine immediately so we don't lose
     // bytes that arrived before registration completed.
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
+    if (connect_queue_wake_hash_.empty()) {
+        connect_queue_wake_hash_ = wake_hash_arg;
+    }
 
     auto existing = connect_stream_frame_states_.find(stream_id);
     if (existing != connect_stream_frame_states_.end()) {
@@ -5826,6 +5888,15 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     connect_stream_frame_states_[stream_id] = frame_state;
 
+    // on a server, the credit withheld for the data that the queue had no room for is granted by the hook as the
+    // messages made from it are taken, as for the data buffered before the registration (see h3RecvDataCallback())
+    if (credit && is_server_) {
+        deferred_stream_credit_[stream_id] += credit;
+#ifdef DEBUG
+        qore_dbg_stream_credit_deferred(credit);
+#endif
+        credit = 0;
+    }
     for (ConnectQueueData& d : held) {
         frame_state->feedData(d.data->getPtr(), d.data->size());
     }
@@ -5844,11 +5915,15 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     eraseConnectStreamDataLocked(stream_id);
 
     // no more data arrives, as the client has ended its side already or the stream has ended (the same test as in
-    // registerConnectStreamQueueIntern()): the consumer gets the end after the data, and the registration is released
+    // registerConnectStreamQueueIntern()): the consumer gets the end after the data, and the registration is released.
+    // If the client ended the stream with its FIN while decoding waits for the handler, the registration stays until
+    // the frames that wait are decoded and the end follows them (resumeConnectStreamFrameStates())
     auto sit = streams_.find(stream_id);
-    if ((sit != streams_.end() && sit->second->body_complete) || isServerStreamEndedLocked(stream_id)) {
-        frame_state->pushCloseSentinel();
-        connect_stream_frame_states_.erase(stream_id);
+    const bool server_ended = isServerStreamEndedLocked(stream_id);
+    if ((sit != streams_.end() && sit->second->body_complete) || server_ended) {
+        if (frame_state->pushCloseSentinel(!server_ended)) {
+            connect_stream_frame_states_.erase(stream_id);
+        }
     }
 
     // Ownership: the caller transferred ONE reference of msg_queue to us;
@@ -5859,8 +5934,51 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     return wake_hash;
 }
 
+void QuicSession::resumeConnectStreamFrameStates() {
+    // the flag is cleared before the states are read: a message taken meanwhile sets it again
+    if (!ws_resume_->exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+    // mtx_ first, as for the data of a packet (h3RecvDataCallback()); the frame states are fed without
+    // connect_data_mutex_, as their send callback takes mtx_ and the lock order is mtx_, then connect_data_mutex_
+    // released after the lock: a frame state deregistered meanwhile ends here, and its hook's credit takes mtx_
+    std::vector<std::shared_ptr<WebSocketStreamFrameState>> paused;
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    {
+        std::lock_guard<std::mutex> lg(connect_data_mutex_);
+        for (auto& i : connect_stream_frame_states_) {
+            if (i.second->isPaused()) {
+                paused.push_back(i.second);
+            }
+        }
+    }
+    for (auto& fs : paused) {
+        fs->resume();
+    }
+    // a frame state whose stream the client ended while it waited has pushed the end after its last frame: its
+    // registration is released (after the lock, by the vector)
+    std::lock_guard<std::mutex> lg(connect_data_mutex_);
+    for (auto& fs : paused) {
+        if (!fs->isEnded()) {
+            continue;
+        }
+        for (auto i = connect_stream_frame_states_.begin(), e = connect_stream_frame_states_.end(); i != e; ++i) {
+            if (i->second == fs) {
+                connect_stream_frame_states_.erase(i);
+                break;
+            }
+        }
+    }
+}
+
 void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size) {
+    // mtx_ first, then connect_data_mutex_: the budget is made under mtx_
+    std::lock_guard<QuicSessionMutex> session_lock(mtx_);
     std::lock_guard<std::mutex> lock(connect_data_mutex_);
+    // the connection's budget is twice the largest message limit of its streams
+    if (ws_advance_budget_) {
+        ws_advance_budget_->noteLimit(size ? size : WS_DEFAULT_MAX_FRAME_SIZE);
+    }
     auto it = connect_stream_frame_states_.find(stream_id);
     if (it != connect_stream_frame_states_.end()) {
         it->second->setMaxMessageSize(size);
@@ -5868,6 +5986,9 @@ void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size)
 }
 
 void QuicSession::deregisterConnectStreamFrameState(int64_t stream_id) {
+    // the stream credit that a frame state's hook grants when its stream ends wakes the I/O thread after the
+    // session's locks are released (HttpStreamWakeDeferral)
+    HttpStreamWakeDeferral wake_deferral;
     // released after the lock
     EndedQuicConsumer ended(mtx_);
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
@@ -6094,7 +6215,7 @@ size_t QuicSession::creditConsumedStreamData(int64_t stream_id, size_t len) {
         deferred_stream_credit_.erase(i);
     }
 #ifdef DEBUG
-    qore_dbg_stream_credit_stats.credited.fetch_add(take, std::memory_order_relaxed);
+    qore_dbg_stream_credit_credited(take);
 #endif
     // a stream that has closed takes no stream credit
     if (conn_ && streams_.find(stream_id) != streams_.end()) {
@@ -6466,6 +6587,9 @@ bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
 }
 
 bool QuicSession::cleanupStream(int64_t stream_id) {
+    // the stream credit that a frame state's hook grants when its stream ends wakes the I/O thread after the
+    // session's locks are released (HttpStreamWakeDeferral)
+    HttpStreamWakeDeferral wake_deferral;
     // released after the lock
     EndedQuicConsumer ended(mtx_);
     std::lock_guard<QuicSessionMutex> lock(mtx_);
@@ -6732,6 +6856,9 @@ const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const 
 }
 
 int QuicSession::resetStream(int64_t stream_id) {
+    // the stream credit that a frame state's hook grants when its stream ends wakes the I/O thread after the
+    // session's locks are released (HttpStreamWakeDeferral)
+    HttpStreamWakeDeferral wake_deferral;
     // released after the lock
     EndedQuicConsumer ended(mtx_);
     std::lock_guard<QuicSessionMutex> lock(mtx_);
@@ -7125,6 +7252,9 @@ std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
 }
 
 int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, ExceptionSink* xsink) {
+    // the stream credit that a frame state's hook grants when its stream ends wakes the I/O thread after the
+    // session's locks are released (HttpStreamWakeDeferral)
+    HttpStreamWakeDeferral wake_deferral;
     // released after the lock
     EndedQuicConsumer ended(mtx_);
     std::lock_guard<QuicSessionMutex> lock(mtx_);
@@ -7616,6 +7746,9 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
                                       int64_t stream_id, uint64_t app_error_code,
                                       void* user_data, void* /* stream_user_data */) {
     auto* session = static_cast<QuicSession*>(user_data);
+    // the end of a WebSocket frame state grants stream credit with the session's lock held: its wake-up is deferred,
+    // as in h3RecvDataCallback()
+    HttpStreamWakeDeferral wake_deferral(&session->connect_queue_wake_hash_, true);
     ASYNC_IO_TRACE("QuicSession::streamCloseCallback session=%lld stream_id=%lld flags=0x%x app_error=%llu\n",
         (long long)session->getSessionId(), (long long)stream_id, flags,
         (unsigned long long)app_error_code);
@@ -7637,7 +7770,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         auto dit = session->deferred_stream_credit_.find(stream_id);
         if (dit != session->deferred_stream_credit_.end()) {
 #ifdef DEBUG
-            qore_dbg_stream_credit_stats.settled.fetch_add(dit->second, std::memory_order_relaxed);
+            qore_dbg_stream_credit_settled(dit->second);
 #endif
             session->deferred_stream_credit_.erase(dit);
         }
@@ -8823,7 +8956,21 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                     }
                 }
             }
+            // the stream credit of the data of a frame state is granted by its hook as the handler takes the messages,
+            // and that of the data buffered before a registration when the registration takes it: the transport takes
+            // a stream's data only as fast as the handler takes its messages
+            bool defer_stream_credit = frame_state || buffered;
+            if (defer_stream_credit) {
+                session->deferred_stream_credit_[stream_id] += datalen;
+#ifdef DEBUG
+                qore_dbg_stream_credit_deferred(datalen);
+#endif
+            }
             if (frame_state) {
+                // the credit that the feed grants (data that makes no message, the advance of a message in progress)
+                // is sent by the reader of the packet after it, as the credit extended here at arrival before; also
+                // when the server's poll operation, which defers the wake-ups of its cycle, does not read it
+                HttpStreamWakeDeferral deferral(&session->connect_queue_wake_hash_, true);
                 [[maybe_unused]] int pushed = frame_state->feedData(data, datalen);
 #ifdef DEBUG
                 if (qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicConnectFrameData)) {
@@ -8846,8 +8993,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             // POLLIN on the UDP socket handles inter-cycle data.
 
             // Extend flow control: the connection's credit is granted as the data arrives; the stream's is withheld for
-            // the data that waits for room in a bounded queue, and granted when the queue takes it (issue #5877)
-            if (!withhold_stream_credit) {
+            // the data that waits for room in a bounded queue, and granted when the queue takes it (issue #5877), and
+            // deferred for the data of a frame state and the data buffered before a registration (above)
+            if (!withhold_stream_credit && !defer_stream_credit) {
                 ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                       static_cast<uint64_t>(datalen));
             }
@@ -9012,6 +9160,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
 int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                                       void* conn_user_data, void* /* stream_user_data */) {
     auto* session = static_cast<QuicSession*>(conn_user_data);
+    // the end of a WebSocket frame state grants stream credit with the session's lock held: its wake-up is deferred,
+    // as in h3RecvDataCallback()
+    HttpStreamWakeDeferral wake_deferral(&session->connect_queue_wake_hash_, true);
 
     try {
         // For CONNECT tunnel streams, set body_complete directly.  Server-side
@@ -9059,12 +9210,20 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
                     // Also handle frame-state registration symmetrically
                     auto fit = session->connect_stream_frame_states_.find(stream_id);
                     if (fit != session->connect_stream_frame_states_.end()) {
-                        fit->second->pushCloseSentinel();
-                        ended.frame_state = std::move(fit->second);
-                        session->connect_stream_frame_states_.erase(fit);
-                        printd(5, "QuicSession::h3EndStreamCallback() stream_id=" QLLD
-                            " CONNECT tunnel END_STREAM — sentinel pushed to frame_state queue\n",
-                            (int64)stream_id);
+                        // if decoding waits for the handler, the frames that wait are decoded as it takes messages
+                        // and the end follows them: the registration stays until then
+                        // (resumeConnectStreamFrameStates())
+                        if (fit->second->pushCloseSentinel(true)) {
+                            ended.frame_state = std::move(fit->second);
+                            session->connect_stream_frame_states_.erase(fit);
+                            printd(5, "QuicSession::h3EndStreamCallback() stream_id=" QLLD
+                                " CONNECT tunnel END_STREAM — sentinel pushed to frame_state queue\n",
+                                (int64)stream_id);
+                        } else {
+                            printd(5, "QuicSession::h3EndStreamCallback() stream_id=" QLLD
+                                " CONNECT tunnel END_STREAM — the end follows the frames that wait\n",
+                                (int64)stream_id);
+                        }
                     } else {
                         printd(5, "QuicSession::h3EndStreamCallback() stream_id=" QLLD
                             " CONNECT tunnel END_STREAM — no Queue registered\n", (int64)stream_id);

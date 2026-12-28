@@ -43,6 +43,7 @@
 
 class Queue;
 class QoreConsumeHook;
+class QoreQueueRoomListener;
 class QueueItemConsumeHook;
 
 //! Per-stream WebSocket frame decode/reassemble/dispatch state machine
@@ -211,8 +212,30 @@ public:
         when the underlying stream is torn down before a proper WebSocket
         close handshake completed.  The handler uses the sentinel to detect
         stream termination alongside the normal "close" message kind.
+
+        @param after_data true if the peer ended the stream itself (END_STREAM or FIN): while decoding waits for the
+        handler to take a message (see setMessageBound()), the end is only noted, the frames that wait are decoded as
+        the handler takes messages (resume()), with the bound on their number, and the end follows the last of them;
+        false if the stream was reset or its connection ended: the frames that wait are dropped, and their data counts
+        as consumed
+
+        @return true if the end was pushed (now or before), false if it waits for the frames before it; the transport
+        keeps the frame state registered then, resumes it, and releases it once isEnded() is true
     */
-    DLLLOCAL void pushCloseSentinel();
+    DLLLOCAL bool pushCloseSentinel(bool after_data = false);
+
+    //! Makes the hash of a message as it is pushed to the queue
+    /** @param payload its reference is taken, also on an error
+
+        @return the hash, or nullptr with an exception in @p xs
+    */
+    DLLLOCAL static QoreHashNode* makeMessage(MessageKind kind, BinaryNode* payload, uint8_t rsv, uint16_t code,
+        const char* reason, uint8_t all_rsv, ExceptionSink* xs);
+
+    //! Returns true once the NOTHING sentinel was pushed (see pushCloseSentinel())
+    DLLLOCAL bool isEnded() const {
+        return ended;
+    }
 
     //! Calls the code set with setPeerEndCallback(), if any
     /** For a transport that reports the end of the stream to the queue itself, after it has done so
@@ -235,9 +258,49 @@ public:
     /** @param stream_hook the hook of the stream; the messages of the queue, and data that makes no message
         (control frames, or every message without a queue), are reported to it
 
+        The data fed before the hook is installed is not reported to it: its stream credit was granted when it
+        arrived (an HTTP/2 server stream's data buffered before its frame state was registered)
+
         @return true: the frame state always reports the data (an interface shared with the actions)
     */
     DLLLOCAL bool setConsumeHook(std::shared_ptr<QoreConsumeHook> stream_hook);
+
+    //! Bounds the messages that wait in the queue for the handler (an HTTP/2 or HTTP/3 server stream)
+    /** The stream's credit bounds the bytes that wait, but not the number of messages, each of which takes a queue
+        entry and a value: a client could send its whole window as empty messages.  While @p max_waiting messages wait,
+        no further frame is decoded (control frames neither): the data stays in the decoder, where the stream's window
+        bounds it, and its credit is not granted.  When the handler takes a message, @p resume_listener is told (by the
+        queue, without its lock), and the I/O thread feeds the frame state again (resume()).  Called with the stream
+        hook (setConsumeHook()), before the data whose credit it defers is fed.
+
+        Once decoding has stopped, it goes on when fewer than half of @p max_waiting messages wait, so that the I/O
+        thread is not woken for each message taken.
+
+        @param max_waiting the window of the stream divided by WaitingMessageCost, the cost that a waiting message counts
+        with
+        @param resume_listener told when the queue has room again; registered with the queue until the frame state
+        is destroyed
+    */
+    DLLLOCAL void setMessageBound(size_t max_waiting, std::shared_ptr<QoreQueueRoomListener> resume_listener);
+
+    //! What a message that waits in the queue costs besides its data, for setMessageBound() (bytes)
+    /** Measured: the hash of a message (with its keys and values, an empty payload) and its queue entry take about
+        1040 bytes in a debug build on x86_64 with glibc (dbg_ws_message_cost()); a test checks that this covers it
+    */
+    static constexpr size_t WaitingMessageCost = 1280;
+
+    //! Returns true if no frame is decoded until the handler takes a message (see setMessageBound())
+    DLLLOCAL bool isPaused() const {
+        return paused;
+    }
+
+    //! Decodes the data that waits in the decoder, if the queue has room; called on the thread that feeds the data
+    /** If the peer has ended the stream meanwhile (pushCloseSentinel() with after_data), the end is pushed after the
+        last frame; isEnded() then tells the transport to release the frame state
+
+        @return the number of messages pushed
+    */
+    DLLLOCAL int resume();
 
     //! Returns the monotonic timestamp (microseconds) of the last non-empty data fed to the decoder, or 0 if none
     DLLLOCAL int64_t getLastDataUs() const {
@@ -253,6 +316,18 @@ private:
     size_t pending_bytes = 0;
     //! the part of pending_bytes reported to the stream hook as the data of a message in progress
     size_t progress_bytes = 0;
+    //! the number of messages that may wait in the queue before decoding stops; 0 for no bound (setMessageBound())
+    size_t max_waiting = 0;
+    //! set while decoding waits for the handler to take a message
+    bool paused = false;
+    //! set when the peer has ended the stream while decoding waited: the end is pushed after the frames that wait
+    bool end_pending = false;
+    //! set when the NOTHING sentinel was pushed
+    bool ended = false;
+    //! the bytes of the frame being handled, as it was in the decoder (for pushMessage())
+    size_t frame_bytes = 0;
+    //! told by the queue when it has room again
+    std::shared_ptr<QoreQueueRoomListener> resume_listener;
 
     //! Ends the message in progress for the stream hook: its data is reported with the message, or at once
     DLLLOCAL void closeItem();

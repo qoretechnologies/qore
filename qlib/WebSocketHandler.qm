@@ -3744,6 +3744,11 @@ class WebSocketStreamProcessor {
         }
         # read before the lock is taken, as the count comes from the I/O thread; only this timer changes the member
         int taken = ctx && exists ping_refused_taken ? ctx.getPeerTakenBytes() : -1;
+        # the transport takes the stream's data only as fast as the frames are read: while frames wait for the busy
+        # thread that processes them, the client can send nothing, also no answer to a PING, so it counts as active
+        bool unread = ctx && ctx.hasUnreadFrames();
+        # True if the check counted the client as active for the frames that wait
+        bool counted_unread;
 
         {
             AutoLock al(heartbeat_mutex);
@@ -3753,6 +3758,11 @@ class WebSocketStreamProcessor {
             remove heartbeat_timer_id;
 
             int now = clock_get_monotonic_us() / 1000;
+            if (unread) {
+                last_recv_ms = now;
+                missed_heartbeats = 0;
+                counted_unread = True;
+            }
             # idle timeout takes precedence: close the stream when no inbound frame has arrived within the interval
             if (idle_timeout_s > 0 && (now - last_recv_ms) >= (idle_timeout_s * 1000)) {
                 close_idle = True;
@@ -3781,6 +3791,10 @@ class WebSocketStreamProcessor {
                     }
                 }
             }
+        }
+
+        if (counted_unread) {
+            logDebug("H2/H3 WebSocket heartbeat: frames wait for the handler, so the client counts as active");
         }
 
         # close() acquires process_mutex (not heartbeat_mutex) and signals shutdown; called with no lock held
@@ -4126,8 +4140,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             @ref WebSocketConnection::getCloseCode() "WebSocketConnection::getCloseCode()" returns in
             @ref WebSocketConnection::connectionClosed() "connectionClosed()"
 
-            On HTTP/1.1, while the code of a connection is busy, the server receives at most about one message of this
-            size and 3 MiB more from the client, whose sending then waits until messages are processed
+            While the code of a connection is busy, the server receives only a bounded amount from the client, whose
+            sending then waits until messages are processed: on HTTP/1.1 about one message of this size and 256 KiB
+            more (each waiting message counts 1280 bytes more than its data); on HTTP/2 and HTTP/3 the stream's
+            flow-control window (1 MiB and 256 KiB), of which at most window/1280 messages wait, and one message
+            larger than the window can still be received whole
 
             @since WebSocketHandler 2.5
         */

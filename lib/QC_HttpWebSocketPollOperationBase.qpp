@@ -1987,7 +1987,7 @@ nothing HttpWebSocketPollOperationBase::setHeartbeat(int heartbeat_interval_ms) 
 
     This is the fastest possible echo implementation.
 
-    While 1 MiB of answers waits for the client to read, no more messages are received until less than half of it
+    While 256 KiB of answers waits for the client to read, no more messages are received until less than half of it
     waits.
 
     @param enabled True to enable echo mode, False to disable (back to

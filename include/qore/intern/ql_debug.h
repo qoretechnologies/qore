@@ -578,6 +578,23 @@ DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
 
 //! adds received bytes whose stream credit was deferred, and wakes dbg_http_stream_credit_wait_deferred()
 DLLLOCAL void qore_dbg_stream_credit_deferred(int64_t bytes);
+//! adds deferred stream credit that was granted, and wakes dbg_http_stream_credit_wait_outstanding_below()
+DLLLOCAL void qore_dbg_stream_credit_credited(int64_t bytes);
+//! adds deferred stream credit that was settled with its stream, and wakes
+//! dbg_http_stream_credit_wait_outstanding_below()
+DLLLOCAL void qore_dbg_stream_credit_settled(int64_t bytes);
+
+//! a WebSocket stream frame state of a server pushed a message; n is the number of messages in its queue then, for
+//! dbg_ws_frame_state_stats()
+DLLLOCAL void qore_dbg_ws_frame_state_waiting(int64_t n);
+//! notes the bytes that wait in the decoder of a server WebSocket stream's frame state (for dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_buffered(int64_t n);
+//! a WebSocket stream frame state of a server stopped decoding, as the most messages that may wait are in its queue
+DLLLOCAL void qore_dbg_ws_frame_state_paused();
+//! the message in progress of a WebSocket stream of a server waits for the advance budget of its connection
+DLLLOCAL void qore_dbg_ws_advance_budget_waited();
+//! adds to the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_advanced(int64_t delta);
 
 class AbstractHttpPollConnectionPriv;
 class SocketPollOperationBase;

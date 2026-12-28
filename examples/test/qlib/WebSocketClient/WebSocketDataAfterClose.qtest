@@ -49,12 +49,12 @@ const LateBytes = ConnectionWindow + 1024 * 1024;
 #! The size of each of the messages that it consists of
 const LateMessage = 32768;
 
-#! The number of empty messages that count more than the receive limit of the HTTP/1.1 server (1 MiB, 512 bytes each),
-#! and that one receive takes (64 KiB, 6 bytes each)
+#! The number of empty messages that count more than the receive limit of the HTTP/1.1 server (256 KiB, 1280 bytes
+#! each, so 205 of them), and that one receive takes (64 KiB, 6 bytes each)
 const EmptyMessages = 5000;
 
-#! What the close frame counts while it waits
-const CloseFrameBytes = 512;
+#! What the close frame counts while it waits: the size of a frame without data
+const CloseFrameBytes = 1280;
 
 #! The cases that every reader has: the bytes sent, in one or two pieces, and what is delivered
 /** The second piece is sent once the message in the first has been delivered

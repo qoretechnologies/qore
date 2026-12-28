@@ -98,6 +98,11 @@ public class Http2StreamContext inherits AbstractStreamContext {
         return uses_frame_state;
     }
 
+    #! Returns True if decoded WebSocket frames wait in the frame queue for the handler to read them
+    bool hasUnreadFrames() {
+        return uses_frame_state && data_queue && data_queue.size() > 0;
+    }
+
     #! Drains one pre-decoded WebSocket frame hash from the frame queue (non-blocking)
     /** Only valid when @ref usesFrameState() is True.  The returned hash has
         the shape @c {type: string, data: binary, [code: int, reason: string]}

@@ -104,6 +104,11 @@
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_Queue.h"
+#include "qore/intern/WebSocketStreamFrameState.h"
+#if defined(__GLIBC__)
+// mallinfo2() for dbg_ws_message_cost()
+#include <malloc.h>
+#endif
 #include "qore/intern/QC_EventNotifier.h"
 #include "qore/intern/QC_Program.h"
 #include "qore/intern/DatasourcePool.h"
@@ -59528,14 +59533,50 @@ std::mutex& dbg_stream_credit_m = dbg_stream_credit_m_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::condition_variable> dbg_stream_credit_cond_storage;
 std::condition_variable& dbg_stream_credit_cond = dbg_stream_credit_cond_storage.value;
+//! the most bytes whose credit was deferred and not yet granted or settled, since the last
+//! dbg_http_stream_credit_reset_max(); protected by dbg_stream_credit_m
+int64_t dbg_stream_credit_outstanding_max = 0;
+
+//! returns the bytes whose credit is deferred and not yet granted or settled
+int64_t dbg_stream_credit_outstanding() {
+    QoreDbgStreamCreditStats& s = qore_dbg_stream_credit_stats;
+    return s.deferred.load() - s.credited.load() - s.settled.load();
+}
 }
 
 void qore_dbg_stream_credit_deferred(int64_t bytes) {
     {
         std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
         qore_dbg_stream_credit_stats.deferred.fetch_add(bytes, std::memory_order_relaxed);
+        // the amount outstanding rises only here
+        dbg_stream_credit_outstanding_max = std::max(dbg_stream_credit_outstanding_max,
+            dbg_stream_credit_outstanding());
     }
     dbg_stream_credit_cond.notify_all();
+}
+
+void qore_dbg_stream_credit_credited(int64_t bytes) {
+    {
+        std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+        qore_dbg_stream_credit_stats.credited.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    dbg_stream_credit_cond.notify_all();
+}
+
+void qore_dbg_stream_credit_settled(int64_t bytes) {
+    {
+        std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+        qore_dbg_stream_credit_stats.settled.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    dbg_stream_credit_cond.notify_all();
+}
+
+//! starts the \c outstanding_max of dbg_http_stream_credit_stats() again from the amount outstanding now
+static QoreValue f_dbg_http_stream_credit_reset_max(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+    dbg_stream_credit_outstanding_max = dbg_stream_credit_outstanding();
+    return QoreValue();
 }
 
 //! waits until the bytes whose stream credit was deferred reach the given total
@@ -59557,9 +59598,208 @@ static QoreValue f_dbg_http_stream_credit_wait_deferred(const QoreListNode* para
     return qore_dbg_stream_credit_stats.deferred.load();
 }
 
+//! waits until the bytes whose stream credit is deferred and not yet granted or settled reach the given amount
+/** The amount rises only when credit is deferred, which wakes the wait; a server stream whose handler does not take
+    its messages reaches its flow-control window, and its client can send it nothing more then.
+
+    @param bytes the amount of \c deferred - \c credited - \c settled of dbg_http_stream_credit_stats() to wait for
+    @param timeout_ms the maximum time to wait (a hang guard)
+
+    @return the amount, or -1 if the timeout expired first
+*/
+static QoreValue f_dbg_http_stream_credit_wait_outstanding(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 bytes = HARD_QORE_VALUE_INT(params, 0);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 1);
+    std::unique_lock<std::mutex> ul(dbg_stream_credit_m);
+    if (!dbg_stream_credit_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&] () {
+                return dbg_stream_credit_outstanding() >= bytes;
+            })) {
+        return -1;
+    }
+    return dbg_stream_credit_outstanding();
+}
+
+//! waits until the bytes whose stream credit is deferred and not yet granted or settled fall to the given amount
+/** The amount falls when deferred credit is granted or settled with its stream, which wakes the wait.
+
+    @param bytes the amount of \c deferred - \c credited - \c settled of dbg_http_stream_credit_stats() to wait for
+    @param timeout_ms the maximum time to wait (a hang guard)
+
+    @return the amount, or -1 if the timeout expired first
+*/
+static QoreValue f_dbg_http_stream_credit_wait_outstanding_below(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 bytes = HARD_QORE_VALUE_INT(params, 0);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 1);
+    std::unique_lock<std::mutex> ul(dbg_stream_credit_m);
+    if (!dbg_stream_credit_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&] () {
+                return dbg_stream_credit_outstanding() <= bytes;
+            })) {
+        return -1;
+    }
+    return dbg_stream_credit_outstanding();
+}
+
+namespace {
+//! the most messages that waited in the queue of a server WebSocket stream (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_waiting_max{0};
+//! the most bytes that waited in the decoder of a server WebSocket stream (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_buffered_max{0};
+//! the times that the frame state of a server WebSocket stream stopped decoding (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_pauses{0};
+//! the times that a message in progress of a server WebSocket stream waited for the advance budget of its connection
+std::atomic<int64_t> dbg_ws_budget_waits{0};
+//! the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_advanced{0};
+//! wakes dbg_ws_frame_state_wait(); a leaf
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_ws_m_storage;
+std::mutex& dbg_ws_m = dbg_ws_m_storage.value;
+static QoreNeverDestroyed<std::condition_variable> dbg_ws_cond_storage;
+std::condition_variable& dbg_ws_cond = dbg_ws_cond_storage.value;
+
+void dbg_ws_count(std::atomic<int64_t>& counter) {
+    {
+        std::lock_guard<std::mutex> lg(dbg_ws_m);
+        counter.fetch_add(1);
+    }
+    dbg_ws_cond.notify_all();
+}
+}
+
+void qore_dbg_ws_frame_state_waiting(int64_t n) {
+    int64_t max = dbg_ws_waiting_max.load();
+    while (n > max && !dbg_ws_waiting_max.compare_exchange_weak(max, n)) {
+    }
+}
+
+void qore_dbg_ws_frame_state_buffered(int64_t n) {
+    int64_t max = dbg_ws_buffered_max.load();
+    while (n > max && !dbg_ws_buffered_max.compare_exchange_weak(max, n)) {
+    }
+}
+
+void qore_dbg_ws_frame_state_paused() {
+    dbg_ws_count(dbg_ws_pauses);
+}
+
+void qore_dbg_ws_advanced(int64_t delta) {
+    dbg_ws_advanced.fetch_add(delta);
+}
+
+void qore_dbg_ws_advance_budget_waited() {
+    dbg_ws_count(dbg_ws_budget_waits);
+}
+
+//! waits until a count of dbg_ws_frame_state_stats() reaches the given total
+/** @param key \c "pauses" or \c "budget_waits"
+    @param total the count to wait for
+    @param timeout_ms the maximum time to wait (a hang guard)
+
+    @return the count, or -1 if the timeout expired first
+
+    @throw DEBUG-ERROR unknown key
+*/
+static QoreValue f_dbg_ws_frame_state_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(key, const QoreStringNode, params, 0);
+    int64 total = HARD_QORE_VALUE_INT(params, 1);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 2);
+    std::atomic<int64_t>* counter;
+    if (*key == "pauses") {
+        counter = &dbg_ws_pauses;
+    } else if (*key == "budget_waits") {
+        counter = &dbg_ws_budget_waits;
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "unknown count '%s'; expecting 'pauses' or 'budget_waits'",
+            key->c_str());
+        return QoreValue();
+    }
+    std::unique_lock<std::mutex> ul(dbg_ws_m);
+    if (!dbg_ws_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&] () {
+                return counter->load() >= total;
+            })) {
+        return -1;
+    }
+    return counter->load();
+}
+
+//! returns the statistics of the frame states of server WebSocket streams since the last reset
+/** @return a hash with keys \c waiting_max (the most messages that waited in the queue of one stream),
+    \c buffered_max (the most bytes that waited in the decoder of one stream), \c pauses
+    (the times that a stream stopped decoding as the most messages that may wait were in its queue) and
+    \c budget_waits (the times that a message in progress waited for the advance budget of its connection) and
+    \c advanced (the advance that the budgets of all connections hold now; not reset)
+*/
+static QoreValue f_dbg_ws_frame_state_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("waiting_max", dbg_ws_waiting_max.load(), xsink);
+    h->setKeyValue("buffered_max", dbg_ws_buffered_max.load(), xsink);
+    h->setKeyValue("pauses", dbg_ws_pauses.load(), xsink);
+    h->setKeyValue("budget_waits", dbg_ws_budget_waits.load(), xsink);
+    h->setKeyValue("advanced", dbg_ws_advanced.load(), xsink);
+    return h.release();
+}
+
+//! returns the bytes that one message that waits in the queue of a server WebSocket stream takes, besides its data
+/** Pushes @p count messages as the frame state of a stream makes them (binary, with an empty payload) to a new queue
+    and measures the heap memory in use before and after (glibc's mallinfo2()); compare with
+    WebSocketStreamFrameState::WaitingMessageCost (dbg_ws_waiting_message_cost())
+
+    @param count the number of messages to push
+
+    @return the bytes for each message, or -1 where the heap cannot be measured (a C library other than glibc 2.33 or
+    later)
+*/
+static QoreValue f_dbg_ws_message_cost(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    if (count < 1) {
+        xsink->raiseException("DEBUG-ERROR", "the count must be positive; got " QLLD, count);
+        return QoreValue();
+    }
+    ReferenceHolder<Queue> queue(new Queue(), xsink);
+    size_t before = mallinfo2().uordblks;
+    for (int64 i = 0; i < count; ++i) {
+        QoreHashNode* h = WebSocketStreamFrameState::makeMessage(WebSocketStreamFrameState::MessageKind::Binary,
+            new BinaryNode, 0, 0, nullptr, 0, xsink);
+        if (!h) {
+            return QoreValue();
+        }
+        queue->push(xsink, h);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    size_t after = mallinfo2().uordblks;
+    return static_cast<int64>((after > before ? after - before : 0) / count);
+#else
+    return -1;
+#endif
+}
+
+//! returns the cost that a message that waits in the queue of a server WebSocket stream counts with (bytes)
+/** @return WebSocketStreamFrameState::WaitingMessageCost
+*/
+static QoreValue f_dbg_ws_waiting_message_cost(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(WebSocketStreamFrameState::WaitingMessageCost);
+}
+
+//! resets the statistics of dbg_ws_frame_state_stats()
+static QoreValue f_dbg_ws_frame_state_reset_stats(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lg(dbg_ws_m);
+    dbg_ws_waiting_max.store(0);
+    dbg_ws_buffered_max.store(0);
+    dbg_ws_pauses.store(0);
+    dbg_ws_budget_waits.store(0);
+    return QoreValue();
+}
+
 //! returns the accounting of the client stream credit deferred until the application consumes the data
-/** @return a hash with keys \c deferred, \c credited, \c settled, \c excess and \c orphaned (bytes); see
-    QoreDbgStreamCreditStats
+/** @return a hash with keys \c deferred, \c credited, \c settled, \c excess and \c orphaned (bytes; see
+    QoreDbgStreamCreditStats), and \c outstanding_max: the most bytes whose credit was deferred and not yet granted
+    or settled since dbg_http_stream_credit_reset_max()
 */
 static QoreValue f_dbg_http_stream_credit_stats(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -59570,6 +59810,10 @@ static QoreValue f_dbg_http_stream_credit_stats(const QoreListNode* params, Runt
     h->setKeyValue("settled", s.settled.load(), xsink);
     h->setKeyValue("excess", s.excess.load(), xsink);
     h->setKeyValue("orphaned", s.orphaned.load(), xsink);
+    {
+        std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+        h->setKeyValue("outstanding_max", dbg_stream_credit_outstanding_max, xsink);
+    }
     return h.release();
 }
 
@@ -69835,6 +70079,25 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_stream_credit_wait_deferred", f_dbg_http_stream_credit_wait_deferred,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "total",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_http_stream_credit_wait_outstanding", f_dbg_http_stream_credit_wait_outstanding,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "bytes",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_http_stream_credit_wait_outstanding_below",
+        f_dbg_http_stream_credit_wait_outstanding_below, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "bytes", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_http_stream_credit_reset_max", f_dbg_http_stream_credit_reset_max, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_ws_frame_state_stats", f_dbg_ws_frame_state_stats, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_ws_message_cost", f_dbg_ws_message_cost, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_ws_waiting_message_cost", f_dbg_ws_waiting_message_cost, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ws_frame_state_wait", f_dbg_ws_frame_state_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "key", bigIntTypeInfo, QORE_PARAM_NO_ARG, "total",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_ws_frame_state_reset_stats", f_dbg_ws_frame_state_reset_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_http1_answer_at", f_dbg_http1_answer_at, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "point", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "reached", QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "peer", dataTypeInfo, QORE_PARAM_NO_ARG, "response");

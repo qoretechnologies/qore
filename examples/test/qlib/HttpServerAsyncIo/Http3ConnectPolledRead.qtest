@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 (QUIC) connections, their stream flow control and the async I/O controller
+
+/*  Http3ConnectPolledRead.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The data of an HTTP/3 server's CONNECT tunnel that has no registration is buffered by the session with its stream
+    credit deferred; a server that reads the tunnel itself (Socket::readQuicConnectStreamData()) grants the credit of
+    what it reads, so its client can send more than one stream window.  See design/websocket-receive-limit.md.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http3ConnectPolledReadTest
+
+#! Takes a tunnel from the controller's registration, so that the test reads it itself
+class TunnelHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the socket and the ids of each tunnel, once its registration was removed
+        Queue tunnels();
+        #! the handler returns when it gets a value
+        Queue done();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        s.deregisterQuicConnectStreamQueue(session_id, stream_id);
+        tunnels.push({"sock": s, "session_id": session_id, "stream_id": stream_id});
+        done.get();
+        return makeResponse(200, "");
+    }
+}
+
+class Http3ConnectPolledReadTest inherits QUnit::Test {
+    private {
+        #! a hang guard only, never a timing assertion: long enough for a slow host, such as under valgrind
+        const HangGuard = 1200s;
+        #! the stream window of an HTTP/3 server stream (bytes)
+        const Window = 256 * 1024;
+        #! the size of each chunk given to sendData()
+        const Chunk = 16 * 1024;
+    }
+
+    constructor() : QUnit::Test("Http3ConnectPolledRead", "1.0") {
+        addTestCase("HTTP/3: a tunnel without a registration that the server reads itself takes more than one window",
+            \pollTest());
+        set_return_value(main());
+    }
+
+    #! Returns the stream credit that is deferred and not yet granted or settled
+    private static int outstanding() {
+        hash<auto> s = call_function("dbg_http_stream_credit_stats");
+        return s.deferred - s.credited - s.settled;
+    }
+
+    pollTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the stream credit accounting is only in debug builds");
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        on_exit server.stop();
+        TunnelHandler handler();
+        on_exit handler.done.push(True);
+        server.setHandler("tunnel", "/tunnel", NOTHING, handler, NOTHING, False);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/tunnel", port));
+        stream.startStreaming("CONNECT", "/tunnel", {":protocol": "test-tunnel"}, True);
+        hash<auto> t = handler.tunnels.get(HangGuard);
+        int base = outstanding();
+
+        # three windows of data, in the background: the client waits for the credit that the server grants
+        int total = 3 * Window;
+        Counter sending(1);
+        Queue errors();
+        background sub () {
+            on_exit sending.dec();
+            try {
+                for (int off = 0; off < total; off += Chunk) {
+                    stream.sendData(binary(strmul("t", Chunk)));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        }();
+
+        # each time at least half a window has arrived (the window counts the headers of the HTTP/3 DATA frames too),
+        # the server reads what is buffered: the credit of what it reads is granted, so the client sends more
+        int read = 0;
+        while (read < total) {
+            int want = base + min(Window / 2, total - read);
+            assertEq(want, min(want, call_function("dbg_http_stream_credit_wait_outstanding", want, HangGuard)),
+                sprintf("the server holds back the credit of what it buffered (%d bytes read)", read));
+            *binary data = t.sock.readQuicConnectStreamData(t.session_id, t.stream_id);
+            assertTrue(exists data, sprintf("the server reads the data it buffered (%d bytes read)", read));
+            if (!data) {
+                break;
+            }
+            read += data.size();
+        }
+        assertEq(total, read, "the server reads more than one window");
+        assertEq(0, sending.waitForZero(HangGuard), "the client's send ends");
+        assertEq(0, errors.size(), "the client's send has no error");
+        assertEq(base, outstanding(), "the credit of all that was read was granted");
+        stream.cancel();
+    }
+}
