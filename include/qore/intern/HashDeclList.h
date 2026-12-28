@@ -138,8 +138,8 @@ public:
         QoreClassList::namespaceDeleted().
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* ns);
-    //! Removes a specific hashdecl by name (for selective rollback support)
-    DLLLOCAL void parseRemove(const char* name);
+    //! Takes a hashdecl out of the list, if the list has it, and adds it with its reference to \a removed
+    DLLLOCAL void parseTake(const char* name, std::vector<TypedHashDecl*>& removed);
 
     DLLLOCAL void assimilate(HashDeclList& n, qore_ns_private& ns,
         std::vector<std::string>* pending_names = nullptr);

@@ -881,8 +881,11 @@ if (!info.complete) {
             # taken with the cancellation of the thread deferred: a cancellation raised by this wait would end the
             # task of the timer before the ping starts, leaving the ID of the timer that fired set, and no ping would
             # be scheduled again (qore#8892); a cancellation is raised by the first cancellation point of the ping
-            # instead, which is handled as below
-            defer_thread_cancel(\m.lock());
+            # instead, which is handled as below; a closure, as a reference to a method of a builtin class has no
+            # Program, and its deferral is refused for a sandboxed caller that may not control threads
+            defer_thread_cancel(sub () {
+                m.lock();
+            });
             on_exit m.unlock();
             if (!cache{name} || !active || cache{name}.ping_gen != gen || cache{name}.ping_active) {
                 return;

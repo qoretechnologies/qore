@@ -1,0 +1,49 @@
+#!/bin/sh
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# The API metadata of the builtin API, of the standard library user modules and of the bundled binary modules is
+# installed, each user module's in a directory of its own (two modules with a file of the same name each keep theirs),
+# and every file is JSON that Qore reads.
+set -eu
+unset QORE_MODULE_DIR QORE_MODULE_DIR_ONLY QORE_INCLUDE_DIR QORE_LIBDIR LD_LIBRARY_PATH
+meta=${QORE_API_METADATA_DIR:-/usr/share/qore/metadata}
+for dir in core core-qlib json; do
+    test -d "$meta/$dir" || { echo "missing $meta/$dir" >&2; exit 1; }
+done
+for module in ServerSentEventClient ServerSentEventHandler; do
+    test -s "$meta/core-qlib/$module/ServerSentEventConnection.qc.meta.json" \
+        || { echo "missing the metadata of $module/ServerSentEventConnection.qc" >&2; exit 1; }
+done
+# no metadata file of a user module is left at the top of core-qlib
+if find "$meta/core-qlib" -maxdepth 1 -type f -name '*.meta.json' | grep -q .; then
+    echo "metadata files outside the directories of their modules in $meta/core-qlib" >&2
+    exit 1
+fi
+cd "${AUTOPKGTEST_TMP:-$(mktemp -d)}"
+cat > check.q <<'QEOF'
+%new-style
+%strict-args
+%require-types
+%enable-all-warnings
+%requires json
+int files = 0;
+sub check(string dir) {
+    Dir d();
+    d.chdir(dir);
+    foreach string f in (d.listFileNames(regex: "\\.meta\\.json$")) {
+        auto v = parse_json(ReadOnlyFile::readTextFile(dir + "/" + f));
+        if (v.typeCode() != NT_HASH || !v.schema_version) {
+            throw "PACKAGE-TEST-ERROR", sprintf("%s/%s is not API metadata", dir, f);
+        }
+        ++files;
+    }
+    foreach string sub_dir in (d.listDirNames()) {
+        check(dir + "/" + sub_dir);
+    }
+}
+check(ARGV[0]);
+if (files < 4000) {
+    throw "PACKAGE-TEST-ERROR", sprintf("only %d metadata files", files);
+}
+printf("%d metadata files\n", files);
+QEOF
+qore check.q "$meta"

@@ -52,6 +52,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -162,6 +163,9 @@ struct QuicStreamInfo {
     /** All other body data is credited when it is received, also if it stays in @ref body (issue #9822)
     */
     QuicUncreditedBytes uncredited;
+    //! true if the connection gets the credit of the stream's data when it arrives, and only the stream's own credit
+    //! waits until it is read: the request waits for a handler (QuicSession::creditWaitingStream())
+    bool conn_credit_on_arrival = false;
     bool headers_complete = false;
     bool body_complete = false;
     //! True once the peer ended the stream with FIN (on HEADERS or after the body)
@@ -238,6 +242,8 @@ struct QuicStreamInfo {
         nghttp3 silently drops further writes on a stream the peer has closed.
     */
     bool peer_stop_sending = false;
+    //! The peer abandoned the stream: its reset was reported (QuicSession::takePendingPeerResetReports())
+    bool peer_reset_reported = false;
     //! Application error code accompanying STOP_SENDING/RESET_STREAM from the peer
     uint64_t peer_close_error_code = 0;
     //! True once the peer has reset its sending side of the stream (RESET_STREAM), with any error code
@@ -272,7 +278,8 @@ struct QuicStreamInfo {
     /** Set by @ref QuicSession::shutdownStreamReads() (the owning listener operation is aborted, e.g. for a server
         stop), but not by @ref QuicSession::shutdownStreamRead(), whose caller cancels a single read and tells a
         cancel from the end of the body by its own state; a body whose reads were aborted before FIN ends with an
-        \c HTTP-BODY-INCOMPLETE error instead of a clean EOF.
+        \c HTTP-BODY-INCOMPLETE error instead of a clean EOF.  Not set for a body of a request that the client's reset
+        or the close of the connection has ended before; a reset after it does not change who ended the body.
     */
     bool stream_data_aborted = false;
 };
@@ -314,6 +321,7 @@ struct QuicStreamingBodyData {
     size_t front_acked = 0;          //!< bytes of sent_bufs.front() already acknowledged
     uint64_t acked_total = 0;        //!< bytes of the stream acknowledged by the peer so far (never decreases)
     bool eof = false;                //!< InputStream signaled EOF
+    bool has_input_stream = false;   //!< the content comes from an InputStream, also once it has ended
     bool deferred = false;           //!< WOULDBLOCK returned, waiting for resume
     bool no_end_stream = false;      //!< Keep stream open after data exhausted (CONNECT tunnels)
     //! the limit of the staged data set with QuicSession::setStreamSendLimit(), 0 for the default
@@ -1037,6 +1045,14 @@ public:
     */
     DLLLOCAL int64_t streamAckedBytes(int64_t stream_id);
 
+    //! Returns the number of bytes of the stream's data that the peer has not acknowledged yet
+    /** Data that was handed to nghttp3 can still be unsent when flow control blocks the stream, so it is included until
+        it is acknowledged, as is a pong frame kept for a full buffer.
+
+        @return the byte count, or -1 if the stream has no staged data record or takes no more data
+    */
+    DLLLOCAL int64_t streamBufferedBytes(int64_t stream_id);
+
     //! Take the next completed stream (transfers ownership)
     DLLLOCAL std::unique_ptr<QuicStreamInfo> takeCompletedStream();
 
@@ -1347,6 +1363,17 @@ public:
     */
     DLLLOCAL bool settleStreamCreditLocked(QuicStreamInfo& stream);
 
+    //! Lets the data of a dispatched request that waits for a handler use only the window of its own stream
+    /** The window of the connection is smaller than those of its streams together: without this, the unread data of
+        requests that wait would use it, and the request that a handler reads could not get the rest of its body, so
+        that they would wait for each other.  The stream's window still limits what the session keeps for it.
+
+        @param stream_id the HTTP/3 stream ID
+
+        @return true if the connection got credit that is still to be sent
+    */
+    DLLLOCAL bool creditWaitingStream(int64_t stream_id);
+
     //! When received body data is credited
     enum class BodyCredit {
         Arrival,    //!< when it was received
@@ -1428,7 +1455,8 @@ public:
 
         Used by handler threads to incrementally read request body data.
         @param stream_id the HTTP/3 stream ID
-        @param complete [out] set to true if body_complete (END_STREAM received) or stream not found
+        @param complete [out] set to true if body_complete (END_STREAM received) or stream not found; on a server, also
+        if the client has reset the stream; the caller tests whether the connection has closed
         @param credit_due [out] if not null, set to true if credit was granted for the data taken (issue #5820): the
         caller wakes the socket's I/O thread to send it
         @return body data as BinaryNode*, or NOTHING if no data available
@@ -1444,11 +1472,17 @@ public:
     /** Called when @ref takeStreamData() reports a complete stream with no more data.
 
         @param stream_id the stream
+        @param ended_by set to who ended the body: "client", "connection" or "server", or to nullptr if this is not
+        known
+
         @return nullptr if the body ended with FIN, if the stream is an extended CONNECT tunnel, or if its read was
         canceled with @ref shutdownStreamRead(); otherwise a description of why the body ended before FIN: the peer
-        reset the stream, the stream was closed, or the reads of all streams were aborted
+        reset the stream, the stream or the connection was closed, or the reads of all streams were aborted
+
+        @note a client that asked the server to stop sending (STOP_SENDING) has not ended the body with it, as it can still
+        send it: if the server stops then, "server" is given
     */
-    DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id) const;
+    DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id, const char*& ended_by) const;
 
     //! Check if the QUIC handshake is complete
     DLLLOCAL bool isHandshakeComplete() const;
@@ -1569,6 +1603,22 @@ public:
         return rv;
     }
 
+    //! Returns true if the peer reset the stream of a request whose dispatch has not ended
+    /** Unlike the one-shot report (takePendingPeerResetReports()), the record is kept until the application releases
+        the stream (cleanupStream(), releaseStream()), and on a server also until the stream closes, so that whoever
+        starts to watch the stream later learns of the reset. A stream that the peer only stopped reading, without an
+        error, was not abandoned.
+    */
+    DLLLOCAL bool isStreamPeerReset(int64_t stream_id) const {
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        auto it = streams_.find(stream_id);
+        if (it != streams_.end() && it->second->peer_reset_reported) {
+            return true;
+        }
+        auto pit = peer_reset_streams_.find(stream_id);
+        return pit != peer_reset_streams_.end() && pit->second != NGHTTP3_H3_NO_ERROR;
+    }
+
     //! Returns and clears the IDs of the server CONNECT tunnel streams whose records were released
     /** See @ref released_server_tunnels_; drained by the H3 server poll operation, which releases its own
         registrations of the streams (qore#7802).  Protected by mtx_.
@@ -1633,8 +1683,7 @@ public:
     }
 
     //! Returns true exactly once, after the session has closed
-    /** The caller ends the datagrams (@ref endDatagrams()) and wakes the readers of stream data
-        (@ref notifyStreamData()), which get no more of it.
+    /** The caller ends the reads of the session (@ref endReads()).
 
         Lets the H3 server poll operation report a per-session close to the
         controller exactly once, so a persistent dedicated handler thread on a
@@ -1672,8 +1721,11 @@ public:
     */
     DLLLOCAL void endDatagrams();
 
-    //! Wakes the controller-backed waiters for stream data, which then test the stream and the connection again
-    DLLLOCAL void notifyStreamData();
+    //! Ends the reads of a closed connection: those of its datagrams and of the data of its streams (issue #9817)
+    /** For the threads that see that the connection has closed (@ref isClosed()); the data received before the close
+        stays readable.  Only the first call wakes the readers: a read that registers later sees the close itself
+    */
+    DLLLOCAL void endReads();
 
     //! Check if session has been marked closed via markClosed()
     DLLLOCAL bool isMarkedClosed() const { return closed_.load(std::memory_order_acquire); }
@@ -2074,6 +2126,13 @@ public:
             && !remote_enable_connect_protocol_.load(std::memory_order_acquire);
     }
 
+    //! Returns the number of request streams that have closed while their dispatch runs (server)
+    DLLLOCAL size_t getHeldStreamCount() const {
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        return std::count_if(dispatched_requests_.begin(), dispatched_requests_.end(),
+            [] (const auto& i) { return i.second; });
+    }
+
     //! Cancel a QUIC stream (send RESET_STREAM + STOP_SENDING)
     /** @param stream_id the stream to cancel
         @param app_error_code application error code (e.g. NGHTTP3_H3_REQUEST_CANCELLED)
@@ -2122,28 +2181,32 @@ public:
         Queue is dereferenced and gets no sentinel).  Passing @c nullptr for @a queue is equivalent to
         @ref unregisterDatagramQueue().
 
+        The release of a replaced Queue that no other code holds releases its values too, after the locks of the
+        session.  An exception that a destructor raises then is discarded, as for each registration that ends
+        (@ref EndedQuicReferences): it is no error of this call, and the Queue can be released later by another
+        thread.
+
         @param stream_id the HTTP/3 stream ID (anchor stream)
         @param queue the @ref Queue to populate; may be @c nullptr to unregister
-        @param xsink exception sink for push errors during backfill drain
 
         @note Any datagrams already buffered in the internal deque at registration time
         are drained into the Queue in arrival order, so no frame is lost in the switch.
 
         @since %Qore 3.0
     */
-    DLLLOCAL void registerDatagramQueue(int64_t stream_id, Queue* queue, ExceptionSink* xsink);
+    DLLLOCAL void registerDatagramQueue(int64_t stream_id, Queue* queue);
 
     //! Unregister the @ref Queue previously registered for a stream's datagrams
     /** Subsequent datagrams for @a stream_id fall back to the internal deque path (so
         synchronous @c Socket::readQuicDatagram() callers continue to work).  The
-        registered Queue is dereferenced.
+        registered Queue is dereferenced after the locks of the session; an exception that this raises is discarded,
+        as in @ref registerDatagramQueue().
 
         @param stream_id the HTTP/3 stream ID
-        @param xsink exception sink for Queue deref
 
         @since %Qore 3.0
     */
-    DLLLOCAL void unregisterDatagramQueue(int64_t stream_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterDatagramQueue(int64_t stream_id);
 
     //! Get the maximum datagram payload size for this connection (RFC 9221)
     /** Returns the maximum payload that can be sent in a single QUIC DATAGRAM frame,
@@ -2159,6 +2222,18 @@ public:
         transport parameters.
     */
     DLLLOCAL bool isDatagramSupported() const;
+
+    //! Writes the packets that wait beside the data of the streams, before the connection is closed
+    /** These are the datagrams that an earlier write left unsent, and the frames that ngtcp2 has queued, such as the
+        RESET_STREAM of a stream that was refused or canceled: a CONNECTION_CLOSE is written without them, and discards
+        them.  No new data of a stream is taken, so no code of the application runs.
+
+        Best effort: ngtcp2 writes only acknowledgements while the congestion window is full, or before the time that
+        its pacing gives after the last packets.  Datagrams of the application (RFC 9221) that wait are not written.
+
+        @param packets gets the packets, to be sent by the caller, which keeps none for later; must be empty
+    */
+    DLLLOCAL void writeQueuedFrames(QuicPacketBatch& packets);
 
     //! Write a CONNECTION_CLOSE packet for graceful shutdown
     /** @param buf output buffer (must be at least 1280 bytes for minimum QUIC packet)
@@ -2277,8 +2352,9 @@ public:
         bool is_regular_file = false;
 
         StreamInputStreamInfo() = default;
+        //! Takes a reference of its own to the stream
         StreamInputStreamInfo(InputStream* is, std::atomic<int>& unknown_count)
-            : unknown_values(is, unknown_count), input_stream(is),
+            : unknown_values(is, unknown_count), input_stream((is->ref(), is)),
               stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
               is_pollable(stream_fd >= 0) {
             if (is_pollable) {
@@ -2674,12 +2750,22 @@ private:
     //! Records a client-initiated bidirectional stream that ngtcp2 has opened; must be called with mtx_ held
     DLLLOCAL void noteBidiStreamOpenLocked(int64_t stream_id) {
         if ((stream_id & 3) == 0) {
-            open_bidi_streams_.insert(stream_id);
+            open_bidi_streams_.emplace(stream_id, false);
             if (stream_id > max_bidi_stream_id_) {
                 max_bidi_stream_id_ = stream_id;
             }
         }
     }
+
+    //! Lets the client open one more request stream (server); must be called with mtx_ held
+    DLLLOCAL void creditBidiStreamLocked();
+
+    //! Records that the dispatch of a request has returned, or that it is not dispatched (server)
+    /** Must be called with mtx_ held
+
+        @return true if the client got the credit for another stream, which the I/O thread must send
+    */
+    DLLLOCAL bool endRequestDispatchLocked(int64_t stream_id);
 
     //! Records a new request stream of a client whose application releases its streams; must be called with mtx_ held
     DLLLOCAL void noteApplicationStreamLocked(int64_t stream_id) {
@@ -3190,6 +3276,8 @@ private:
         close — no CONNECTION_CLOSE frame is sent.
     */
     std::atomic<bool> idle_closed_{false};
+    //! Set by the first call of endReads()
+    std::atomic<bool> reads_ended_{false};
     //! Keepalive grace deadline after the last stream completes; 0 = no cooldown active.
     /** Mirrors curl's `cf_ngtcp2_setup_keep_alive` policy ("disable keepalive when
         no streams pending") plus a defensive cooldown window.  When @c streams_
@@ -3269,7 +3357,10 @@ private:
         number of streams in progress.  Protected by mtx_.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
-    std::unordered_set<int64_t> open_bidi_streams_;
+    /** The value is true once the header section of the stream's request has begun: before that, the stream is known to
+        ngtcp2 alone, and no request of it is handed over.
+    */
+    std::unordered_map<int64_t, bool> open_bidi_streams_;
 
     //! The highest client-initiated bidirectional stream ID that ngtcp2 has opened, or -1; protected by mtx_
     int64_t max_bidi_stream_id_ = -1;
@@ -3324,8 +3415,10 @@ private:
         \c QUIC-STREAM-RESET exception after the stream has been erased from
         streams_ by the normal close path.  Protected by mtx_.  An entry is
         removed when the application is done with its stream (releaseStream(),
-        cleanupStream(), removeClosedStream()), so a long-lived session does
-        not keep one for every stream the peer reset.
+        cleanupStream(), removeClosedStream()); on a server, that of a reset
+        with an error stays until ngtcp2 has closed the stream as well, unless
+        this side cancels the stream (cancelStream()).  So a long-lived session
+        does not keep one for every stream the peer reset.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, uint64_t> peer_reset_streams_;
@@ -3700,6 +3793,14 @@ private:
     //! the bidirectional streams that the client may have opened so far (server); protected by mtx_
     int64_t client_bidi_stream_limit_ = QUIC_INITIAL_MAX_STREAMS_BIDI;
 
+    //! the request streams whose dispatch runs (server), with true if the stream has closed; protected by mtx_
+    /** The client may open another stream when one has closed and its handler has returned: otherwise a client that
+        resets each request at once could have any number of handlers run at the same time.  Bounded by
+        @ref QUIC_INITIAL_MAX_STREAMS_BIDI, as a stream with an entry still counts as one of the client's streams.
+        Keyed by stream ID (std::hash), as @ref open_bidi_streams_
+    */
+    std::unordered_map<int64_t, bool> dispatched_requests_;
+
     //! Per-stream handler-registered Qore Queue for async datagram delivery (RFC 9221/9297)
     /** When an entry exists for a stream_id, @ref recvDatagramCallback pushes the datagram
         payload (as a @ref BinaryNode) to this Queue instead of the internal deque.  Enables
@@ -3723,9 +3824,9 @@ private:
 
     mutable std::mutex datagram_mutex_;  //!< protects datagram_queues_, datagram_qqueues_ and datagram_queue_info_
 
-    //! Socket objects to wake when controller-backed datagram reads can make progress
+    //! I/O identity hashes of the sockets to wake when controller-backed datagram reads can make progress
     std::mutex datagram_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> datagram_waiters_;
+    std::unordered_map<std::string, size_t> datagram_waiters_;
 
     DLLLOCAL void notifyDatagramData();
     DLLLOCAL void wakeDatagramWaiters();
@@ -3816,18 +3917,19 @@ private:
     //! the time when each error of a send was logged last; protected by mtx_
     std::map<int, ngtcp2_tstamp> send_errors_logged_;
 
-    //! Socket objects to wake when stream drain notifications fire
+    //! I/O identity hashes of the sockets to wake when stream drain notifications fire
     std::mutex drain_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> drain_waiters_;
+    std::unordered_map<std::string, size_t> drain_waiters_;
 
     DLLLOCAL void wakeStreamDrainWaiters();
 
-    //! Socket objects to wake when stream data notifications fire (server headers-only and client reads; qore#9949)
+    //! I/O identity hashes of the sockets to wake when stream data notifications fire (server headers-only and client
+    //! reads; qore#9949)
     /** Signaled by h3RecvDataCallback, markStreamComplete, and peer stream resets when data arrives or
         a stream completes/resets.  Used by the controller-backed readQuicStreamDataBlock() poll operation.
     */
     std::mutex stream_data_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> stream_data_waiters_;
+    std::unordered_map<std::string, size_t> stream_data_waiters_;
     //! Fast-path flag indicating whether any socket is registered in stream_data_waiters_ (qore#9949)
     /** Updated under stream_data_waiters_mtx_ with memory_order_seq_cst so notifyStreamData() avoids
         locking stream_data_waiters_mtx_ when no waiter is registered while preventing lost wakes against
@@ -3838,20 +3940,25 @@ private:
     DLLLOCAL void wakeStreamDataWaiters();
 
 public:
+    //! Wake controller poll operations waiting for stream data
+    /** They test the stream and the connection again
+    */
+    DLLLOCAL void notifyStreamData();
+
     //! Wake controller poll operations waiting for stream drain
     DLLLOCAL void notifyStreamDrain();
 
     //! Register a controller socket operation waiting for stream drain notifications
-    DLLLOCAL void registerStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerStreamDrainWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for stream drain notifications
-    DLLLOCAL void unregisterStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterStreamDrainWaiter(const std::string& sock_hash);
 
     //! Register a controller socket operation waiting for QUIC stream data notifications
-    DLLLOCAL void registerStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerStreamDataWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for QUIC stream data notifications
-    DLLLOCAL void unregisterStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterStreamDataWaiter(const std::string& sock_hash);
 
     //! Marks every live stream as locally shut-down for read and wakes any pending @ref
     //! readQuicStreamDataBlock() callers
@@ -3890,10 +3997,10 @@ public:
     DLLLOCAL void shutdownStreamRead(int64_t stream_id);
 
     //! Register a controller socket operation waiting for QUIC datagram notifications
-    DLLLOCAL void registerDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerDatagramWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for QUIC datagram notifications
-    DLLLOCAL void unregisterDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterDatagramWaiter(const std::string& sock_hash);
 };
 
 #ifdef DEBUG
@@ -3959,6 +4066,10 @@ DLLLOCAL void qore_quic_test_hold_client_settings(bool hold);
 //! Debug-only: server connections closed from now on send nothing to their peer: no HTTP/3 GOAWAY and no
 //! CONNECTION_CLOSE, as for a server process that is killed (qore#6930)
 DLLLOCAL void qore_quic_test_silent_server_close(bool silent);
+
+//! Debug builds: SocketQuicServerPollOperation::processTimersAndSendAll() does nothing while this is set, so that a
+//! test can close the connections before what waits is sent (see QuicSession::writeQueuedFrames())
+DLLLOCAL void qore_quic_test_hold_server_output(bool hold);
 
 //! Debug-only: the active_connection_id_limit transport parameter of the server connections created from now on
 /** A server connection holds at most this number of the client's connection IDs, so the client provides it fewer

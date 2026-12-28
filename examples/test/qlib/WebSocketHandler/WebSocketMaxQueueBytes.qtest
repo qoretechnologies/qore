@@ -215,6 +215,7 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
         addTestCase("a control frame in the queue counts with its own size", \testControlFrame());
         addTestCase("0 = no limit: a client that reads late gets every message", \testNoLimit());
         addTestCase("a client that reads late, below the limit, gets every message", \testBelowLimit());
+        addTestCase("the data that waits for a client is counted on HTTP/1.1", \testCountHttp1());
         addTestCase("a slow client that stays below the limit is kept, however much it gets in total",
             \testSlowClient());
         foreach string protocol in (("http2", "http3")) {
@@ -424,6 +425,31 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
         assertEq(count, ok, "every message arrives whole and in order");
     }
 
+    testCountHttp1() {
+        QueueWsHandler h();
+        HttpServer server = startServer(h);
+        on_exit server.stop();
+        Socket client = connectSocket(server);
+        on_exit client.close();
+        QueueWsConnection conn = waitReady(h, client);
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits");
+        # more than the socket buffers hold, so that messages stay queued
+        int count = 200;
+        assertNothing(conn.sendUntilError(sub () { conn.send(message(conn.sent)); }, count));
+        # the queue gets no more frames, but the I/O thread can still take some
+        int most = conn.op.getSendQueueBytes();
+        int waiting = conn.getOutboundQueueBytes();
+        int least = conn.op.getSendQueueBytes();
+        assertGt(0, least, "messages wait");
+        assertTrue(least <= waiting && waiting <= most,
+            sprintf("the queue is counted: %d, between %d and %d", waiting, least, most));
+        for (int i = 0; i < count; ++i) {
+            readMessage(client);
+        }
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits once the client has read everything");
+        assertFalse(conn.stop_flag, "the connection is open");
+    }
+
     testSlowClient() {
         QueueWsHandler h(Limit);
         HttpServer server = startServer(h);
@@ -454,6 +480,7 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
             }
             assertEq(("wait", "wait", "wait"), ctx.calls, sprintf("limit %d: each send waits for the stream", limit));
             assertNothing(conn.dropped_at, sprintf("limit %d: the client is not dropped", limit));
+            assertEq(0, conn.getOutboundQueueBytes(), "a transport that does not count its data");
         }
         # control: the limit of the number of messages does not wait
         FullStreamContext ctx(protocol);

@@ -608,7 +608,8 @@ public namespace DebugProgramControl {
             <tt>S[HH[:MM[:SS]]]</tt>, where \c S is \c + or \c -, such as \c "+01:00", as for the \c -z option of
             \c qore
 
-            @throw TIME-ZONE-ERROR the UTC offset is not valid
+            @throw TIME-ZONE-ERROR the UTC offset does not have this format
+            @throw TZINFO-ERROR the UTC offset is a day or more
 
             Requires the @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain of the calling code, as
             it changes the given program (see @ref sandbox_program_capability)

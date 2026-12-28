@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.5";
+    version = "3.6";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,10 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_6 AsyncSocketIo 3.6
+    - added @ref AsyncSocketIo::AbstractStreamContext::getBufferedBytes() "AbstractStreamContext::getBufferedBytes()",
+      the number of bytes of a stream that wait for the peer
 
     @subsection asyncsocketio_3_5 AsyncSocketIo 3.5
     - added @ref AsyncSocketIo::AbstractStreamContext::endSendWaits() "AbstractStreamContext::endSendWaits()": the end

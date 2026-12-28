@@ -7659,6 +7659,19 @@ public:
         }
     }
 
+    //! Releases the values of the static variables and the key-value data of a class whose parse is rolled back
+    /** The variables stay until parseRollback() and derefClass() are called.
+
+        @param ns_vars true if the entry of the class that the rollback took out of its list holds a reference to the
+        values
+        @param xsink for the exceptions that the release of the values raises
+    */
+    DLLLOCAL void parseRollbackValues(bool ns_vars, ExceptionSink* xsink) {
+        if (has_new_user_changes || (ns_vars && var_refs.reference_count() == 1)) {
+            releaseVarValues(xsink);
+        }
+    }
+
     //! Records whether the source Program that releases the class is that of a user module (qore#9252)
     /** @param pgm the Program; the caller holds dataLock()
     */
@@ -7814,6 +7827,18 @@ public:
     //! a part in the destruction of an object (see execBaseClassDestructor())
     DLLLOCAL bool hasDestructorPart() const {
         return destructor || (sys && defaultDestructorReleasesPrivateData());
+    }
+
+    //! Returns true if the destructor of the class is Qore code: the class has a user (Qore) destructor
+    /** Used at the hard cap of a runaway exception release (QoreDestructorCancelHelper): a Qore destructor could
+        raise again and keep the release from ending, so it is left out there.  A builtin destructor is run at the
+        hard cap, so that it cannot keep a lock or a resource for good; the few builtin destructors that call a Qore
+        method (AbstractThreadResource's cleanup(), AbstractConnectionPool's destroyResource(),
+        SqlMutationDeclaration's popMutationDeclaration()) skip only that call at the hard cap
+        (qore_exception_release_at_hard_cap()), doing their C++ work either way, so they need not be named here.
+    */
+    DLLLOCAL bool destructorIsQoreCode() const {
+        return destructor && destructor->isUser();
     }
 
     //! Returns true if sandboxed code declared the class (qore#6843)

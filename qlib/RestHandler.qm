@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.18";
+    version = "1.21";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -66,8 +66,10 @@ module RestHandler {
     - @ref RestHandler::RestHandler "RestHandler": this class can be used to plug in to the %Qore
       @ref httpserverintro "HttpServer" to expose REST services
 
-    See example file <tt>restserver.qr</tt> in the examples directory for an example of using this module to
-    implement REST services.
+    Example programs:
+    - <tt>examples/restserver.qr</tt>: a REST API that manages the files of a directory
+    - <tt>examples/openapi-server.qr</tt>: a REST API whose requests and responses are checked against its OpenAPI 3
+      description, with a client that uses the same description
 
     @section restserialization Data Serialization Support
 
@@ -191,45 +193,79 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
     }
 
     hash<auto> putChown(hash<auto> cx, *hash<auto> ah) {
-        if (!exists cx.body.user && !exists cx.body.group)
-            return RestHandler::make400("missing 'user' and/or 'group' parameters for chown(%y)", h.path);
-        int rc = chown(h.path, cx.body.user, cx.body.group);
-        return rc ? RestHandler::make400("ERROR chown(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
+        try {
+            int user = numberArg(cx.body, "user", 0xfffffffe);
+            int group = numberArg(cx.body, "group", 0xfffffffe);
+            if (user < 0 && group < 0) {
+                return RestHandler::make400("missing 'user' and/or 'group' parameters for chown(%y)", h.path);
+            }
+            int rc = chown(h.path, user, group);
+            return rc ? RestHandler::make400("ERROR chown(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
+        } catch (hash<ExceptionInfo> ex) {
+            return RestHandler::make400("chown (%y): %s: %s", h.path, ex.err, ex.desc);
+        }
     }
 
     hash<auto> putChmod(hash<auto> cx, *hash<auto> ah) {
-        if (!exists cx.body.mode)
-            return RestHandler::make400("missing 'mode' parameter for chmod(%y)", h.path);
-        int rc = chmod(h.path, cx.body.mode);
-        return rc ? RestHandler::make400("ERROR chmod(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
+        try {
+            int mode = numberArg(cx.body, "mode", 07777);
+            if (mode < 0) {
+                return RestHandler::make400("missing 'mode' parameter for chmod(%y)", h.path);
+            }
+            int rc = chmod(h.path, mode);
+            return rc ? RestHandler::make400("ERROR chmod(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
+        } catch (hash<ExceptionInfo> ex) {
+            return RestHandler::make400("chmod (%y): %s: %s", h.path, ex.err, ex.desc);
+        }
     }
 
     hash<auto> putRename(hash<auto> cx, *hash<auto> ah) {
         if (!exists cx.body.newPath)
             return RestHandler::make400("missing 'newPath' parameter for rename(%y)", h.path);
+        # the new name is a name in the same directory: a path could lead anywhere in the file system
+        string name = cx.body.newPath;
+        if (name == "" || name == "." || name == ".." || name =~ /[\/\0]/) {
+            return RestHandler::make400("%y is not the name of a file", name);
+        }
         try {
-            rename(h.path, cx.body.newPath);
+            rename(h.path, dirname(h.path) + "/" + name);
         } catch (hash<ExceptionInfo> ex) {
             return RestHandler::make400("rename (%y): %s: %s", h.path, ex.err, ex.desc);
         }
         return RestHandler::makeResponse(200, "OK");
+    }
+
+    # returns a number of the request, or -1 if it is not given; anything but a whole number from 0 to the maximum is
+    # refused, as a name would be converted to 0; a query argument is text, and has no leading zero
+    private static int numberArg(auto body, string key, int max) {
+        if (body.typeCode() != NT_HASH || !body.hasKey(key)) {
+            return -1;
+        }
+        auto value = body{key};
+        if (value.typeCode() == NT_STRING && value =~ /^(0|[1-9][0-9]{0,9})\z/) {
+            value = value.toInt();
+        }
+        if (value.typeCode() != NT_INT || value < 0 || value > max) {
+            throw "NUMBER-ERROR", sprintf("%y must be a whole number from 0 to %d", key, max);
+        }
+        return value;
     }
 }
     @endcode
 
     Assuming this object corresponds to URL path /files/info.txt, the following requests are supported:
     - <tt>&quot;GET /files/info.txt HTTP/1.1&quot;</tt>: calls the get() method above (no action)
-    - <tt>&quot;PUT /files/info.txt/chown;user=username HTTP/1.1&quot;</tt>: calls the putChown() method above (such
+    - <tt>&quot;PUT /files/info.txt/chown?user=1000 HTTP/1.1&quot;</tt>: calls the putChown() method above (such
       arguments could also be passed in the message body; see @ref restargs for more information)
-    - <tt>&quot;PUT /files/info.txt/chmod;mode=420 HTTP/1.1&quot;</tt>: calls the putChmod() method above (note that
+    - <tt>&quot;PUT /files/info.txt/chmod?mode=420 HTTP/1.1&quot;</tt>: calls the putChmod() method above (note that
       420 = 0644)
-    - <tt>&quot;PUT /files/info.txt/rename;newPath=/tmp/old.txt HTTP/1.1&quot;</tt>: calls the putRename() method
+    - <tt>&quot;PUT /files/info.txt/rename?newPath=old.txt HTTP/1.1&quot;</tt>: calls the putRename() method
       above
-    - <tt>&quot;PUT /files/info.txt?action=chown;user=username HTTP/1.1&quot;</tt>: calls the putChown() method above
+    - <tt>&quot;PUT /files/info.txt?action=chown;user=1000 HTTP/1.1&quot;</tt>: calls the putChown() method above
       (such arguments could also be passed in the message body; see @ref restargs for more information)
     - <tt>&quot;PUT /files/info.txt?action=chmod;mode=420 HTTP/1.1&quot;</tt>: calls the putChmod() method above
       (note that 420 = 0644)
-    - <tt>&quot;PUT /files/info.txt?action=rename;newPath=/tmp/old.txt HTTP/1.1&quot;</tt>: calls the putRename()
+    - <tt>&quot;PUT /files/info.txt?action=rename;newPath=old.txt HTTP/1.1&quot;</tt>: calls the putRename()
       method above
 
     @section rest_context_argument REST Handler Context Argument
@@ -399,7 +435,7 @@ class WorkflowOrderInstanceRestClass inherits AbstractRestClass {
 
     <b>Request With URI Argument</b>
     @verbatim
-PUT /files/info.txt/chmod;mode=420 HTTP/1.1
+PUT /files/info.txt/chmod?mode=420 HTTP/1.1
 Accept: application/x-yaml
 User-Agent: Qore-RestClient/1.0
 Accept-Encoding: deflate,gzip,bzip2
@@ -487,6 +523,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_21 RestHandler v1.21
+    - a REST method that does not catch the \c HTTP-BODY-INCOMPLETE error of an HTTP/3 request body that ended early is
+      answered with status \c 400 if the client or the connection ended it, and with \c 503 if the server stopped
+      reading it, instead of \c 500
+      (<a href="https://github.com/qoretechnologies/qore/issues/9817">issue 9817</a>)
 
     @section rh_1_18 RestHandler v1.18
     - @ref RestHandler::RestStreamRequest::constructor() now checks the return values of \c setSendTimeout() and
@@ -2477,6 +2519,20 @@ public namespace RestHandler {
                         rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(413,
                             sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
                         break;
+                    # the client or the connection ended the body before its end; no error of the client if the server
+                    # stops reading it (qore#9817); without this information, as any other error (a method can raise
+                    # this error itself, with any argument)
+                    case "HTTP-BODY-INCOMPLETE":
+                        *int code;
+                        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ended_by")
+                                && ex.arg.ended_by.typeCode() == NT_STRING) {
+                            code = {"client": 400, "connection": 400, "server": 503}{ex.arg.ended_by};
+                        }
+                        if (code) {
+                            rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(code,
+                                sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
+                            break;
+                        }
                     default:
                         # the location of the exception in the server's code and its call stack are given to the
                         # client only with debugging enabled (qore#6780)

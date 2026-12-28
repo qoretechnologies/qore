@@ -14,7 +14,8 @@
       @ref Qore::Linenoise::set_callback() "set_callback()" receives the text of the line up to the cursor, and each
       string that it returns replaces the word before the cursor, which starts after the last space or other break
       character, such as \c "(", \c "=" or \c ":"; it received the whole line, and each string that it returned
-      replaced the whole line (see @ref qore_3_0_0_compatibility "Changes That Can Affect Backwards-Compatibility")
+      replaced the whole line (see
+      @ref porting_3_0_linenoise_completion "The linenoise Completion Callback Completes the Word at the Cursor")
     - the completion callback receives its input as a UTF-8 string, a change of the callback while a completion is
       running is safe, and the handling of exceptions raised by the callback is improved
     - added @ref Qore::Linenoise::rows() "rows()", which gives the height of the terminal

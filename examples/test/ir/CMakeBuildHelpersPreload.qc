@@ -161,7 +161,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
 
         # a comment in the consumer: one stale component, compiled on the standalone path
         string member = snippets_dir + "/handler.qc";
-        write(member, read(member) + "# documentation-only correction\n");
+        write(member, read(member) + "/* documentation-only correction */\n");
         string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(-1, edited.find("cross-resolution failed"),
             "the stale component is preloaded with the owner of every constant its siblings "
@@ -230,7 +230,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         # Simulate a consumer compiled before typedef dependency attribution: its existing alias use
         # still has to work even though that old depfile omitted the provider.
         write(depfile, old_depfile);
-        write(consumer, read(consumer) + "# rebuild with a legacy depfile\n");
+        write(consumer, read(consumer) + "/* rebuild with a legacy depfile */\n");
         string legacy = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", build_dir));
         assertEq(-1, legacy.find("Error"), "an existing use with an old depfile also compiles: " + legacy);
         assertEq(1, occurrences(legacy, "qcc: script-context .qo"),
@@ -367,7 +367,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         # consumer in the same pass, preloading the registry and the engine
         foreach string name in (("engine", "store")) {
             string member = snippets_dir + "/" + name + ".qc";
-            write(member, read(member) + "# documentation-only correction\n");
+            write(member, read(member) + "/* documentation-only correction */\n");
         }
         string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(-1, edited.find("parse commit failed"),
@@ -391,7 +391,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
 
         # the consumer alone, now that the engine's object is the standalone one
         string member = snippets_dir + "/store.qc";
-        write(member, read(member) + "# a second correction\n");
+        write(member, read(member) + "/* a second correction */\n");
         string again = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(-1, again.find("parse commit failed"),
             variant + ": a later standalone compile still preloads what the engine calls: " + again);
@@ -533,7 +533,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
 
         foreach string name in (("action", "report")) {
             string member = snippets_dir + "/" + name + ".qc";
-            write(member, read(member) + "# documentation-only correction\n");
+            write(member, read(member) + "/* documentation-only correction */\n");
         }
         string edited = runBuild(tmp.path, build);
         assertEq(1, occurrences(edited, "compiling 2 of 5 sources in one shared parse"),

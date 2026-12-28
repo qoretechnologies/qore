@@ -2472,7 +2472,25 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     the whole object registered); a registration of a value that holds a reference to any other storage (a global,
     thread-local or static class variable), which cannot be registered, is refused with
     \c SANDBOX-REGISTRATION-ERROR.  A weak list or hash reference is not followed: what it designates is not part of
-    the registered value; a weak list or hash reference that
+    the registered value.  A registration of code that no sandbox governs, and a later change of a registered value by
+    such code, is refused with \c SANDBOX-REGISTRATION-ERROR if the value holds a weak reference to a list or a hash
+    that the value does not also hold through a strong reference:
+    - it is not enough that another registered value holds the list or hash: register both in one value (a list of the
+      two objects, for example), before either is registered on its own; a value registered later that holds the object
+      with the weak reference must hold the list or hash too;
+    - a change of a member can store a weak reference to a list or a hash that another member of the object holds, but
+      not to one in the member itself, as the change stores a copy of it: make such a weak reference before the
+      registration; a change made through a weak reference to a list or a hash (\c :=) can store only one to what that
+      list or hash holds itself after the change: write the member instead;
+    - a weak reference that the value held before a change stays accepted, but an assignment to a member cannot replace
+      the list or hash that a weak reference of the member designates;
+    - a weak reference to a list or a hash that code that a sandbox governs made, or that was made from such a weak
+      reference itself (not from an element of the list or hash that it designates), is refused also if the value holds
+      the list or hash; it counts for whom the assignment runs, so that one that a function of the host makes for its
+      sandboxed caller is refused as well.  Assign the list or hash itself (\c =) before the registration, or make the
+      weak reference in code that no sandbox governs.
+
+    The rule is checked for the value that is registered or assigned.  A weak list or hash reference that
     code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
     reach it, gives the code that reads it a path to change the target container in place, which no check of the
     registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
@@ -2514,7 +2532,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     designates (at any depth), is stored as a copy of it (with a copy of each container on the path to it), so that no
     weak reference made outside the graph reaches what the graph holds.  Code that stores a value in a registered
     object with the C++ API (qore_registered_object_mark_store()) must copy such a container itself.  This mark also
-    stays when the container leaves the graph.  The lists and hashes that a registration or a publication reaches
+    stays when the container leaves the graph, and does not make a registration that holds only a weak reference to the
+    container accepted.  The lists and hashes that a registration or a publication reaches
     carry a mark of their own, and code that a sandbox governs cannot change one through a weak reference, also one
     that it took before the registration or that designates a copy that it holds of such a container (qore#6948).  The
     marks are never cleared
@@ -4943,7 +4962,7 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     A path is given as the bytes that the operating system gets for it: where a path string in another
     encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
-    characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
+    characters are shown as the escaped bytes that name the file (<tt>caf\\xe9</tt>), as the name of a
     file of the host in another encoding is.  A string that is not a path (a class name, a source label) in another
     encoding is converted to the default encoding.
 
@@ -5048,7 +5067,8 @@ string text = ReadOnlyFile::readTextFile(path);  # raises FILE-OPEN2-ERROR
     @ref Qore::TimeZone::constructor() "TimeZone::constructor()",
     @ref Qore::TimeZone::setRegion() "TimeZone::setRegion()",
     @ref Qore::Program::setTimeZoneRegion() "Program::setTimeZoneRegion()", the
-    @ref set-time-zone "%set-time-zone" parse directive and to deserialized dates.
+    @ref set-time-zone "%set-time-zone" parse directive and to deserialized dates.  \c "UTC", \c "Etc/UTC" and
+    \c "GMT" can also be used if their files do not exist (see @ref time_zones_without_files).
 
     @note The zoneinfo directory and its subdirectories must not be writable by code that is not trusted: a file or
     a hard link put there would be read as a region.
@@ -6156,6 +6176,21 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     <tt>arg = {"max_stack_size": </tt><em>bytes</em><tt>}</tt>), at the next stack check, which is
     made at every function and method call in all execution modes.  The thread's own stack limit still applies: the
     sandbox limit can only make it tighter.  After the call, the thread has its whole stack again.
+
+    @note An @ref on_exit_stack "on_exit, on_success or on_error handler" that runs because the limit was exceeded can
+    use 20 KB, so that it can release what the sandboxed code holds: beyond the limit that was exceeded, that of the
+    innermost call or the thread's own, once for all handlers nested in it, and never beyond the limit of another call.
+    It has only the stack that is left there, and can fail before it has released anything:
+    - with nested sandboxes, if less than 20 KB lies between two of the limits or the limit of an outer call was
+      exceeded
+    - in code that a sandbox calls back while the thread is in another one
+    - if a sandbox's limit is exceeded in a trusted build (see
+      @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") or in code that a
+      module's \c init closure calls
+    - in the destructor of an object whose deletion was postponed, as it is part of a long chain of objects, if a
+      sandbox's limit was exceeded
+    .
+    Give sandboxed code that takes locks a limit well below those of the sandboxes that it is called from.
 
     @code{.py}
 SandboxManager sm();

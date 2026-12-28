@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.44
-%requires(reexport) RestClientIo >= 1.28
+%requires(reexport) RestClient >= 2.46
+%requires(reexport) RestClientIo >= 1.29
 %requires(reexport) ConnectionProvider >= 3.19
 
 %requires json
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.12";
+    version = "2.13";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,18 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_13 SalesforceRestClient v2.13
+    - the clients get a new token also when the server reports an expired token with HTTP status code 403, and
+      send the request again once; any other answer with status code 403 is raised as before (see
+      @ref SalesforceRestClient::SalesforceRestClientBase::isAuthTokenError() "isAuthTokenError()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
+    - the login of a synchronous client ends with an error if the server does not accept the new token for the
+      request for the API versions; it got new tokens without end
+      (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
+    - requests of @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo" that are rejected at the
+      same time share one new token
+      (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
 
     @subsection salesforcerestclientv2_12 SalesforceRestClient v2.12
     - \c bulkJobAddBatch() replaces default headers with request headers regardless of letter case
@@ -341,6 +353,9 @@ rc.bulkJobClose(h.id);
 
 #! the SalesforceRestClient namespace contains all the objects in the SalesforceRestClient module
 public namespace SalesforceRestClient {
+#! The unique hash of the client that sets the API with a token that was just issued to it in the current thread, if any
+thread_local *string salesforce_login_client;
+
 #! Checks a URL that an OAuth2 login response gives
 /** The URL must have the \c https scheme (or \c http, if the token URL has it), a host name or an IPv4 address, and
     optionally a port and a plain path; it has no user information, query or fragment
@@ -534,21 +549,56 @@ public class SalesforceRestClientBase {
         };
     }
 
-    #! Returns @ref True if the response was related to an authorization token error
-    /** @return @ref True if the response was related to an authorization token error
+    #! Returns @ref True if the response reports a token that has expired or is not valid
+    /** These answers mean that a new token is needed:
+        - any answer with HTTP status code 401
+        - status code 403 with the text \c "Bad_OAuth_Token"
+        - status code 403 with the \c error_description \c "token validity expired" in a JSON or XML object
+
+        Any other answer with status code 403 means that the user has no right for the request, that a limit was reached
+        or that the request had no token; a new token does not change it.
+
+        @param status_code the HTTP status code of the response
+        @param headers the headers of the response
+        @param body_deserialized if @ref True, \a body is the deserialized body, otherwise it is the body as received
+        @param body_content_type the content type of the body
+        @param body the body of the response
+
+        @return @ref True if the response reports a token that has expired or is not valid
     */
-    bool isAuthTokenError(int status_code, hash<auto> headers, bool body_deserialized, *string body_content_type,
+    bool isAuthTokenError(int status_code, hash<auto> headers, *bool body_deserialized, *string body_content_type,
             auto body) {
+        if (status_code == 401) {
+            return True;
+        }
         if (status_code != 403) {
             return False;
         }
-        if (body == "Bad_OAuth_Token") {
-            return True;
+        # a body that cannot be read does not report an expired token, and must not hide the response
+        try {
+            if (body.typeCode() == NT_BINARY) {
+                body = body.toString();
+            }
+            if (body.typeCode() == NT_STRING) {
+                body = trim(body);
+                if (body == "Bad_OAuth_Token") {
+                    return True;
+                }
+                if (body !~ /^\{/) {
+                    return body =~ /<error_description>\s*token validity expired\s*<\/error_description>/;
+                }
+                body = parse_json(body, json_peer_parse_options());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
         }
-        if (!body_deserialized) {
-            return body =~ /token validity expired/;
+        if (body.typeCode() != NT_HASH) {
+            return False;
         }
-        return body.error_description == "token validity expired";
+        if (body.OAuth.typeCode() == NT_HASH) {
+            body = body.OAuth;
+        }
+        return body.error_description === "token validity expired";
     }
 
     #! returns a date string for use with Salesforce.com Bulk REST API requests
@@ -1499,16 +1549,30 @@ sfrest.logout();
         };
     }
 
+    #! Returns @ref True if the response reports a token that has expired or is not valid
+    /** @see @ref SalesforceRestClientBase::isAuthTokenError()
+
+        @since %SalesforceRestClient 2.13
+    */
+    bool isAuthTokenError(int status_code, hash<auto> headers, *bool body_deserialized, *string body_content_type,
+            auto body) {
+        return SalesforceRestClientBase::isAuthTokenError(status_code, headers, body_deserialized, body_content_type,
+            body) || RestClient::isAuthTokenError(status_code, headers, body_deserialized, body_content_type, body);
+    }
+
     #! Checks the API and sets the final URL
-    /** @since %SalesforceRestClient 2.0
+    /** If the request for the API versions is rejected, no new token is acquired for a token that was just issued
+
+        @since %SalesforceRestClient 2.0
     */
     private setApi() {
         setHeaders();
         if (!api_hash) {
             # set the URL to the Salesforce.com URL for REST API calls; see setVerifyApi()
             setServerGivenURL(instance_url);
+            bool no_auth_retry = salesforce_login_client === get_object_unique_hash(self);
             processApis(RestClient::doRequestIntern("GET", "services/data", NOTHING, NOTHING, NOTHING,
-                {"Accept": MimeTypeJson}).body);
+                {"Accept": MimeTypeJson}, NOTHING, NOTHING, NOTHING, no_auth_retry).body);
         }
         setVerifyApi();
     }
@@ -1530,6 +1594,10 @@ sfrest.logout();
                 mask_diagnostic_url(h.id.toString()));
         }
 
+        # a token that was just issued is not replaced if it is rejected: the login would never end
+        *string outer = salesforce_login_client;
+        on_exit salesforce_login_client = outer;
+        salesforce_login_client = get_object_unique_hash(self);
         setApi();
     }
 
@@ -2030,6 +2098,12 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
 
         #! Protects @ref api_client during lazy resolution
         Mutex api_lock();
+
+        #! Serializes the renewal of rejected tokens
+        Mutex renew_lock();
+
+        #! The authorization header with the token that the current token replaced; protected by the config lock
+        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -2115,6 +2189,75 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
     setSerialization(string data = "auto") {
         RestClientIo::setSerialization(data);
         setHeaders();
+    }
+
+    #! Returns @ref True if the response reports a token that has expired or is not valid
+    /** @param resp the raw response
+
+        @return @ref True if the response reports a token that has expired or is not valid
+
+        @see @ref SalesforceRestClientBase::isAuthTokenError()
+
+        @since %SalesforceRestClient 2.13
+    */
+    bool isTokenErrorResponse(hash<auto> resp) {
+        return isAuthTokenError(resp.status_code, resp.headers ?? {}, False, resp.headers."content-type", resp.body);
+    }
+
+    #! Returns @ref True if a rejected request can be sent again with another token
+    /** This is also the case if another request got a new token after this one was sent
+
+        @param resp the raw response
+        @param hdr the prepared headers of the rejected request, with lowercase names
+
+        @since %SalesforceRestClient 2.13
+    */
+    private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+        return isTokenErrorResponse(resp) && (canRetryAuth() || (oauth2_auto_refresh && isTokenReplaced(hdr)));
+    }
+
+    #! Sets a token for authentication
+    /** @param token_type the token type (e.g., "Bearer")
+        @param token the access token
+        @param new_refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @since %SalesforceRestClient 2.13
+    */
+    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        string name = getAuthHeaderName();
+        {
+            AutoWriteLock al(config_lock);
+            if (headers{name}.val()) {
+                replaced_auth = headers{name};
+            }
+        }
+        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
+    }
+
+    #! Gets a new token for a rejected request, unless another request got one after this one was sent
+    /** Requests that are rejected at the same time share one new token
+
+        @param hdr the prepared headers of the rejected request, with lowercase names
+
+        @since %SalesforceRestClient 2.13
+    */
+    private refreshTokenForRequest(*hash<auto> hdr) {
+        AutoLock al(renew_lock);
+        # another request can have got a new token while this one waited for the lock
+        if (!isTokenReplaced(hdr) && canRetryAuth()) {
+            getNewTokenIntern();
+        }
+    }
+
+    #! Returns @ref True if the given headers were sent with the token that the client's current token replaced
+    /** A header that the caller set for its request is not a token of the client: another value alone does not tell that
+        the client got a new token
+    */
+    private bool isTokenReplaced(*hash<auto> hdr) {
+        string name = getAuthHeaderName();
+        AutoReadLock al(config_lock);
+        return replaced_auth && hdr{name} === replaced_auth && headers{name}.val() && headers{name} != replaced_auth;
     }
 
     #! Captures the Salesforce org identity from an OAuth2 token response

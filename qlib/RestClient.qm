@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.45";
+    version = "2.46";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -347,6 +347,30 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     origin; a client certificate set with \c setCertificate() is not given to it, so that a token server that
     requires it refuses the request (give it as an option to use it there).
 
+    @section restclient_refused_redirects Redirects Whose Target Refuses the Authentication
+
+    A client that gets a new token, or answers an authentication challenge, after a refused request sends the request
+    again.  A redirect with status 303, or with status 301 or 302 for \c POST, is already the answer to the original
+    request, and its target is requested with \c GET.  When this target refuses the authentication, the original
+    request is not sent again, with the synchronous, non-blocking and signed requests of all REST clients:
+    - after a 303 redirect to the origin of the original request, the client gets a new token or answers the
+      challenge and requests the target again with \c GET
+    - after a 301 or 302 redirect of a \c POST request to this origin, the client gets a new token for its next
+      request and raises the error of the target, as it is not certain that the server carried out the request
+    - after a redirect to another origin, the client raises the error of the target without a token request
+
+    A non-blocking request of @ref RestClient::RestClient "RestClient" and a request with a limit for the size of its
+    response raise the error of a 303 target too if its URL has a character that must be percent-encoded, such as
+    \c "[".
+
+    A new token can come with a URL of another origin for the client.  The target of a 303 redirect is then not requested
+    again either.
+
+    The description of an error then says with which status the original request was answered and to which host it was
+    redirected.  A client that returns error responses (\c error_passthru) returns the response of the target instead;
+    the redirects followed are in the request information.  Requests that are repeated by a redirect (status 307 and
+    308, and 301 and 302 for other methods than \c POST), and \c GET and \c HEAD requests, are sent again as before.
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -369,6 +393,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_46 RestClient v2.46
+    - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
+      again when the target of the redirect refuses the authentication (see @ref restclient_refused_redirects;
+      <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - a non-blocking token request leaves the path of the client's URL as it was: the next request was sent to a path
+      below that of the token URL
+      (<a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
 
     @section restclientv2_45 RestClient v2.45
     - added the \a redirect_args argument of
@@ -3806,6 +3838,106 @@ public hashdecl RestRequestContext {
         @since RestClient 2.39
     */
     *bool content_encoding_given;
+}
+
+#! What a client does with a request that was answered with a redirect whose target refuses the authentication
+/** Returned by @ref RestClient::RedirectedRequest::getRefused() "RedirectedRequest::getRefused()"; see
+    @ref restclient_refused_redirects
+
+    @since RestClient 2.46
+*/
+public hashdecl RefusedRedirectInfo {
+    #! The URL of the target of the last redirect
+    string url;
+    #! The request target of the last redirect: its path and query
+    string path;
+    #! @ref True if the target has the origin of the original request, so that it can get the client's credentials
+    bool same_origin;
+    #! @ref True if the client requests the target again with \c GET and its new authentication
+    bool repeat;
+    #! The text that is added to the error of the target
+    /** The method of the original request, the status of the redirect that answered it and the host of the target; no
+        path, query or credentials
+    */
+    string note;
+}
+
+#! Decides how a client repeats a request that was redirected and then refused by the target of the redirect
+/** Used by all REST clients and all their request APIs; see @ref restclient_refused_redirects
+
+    @since RestClient 2.46
+*/
+public class RedirectedRequest {
+    #! Returns information about a redirect that already answered the original request, if there is one
+    /** A redirect with status 303, or with status 301 or 302 for \c POST, is the answer to the original request: its
+        target is requested with \c GET.
+
+        @param method the method of the original request
+        @param redirects the redirects followed (list of @ref Qore::HttpRedirectInfo "HttpRedirectInfo")
+
+        @return @ref nothing if the client can repeat the original request, as no redirect changed its method
+    */
+    static *hash<RefusedRedirectInfo> getRefused(string method, *softlist<auto> redirects) {
+        string m = method.upr();
+        if (!redirects || m == "GET" || m == "HEAD") {
+            return;
+        }
+        *int status;
+        # with 301 and 302 it is not certain that the server carried out the request: the target is not requested again
+        bool certain = True;
+        foreach hash<auto> hop in (redirects) {
+            if (hop.status_code == 303) {
+                status = status ?? 303;
+                break;
+            }
+            if (m == "POST" && (hop.status_code == 301 || hop.status_code == 302)) {
+                status = hop.status_code;
+                certain = False;
+                break;
+            }
+        }
+        if (!status) {
+            return;
+        }
+        string target = redirects.last().target_url;
+        bool same_origin = HttpRedirectFollower::isSameOrigin(redirects[0].request_url, target);
+        hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(target);
+        # the target is an absolute URL without a fragment
+        string path = target;
+        path =~ s/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/?#]*//;
+        if (path !~ /^\//) {
+            path = "/" + path;
+        }
+        return <RefusedRedirectInfo>{
+            "url": target,
+            "path": path,
+            "same_origin": same_origin,
+            "repeat": same_origin && certain,
+            "note": sprintf("the %s request was already answered with status %d and a redirect to %s; it is not "
+                "sent again", m, status, HttpRedirectFollower::isUnixSocket(origin) ? "a UNIX domain socket"
+                    : (origin.host =~ /:/ ? "[" + origin.host + "]" : origin.host)),
+        };
+    }
+
+    #! Returns @ref True if a request target can be sent without any further percent-encoding
+    /** @param target the request target
+    */
+    static bool isEncodedTarget(string target) {
+        # HTTPClient refuses "[" and "]" in a target that is already percent-encoded
+        return HttpClientIo::encode_http_request_target(target, False, "[]") == target;
+    }
+
+    #! Returns the headers without those that describe a request body
+    static hash<auto> removeBodyHeaders(*hash<auto> hdr) {
+        hash<auto> rv = {} + hdr;
+        rv -= (map $1, keys rv, $1 =~ /^(content-|transfer-encoding$)/i);
+        return rv;
+    }
+
+    #! Returns an error description with the note about the redirect
+    static string addNote(*string desc, hash<RefusedRedirectInfo> refused) {
+        return desc.val() ? sprintf("%s (%s)", desc, refused.note) : refused.note;
+    }
 }
 
 #! Composes an API endpoint or accepts an explicit origin-absolute target
@@ -10680,6 +10812,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_exit if (username) {
             setUserPassword(username, self.password ?? "");
         }
+        # the request that is started has its own copy of the URL: the connection path of the client is restored for its
+        # next requests, with thread cancellation deferred (see oauth2AuthIntern())
+        bool restore_path = False;
+        *string connection_path = getConnectionPath();
+        on_exit if (restore_path) {
+            defer_thread_cancel(sub () { restoreConnectionPath(connection_path); });
+        }
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
         string token_url = path;
@@ -10695,6 +10834,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } else if (path =~ /^https?:\/\//i) {
             token_client = getOtherOriginTokenClient(getURL(), path);
             if (!token_client) {
+                restore_path = True;
                 setURL(path);
             }
             path = "";
@@ -12237,6 +12377,54 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return response;
     }
 
+    #! Returns information about a redirect that already answered a request (see RedirectedRequest::getRefused())
+    /** @param method the method of the original request
+        @param redirects the redirects followed
+        @param by_path if the target is requested with its path and not with its URL; if it has a character that must be
+        percent-encoded, it is not requested again
+
+        @since %RestClient 2.46
+    */
+    *hash<RefusedRedirectInfo> getRefusedRedirect(string method, *softlist<auto> redirects, bool by_path) {
+        *hash<RefusedRedirectInfo> rv = RedirectedRequest::getRefused(method, redirects);
+        if (by_path && rv.repeat && !RedirectedRequest::isEncodedTarget(rv.path)) {
+            rv.repeat = False;
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if a response refuses the authentication of the request
+    /** @param status_code the HTTP status code of the response
+        @param info the information of the request
+        @param body the body of the response as received
+
+        @since %RestClient 2.46
+    */
+    bool isRefusedResponse(*int status_code, *hash<auto> info, auto body) {
+        return status_code == 401 || (exists status_code && isAuthTokenError(status_code,
+            info."response-headers" ?? {}, False, info."body-content-type", body));
+    }
+
+    #! Returns @ref True if a URL has the origin of the client's current URL
+    /** The answer to a token request can give the client a URL of another origin
+
+        @since %RestClient 2.46
+    */
+    bool isClientOrigin(string url) {
+        return HttpRedirectFollower::isSameOrigin(HTTPClient::getURL() ?? "", url);
+    }
+
+    #! Gets a new token after a refused response
+    /** @param refused the redirect that already answered the request, if any: its target is not requested again if the
+        client has a URL of another origin with the new token
+    */
+    private:internal getNewTokenForResponse(reference<*hash<RefusedRedirectInfo>> refused) {
+        getNewTokenIntern();
+        if (refused.repeat && !isClientOrigin(refused.url)) {
+            refused.repeat = False;
+        }
+    }
+
     #! sends the outgoing HTTP message and recodes the response to data
     private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
@@ -12249,6 +12437,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             sens{shdr.lwr()} = True;
             diag{shdr.lwr()} = True;
         }
+        # the redirect that already answered the request, if the target of the redirect refused the authentication
+        *hash<RefusedRedirectInfo> refused;
+        # if the errors of the request say that it was already answered
+        bool add_note = False;
         on_error {
             # the Basic credential of the user name and password that the client sends is a request header too; each
             # masking reads the headers itself, so that a failure to read them fails it
@@ -12279,20 +12471,27 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             });
             # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc, safe.arg;
         }
         hash<auto> h;
 
         bool retry = !no_auth_retry;
         bool negotiate_retry = !no_auth_retry;
         *auto negotiate_context;
-        hash<auto> rv;
         *string pre_encoded_path = getActivePreEncodedTarget(path);
-        string send_path = pre_encoded_path ?? path;
+        string orig_path = pre_encoded_path ?? path;
+        # the request to send: the original request, or a GET of the target of the redirect that already answered it
+        string send_method = m;
+        string send_path = orig_path;
+        *data send_body = body;
+        *list<auto> prior_redirects;
+        hash<auto> rv;
         bool use_pre_encoded = exists pre_encoded_path && needsPreEncodedTargetSend(pre_encoded_path);
         while (True) {
-            # if we are in the token expiry window; get a new token first
-            if (retry && requiresRefresh()) {
+            # if we are in the token expiry window; get a new token first, except for the target of a redirect, which is
+            # requested again with the credentials made for it: getNewTokenForResponse() checks its origin if it refuses
+            # these too
+            if (retry && !refused && requiresRefresh()) {
                 detail("RestClient in the token expiry window; acquiring a new token");
                 getNewTokenIntern();
                 # only retry once
@@ -12301,7 +12500,39 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
                 continue;
             }
+            # only the refused request is sent again, not the one that was already answered
+            if (refused && !prior_redirects) {
+                send_method = "GET";
+                send_path = refused.path;
+                use_pre_encoded = True;
+                remove send_body;
+                hdr = RedirectedRequest::removeBodyHeaders(hdr);
+                prior_redirects = info.redirects;
+            }
             try {
+                # the information has the redirects of this request only, not of an earlier request
+                if (info.redirects) {
+                    info -= "redirects";
+                }
+                on_exit {
+                    if (prior_redirects) {
+                        info.redirects = prior_redirects + (info.redirects ?? ());
+                    }
+                }
+                bool is_target = exists prior_redirects;
+                if (is_target) {
+                    # signRequest() overrides see that the path is encoded; see getActivePreEncodedTarget()
+                    push rest_client_pre_encoded_target_stack, {
+                        "obj": get_object_unique_hash(self),
+                        "raw_path": send_path,
+                        "encoded_path": send_path,
+                    };
+                }
+                on_exit {
+                    if (is_target) {
+                        pop rest_client_pre_encoded_target_stack;
+                    }
+                }
                 maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
                 if (signer && shdr.val()) {
                     # the signature authenticates the request to its origin
@@ -12309,28 +12540,34 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     hdr -= (select keys hdr, $1.lwr() == shdr.lwr());
                     *string signature = signer({
                         "path": send_path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
-                        "body": body,
+                        "body": send_body,
                         "hdr": hdr,
                     });
                     if (exists signature) {
                         hdr{shdr} = signature;
                     }
                     if (isDebugEnabled()) {
-                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path),
-                            body.size(), RestDiagnostics::headers(hdr, diag));
+                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", send_method,
+                            maskDiagnosticPath(send_path), send_body.size(), RestDiagnostics::headers(hdr, diag));
                     }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
-                signRequest(m, send_path, body, \hdr);
+                signRequest(send_method, send_path, send_body, \hdr);
                 if (isDebugEnabled()) {
-                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path), body.size(),
-                        RestDiagnostics::headers(hdr, diag));
+                    debug("sending %y: path: %y body: %d bytes hdr: %y", send_method,
+                        maskDiagnosticPath(send_path), send_body.size(), RestDiagnostics::headers(hdr, diag));
                 }
-                h = max_response_bytes
-                    ? sendWithResponseLimitIntern(body, m, send_path, hdr, \info, max_response_bytes, use_pre_encoded)
-                    : (use_pre_encoded
-                        ? send(body, m, send_path, hdr, False, \info, True)
-                        : send(body, m, send_path, hdr, False, \info));
+                if (max_response_bytes) {
+                    h = sendWithResponseLimitIntern(send_body, send_method, send_path, hdr, \info, max_response_bytes,
+                        use_pre_encoded);
+                } else if (prior_redirects) {
+                    # the target of the redirect is sent as the redirect gave it
+                    h = sendUrl(send_body, send_method, refused.url, hdr, False, \info);
+                } else {
+                    h = use_pre_encoded
+                        ? send(send_body, send_method, send_path, hdr, False, \info, True)
+                        : send(send_body, send_method, send_path, hdr, False, \info);
+                }
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary
                 # and has no character encoding
@@ -12347,7 +12584,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     }
                 }
                 info."response-body-raw" = h.body;
-                if (negotiate_retry && h.status_code == 401
+                if (!refused) {
+                    refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
+                }
+                add_note = refused && (prior_redirects || isRefusedResponse(h.status_code, info, h.body));
+                if (negotiate_retry && h.status_code == 401 && (!refused || refused.repeat)
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
                     negotiate_retry = False;
                     debug("RestClient retrying with Kerberos/SPNEGO Negotiate Authorization header");
@@ -12370,21 +12611,29 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
                     }), redacted_desc);
                 info."response-code" = info."response-headers".status_code;
-                if (negotiate_retry && info."response-code" == 401
+                if (!refused) {
+                    refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
+                }
+                add_note = refused
+                    && (prior_redirects || isRefusedResponse(info."response-code", info, info."response-body"));
+                if (negotiate_retry && info."response-code" == 401 && (!refused || refused.repeat)
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
                     negotiate_retry = False;
                     debug("RestClient retrying with Kerberos/SPNEGO Negotiate Authorization header");
                     continue;
                 }
-                if (retry && needsRefresh(ex, info)) {
+                if (retry && (!refused || refused.same_origin) && needsRefresh(ex, info)) {
                     on_error rethrow;
+                    add_note = exists refused;
                     detail("RestClient: authorization error; trying to acquire a new token");
-                    getNewTokenIntern();
+                    getNewTokenForResponse(\refused);
                     # only retry once
                     retry = False;
                     detail("RestClient retrying with new token");
                     hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
-                    continue;
+                    if (!refused || refused.repeat) {
+                        continue;
+                    }
                 }
                 # the argument of an exception that is not an HTTP error response (a signRequest() override's error, for
                 # example) can be a hashdecl instance or an object without a body: read a hash copy (qore#9047)
@@ -12401,13 +12650,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
             # With HTTP error passthrough, authentication failures arrive as responses rather than
             # exceptions. Retry before response decoding, just as in the exception path above.
-            if (retry && needsRefresh(NOTHING, info)) {
+            if (retry && (!refused || refused.same_origin) && needsRefresh(NOTHING, info)) {
                 on_error rethrow;
+                add_note = exists refused;
                 detail("RestClient: authorization response; trying to acquire a new token");
-                getNewTokenIntern();
+                getNewTokenForResponse(\refused);
                 retry = False;
                 hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
-                continue;
+                if (!refused || refused.repeat) {
+                    continue;
+                }
             }
 
             on_error {
@@ -12417,16 +12669,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
 
             processFinalNegotiateResponse(info."response-headers", negotiate_context);
-            rv = processRestResponse(h, m, send_path, \info);
+            rv = processRestResponse(h, m, orig_path, \info);
             if (rest_body_auth_error_check && retry && needsRefresh(NOTHING, info, True, rv.body)) {
                 on_error rethrow;
-                detail("RestClient: authorization error; trying to acquire a new token");
-                getNewTokenIntern();
-                # only retry once
-                retry = False;
-                detail("RestClient retrying with new token");
-                hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
-                continue;
+                add_note = exists refused;
+                if (!refused || refused.same_origin) {
+                    detail("RestClient: authorization error; trying to acquire a new token");
+                    getNewTokenForResponse(\refused);
+                    # only retry once
+                    retry = False;
+                    hdr = AbstractRestClient::mergeRequestHeaders(hdr, {"Authorization": headers.Authorization});
+                    if (!refused || refused.repeat) {
+                        detail("RestClient retrying with new token");
+                        continue;
+                    }
+                }
+                if (!getErrorPassthru()) {
+                    throw "REST-RESPONSE-ERROR", "authorization error in the response", rv;
+                }
             }
             break;
         }
@@ -16193,6 +16453,14 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         *auto negotiate_context;
         #! True when created for an explicit target normalized by encode_http_request_target()
         bool pre_encoded_target = False;
+        #! The redirect that already answered the request, if its target refused the authentication
+        *hash<RefusedRedirectInfo> refused;
+        #! The redirects followed before the target of a redirect was requested again
+        *list<auto> prior_redirects;
+        #! The refused response, if the request is not repeated after the token request
+        *hash<auto> refused_response;
+        #! If the errors of the request say that it was already answered
+        bool add_note = False;
     }
 
     #! Creates a new RestRequestPollOperation
@@ -16263,12 +16531,15 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
             }) ?? {};
             # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
             set_masked_chain(safe.next);
-            rethrow safe.err, safe.desc, safe.arg;
+            rethrow safe.err, add_note ? RedirectedRequest::addNote(safe.desc, refused) : safe.desc, safe.arg;
         }
         while (True) {
-            *hash<SocketPollInfo> pinfo = poller.continuePoll();
-            if (pinfo) {
-                return pinfo;
+            # a refused response that is not requested again is processed when the new token was received
+            if (!refused_response || state != SPS_AUTH_RETRY) {
+                *hash<SocketPollInfo> pinfo = poller.continuePoll();
+                if (pinfo) {
+                    return pinfo;
+                }
             }
 
             if (state == SPS_AUTH_REFRESH) {
@@ -16291,19 +16562,42 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 # update authorization header from new token
                 hdr = AbstractRestClient::mergeRequestHeaders(hdr,
                     {"Authorization": rc.getDefaultHeaders().Authorization});
+                if (refused.repeat) {
+                    # the client can have a URL of another origin with the new token
+                    if (rc.isClientOrigin(refused.url)) {
+                        prior_redirects = refused_response.info.redirects;
+                        remove refused_response;
+                    } else {
+                        refused.repeat = False;
+                    }
+                }
+                if (refused_response) {
+                    # the request was already answered: only the next request of the caller uses the new token
+                    state = SPS_AUTH_RETRY;
+                    continue;
+                }
                 doStartSendRequest();
                 continue;
             }
 
             if (state == SPS_SEND_REQUEST || state == SPS_AUTH_RETRY) {
-                hash<auto> resp = poller.getOutput();
+                hash<auto> resp = refused_response ?? poller.getOutput();
+                if (!refused_response && prior_redirects) {
+                    resp.info.redirects = prior_redirects + (resp.info.redirects ?? ());
+                }
+                if (!refused) {
+                    refused = rc.getRefusedRedirect(method, resp.info.redirects, True);
+                }
                 string rbody = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
+                add_note = refused
+                    && (prior_redirects || refused_response || rc.isRefusedResponse(resp."code", resp.info, rbody));
 
                 # check for Negotiate challenge and retry before other auth mechanisms
-                if (!negotiate_retried && resp."code" == 401
+                if (!negotiate_retried && resp."code" == 401 && (!refused || refused.repeat)
                         && rc.tryPollNegotiateAuthRetry(resp.info."response-headers",
                             \hdr, \negotiate_context)) {
                     negotiate_retried = True;
+                    prior_redirects = refused ? resp.info.redirects : NOTHING;
                     rc.debug("RestRequestPollOperation: retrying with Kerberos/SPNEGO "
                         "Negotiate Authorization header");
                     doStartSendRequest();
@@ -16311,12 +16605,12 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 }
 
                 # check for auth errors and retry if possible
-                if (!auth_refreshed && rc.usingOAuth2() && rc.getToken()
+                if (!auth_refreshed && (!refused || refused.same_origin) && rc.usingOAuth2() && rc.getToken()
                         && (rc.getOAuth2Options().oauth2_auto_refresh ?? True)
                         && rc.isAuthTokenError(resp."code", resp.info."response-headers", False,
                             resp.info."body-content-type", rbody)) {
                     rc.detail("RestRequestPollOperation: auth error in response; refreshing token");
-                    doStartAuthRefresh();
+                    startRefusedAuthRefresh(resp);
                     continue;
                 }
 
@@ -16384,12 +16678,20 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                 }
 
                 # check deserialized body for auth errors
-                if (!auth_refreshed && rc.needsRestBodyAuthErrorCheck()
+                bool refresh = !auth_refreshed && (!refused || refused.same_origin);
+                bool answered = refused && !refused.repeat;
+                if ((refresh || answered) && rc.needsRestBodyAuthErrorCheck()
                         && rc.isAuthTokenError(resp."code", resp.info."response-headers", True,
                             resp.info."body-content-type", output.body)) {
-                    rc.detail("RestRequestPollOperation: auth error in response body; refreshing token");
-                    doStartAuthRefresh();
-                    continue;
+                    if (refresh) {
+                        rc.detail("RestRequestPollOperation: auth error in response body; refreshing token");
+                        startRefusedAuthRefresh(resp);
+                        continue;
+                    }
+                    if (!rc.getErrorPassthru()) {
+                        add_note = True;
+                        throw "REST-RESPONSE-ERROR", "authorization error in the response", output;
+                    }
                 }
 
                 goal_reached = True;
@@ -16427,11 +16729,23 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     private doStartSendRequest() {
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
-        rc.debug("RestRequestPollOperation: sending %s %s", method, rc.maskDiagnosticPath(path));
+        string send_method = method;
+        string send_path = path;
+        *data send_body = body;
+        bool pre_encoded = pre_encoded_target && rest_target_needs_pre_encoded_send(rc, path);
+        if (refused) {
+            # only the refused request is sent again, not the one that was already answered
+            hdr = RedirectedRequest::removeBodyHeaders(hdr);
+            send_method = "GET";
+            send_path = refused.path;
+            remove send_body;
+            pre_encoded = True;
+        }
+        rc.debug("RestRequestPollOperation: sending %s %s", send_method, rc.maskDiagnosticPath(send_path));
         try {
-            poller = pre_encoded_target && rest_target_needs_pre_encoded_send(rc, path)
-                ? rc.startPollSendRecv(method, path, body, hdr, True)
-                : rc.startPollSendRecv(method, path, body, hdr);
+            poller = pre_encoded
+                ? rc.startPollSendRecv(send_method, send_path, send_body, hdr, True)
+                : rc.startPollSendRecv(send_method, send_path, send_body, hdr);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
                 rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
@@ -16440,6 +16754,15 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
             }
             rethrow;
         }
+    }
+
+    #! Starts the token request after a refused response
+    private:internal startRefusedAuthRefresh(hash<auto> resp) {
+        if (refused) {
+            add_note = True;
+            refused_response = resp;
+        }
+        doStartAuthRefresh();
     }
 
     private doStartAuthRefresh() {

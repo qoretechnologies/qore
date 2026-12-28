@@ -1616,6 +1616,9 @@ private:
     //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
     //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
     bool weak_source_resolution : 1 = false;
+    //! set when the source of the weak assignment is a weak reference that code that a sandbox governs made: the one
+    //! that is stored is made from it (see lockWeakAssignmentSource(), qore#9599); kept for the retries of the store
+    bool weak_source_sandbox_made : 1 = false;
     //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
     bool write_rejected : 1 = false;
     //! set when a member lvalue with a write-back was changed
@@ -1749,11 +1752,14 @@ private:
     //! the container that values are removed from; set by startContainerRemoval()
     const AbstractQoreNode* removal_container = nullptr;
 
+    //! Creates a list for an indexed write, preserving a union slot for rollback (qore#9993)
+    DLLLOCAL QoreListNode* vivifyList();
+
     //! an entry created while navigating to the lvalue target
     /** a container entry (a hash key or list elements) or a container created for an lvalue slot that had no
         value.  A rejected assignment removes these in reverse order, so that the entries created to reach the
-        target do not outlive it.  A container created in place of a value of another type is not recorded, since
-        that value was already released to make room for it and cannot be restored.
+        target do not outlive it.  When an indexed write replaces another alternative of a union with a
+        list, keep the previous value for rollback too.
     */
     struct VivifiedEntry {
         //! the hash that received a new key, if any
@@ -1768,6 +1774,8 @@ private:
         QoreLValueGeneric* slot_val = nullptr;
         //! the value slot that received a new container, if any
         QoreValue* slot_qv = nullptr;
+        //! the alternative replaced by a list in a union slot (qore#9993)
+        std::unique_ptr<ValueHolder> previous;
     };
     typedef std::vector<VivifiedEntry> vivvec_t;
     vivvec_t vivified;
@@ -4234,6 +4242,9 @@ DLLLOCAL bool qore_weak_value_may_wrap(qore_type_t value_type);
     (qore#7589)
 */
 DLLLOCAL bool qore_lvalue_vivifies_untyped_list(const QoreTypeInfo* ti);
+
+//! Returns the sole list alternative of a union, or nullptr if absent or ambiguous (qore#9993)
+DLLLOCAL const QoreTypeInfo* qore_union_list_member(const QoreTypeInfo* ti);
 
 //! Assigns a value through the reference that an element of a container holds, as the AST interpreter assigns an
 //! element that holds a reference (LValueHelper::doLValue() follows it; qore#6661)

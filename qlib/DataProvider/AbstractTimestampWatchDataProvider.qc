@@ -27,7 +27,7 @@ public namespace DataProvider {
 
 #! Watch data provider base class for feeds positioned by a record timestamp
 /** Most polling watch providers track their position in an upstream feed with a "records changed
-    since <i>t</i>" query. This class implements that cursor once on top of the
+    since t" query. This class implements that cursor once on top of the
     @ref AbstractOrderedWatchDataProvider "shared ordered polling template", so a provider only has to
     say how to fetch records and what event to raise.
 

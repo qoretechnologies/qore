@@ -434,6 +434,10 @@ public class ImapResponseParser {
             int hours = offset.substr(1, 2).toInt();
             int mins = offset.substr(3, 2).toInt();
             off = (hours * 3600) + (mins * 60);
+            # server data: a time zone cannot have an offset of a day or more
+            if (off >= 86400) {
+                return;
+            }
             if (offset[0] == "-") {
                 off = -off;
             }

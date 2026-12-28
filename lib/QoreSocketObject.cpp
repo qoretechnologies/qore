@@ -569,15 +569,16 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
+        if (quic) {
+            quic->registerStreamDrainWaiter(sock->getIoIdentityHash());
+            registered = true;
+            return 0;
+        }
         ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
         if (*xsink) {
             return -1;
         }
-        if (h2) {
-            h2->registerStreamDrainWaiter(*obj, xsink);
-        } else {
-            quic->registerStreamDrainWaiter(*obj, xsink);
-        }
+        h2->registerStreamDrainWaiter(*obj, xsink);
         if (*xsink) {
             return -1;
         }
@@ -587,11 +588,11 @@ private:
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj) {
-            if (h2) {
+        if (registered) {
+            if (quic) {
+                quic->unregisterStreamDrainWaiter(sock->getIoIdentityHash());
+            } else {
                 h2->unregisterStreamDrainWaiter(waiter_sock_obj, xsink);
-            } else if (quic) {
-                quic->unregisterStreamDrainWaiter(waiter_sock_obj, xsink);
             }
             registered = false;
         }
@@ -638,19 +639,19 @@ QoreHashNode* QoreSocketObjectQuicStreamDataPollOperation::continuePoll(Exceptio
 
     int rc = checkData(xsink);
     if (rc != 1) {
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
     if (!registered && registerWaiter(xsink)) {
         done = true;
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
     rc = checkData(xsink);
     if (rc != 1) {
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
@@ -669,7 +670,9 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     if (!ensureSession(xsink)) {
         return -1;
     }
-    if (session->isLocallyClosed()) {
+    // on a server, the data that arrived is read first whoever closed the session, and checkEnd() tells who did: the
+    // result does not depend on whether the read runs before or after the session is marked closed (qore#9817)
+    if (!session->isServer() && session->isLocallyClosed()) {
         done = true;
         raiseSessionClosed(xsink);
         return -1;
@@ -679,7 +682,9 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     // closes no stream (ngtcp2 calls no stream close callback for it), so a body that is not complete never will be;
     // tested before the data is taken, so that all data that arrived before the close is returned first.  The thread
     // that drives the session wakes the readers when it sees the close (QuicSession::reportCloseIfNew())
-    const bool closed = session->isClosed();
+    // a session that is only marked closed is tested as a safeguard: whatever marks a server's session closed ends its
+    // streams or makes isClosed() true as well (qore#9817)
+    const bool closed = session->isMarkedClosed() || session->isClosed();
     bool complete = false;
     bool credit_due;
     QoreValue chunk = session->takeStreamData(stream_id, complete, &credit_due);
@@ -719,12 +724,41 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkEnd(ExceptionSink* xsink) 
     }
     // a body that ended before the client's FIN ends with an error, so it can never be taken for a
     // complete body
-    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
-        xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
-            "client sent FIN: %s", (long long)stream_id, reason);
+    const char* ended_by;
+    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
+        raiseIncomplete(ended_by, reason, xsink);
         return -1;
     }
     return 0;
+}
+
+void QoreSocketObjectQuicStreamDataPollOperation::raiseIncomplete(const char* ended_by, const char* reason,
+        ExceptionSink* xsink) {
+    // the argument tells an error of the client from a server that stops
+    ReferenceHolder<QoreHashNode> arg(xsink);
+    if (ended_by) {
+        arg = new QoreHashNode(autoTypeInfo);
+        arg->setKeyValue("ended_by", new QoreStringNode(ended_by), xsink);
+    }
+    xsink->raiseExceptionArg("HTTP-BODY-INCOMPLETE", arg.release(), "HTTP/3 request body on stream %lld ended before "
+        "the client sent FIN: %s", (long long)stream_id, reason);
+}
+
+BinaryNode* QoreSocketObjectQuicStreamDataPollOperation::takeOutput(ExceptionSink* xsink) {
+    // no other thread uses the operation any more
+    if (aborted && checkData(xsink) == 1) {
+        // the stream is still open, and nothing more arrives on the closed socket
+        if (!session->isServer()) {
+            raiseSessionClosed(xsink);
+        } else {
+            // the data of an extended CONNECT tunnel has no end of its own: its read ends without an error
+            const char* ended_by;
+            if (session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
+                raiseIncomplete("server", "the server closed its socket", xsink);
+            }
+        }
+    }
+    return *xsink ? nullptr : data.release();
 }
 
 void QoreSocketObjectQuicStreamDataPollOperation::raiseSessionClosed(ExceptionSink* xsink) {
@@ -741,11 +775,8 @@ public:
     }
 
     DLLLOCAL ~QoreSocketObjectQuicDatagramPollOperation() override {
+        cleanup();
         ExceptionSink xsink;
-        cleanup(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
         sock->deref(&xsink);
         if (xsink) {
             xsink.clear();
@@ -756,10 +787,10 @@ public:
         return done;
     }
 
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+    DLLLOCAL virtual void abort(ExceptionSink*) override {
         done = true;
         data.discard();
-        cleanup(xsink);
+        cleanup();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -769,19 +800,19 @@ public:
 
         int rc = checkData(xsink);
         if (rc != 1) {
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
         if (!registered && registerWaiter(xsink)) {
             done = true;
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
         rc = checkData(xsink);
         if (rc != 1) {
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
@@ -790,7 +821,7 @@ public:
             wakeIoThread(xsink);
             if (*xsink) {
                 done = true;
-                cleanup(xsink);
+                cleanup();
                 return nullptr;
             }
         }
@@ -853,34 +884,21 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
-        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        session->registerDatagramWaiter(*obj, xsink);
-        if (*xsink) {
-            return -1;
-        }
-        waiter_sock_obj = obj.release();
+        session->registerDatagramWaiter(sock->getIoIdentityHash());
         registered = true;
         return 0;
     }
 
-    DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj && session) {
-            session->unregisterDatagramWaiter(waiter_sock_obj, xsink);
+    DLLLOCAL void cleanup() {
+        if (registered) {
+            session->unregisterDatagramWaiter(sock->getIoIdentityHash());
             registered = false;
-        }
-        if (waiter_sock_obj) {
-            waiter_sock_obj->deref(xsink);
-            waiter_sock_obj = nullptr;
         }
     }
 
     QoreSocketObject* sock;
     std::shared_ptr<QuicSession> session;
     SimpleRefHolder<BinaryNode> data;
-    QoreObject* waiter_sock_obj = nullptr;
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
@@ -1091,6 +1109,7 @@ public:
         DatagramSupported,
         FirstSessionStreamAcked,
         StreamAcked,
+        StreamBuffered,
         SetInputStreamSendBound,
         CheckStreamSendRate,
         //! an exporter value of the session's TLS connection (qore#9152)
@@ -1114,6 +1133,7 @@ public:
             case Action::DatagramSupported: return "DatagramSupported";
             case Action::FirstSessionStreamAcked: return "FirstSessionStreamAcked";
             case Action::StreamAcked: return "StreamAcked";
+            case Action::StreamBuffered: return "StreamBuffered";
             case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
             case Action::CheckStreamSendRate: return "CheckStreamSendRate";
             case Action::TlsExporter: return "TlsExporter";
@@ -1237,6 +1257,10 @@ public:
                 setStreamAcked();
                 break;
 
+            case Action::StreamBuffered:
+                setStreamBuffered();
+                break;
+
             case Action::SetInputStreamSendBound: {
                 std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
                 if (session) {
@@ -1303,6 +1327,7 @@ private:
             // as when there is no session: -1 (qore#8375)
             case Action::FirstSessionStreamAcked:
             case Action::StreamAcked:
+            case Action::StreamBuffered:
             case Action::CheckStreamSendRate:
                 return -1;
             case Action::GoawayReceived:
@@ -1341,6 +1366,11 @@ private:
     DLLLOCAL void setStreamAcked() {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
         output = session ? session->streamAckedBytes(stream_id) : static_cast<int64_t>(-1);
+    }
+
+    DLLLOCAL void setStreamBuffered() {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
+        output = session ? session->streamBufferedBytes(stream_id) : static_cast<int64_t>(-1);
     }
 
     DLLLOCAL void setFirstSessionId(ExceptionSink* xsink) {
@@ -1885,6 +1915,8 @@ public:
             int status_code, const QoreHashNode* headers, InputStream* input_stream, int64_t content_length)
             : sock(sock), action(Action::StreamingResponseWithStream), stream_id(stream_id),
             status_code(status_code), input_stream(input_stream), content_length(content_length) {
+        // the caller can release its reference although the session has the body: the wait can be canceled after that
+        input_stream->ref();
         qore_socket_object_set_h2_headers(header_map, headers, text_error);
         sock->ref();
     }
@@ -2023,9 +2055,10 @@ public:
             case Action::StreamingResponseWithStream:
                 output = h2->submitResponseStreaming(stream_id, status_code, header_map, xsink);
                 if (!output && !*xsink) {
-                    h2->setStreamInputStream(stream_id, input_stream, xsink, content_length);
+                    h2->setStreamInputStream(stream_id, *input_stream, xsink, content_length);
                     if (!*xsink) {
-                        input_stream = nullptr;
+                        // the session has the reference now
+                        input_stream.release();
                     }
                 }
                 break;
@@ -2103,7 +2136,7 @@ private:
     qore_http_header_pairs_t header_map;
     std::vector<std::pair<std::string, std::string>> request_headers;
     SimpleRefHolder<BinaryNode> body;
-    InputStream* input_stream = nullptr;
+    SimpleRefHolder<InputStream> input_stream;
     int64_t content_length = -1;
     bool end_stream = false;
     //! true if the data is the application's WebSocket close frame (see Http2Session::sendStreamCloseFrame())
@@ -2124,6 +2157,7 @@ public:
         RequestStreaming,
         ClientStreamData,
         Cancel,
+        Refuse,
         Response,
         ShutdownNotice,
         Shutdown,
@@ -2184,8 +2218,8 @@ public:
     DLLLOCAL QoreSocketObjectQuicEnqueuePollOperation(QoreSocketObject* sock, Action action,
             int64_t session_id, int64_t stream_id = 0)
             : sock(sock), action(action), session_id(session_id), stream_id(stream_id) {
-        assert(action == Action::Cancel || action == Action::ShutdownNotice || action == Action::Shutdown
-            || action == Action::Cleanup || action == Action::Reset
+        assert(action == Action::Cancel || action == Action::Refuse || action == Action::ShutdownNotice
+            || action == Action::Shutdown || action == Action::Cleanup || action == Action::Reset
             || action == Action::DeregisterConnectQueue || action == Action::DeregisterConnectFrameState
             || action == Action::UnregisterDatagramQueue || action == Action::WatchResponseSend);
         sock->ref();
@@ -2298,7 +2332,9 @@ public:
                 break;
 
             case Action::Cancel:
-                output = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+            case Action::Refuse:
+                output = session->cancelStream(stream_id, action == Action::Refuse
+                    ? NGHTTP3_H3_REQUEST_REJECTED : NGHTTP3_H3_REQUEST_CANCELLED, xsink);
                 // also if the stream was gone already (qore#9740)
                 session->noteHandlerDone(stream_id);
                 break;
@@ -2403,7 +2439,7 @@ public:
                 // the reference is the session's from the call
                 Queue* q = queue;
                 queue = nullptr;
-                session->registerDatagramQueue(stream_id, q, xsink);
+                session->registerDatagramQueue(stream_id, q);
                 if (!*xsink) {
                     output = 0;
                 }
@@ -2411,7 +2447,7 @@ public:
             }
 
             case Action::UnregisterDatagramQueue:
-                session->unregisterDatagramQueue(stream_id, xsink);
+                session->unregisterDatagramQueue(stream_id);
                 if (!*xsink) {
                     output = 0;
                 }
@@ -2503,6 +2539,7 @@ private:
             case Action::ClientStreamData:
             case Action::StreamData:
             case Action::Cancel:
+            case Action::Refuse:
             case Action::Response:
             case Action::ShutdownNotice:
             case Action::Shutdown:
@@ -3213,7 +3250,7 @@ static BinaryNode* qore_socket_object_exec_quic_stream_data(QoreSocketObject* s,
         return nullptr;
     }
 
-    return stream_data_poller->takeOutput();
+    return stream_data_poller->takeOutput(xsink);
 }
 
 static QoreValue qore_socket_object_exec_quic_datagram(QoreSocketObject* s,
@@ -6708,8 +6745,8 @@ int QoreSocketObject::submitHttp2StreamingResponseWithStream(int32_t stream_id, 
         return 1;
     }
 
-    // Transfer ownership of InputStream to the session for I/O thread reading
-    // The handler thread unassigns before calling; I/O thread will reassign on first read
+    // The session gets a reference of its own for reading in the I/O thread, also if the wait of this thread for the
+    // operation is canceled after that; the I/O thread assigns the stream to itself with its first read
     body->unassignThread(xsink);
     if (*xsink) {
         return -1;
@@ -6760,6 +6797,16 @@ bool qore_socket_object_private::isHttp2StreamBodyReceived(int32_t stream_id) co
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     // a stream that was reset has no remote end: it is closed or gone
     return !h2 || h2->isStreamRemoteClosed(stream_id) || h2->isStreamClosed(stream_id);
+}
+
+bool qore_socket_object_private::isHttp2StreamPeerReset(int32_t stream_id) const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 && h2->isStreamPeerReset(stream_id);
+}
+
+bool qore_socket_object_private::isHttp2StreamGone(int32_t stream_id) const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 && (h2->isStreamPeerReset(stream_id) || h2->isRequestStreamGone(stream_id));
 }
 
 bool qore_socket_object_private::isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const {
@@ -7882,6 +7929,15 @@ int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_i
 #endif
 }
 
+int64_t qore_socket_object_h2_stream_buffered(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+    if (!h2) {
+        xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
+        return -1;
+    }
+    return h2->streamBufferedBytes(static_cast<int32_t>(stream_id));
+}
+
 int64_t qore_socket_object_quic_client_stream_acked(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
     ValueHolder rv(qore_socket_object_exec_quic_query(s,
         new QoreSocketObjectQuicQueryPollOperation(s,
@@ -7939,6 +7995,18 @@ int64_t qore_socket_object_quic_stream_acked(QoreSocketObject* s, int64_t sessio
         new QoreSocketObjectQuicQueryPollOperation(s,
             QoreSocketObjectQuicQueryPollOperation::Action::StreamAcked, session_id, stream_id),
         "getQuicStreamAckedBytes", xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return rv->getAsBigInt();
+}
+
+int64_t qore_socket_object_quic_stream_buffered(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    ValueHolder rv(qore_socket_object_exec_quic_query(s,
+        new QoreSocketObjectQuicQueryPollOperation(s,
+            QoreSocketObjectQuicQueryPollOperation::Action::StreamBuffered, session_id, stream_id),
+        "getQuicStreamBufferedBytes", xsink), xsink);
     if (*xsink) {
         return -1;
     }
@@ -8053,7 +8121,8 @@ void qore_socket_object_private::installQuicStreamConsumeHook(int64_t session_id
     }
 }
 
-int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+static int qore_cancel_quic_stream(QoreSocketObject* so, int64_t session_id, int64_t stream_id, bool refuse,
+        ExceptionSink* xsink) {
     // a thread that runs continuePoll() for the controller must not wait for it either; the session's own lock
     // serializes the cancel with the I/O thread, which sends it (as QoreSocketObject::cancelHttp2Stream(); qore#9723)
     if (SocketSyncPoll::onIoExecutionPath()) {
@@ -8061,7 +8130,8 @@ int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_
         if (!session) {
             return 0;
         }
-        const int rv = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+        const int rv = session->cancelStream(stream_id,
+            refuse ? NGHTTP3_H3_REQUEST_REJECTED : NGHTTP3_H3_REQUEST_CANCELLED, xsink);
         // also if the stream was gone already or the cancel failed, and before the I/O thread is woken, which removes a
         // closed session that no handler uses (qore#9740)
         session->noteHandlerDone(stream_id);
@@ -8075,8 +8145,17 @@ int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_
 
     return static_cast<int>(qore_socket_object_exec_quic_enqueue_int(so,
         new QoreSocketObjectQuicEnqueuePollOperation(so,
-            QoreSocketObjectQuicEnqueuePollOperation::Action::Cancel, session_id, stream_id),
+            refuse ? QoreSocketObjectQuicEnqueuePollOperation::Action::Refuse
+                : QoreSocketObjectQuicEnqueuePollOperation::Action::Cancel, session_id, stream_id),
         "cancelQuicStream", xsink));
+}
+
+int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    return qore_cancel_quic_stream(so, session_id, stream_id, false, xsink);
+}
+
+int qore_socket_object_private::refuseQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
+    return qore_cancel_quic_stream(so, session_id, stream_id, true, xsink);
 }
 
 void QoreSocketObject::cancelQuicStreamRead(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
@@ -8365,10 +8444,35 @@ void qore_socket_object_private::setQuicWebSocketMessageLimit(int64_t session_id
     }
 }
 
+int64_t qore_socket_object_private::getQuicHeldStreamCount(int64_t session_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return session ? static_cast<int64_t>(session->getHeldStreamCount()) : 0;
+}
+
+void qore_socket_object_private::creditQuicWaitingStream(int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    if (auto session = qore_socket_object_get_quic_session(so, session_id)) {
+        if (session->creditWaitingStream(stream_id)) {
+            qore_socket_object_wake_async_controller(so, xsink);
+        }
+    }
+}
+
 bool qore_socket_object_private::isQuicSessionClosedOrGone(int64_t session_id) const {
     // a stream's session is in the map from before the stream exists until it is reaped after its close
     std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
     return !session || session->isClosed();
+}
+
+bool qore_socket_object_private::isQuicStreamPeerClosed(int64_t session_id, int64_t stream_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return !session || session->isClosed() || session->isStreamPeerReset(stream_id);
+}
+
+bool qore_socket_object_private::isQuicStreamGone(int64_t session_id, int64_t stream_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return !session || session->isClosed() || session->isStreamPeerReset(stream_id)
+        || session->isStreamFullyAcked(stream_id);
 }
 
 int qore_socket_object_private::watchQuicResponseSend(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {

@@ -1,4 +1,3 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -10,29 +9,13 @@
 # is idle for too long.  The send returns and the connection ends at once, long before the send timeout.
 # The server has one handler thread, which the end of a connection runs on, so that another client can connect only if
 # the end doesn't wait.  A client that closed the connection gets the message sent before and the answer to its close
-# frame when it reads again.
+# frame when it reads again.  The connection also tells how much data waits for its client.
 #
 # The HTTP/2 client is written with raw frames: its stream window has no room until it reads.  For HTTP/3, a debug hook
 # holds the data of the stream back.
-
-# test-platform: macos - HTTP/2 and HTTP/3 WebSocket connections whose client takes no data
-
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires Util
-%requires QUnit
-%requires Logger
-%requires HttpServerUtil
-%requires HttpServer
-%requires AsyncSocketIo
-%requires HttpClientIo
-%requires WebSocketUtil
-%requires WebSocketHandler
-%requires WebSocketClient
-%requires ../../TestCertificates.qm
-
-%exec-class WebSocketEndBlockedSendTest
+#
+# The WebSocketEndBlockedSend-<n>.qtest tests run one part of the cases each, as together they take more than two
+# minutes in a debug build, and together they run every case (see addPartCase()).
 
 #! more than the 1 MiB limit of a stream's send buffer: the second message finds the buffer full
 const Payload = 3 * 1024 * 1024;
@@ -41,6 +24,8 @@ const Payload = 3 * 1024 * 1024;
 const SendTimeout = 60s;
 
 #! a hang guard only: what the test waits for takes milliseconds once the end doesn't wait for the blocked send
+/** the longest wait is the one for the reset of a stream after the default time: at most two times 5 seconds
+*/
 const HangGuard = 20s;
 
 #! Returns a serialized HTTP/2 frame
@@ -134,6 +119,10 @@ class BlockedConnection inherits WebSocketConnection {
         Queue results();
         #! gets an entry when the connection has ended
         Queue ended();
+        #! counted down when the connection has ended
+        Counter open(1);
+        #! the bytes that waited after the messages sent while the connection was set up
+        int setup_bytes = 0;
     }
 
     private {
@@ -167,6 +156,7 @@ class BlockedConnection inherits WebSocketConnection {
             # the messages are kept until the connection is set up, and then sent by the thread that sets it up
             holdData();
             map send(binary(strmul($1, Payload))), ("a", "b");
+            setup_bytes = getOutboundQueueBytes();
         }
     }
 
@@ -209,7 +199,7 @@ class BlockedConnection inherits WebSocketConnection {
     }
 
     #! an HTTP/3 client gets no more data; an HTTP/2 client grants no credit for it
-    private holdData() {
+    holdData() {
         if (session_id) {
             # debug-builtin-guard: the HTTP/3 test cases call checkHooks()
             # the last argument: also after the stream has ended
@@ -230,6 +220,11 @@ class BlockedConnection inherits WebSocketConnection {
             results.push(ex.err);
             rethrow;
         }
+    }
+
+    #! returns when no thread sends a message
+    waitForSend() {
+        enableDirectSend();
     }
 
     private sendBlockedInThread() {
@@ -265,15 +260,23 @@ class BlockedHandler inherits WebSocketHandler {
         *BlockedConnection target;
         #! gets the listener of each HTTP/2 or HTTP/3 stream
         Queue listeners();
+        #! gets a value when an HTTP/2 or HTTP/3 connection is set up: nothing uses it until its client sends data
+        Queue started();
+        #! gets a value when the handler has ended a connection
+        Queue removed();
         #! the idle timeout of new connections in seconds
         int test_idle_timeout = 0;
         #! how long the server waits for the client's close frame
         date test_close_timeout = 500ms;
-        #! the time in which the client of an ended connection must take some of the data left
-        date test_end_timeout = 500ms;
+        #! the time in which the client of an ended connection must take some of the data left; nothing: the option
+        *date test_end_timeout = 500ms;
+        #! gets the time of the option each time that it is used for a connection
+        Queue used_timeouts();
+        #! an error is raised instead
+        bool end_timeout_error = False;
     }
 
-    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    constructor(Logger logger, *hash<auto> opts) : WebSocketHandler(NOTHING, {"logger": logger} + opts) {
     }
 
     #! keeps the stream's listener, which has the timer of the idle timeout
@@ -285,7 +288,15 @@ class BlockedHandler inherits WebSocketHandler {
                 reg(listener);
             };
         }
+        on_exit if (reg) {
+            started.push(True);
+        }
         return WebSocketHandler::start(lid, cx, hdr, s);
+    }
+
+    private finishConnection(WebSocketConnection wsc, string cid) {
+        on_exit removed.push(cid);
+        WebSocketHandler::finishConnection(wsc, cid);
     }
 
     date getSendTimeout() {
@@ -301,10 +312,19 @@ class BlockedHandler inherits WebSocketHandler {
     }
 
     private date getEndedStreamTimeout() {
-        if (!test_end_timeout) {
+        if (!exists test_end_timeout) {
+            date rv = WebSocketHandler::getEndedStreamTimeout();
+            used_timeouts.push(rv);
+            return rv;
+        }
+        if (end_timeout_error) {
             throw "TEST-ERROR", "no time";
         }
         return test_end_timeout;
+    }
+
+    date getTestEndedStreamTimeout() {
+        return getEndedStreamTimeout();
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
@@ -313,10 +333,12 @@ class BlockedHandler inherits WebSocketHandler {
     }
 
     clear() {
-        map $1.clear(), (registered, waiting, refused, aborted, ping_errors, release, listeners);
+        map $1.clear(), (registered, waiting, refused, aborted, ping_errors, release, listeners,
+            started, removed, used_timeouts);
         test_idle_timeout = 0;
         test_close_timeout = 500ms;
         test_end_timeout = 500ms;
+        end_timeout_error = False;
     }
 }
 
@@ -447,8 +469,10 @@ class RawH2Client {
     }
 }
 
-class WebSocketEndBlockedSendTest inherits QUnit::Test {
+class WebSocketEndBlockedSendBase inherits QUnit::Test {
     private {
+        #! the part of the cases that is run
+        int part;
         HttpServer server;
         BlockedHandler handler;
         int port;
@@ -464,7 +488,8 @@ class WebSocketEndBlockedSendTest inherits QUnit::Test {
         };
     }
 
-    constructor() : QUnit::Test("WebSocketEndBlockedSend", "1.0") {
+    constructor(string name, int part) : QUnit::Test(name, "1.0") {
+        self.part = part;
         foreach hash<auto> i in ({
             "block": "the thread that processes the messages",
             "block-in-thread": "another thread",
@@ -472,63 +497,82 @@ class WebSocketEndBlockedSendTest inherits QUnit::Test {
         }.pairIterator()) {
             string msg = i.key;
             string place = i.value;
-            addTestCase(sprintf("HTTP/2: a forced end with a blocked send in %s", place), \testForcedH2(), msg);
-            map addTestCase(sprintf("HTTP/2: the client ends the connection with %s, with a blocked send in %s", $1,
+            addPartCase(1, sprintf("HTTP/2: a forced end with a blocked send in %s", place), \testForcedH2(), msg);
+            map addPartCase(1, sprintf("HTTP/2: the client ends the connection with %s, with a blocked send in %s", $1,
                 place), \testClientEndH2(), (msg, $1)), keys ClientEnds;
-            addTestCase(sprintf("HTTP/2: the client sends a close frame and reads nothing, with a blocked send in %s",
-                place), \testClientCloseUnreadH2(), msg);
-            addTestCase(sprintf("HTTP/2: the client resets the stream, with a blocked send in %s", place),
+            addPartCase(1, sprintf("HTTP/2: the client sends a close frame and reads nothing, with a blocked send in "
+                "%s", place), \testClientCloseUnreadH2(), msg);
+            addPartCase(1, sprintf("HTTP/2: the client resets the stream, with a blocked send in %s", place),
                 \testClientResetH2(), msg);
             # the heartbeat and the idle timeout have one timer
-            map addTestCase(sprintf("HTTP/2: an idle connection ends with a blocked send in %s, with the heartbeat %s",
-                place, $1 ? "on" : "off"), \testIdleH2(), (msg, $1)), (0, 1);
-            addTestCase(sprintf("HTTP/3: an idle connection ends with a blocked send in %s", place), \testIdleH3(),
+            map addPartCase(1, sprintf("HTTP/2: an idle connection ends with a blocked send in %s, with the heartbeat "
+                "%s", place, $1 ? "on" : "off"), \testIdleH2(), (msg, $1)), (0, 1);
+            addPartCase(2, sprintf("HTTP/3: an idle connection ends with a blocked send in %s", place), \testIdleH3(),
                 msg);
-            addTestCase(sprintf("HTTP/3: a forced end with a blocked send in %s", place), \testForcedH3(), msg);
-            addTestCase(sprintf("HTTP/3: the client closes the connection with a blocked send in %s", place),
+            addPartCase(2, sprintf("HTTP/3: a forced end with a blocked send in %s", place), \testForcedH3(), msg);
+            addPartCase(2, sprintf("HTTP/3: the client closes the connection with a blocked send in %s", place),
                 \testClientCloseH3(), msg);
         }
-        addTestCase("HTTP/2: a client that answers PINGs is not idle while a handler is busy", \testBusyH2());
-        map addTestCase("HTTP/2: the client's close code is kept while a handler is busy: " + $1,
+        addPartCase(2, "HTTP/2: a client that answers PINGs is not idle while a handler is busy", \testBusyH2());
+        map addPartCase(2, "HTTP/2: the client's close code is kept while a handler is busy: " + $1,
             \testCloseBusyH2(), $1),
             ("the stream stays open", "the client resets the stream");
-        addTestCase("HTTP/2: the client's close code is kept if a PING finds the stream ended", \testPingEndedH2());
-        addTestCase("HTTP/2: a client that reads a long message slowly is not gone", \testReadingH2());
-        map addTestCase(sprintf("HTTP/2: the heartbeat ends the connection of a client that is gone, with a blocked "
+        addPartCase(2, "HTTP/2: the client's close code is kept if a PING finds the stream ended", \testPingEndedH2());
+        addPartCase(2, "HTTP/2: a client that reads a long message slowly is not gone", \testReadingH2());
+        map addPartCase(2, sprintf("HTTP/2: the heartbeat ends the connection of a client that is gone, with a blocked "
             "send in %s", $1.value), \testGoneH2(), $1.key), {
                 "block": "the thread that processes the messages",
                 "setup": "the thread that sets the connection up",
             }.pairIterator();
-        addTestCase("HTTP/3: the heartbeat ends the connection of a client that is gone, with a blocked send",
+        addPartCase(2, "HTTP/3: the heartbeat ends the connection of a client that is gone, with a blocked send",
             \testGoneH3());
-        map addTestCase("HTTP/2: a client that reads gets the message sent before and the close frame: " + $1,
+        map addPartCase(2, "HTTP/2: a client that reads gets the message sent before and the close frame: " + $1,
             \testCloseReadingH2(), $1), ("an idle connection", "an invalid message");
-        map addTestCase(sprintf("HTTP/2: a message forwarded to a connection that ends: %s", $1),
+        map addPartCase(2, sprintf("HTTP/2: a message forwarded to a connection that ends: %s", $1),
             \testForwardH2(), $1), ("a forced end", "a close frame of its client");
-        map addTestCase(sprintf("HTTP/2: a cancelled thread %s with a blocked send",
+        map addPartCase(2, sprintf("HTTP/2: a cancelled thread %s with a blocked send",
             $1 ? "drops a connection" : "clears the stream processor of a connection"), \testCancelledH2(), $1), (1, 0);
-        addTestCase("HTTP/2: the idle timeout applies while the connection is set up", \testIdleSetupH2());
-        addTestCase("HTTP/2: the server ends the connection for an invalid message, with a blocked send in another "
+        addPartCase(2, "HTTP/2: the idle timeout applies while the connection is set up", \testIdleSetupH2());
+        addPartCase(2, "HTTP/2: the server ends the connection for an invalid message, with a blocked send in another "
             "thread", \testInvalidMessageH2());
-        addTestCase("HTTP/2: the handler fails with an error, with a blocked send in another thread",
+        addPartCase(2, "HTTP/2: the handler fails with an error, with a blocked send in another thread",
             \testHandlerErrorH2());
-        addTestCase("HTTP/3: the handler fails with an error, with a blocked send in another thread",
+        addPartCase(2, "HTTP/3: the handler fails with an error, with a blocked send in another thread",
             \testHandlerErrorH3());
-        addTestCase("HTTP/2: a forced end with a message that waits in the send buffer", \testForcedQueuedH2());
-        addTestCase("HTTP/3: a forced end with a message that waits in the send buffer", \testForcedQueuedH3());
-        addTestCase("HTTP/2: an idle client that reads a part of the data and stops", \testPartlyReadH2());
-        addTestCase("HTTP/2: a client that reads slowly after the end gets all the data", \testSlowReaderH2());
-        addTestCase("HTTP/2: an idle connection ends with a message that waits in the send buffer",
+        addPartCase(3, "HTTP/2: a forced end with a message that waits in the send buffer", \testForcedQueuedH2());
+        addPartCase(3, "HTTP/3: a forced end with a message that waits in the send buffer", \testForcedQueuedH3());
+        addPartCase(3, "HTTP/2: an idle client that reads a part of the data and stops", \testPartlyReadH2());
+        addPartCase(3, "HTTP/2: a client that reads slowly after the end gets all the data", \testSlowReaderH2());
+        addPartCase(3, "HTTP/2: an idle connection ends with a message that waits in the send buffer",
             \testIdleQueuedH2());
-        addTestCase("HTTP/3: an idle connection ends with a message that waits in the send buffer",
+        addPartCase(3, "HTTP/3: an idle connection ends with a message that waits in the send buffer",
             \testIdleQueuedH3());
-        map addTestCase(sprintf("HTTP/2: a client that reads gets the data and the close frame with a close timeout "
+        map addPartCase(3, sprintf("HTTP/2: a client that reads gets the data and the close frame with a close timeout "
             "of %d ms", get_duration_milliseconds($1)), \testCloseTimeoutH2(), $1), (0s, 1ms);
-        addTestCase("HTTP/2: the stream of a client that reads nothing is reset after its handler was deleted",
+        addPartCase(3, "HTTP/2: the stream of a client that reads nothing is reset after its handler was deleted",
             \testDeletedHandlerH2());
-        addTestCase("HTTP/2: the stream of a client that reads nothing is reset if the handler gives no time",
-            \testNoTimeH2());
+        map addPartCase(3, sprintf("HTTP/2: the stream of a client that reads nothing is reset after the default time "
+            "if the handler gives %s", exists $1 ? sprintf("%y", $1) : "an error"), \testNoTimeH2(), $1),
+            (NOTHING, 0s, 500us, -1s);
+        addPartCase(3, "the time to watch the stream of an ended connection", \testEndedTimeoutOption());
+        addPartCase(3, "HTTP/2: the stream of a client that reads nothing is reset after the time that was set",
+            \testEndedTimeoutH2());
+        addPartCase(3, "HTTP/2: a broadcast that waits for a client goes on when the client's connection ends",
+            \testBroadcastH2());
+        addPartCase(3, "HTTP/2: the data that waits for the client is counted", \testCountH2());
+        addPartCase(3, "HTTP/2: the messages sent while the connection is set up are counted", \testCountSetupH2());
+        addPartCase(3, "HTTP/2: the data that waits is counted after the handler was deleted",
+            \testCountDeletedHandlerH2());
+        addPartCase(3, "the frames of a connection without a transport are counted and polled", \testCountPolled());
+        addPartCase(3, "HTTP/3: the data that waits for the client is counted", \testCountH3());
         set_return_value(main());
+    }
+
+    #! adds a case that only the test of the given part runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     globalSetUp() {
@@ -798,15 +842,98 @@ class WebSocketEndBlockedSendTest inherits QUnit::Test {
         assertEq(<00000008>, client.readToEnd().reset, "the stream was reset");
     }
 
-    #! an error of the handler's method doesn't keep the stream: the default time applies
-    testNoTimeH2() {
-        handler.test_end_timeout = 0s;
+    testEndedTimeoutOption() {
+        code<date(auto)> get = date sub (auto value) {
+            BlockedHandler h(new Logger("own", LoggerLevel::getLevelInfo()),
+                exists value ? {"ended_stream_timeout": value} : NOTHING);
+            remove h.test_end_timeout;
+            return h.getTestEndedStreamTimeout();
+        };
+        assertEq(5s, get(NOTHING), "the default");
+        assertEq(5s, WebSocketHandler::DefaultEndedStreamTimeout);
+        assertEq(2m, get(2m), "a date");
+        assertEq(1500ms, get(1500), "an integer in milliseconds");
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", "less than 1 millisecond", get, 0);
+        BlockedHandler h(new Logger("own", LoggerLevel::getLevelInfo()));
+        remove h.test_end_timeout;
+        h.setEndedStreamTimeout(3s);
+        assertEq(3s, h.getTestEndedStreamTimeout());
+        h.setEndedStreamTimeout(250);
+        assertEq(250ms, h.getTestEndedStreamTimeout());
+        foreach auto value in (0s, 500us, -1s, 0, -1) {
+            assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", "less than 1 millisecond", \h.setEndedStreamTimeout(), value);
+        }
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", "is absolute", \h.setEndedStreamTimeout(), 2026-12-26);
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", "expecting \"date\"", get, "5s");
+        assertEq(250ms, h.getTestEndedStreamTimeout(), "a value that was refused changes nothing");
+    }
+
+    testEndedTimeoutH2() {
+        on_exit handler.setEndedStreamTimeout(WebSocketHandler::DefaultEndedStreamTimeout);
+        handler.setEndedStreamTimeout(250ms);
+        remove handler.test_end_timeout;
         RawH2Client client = startH2("queue");
         BlockedConnection conn = handler.registered.get(HangGuard);
         assertEq("sent", conn.results.get(HangGuard));
+        checkResetAfter(client, conn, 250ms);
+        # the time until the reset does not show which value was used: it is once or twice the value
+        assertEq(250ms, handler.used_timeouts.get(HangGuard), "the time that was set is used");
+    }
+
+    #! ends an idle connection, and checks that its stream is reset, but not before the given time
+    private checkResetAfter(RawH2Client client, BlockedConnection conn, date min_time) {
+        int start_us = clock_get_monotonic_us();
         handler.listeners.get(HangGuard).startHeartbeat(0, "", 1);
         assertEq(WSCC_GoingAway, conn.ended.get(HangGuard).code);
         assertEq(<00000008>, client.readToEnd().reset, "the stream was reset");
+        assertGe(get_duration_microseconds(min_time), clock_get_monotonic_us() - start_us,
+            "the client had the time to take some of the data");
+    }
+
+    #! the message waits for one client, whose connection is dropped; the other one gets it
+    testBroadcastH2() {
+        handler.test_end_timeout = 1h;
+        RawH2Client client(h2c_port, False);
+        BlockedConnection conn = handler.registered.get(HangGuard);
+        # fills the send buffer
+        conn.send(binary(strmul("a", Payload)));
+        Queue msgs();
+        WebSocketClient other = makeClient("1.1", msgs);
+        other.connect();
+        BlockedConnection other_conn = handler.registered.get(HangGuard);
+        Queue done();
+        background sub () {
+            try {
+                handler.sendAll("all");
+                done.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        handler.waiting.get(HangGuard);
+        assertEq("all", msgs.get(HangGuard), "the other client has the message");
+        assertTrue(done.empty(), "the broadcast waits for the client that takes nothing");
+        conn.forceStop();
+        assertEq(Type::String, done.get(HangGuard).type(), "the broadcast ends, long before the send timeout");
+        conn.ended.get(HangGuard);
+        assertEq(<00000008>, client.readToEnd().reset, "the stream was reset");
+        other.disconnect();
+        other_conn.ended.get(HangGuard);
+    }
+
+    #! an error of the handler's method doesn't keep the stream: the default time applies
+    /** a time that is not greater than 0 would leave no time between the checks
+    */
+    testNoTimeH2(*date to) {
+        if (exists to) {
+            handler.test_end_timeout = to;
+        } else {
+            handler.end_timeout_error = True;
+        }
+        RawH2Client client = startH2("queue");
+        BlockedConnection conn = handler.registered.get(HangGuard);
+        assertEq("sent", conn.results.get(HangGuard));
+        checkResetAfter(client, conn, WebSocketHandler::DefaultEndedStreamTimeout);
     }
 
     testIdleH2(string msg, int heartbeat) {
@@ -1113,6 +1240,111 @@ class WebSocketEndBlockedSendTest inherits QUnit::Test {
         # the data is still held: only the reset can reach the client
         assertEq(NOTHING, msgs.get(HangGuard), "the client was told that its connection ended");
         client.disconnect();
+    }
+
+    #! the size of the WebSocket frame of a message of 64 KiB or more: the server masks nothing
+    const CountedSize = 100000;
+    const CountedFrame = CountedSize + 10;
+
+    testCountH2() {
+        RawH2Client client(h2c_port, False);
+        BlockedConnection conn = handler.registered.get(HangGuard);
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits");
+        conn.send(binary(strmul("a", CountedSize)));
+        assertEq(CountedFrame, conn.getOutboundQueueBytes(), "the client has granted no credit for the message");
+        conn.send(binary(strmul("b", CountedSize)));
+        assertEq(2 * CountedFrame, conn.getOutboundQueueBytes(), "both messages wait");
+        assertEq(0, conn.getOutboundQueueSize(), "the stream has no queue of frames");
+        # the client takes the first message and one byte of the second one
+        client.grant(CountedFrame + 1);
+        assertEq(CountedFrame + 1, client.readBytes(CountedFrame + 1).size());
+        assertEq(CountedFrame - 1, conn.getOutboundQueueBytes(), "the rest of the second message waits");
+        conn.forceStop();
+        conn.ended.get(HangGuard);
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits on a connection that has ended");
+    }
+
+    testCountSetupH2() {
+        RawH2Client client = startH2("setup");
+        BlockedConnection conn = waitForBlockedSend();
+        # a frame header with a length of 64 bits, and the message
+        assertEq(2 * (10 + Payload), conn.setup_bytes, "the messages sent while the connection is set up wait");
+        conn.forceStop();
+        conn.ended.get(HangGuard);
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits on a connection that has ended");
+    }
+
+    testCountDeletedHandlerH2() {
+        BlockedHandler own(new Logger("own", LoggerLevel::getLevelInfo()));
+        HttpServer own_server(<HttpServerOptionInfo>{"logger": new Logger("own", LoggerLevel::getLevelInfo())});
+        on_exit {
+            own_server.stop();
+            delete own_server;
+        }
+        own_server.setDefaultHandler("ws", own);
+        int own_port = own_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "http_version": "h2c",
+        }).port;
+        own_server.waitForAsyncIo();
+        RawH2Client client(own_port, False);
+        client.sendText("queue");
+        BlockedConnection conn = own.registered.get(HangGuard);
+        assertEq("sent", conn.results.get(HangGuard));
+        delete own;
+        assertEq(10 + Payload, conn.getOutboundQueueBytes(), "the message waits");
+        conn.forceStop();
+        assertTrue(conn.waitForEnd(now_us() + HangGuard), "the connection has ended");
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits on a connection that has ended");
+    }
+
+    #! pollData() and pollDataImmediate() take the frames in order, and return nothing once the connection is closed
+    testCountPolled() {
+        BlockedConnection conn(handler, NOTHING, NOTHING, False);
+        assertEq(NOTHING, conn.pollDataImmediate(), "no frame");
+        assertEq(NOTHING, conn.pollData(), "no frame in the polling interval");
+        map conn.send($1), ("a", "bcd", "ef");
+        # each frame has a header of two bytes
+        assertEq(12, conn.getOutboundQueueBytes(), "three frames wait");
+        assertEq(ws_encode_message("a"), conn.pollData());
+        assertEq(9, conn.getOutboundQueueBytes(), "two frames wait");
+        assertEq(ws_encode_message("bcd"), conn.pollDataImmediate());
+        assertEq(4, conn.getOutboundQueueBytes(), "one frame waits");
+        # a frame that the socket did not take
+        assertTrue(conn.queuePendingSend(<010203>));
+        assertEq(7, conn.getOutboundQueueBytes(), "the frame kept for the next write is counted");
+        assertEq(<010203>, conn.dequeuePendingSend());
+        assertEq(4, conn.getOutboundQueueBytes(), "one frame waits");
+        conn.forceStop();
+        assertEq(ws_encode_message("ef"), conn.pollData(), "a frame sent before the end");
+        assertEq(NOTHING, conn.pollData(), "the closed connection has no frame");
+        assertEq(NOTHING, conn.pollDataImmediate());
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits");
+    }
+
+    testCountH3() {
+        checkHooks();
+        # debug-builtin-guard: checkHooks()
+        on_exit call_function("dbg_quic_release_stream_data");
+        Queue msgs();
+        WebSocketClient client = startH3("ping", msgs);
+        assertEq("pong", msgs.get(HangGuard));
+        BlockedConnection conn = handler.registered.get(HangGuard);
+        conn.holdData();
+        # the frames of the answers can be unacknowledged still
+        int before = conn.getOutboundQueueBytes();
+        assertTrue(before <= 12, sprintf("only answers can wait: %d", before));
+        conn.send(binary(strmul("a", CountedSize)));
+        int waiting = conn.getOutboundQueueBytes();
+        assertTrue(waiting >= CountedFrame && waiting <= CountedFrame + before,
+            sprintf("the message waits: %d, %d before", waiting, before));
+        # debug-builtin-guard: checkHooks()
+        call_function("dbg_quic_release_stream_data");
+        assertEq(CountedSize, msgs.get(HangGuard).size(), "the client got the message");
+        client.disconnect();
+        conn.ended.get(HangGuard);
+        assertEq(0, conn.getOutboundQueueBytes(), "nothing waits on a connection that has ended");
     }
 
     private checkHooks() {

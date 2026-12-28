@@ -29,6 +29,11 @@ public namespace AotSectionBoundsMod {
         int y = 2;
     }
 
+    # a default value that is an absolute date with a UTC offset, which a patch changes
+    public hashdecl Stamp {
+        date at = 2026-01-02T03:04:05+05:43;
+    }
+
     public enum Color {
         Red = 1,
         Green = 2,

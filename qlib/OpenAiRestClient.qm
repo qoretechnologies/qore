@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.10";
+    version = "1.12";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,14 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_12 OpenAiRestClient v1.12
+    - @ref QoreRagUtils::OpenAiEmbedder "OpenAiEmbedder" sends more than 2048 texts, the most that the service takes in
+      one request, in several requests
+
+    @subsection OpenAiRestClientv1_11 OpenAiRestClient v1.11
+    - @ref OpenAiRestClient::OpenAiLlmProvider forwards \c prompt_cache_key to Azure OpenAI v1 chat completions
+      (<a href="https://github.com/qoretechnologies/qore/issues/10325">issue 10325</a>)
 
     @subsection OpenAiRestClientv1_10 OpenAiRestClient v1.10
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -1375,8 +1383,23 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         return path + endpoint;
     }
 
+    #! Returns True for an Azure resource host that serves the OpenAI API
+    private bool isAzureOpenAiResource() {
+        return config_h.url =~ /^https:\/\/[a-z0-9-]+\.(openai|cognitiveservices|services\.ai)\.azure\.com(:443)?\//i;
+    }
+
+    #! Whether the endpoint accepts a cache-routing hint, independently of native Responses API selection
+    private bool supportsPromptCacheKey() {
+        return isNativeOpenAiEndpoint() || (getMode() == "http" && isAzureOpenAiResource()
+            && getChatCompletionsPath() == "/openai/v1/chat/completions");
+    }
+
     #! Preserves supported OpenAI wire controls at the generic facade boundary
-    /** @param body_options provider-specific body options to update
+    /** Both ordinary and streaming requests pass a nonempty string \c prompt_cache_key to OpenAI and to
+        Azure resource hosts under \c openai.azure.com, \c cognitiveservices.azure.com or \c services.ai.azure.com
+        at the HTTPS path \c /openai/v1/chat/completions. Other compatible servers may reject this field.
+
+        @param body_options provider-specific body options to update
         @param request the incoming OpenAI-compatible request
     */
     applyOpenAiRequestControls(reference<hash<auto!>> body_options,
@@ -1387,10 +1410,8 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 body_options{key} = request{key};
             }
         }
-        # a cache-routing hint only OpenAI itself defines; another
-        # OpenAI-compatible server may reject the unknown field
         if (request.prompt_cache_key.typeCode() == NT_STRING && request.prompt_cache_key.val()
-                && isNativeOpenAiEndpoint()) {
+                && supportsPromptCacheKey()) {
             body_options.prompt_cache_key = request.prompt_cache_key;
         }
     }
@@ -2830,6 +2851,12 @@ public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
 
         #! Backend identifier reported in @c EMBEDDER-MODEL-CONFIG-ERROR
         const Backend = "openai";
+
+        #! The most texts that OpenAI takes in one request
+        /** See https://developers.openai.com/api/reference/resources/embeddings/methods/create; its limit of 300,000
+            tokens in one request is not checked here
+        */
+        const MaxTextsPerRequest = 2048;
     }
 
     private {
@@ -2869,7 +2896,11 @@ public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
     }
 
     #! Encodes a batch of texts into vectors
-    /** @param texts input texts
+    /** More than @ref MaxTextsPerRequest texts are sent in several requests, one after the other, which share the time
+        budget of the call (\c retry_timeout, see @ref AbstractEmbedder); if one of them fails, the call fails with its
+        error and returns no vectors
+
+        @param texts input texts
         @param opts optional per-call overrides; recognized keys:
         - \c timeout (\c *timeout) — request timeout
         - \c connect_timeout (\c *timeout) — connection timeout
@@ -2888,17 +2919,28 @@ public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
         }
         opts = embedderRequestOptions(config, opts, Backend);
 
-        hash<auto> body = {
+        # all requests of a call have the same parameters
+        hash<auto!> body = {
             "model": model_name,
-            "input": texts,
         };
         if (exists cached_dimension) {
             body.dimensions = cached_dimension;
         }
+        OpenAiRestClient::OpenAiRestClientIo client = pickRestClient(opts);
+        list<list<float>> result = ();
+        for (int i = 0; i < texts.size(); i += MaxTextsPerRequest) {
+            result += encodeRequest(client, body, texts[i .. i + MaxTextsPerRequest - 1], opts);
+        }
+        return result;
+    }
 
+    #! Encodes the texts of one request
+    private list<list<float>> encodeRequest(OpenAiRestClient::OpenAiRestClientIo client, hash<auto> body,
+            list<string> texts, hash<auto> opts) {
         hash<auto> resp;
         try {
-            resp = pickRestClient(opts).restPostWithRetry("/embeddings", body, NOTHING, opts._embedder_retry_policy);
+            resp = client.restPostWithRetry("/embeddings", body + {"input": texts}, NOTHING,
+                opts._embedder_retry_policy);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR" && isPermanentEmbedderConfigError(ex)) {
                 throwEmbedderModelConfigError(ex, Backend, model_name);

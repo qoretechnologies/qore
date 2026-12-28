@@ -177,15 +177,24 @@ public:
         return reinterpret_cast<const char*>(root->data_buffer.data() + qore_buffer_node_private(root).dataByteSize(root->length));
     }
 
+    //! Returns the size in bytes of the data of \a n_length elements (for strings: of their offsets)
+    /** @return the size, or the largest size_t if the size does not fit in a size_t; such storage cannot be allocated
+    */
+    DLLLOCAL static size_t getDataByteSize(QoreBufferElementType type, size_t n_length);
+
     DLLLOCAL size_t dataByteSize(size_t n_length) const {
-        if (b->element_type == QoreBufferElementType::Bool) {
-            return ((n_length + 63) / 64) * 8;
-        }
-        if (b->element_type == QoreBufferElementType::String) {
-            return (n_length + 1) * sizeof(uint64_t);
-        }
-        return n_length * qore_buffer_element_storage_size(b->element_type);
+        return getDataByteSize(b->element_type, n_length);
     }
+
+    //! Checks the size of a buffer before it is made
+    /** @param type the element type
+        @param nullable if the elements can be NOTHING
+        @param n_length the number of elements
+        @param xsink \c BUFFER-SIZE-ERROR is raised here if storage of the size cannot be addressed
+
+        @return 0 if the size can be addressed, -1 if not (an exception was raised)
+    */
+    DLLLOCAL static int checkSize(QoreBufferElementType type, bool nullable, size_t n_length, ExceptionSink* xsink);
 
     DLLLOCAL static void resizeStorageImpl(QoreBufferNode* b, size_t n_length);
 

@@ -1,0 +1,189 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The fields of a hashdecl type include the members of the hashdecls that it inherits; the soft and mandatory types of a
+# hashdecl type keep its optional members, and the "or nothing" type accepts no value (qore#10288).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class HashdeclTypeMembersTest
+
+hashdecl MembersBase {
+    int id;
+    *string note;
+    string kind = "base";
+}
+
+hashdecl MembersMiddle inherits MembersBase {
+    *int level;
+}
+
+hashdecl MembersChild inherits MembersMiddle {
+    float size;
+    *hash<MembersChild> peer;
+}
+
+hashdecl MembersPart {
+    int n;
+}
+
+hashdecl MembersWhole {
+    string name;
+    *hash<MembersPart> part;
+    *list<hash<MembersPart>> more;
+}
+
+hashdecl MembersRequiredNode {
+    int count;
+    hash<MembersRequiredNode> next;
+}
+
+class HashdeclTypeMembersTest inherits QUnit::Test {
+    constructor() : Test("HashdeclTypeMembersTest", "1.0") {
+        addTestCase("inherited members", \inheritedTest());
+        addTestCase("inherited members of a hash type", \hashTypeTest());
+        addTestCase("inherited members in descriptions", \infoTest());
+        addTestCase("optional members of soft types", \softTest());
+        addTestCase("optional types", \orNothingTest());
+        addTestCase("mandatory types", \mandatoryTest());
+        addTestCase("what a type was given is kept", \attributesTest());
+        addTestCase("a type that refers to itself", \recursiveTest());
+        set_return_value(main());
+    }
+
+    private static AbstractDataProviderType getType(string name) {
+        return AbstractDataProviderType::get(new Type(name));
+    }
+
+    inheritedTest() {
+        AbstractDataProviderType t = getType("hash<MembersChild>");
+        hash<string, AbstractDataField> fields = t.getFields();
+        assertEq(("id", "note", "kind", "level", "size", "peer"), keys fields);
+        assertEq(("int", "*string", "string", "*int", "float", "*hash<MembersChild>"),
+            map $1.getType().getName(), fields.iterator());
+        assertEq("base", fields.kind.getDefaultValue());
+        assertEq(("id", "note", "kind"), keys getType("hash<MembersBase>").getFields());
+        # one field
+        foreach string name in (keys fields) {
+            assertEq(fields{name}.getType().getName(), t.getField(name).getType().getName(), name);
+        }
+        assertEq(NOTHING, t.getField("other"));
+        # an accepted value has a field for each of its keys
+        foreach string key in (keys t.acceptsValue({"id": 1, "level": 2, "size": 1.5})) {
+            assertTrue(exists fields{key}, key);
+        }
+        assertEq(("id", "note", "kind", "level", "size", "peer", "peer.id", "peer.note", "peer.kind", "peer.level",
+            "peer.size", "peer.peer"), map $1.value, AbstractDataProviderType::getFieldNamesAsAllowedValues(t));
+    }
+
+    hashTypeTest() {
+        HashDataType t(TypedHash::forName("MembersMiddle"));
+        assertEq(("id", "note", "kind", "level"), keys t.getFields());
+        assertEq({"id": 1, "kind": "base", "level": 2}, removeEmpty(t.acceptsValue({"id": 1, "level": 2})));
+        assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue({"id": "x"}); });
+        assertThrows("MISSING-VALUE-ERROR", sub () { t.acceptsValue({"level": 1}); });
+    }
+
+    private static hash<auto> removeEmpty(hash<auto> h) {
+        return map {$1.key: $1.value}, h.pairIterator(), exists $1.value;
+    }
+
+    private static auto withoutEmpty(auto v) {
+        return v.typeCode() == NT_HASH
+            ? (map {$1.key: withoutEmpty($1.value)}, v.pairIterator(), exists $1.value)
+            : v;
+    }
+
+    infoTest() {
+        AbstractDataProviderType t = getType("hash<MembersChild>");
+        hash<DataTypeInfo> info = t.getInfo();
+        assertEq(("id", "note", "kind", "level", "size", "peer"), keys info.fields);
+        assertEq("base", info.fields.kind.default_value);
+        AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(t.getInfoGraph());
+        hash<auto> v = {"id": 1, "kind": "x", "level": 2, "size": 1.5, "peer": {"id": 2, "kind": "y", "size": 2.5}};
+        assertEq(v, removeEmpty(r.acceptsValue(v)));
+    }
+
+    softTest() {
+        AbstractDataProviderType t = getType("hash<MembersWhole>");
+        AbstractDataProviderType soft = t.getSoftType();
+        assertEq({"name": "x"}, removeEmpty(soft.acceptsValue({"name": "x"})));
+        assertEq({"name": "1", "part": {"n": 2}}, removeEmpty(soft.acceptsValue({"name": 1, "part": {"n": "2"}})));
+        assertFalse(soft.isOrNothingType());
+        assertThrows("MISSING-VALUE-ERROR", sub () { soft.acceptsValue({"part": {"n": 1}}); });
+        assertTrue(soft.getFieldType("part").isOrNothingType());
+        AbstractDataProviderType opt = getType("*hash<MembersWhole>").getSoftType();
+        assertTrue(opt.isOrNothingType());
+        assertEq(NOTHING, opt.acceptsValue(NOTHING));
+        assertEq("*hash<MembersWhole>", opt.getName());
+    }
+
+    orNothingTest() {
+        AbstractDataProviderType t = getType("hash<MembersWhole>");
+        foreach AbstractDataProviderType opt in ((t.getOrNothingType(),
+                getType("*hash<MembersWhole>").getOrNothingType())) {
+            assertTrue(opt.isOrNothingType());
+            assertEq("*hash<MembersWhole>", opt.getName());
+            assertEq(NOTHING, opt.acceptsValue(NOTHING));
+            assertEq({"name": "x"}, removeEmpty(opt.acceptsValue({"name": "x"})));
+            assertThrows("TYPE-VALUE-ERROR", sub () { opt.acceptsValue({"name": {"x": 1}}); });
+            assertThrows("TYPE-VALUE-ERROR", sub () { opt.acceptsValue({"part": {"n": "x"}}); });
+            # the fields are optional as well
+            assertEq(("*string", "*hash<MembersPart>", "*list<hash<MembersPart>>"),
+                map $1.getType().getName(), opt.getFields().iterator());
+            assertEq({"part": {}}, map {$1.key: removeEmpty($1.value)},
+                removeEmpty(opt.acceptsValue({"part": {}})).pairIterator());
+        }
+        # each conversion gives a type of its own
+        AbstractDataProviderType first = t.getOrNothingType();
+        assertNeq(first.uniqueHash(), t.getOrNothingType().uniqueHash());
+        # the type itself is unchanged
+        assertFalse(t.isOrNothingType());
+        assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(NOTHING); });
+    }
+
+    mandatoryTest() {
+        AbstractDataProviderType t = getType("*hash<MembersWhole>").getMandatoryType();
+        assertFalse(t.isOrNothingType());
+        assertEq("hash<MembersWhole>", t.getName());
+        assertEq({"name": "x"}, t.acceptsValue({"name": "x"}));
+        assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(NOTHING); });
+        assertTrue(t.getFieldType("part").isOrNothingType());
+        t = getType("hash<MembersWhole>").getMandatoryType();
+        assertEq({"name": "x"}, t.acceptsValue({"name": "x"}));
+    }
+
+    attributesTest() {
+        AbstractDataProviderType t = (new HashDeclDataType(TypedHash::forName("MembersPart"), NOTHING, {"unit": "mm"},
+            {"n": 1})).copyWithConstraints(<DataTypeConstraintInfo>{"max_properties": 1});
+        foreach AbstractDataProviderType c in ((t.getSoftType(), t.getOrNothingType(), t.getMandatoryType())) {
+            assertEq({"unit": "mm"}, c.getTags(), c.className());
+            assertEq(1, c.getConstraints().max_properties, c.className());
+            assertEq({"n": 1}, c.getDefaultValue(), c.className());
+        }
+    }
+
+    recursiveTest() {
+        AbstractDataProviderType t = getType("hash<MembersRequiredNode>");
+        AbstractDataProviderType opt = t.getOrNothingType();
+        assertEq("*hash<MembersRequiredNode>", opt.getName());
+        assertEq(NOTHING, opt.acceptsValue(NOTHING));
+        AbstractDataProviderType next = opt.getFieldType("next");
+        assertEq("*hash<MembersRequiredNode>", next.getName());
+        assertEq(opt.uniqueHash(), next.uniqueHash());
+        assertEq({"next": {"next": {"count": 1}}}, withoutEmpty(opt.acceptsValue({"next": {"next": {"count": 1}}})));
+        assertThrows("TYPE-VALUE-ERROR", sub () { opt.acceptsValue({"next": {"next": {"count": "x"}}}); });
+        assertEq("hash<MembersRequiredNode>", opt.getMandatoryType().getName());
+        t = getType("hash<MembersChild>").getSoftType();
+        hash<auto> v = {"id": "1", "size": 1, "peer": {"id": 2, "size": "2.5", "peer": {"id": "3", "size": 3}}};
+        assertEq({"id": 3, "size": 3.0, "kind": "base"}, removeEmpty(t.acceptsValue(v).peer.peer));
+    }
+}

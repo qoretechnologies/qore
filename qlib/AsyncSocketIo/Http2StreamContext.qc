@@ -418,6 +418,23 @@ public class Http2StreamContext inherits AbstractStreamContext {
         }
     }
 
+    #! Returns the number of bytes that wait in the stream's send buffer; 0 if the stream has ended
+    /** @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.6
+    */
+    int getBufferedBytes() {
+        try {
+            return max(sock.getHttp2StreamBufferedBytes(stream_id), 0);
+        } catch (hash<ExceptionInfo> ex) {
+            # the session has ended, or the handler closed the socket of its request
+            if (ex.err != "HTTP2-ERROR" && ex.err != "HTTP2-HANDLER-SOCKET-ERROR") {
+                rethrow;
+            }
+            return 0;
+        }
+    }
+
     #! Returns the bytes of the stream's buffered data that the connection has taken, or -1 if that is not known
     /** A session that has ended has no count: the send that is made next reports the state of the stream
     */

@@ -188,11 +188,8 @@ public:
     }
 
     DLLLOCAL ~QoreSocketObjectQuicStreamDataPollOperation() override {
+        cleanup();
         ExceptionSink xsink;
-        cleanup(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
         sock->deref(&xsink);
         if (xsink) {
             xsink.clear();
@@ -203,10 +200,18 @@ public:
         return done;
     }
 
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+    //! Ends the operation; data that a step has read stays its result, as the stream does not have it any more
+    DLLLOCAL virtual void abort(ExceptionSink*) override {
+        // without data, takeOutput() tests the stream (again): the end that a step has reached is found again, also
+        // the one whose exception was not delivered.  That includes a read whose last step found the regular end of the
+        // body: if its stream was cleaned up between this step and the abort, a complete body would be reported as
+        // incomplete.  The controller aborts no operation between its last step and the delivery of its result; a change
+        // of this must keep the end that the step has found
+        if (!data) {
+            aborted = true;
+        }
         done = true;
-        data.discard();
-        cleanup(xsink);
+        cleanup();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
@@ -219,9 +224,12 @@ public:
         return done ? "quic-stream-data-read" : "waiting-quic-stream-data";
     }
 
-    DLLLOCAL BinaryNode* takeOutput() {
-        return data.release();
-    }
+    //! Returns the data that was read, or nullptr if the stream is complete; for the thread that waited for the result
+    /** An operation that was aborted without data, as its socket was closed under it, has delivered no end: the stream
+        is tested here then, and an exception is raised if it is not complete, so that a body that was cut off is not
+        taken for a complete one
+    */
+    DLLLOCAL BinaryNode* takeOutput(ExceptionSink* xsink);
 
 private:
     DLLLOCAL bool ensureSession(ExceptionSink* xsink);
@@ -232,6 +240,9 @@ private:
     //! returns 0 if the body ended with the client's FIN, -1 if not, after raising the exception that says why
     DLLLOCAL int checkEnd(ExceptionSink* xsink);
 
+    //! raises HTTP-BODY-INCOMPLETE; \a ended_by can be nullptr
+    DLLLOCAL void raiseIncomplete(const char* ended_by, const char* reason, ExceptionSink* xsink);
+
     //! raises the exception for a connection that was closed during the read
     DLLLOCAL void raiseSessionClosed(ExceptionSink* xsink);
 
@@ -239,37 +250,26 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
-        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        session->registerStreamDataWaiter(*obj, xsink);
-        if (*xsink) {
-            return -1;
-        }
-        waiter_sock_obj = obj.release();
+        session->registerStreamDataWaiter(sock->getIoIdentityHash());
         registered = true;
         return 0;
     }
 
-    DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj && session) {
-            session->unregisterStreamDataWaiter(waiter_sock_obj, xsink);
+    DLLLOCAL void cleanup() {
+        if (registered) {
+            session->unregisterStreamDataWaiter(sock->getIoIdentityHash());
             registered = false;
-        }
-        if (waiter_sock_obj) {
-            waiter_sock_obj->deref(xsink);
-            waiter_sock_obj = nullptr;
         }
     }
 
     QoreSocketObject* sock;
     std::shared_ptr<QuicSession> session;
     SimpleRefHolder<BinaryNode> data;
-    QoreObject* waiter_sock_obj = nullptr;
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
+    //! the operation was aborted before it had data
+    bool aborted = false;
     bool registered = false;
     bool wake_requested = false;
 };
@@ -1510,6 +1510,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
+            stream_data_hold.release();
             qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
@@ -1543,6 +1544,7 @@ public:
             // running under a parent poll operation's non-block claim) (qore#9115).
             closed_socket = set_non_block && abortNeedsClose() && (h2f_state != H2F_DONE);
             session_to_cleanup = std::move(h2_session);
+            stream_data_hold.release();
             SocketPollSocketOperationBase::abortLocked(xsink);
         }
         if (closed_socket && session_to_cleanup) {
@@ -1554,6 +1556,10 @@ public:
 private:
     enum FlushState { H2F_FLUSHING, H2F_DONE };
     Http2SessionPtr h2_session;
+    //! held while the operation has the socket, until it ends: no stream data can be read meanwhile (qore#10124)
+    /** Changed under the socket's lock, but for the destruction of the operation
+    */
+    Http2StreamDataHold stream_data_hold;
     FlushState h2f_state = H2F_FLUSHING;
     bool initialized = false;
     bool controller_deferred_init = false;
@@ -2934,30 +2940,36 @@ public:
             // concurrent socket destruction (lock ordering: priv->m → quic_sessions_lock)
             AutoLocker al(sock->priv->m);
             int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
+            // the server ends the bodies that are being read: a reader must not take the close below for one of the
+            // client, also if the operation ends with an error of its own (qore#9817); the readers are woken as by
+            // markClosed() below, with the same lock held
+            for (auto& [id, session] : sessions_) {
+                session->shutdownStreamReads();
+            }
             // Graceful QUIC shutdown (nginx pattern, see nginx-1.29.4
             // src/event/quic/ngx_event_quic.c:468-620):
-            //   1. Send HTTP/3 GOAWAY on each session so clients stop opening
-            //      new streams (submitShutdown() sends final GOAWAY with the
-            //      highest accepted stream ID).
-            //   2. Send CONNECTION_CLOSE (RFC 9000 §10.2) to notify the peer;
+            //   1. Send the frames that wait on each session, such as the
+            //      resets of streams (see sendQueuedFrames()).
+            //   2. Mark each session as shut down (submitShutdown()).
+            //   3. Send CONNECTION_CLOSE (RFC 9000 §10.2) to notify the peer;
             //      without this clients wait for their own idle timeout.
-            // Both are best-effort — failures are logged but not fatal because
-            // the peer may already be gone.
+            // All are best-effort: failures are not fatal because the peer
+            // may already be gone.
             if (fd >= 0) {
                 uint8_t close_buf[1280];
                 for (auto& [id, session] : sessions_) {
-                    // Step 1: submit HTTP/3 GOAWAY (queues a GOAWAY frame in
-                    // the outbound stream; actual transmission happens below
-                    // when we call writeConnectionClose which drains pending
-                    // packets as part of the close sequence).
+                    // Step 1: send what the I/O thread has not sent yet, above all the resets of streams: a client
+                    // must learn that a request was refused, so that it can send the request again.  The
+                    // CONNECTION_CLOSE is written without the frames that wait, and discards them.
+                    sendQueuedFrames(fd, *session);
+                    // Step 2: no request is accepted any more.  The GOAWAY frame is data of the control stream,
+                    // which is not written any more either; the CONNECTION_CLOSE says as much.
                     {
                         ExceptionSink dummy_xsink;
                         session->submitShutdown(&dummy_xsink);
                         dummy_xsink.clear();
                     }
-                    // Step 2: build CONNECTION_CLOSE packet.  ngtcp2's
-                    // write_connection_close also flushes any pending frames
-                    // queued above (GOAWAY) before the CONNECTION_CLOSE.
+                    // Step 3: build the CONNECTION_CLOSE packet
                     ssize_t close_len = session->writeConnectionClose(
                         close_buf, sizeof(close_buf));
                     if (close_len > 0) {
@@ -3096,6 +3108,14 @@ private:
     //! The receive errors in a row
     int recv_errors_ = 0;
 
+    //! Sends what waits beside the data of the streams, before the session is closed; best effort
+    /** See QuicSession::writeQueuedFrames(); called on any thread, with the lock of the socket held.
+
+        @param fd the socket
+        @param session the session
+    */
+    DLLLOCAL void sendQueuedFrames(int fd, QuicSession& session);
+
     //! Ends a session after an error of its own: tells its client, wakes its waiters, and leaves the other sessions
     /** @param fd the socket, or -1
         @param session the session
@@ -3131,8 +3151,8 @@ private:
     DLLLOCAL void cleanupClosedSessions();
 
     //! Drains the sessions of a server that stops (qore#5899; called on the I/O thread with the socket lock held)
-    /** Sends each session the GOAWAY notice once, and closes (final GOAWAY, then CONNECTION_CLOSE) each session that
-        has no request left
+    /** Sends each session the GOAWAY notice once, and closes (CONNECTION_CLOSE) each session that has no
+        request left
 
         @return true if every session is closed, in which case the operation ends (isDrained())
     */
@@ -3152,6 +3172,12 @@ private:
         Cheap to fold into the existing per-session passes in continuePoll().
     */
     DLLLOCAL void collectSessionLifecycleEvents();
+
+    //! Reports the close of a session once, and ends what waits for it; sock->priv->m held
+    /** The one place for a session that this operation sees closed: its tunnels, its datagrams, the threads that read
+        its streams and its InputStreams; does nothing for a session that is open or was reported
+    */
+    DLLLOCAL void reportSessionClose(int64_t session_id, QuicSession& session);
 
     //! Per-session lifecycle events accumulated during continuePoll(), drained by
     //! takeSessionLifecycleEvents().  Protected by sock->priv->m.

@@ -37,6 +37,7 @@ public namespace CsvUtil {
             @param opts @ref csvwriter_options
 
             @throw CSVSTREAMWRITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
         */
         constructor(Qore::OutputStream output, *hash opts) : AbstractCsvWriter("STREAM", opts) {
             # the lines are written in the output encoding, which they are generated in
@@ -51,6 +52,7 @@ public namespace CsvUtil {
             @param opts @ref csvwriter_options
 
             @throw CSVSTREAMWRITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
         */
         constructor(Qore::OutputStream output, hash spec, hash opts) : AbstractCsvWriter("STREAM", spec, opts) {
             # the lines are written in the output encoding, which they are generated in

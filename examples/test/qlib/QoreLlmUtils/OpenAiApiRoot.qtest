@@ -15,6 +15,7 @@
 %requires SGLangRestClient
 %requires AzureOpenAiRestClient
 %requires json
+%requires RestClientIo
 
 %exec-class OpenAiApiRootTest
 
@@ -25,6 +26,27 @@ class OpenAiPathProbe inherits OpenAiRestClient::OpenAiLlmProvider {
 
     string getPath() {
         return getChatCompletionsPath();
+    }
+}
+
+#! Keep the configured endpoint for routing but send every request to the loopback server
+class OpenAiLoopback inherits OpenAiRestClient::OpenAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config, RestClientIo::RestClientIo client) : OpenAiLlmProvider(config) {
+        rest_client = client;
+    }
+}
+
+class AzureLoopback inherits AzureOpenAiRestClient::AzureOpenAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config, RestClientIo::RestClientIo client) : AzureOpenAiLlmProvider(config) {
+        rest_client = client;
+    }
+}
+
+class LoopbackBackend inherits LlmBackend {
+    constructor(hash<LlmBackendConfig> config, string url) : LlmBackend(config) {
+        RestClientIo::RestClientIo client({"url": url + (parse_url(config.url).path ?? ""),
+            "data": "json", "timeout": 5000});
+        provider = config.mode == "http" ? new OpenAiLoopback(config, client) : new AzureLoopback(config, client);
     }
 }
 
@@ -39,7 +61,7 @@ class OpenAiApiRootHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 404};
         }
         hash<auto> request = parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
-        requests.push(cx.raw_path);
+        requests.push({"path": cx.raw_path, "body": request});
         bool responses = exists request.input;
         hash<auto> reply = responses ? {
             "id": "resp-test", "model": request.model, "status": "completed",
@@ -99,6 +121,29 @@ class OpenAiApiRootTest inherits QUnit::Test {
         }
         addTestCase("Perplexity path override", \perplexityTest());
         addTestCase("Azure deployment path override", \azureTest());
+        string resource = "https://example.openai.azure.com";
+        string legacy = "/openai/deployments/old/chat/completions?api-version=2024-10-21";
+        string v1 = "/openai/v1/chat/completions";
+        foreach list<auto> row in ((
+                ("http", "https://api.openai.com", "/v1/chat/completions", True),
+                ("http", resource + "/openai/v1", v1, True),
+                ("http", resource + "/openai", v1, True),
+                ("http", "https://example.services.ai.azure.com/openai/v1/", v1, True),
+                ("http", "https://example.cognitiveservices.azure.com/openai/v1", v1, True),
+                ("http", "https://other.example.org/openai/v1", v1, False),
+                ("http", "https://example.openai.azure.com.example.org/openai/v1", v1, False),
+                ("http", resource + "/proxy/openai/v1", "/proxy" + v1, False),
+                ("http", resource + "/openai/v1/extra", "/openai/v1/extra/v1/chat/completions", False),
+                ("azure-openai", resource, legacy, False),
+                ("azure-openai", resource + "/openai/v1/", v1, True, True),
+                ("azure-openai", resource + "/proxy/openai/v1", "/proxy/openai/v1" + legacy, False),
+                ("azure-openai", resource + "/openai/v1/extra", "/openai/v1/extra" + legacy, False),
+                ("azure-openai", "https://example.openai.azure.com.example.org/openai/v1", v1, False),
+                ("azure-openai", resource + "/openai/v1", v1, True),
+                ("azure-openai", "https://other.example.org/openai/v1", v1, False),
+            )) {
+            addTestCase("cache key " + row[0] + " " + row[1], \cacheKeyTest(), row);
+        }
         set_return_value(main());
     }
 
@@ -112,6 +157,29 @@ class OpenAiApiRootTest inherits QUnit::Test {
     globalTearDown() {
         if (server) {
             server.stop();
+        }
+    }
+
+    private cacheKeyTest(string mode, string endpoint, string path, bool supported, bool omit_deployment = False) {
+        LoopbackBackend backend(<LlmBackendConfig>{
+            "mode": mode, "url": endpoint, "model": "configured", "api_key": "test-key", "max_retries": 0,
+            "provider_options": omit_deployment || mode == "http" ? {}
+                : {"azure_deployment": "old", "azure_api_version": "2024-10-21"},
+        }, url);
+        # A modern model must not move Azure chat requests to the native OpenAI Responses API.
+        string model = endpoint == "https://api.openai.com" ? "gpt-4o" : "gpt-5.5";
+        hash<auto> request = {"messages": ({"role": "user", "content": "hi"},), "model": model,
+            "prompt_cache_key": "prefix-42", "top_p": 0.75};
+        backend.chatCompletions(request);
+        backend.chatCompletionsStream(request, sub (hash<auto> chunk) {});
+        list<auto> requests = (handler.requests.get(5s), handler.requests.get(5s));
+        foreach bool stream in ((False, True)) {
+            hash<auto> sent = shift requests;
+            assertEq(path, sent.path);
+            assertEq(stream, sent.body.stream ?? False);
+            assertEq(model, sent.body.model);
+            assertEq(0.75, sent.body.top_p);
+            assertEq(supported ? "prefix-42" : NOTHING, sent.body.prompt_cache_key);
         }
     }
 
@@ -156,7 +224,7 @@ class OpenAiApiRootTest inherits QUnit::Test {
         hash<auto> request = {"messages": ({"role": "user", "content": "hi"},), "max_tokens": 4};
         hash<auto> reply = backend.chatCompletions(request);
         assertEq("ok", reply.choices[0].message.content);
-        assertEq(expected_path, handler.requests.get(5s), "synchronous facade HTTP path");
+        assertEq(expected_path, handler.requests.get(5s).path, "synchronous facade HTTP path");
 
         string text;
         reply = backend.chatCompletionsStream(request, sub (hash<auto> chunk) {
@@ -164,10 +232,10 @@ class OpenAiApiRootTest inherits QUnit::Test {
         });
         assertEq("ok", text);
         assertEq("ok", reply.choices[0].message.content);
-        assertEq(expected_path, handler.requests.get(5s), "streaming facade HTTP path");
+        assertEq(expected_path, handler.requests.get(5s).path, "streaming facade HTTP path");
 
         hash<LlmCompletionResult> completion = backend.complete("Be concise.", "hi");
         assertEq("ok", completion.content);
-        assertEq(expected_path, handler.requests.get(5s), "single-turn completion HTTP path");
+        assertEq(expected_path, handler.requests.get(5s).path, "single-turn completion HTTP path");
     }
 }

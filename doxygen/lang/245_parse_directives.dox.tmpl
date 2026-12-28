@@ -2046,10 +2046,10 @@ ArrayList l();
       root or an allowed path of its @ref sandbox_filesystem "file-system policy" (and not below a denied path), or in
       its temporary directory (@ref Qore::Program::setTempDir() "Program::setTempDir()"); the comparison is made with
       the path as written, with \c "." and \c ".." folded, without accessing the file system.  A path is a word of the
-      text that starts with \c "/", \c "~/" or \c "~user/", a drive letter and \c ":\\" or \c ":/", or \c "\\\\", at
+      text that starts with \c "/", \c "~/" or \c "~user/", a drive letter and <tt>:\\</tt> or \c ":/", or <tt>\\\\</tt>, at
       the start of the text or after any character but an ASCII letter or digit, \c "_", \c "." or \c "~" (every byte
       that is not ASCII is one, ex: Unicode quotation marks, spaces and dashes), and that ends before a space or one of
-      <tt>' " ) ] } > , ;</tt> (but a \c ")" or \c "]" followed by a separator, as in \c "Program Files (x86)\\x"),
+      <tt>' &quot; ) ] } > , ;</tt> (but a \c ")" or \c "]" followed by a separator, as in <tt>Program Files (x86)\\x</tt>),
       without a \c "." or \c ":" at its end; it goes on over the words that follow it, each after one space, up to the
       last of them that contains a separator, if none starts a path of its own (\c "/Library/Application Support/x",
       \c "/srv/My Secret Dir/x"), so that a sentence after a path whose last word has a separator is taken as a part of

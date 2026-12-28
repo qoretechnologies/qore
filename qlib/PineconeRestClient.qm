@@ -30,9 +30,10 @@
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
+%requires Util >= 3.0
 
 module PineconeRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Pinecone vector DB REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -130,6 +131,13 @@ module PineconeRestClient {
     variables.
 
     @section PineconeRestClientRelnotes Release Notes
+
+    @subsection PineconeRestClientv1_6 PineconeRestClient v1.6
+    - @ref QoreRagUtils::PineconeVectorStore "PineconeVectorStore" sends more records or IDs than Pinecone takes in one
+      request in several requests; if one of them fails, the error tells how many records were confirmed
+      before it
+    - @ref QoreRagUtils::PineconeVectorStore::upsert() "PineconeVectorStore::upsert()" leaves out payload values that are
+      @ref nothing or @ref null, which Pinecone refuses
 
     @subsection PineconeRestClientv1_5 PineconeRestClient v1.5
     - diagnostic host URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -629,6 +637,14 @@ public class PineconeVectorStore inherits AbstractVectorStore, HttpClientIo::Abs
 
         #! Ids sent per \c /vectors/delete request
         const DeleteBatchSize = 1000;
+
+        #! The most records that Pinecone takes in one \c /vectors/upsert request
+        /** See https://docs.pinecone.io/reference/api/database-limits/operation-limits
+        */
+        const MaxUpsertRecords = 1000;
+
+        #! The most bytes that Pinecone takes in one \c /vectors/upsert request ("2 MB")
+        const MaxUpsertSize = 2000000;
     }
 
     private {
@@ -682,37 +698,114 @@ public class PineconeVectorStore inherits AbstractVectorStore, HttpClientIo::Abs
         }
     }
 
+    #! Upserts a batch of vector records
+    /** The records are sent in their order, in as many requests as Pinecone's limits need (@ref MaxUpsertRecords and
+        @ref MaxUpsertSize).  If one of several requests fails, the ones after it are not sent; the exception then has
+        the error code of the failed request, and the number of records in the requests that Pinecone confirmed before
+        it is in the description and in \c arg.done.
+
+        \c arg.done counts only what is confirmed: the failed request may have been applied too, if only its answer was
+        lost.  To go on after an error, call this method with the rest of the same list and with the same IDs
+        (<tt>records[ex.arg.done .. records.size() - 1]</tt>): records that are stored already are replaced.
+        Without \c arg.done, nothing is confirmed, and the whole list must be sent again.
+
+        @param records the records to insert or update (keyed by \c id); payload values that are @ref nothing or
+            @ref null are left out, as Pinecone refuses them
+
+        @throw PINECONE-VECTOR-STORE-ERROR a record alone is larger than @ref MaxUpsertSize; nothing is sent
+    */
     upsert(list<hash<VectorRecord>> records) {
         if (!records) {
             return;
         }
         ensureDataClient();
-        hash<auto!> body;
-        body.vectors = map (
+        list<hash<auto>> vectors = map (
             "id": $1.id,
             "values": $1.vector,
-            "metadata": $1.payload ?? {},
+            "metadata": PineconeVectorStore::getMetadata($1.payload),
         ), records;
-        if (namespace_name.val()) {
-            body."namespace" = namespace_name;
-        }
-        data_client.restPost("/vectors/upsert", body);
+        sendParts("/vectors/upsert", "vectors", vectors, planUpsert(vectors));
         if (!exists cached_dimension && records[0].vector) {
             cached_dimension = records[0].vector.size();
         }
     }
 
+    #! Deletes records by id
+    /** More than @ref DeleteBatchSize IDs are sent in several requests.  If one of them fails, the exception has the
+        error code of the failed request, and the number of IDs in the requests that Pinecone confirmed before it is in
+        the description and in \c arg.done.  As with @ref upsert(), the failed request may have been applied too; to
+        go on, call this method with the IDs of the same list from \c arg.done on.
+
+        @param ids the record ids to remove
+    */
     deleteByIds(list<string> ids) {
         if (!ids) {
             return;
         }
         ensureDataClient();
-        hash<auto!> body;
-        body.ids = ids;
+        sendParts("/vectors/delete", "ids", ids, map min(DeleteBatchSize, ids.size() - $1 * DeleteBatchSize),
+            xrange((ids.size() + DeleteBatchSize - 1) / DeleteBatchSize));
+    }
+
+    #! Returns the payload without the values that Pinecone refuses
+    private static hash<auto> getMetadata(*hash<auto> payload) {
+        hash<auto> rv = {};
+        map rv{$1.key} = $1.value, (payload ?? {}).pairIterator(), exists $1.value && $1.value !== NULL;
+        return rv;
+    }
+
+    #! Returns the body of a request without its records
+    private hash<auto> getRequestBody() {
+        hash<auto> rv = {};
         if (namespace_name.val()) {
-            body."namespace" = namespace_name;
+            rv."namespace" = namespace_name;
         }
-        data_client.restPost("/vectors/delete", body);
+        return rv;
+    }
+
+    #! Returns the number of records in each \c /vectors/upsert request
+    private list<int> planUpsert(list<hash<auto>> vectors) {
+        # without the comma that the first record does not have
+        int empty = make_json(getRequestBody() + {"vectors": ()}).size() - 1;
+        list<int> rv = ();
+        int count = 0;
+        int size = empty;
+        foreach hash<auto> v in (vectors) {
+            # with the comma before the record
+            int n = make_json(v).size() + 1;
+            if (empty + n > MaxUpsertSize) {
+                throw "PINECONE-VECTOR-STORE-ERROR", sprintf("the record with ID %y is too large for a request: it has "
+                    "%d bytes, and Pinecone takes at most %d in one request; no records were sent", v.id, n,
+                    MaxUpsertSize);
+            }
+            if (count == MaxUpsertRecords || size + n > MaxUpsertSize) {
+                push rv, count;
+                count = 0;
+                size = empty;
+            }
+            ++count;
+            size += n;
+        }
+        push rv, count;
+        return rv;
+    }
+
+    #! Sends the items of a list in requests with the given numbers of items
+    private sendParts(string path, string key, list<auto> items, list<int> counts) {
+        int done = 0;
+        foreach int count in (counts) {
+            try {
+                data_client.restPost(path, getRequestBody() + {(key): items[done .. done + count - 1]});
+            } catch (hash<ExceptionInfo> ex) {
+                if (counts.size() == 1) {
+                    rethrow;
+                }
+                rethrow ex.err, sprintf("%s (request %d of %d to %s; %d of %d records were confirmed before it)",
+                    ex.desc, $# + 1, counts.size(), path, done, items.size()),
+                    get_exception_arg_hash(ex.arg) + {"done": done};
+            }
+            done += count;
+        }
     }
 
     list<hash<VectorSearchResult>> search(list<float> query_vector, int k,
@@ -785,6 +878,10 @@ public class PineconeVectorStore inherits AbstractVectorStore, HttpClientIo::Abs
         @return the number of vectors deleted
 
         @throw VECTOR-STORE-FILTER-ERROR the filter is empty
+
+        @note if a request fails after others, the exception has \c arg.done as in deleteByIds(), here only as
+            information: another call finds the vectors anew, without the ones that are deleted, so the number must not
+            be used to skip any of them; call this method again with the same filter
     */
     int deleteByFilter(hash<auto> filter) {
         *hash<auto> eq = PineconeVectorStore::payloadEq(filter);
@@ -794,9 +891,7 @@ public class PineconeVectorStore inherits AbstractVectorStore, HttpClientIo::Abs
         scan(eq, sub (string id, hash<auto> meta) {
             push ids, id;
         });
-        for (int i = 0; i < ids.size(); i += DeleteBatchSize) {
-            deleteByIds(ids[i .. i + DeleteBatchSize - 1]);
-        }
+        deleteByIds(ids);
         return ids.size();
     }
 

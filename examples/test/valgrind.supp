@@ -329,3 +329,32 @@
    obj:*libcuda.so*
    obj:*libcuda.so*
 }
+
+# OpenSSL's AES-OCB on x86_64 with AES-NI (seen with 3.5.5, Ubuntu's build, valgrind 3.26.0; by their source also
+# 3.5.10, 4.0.4 and 4.1.1): "Invalid read of size 16", "0 bytes after a block" that OpenSSL allocated itself, its table of
+# offsets.  The assembler code (crypto/aes/asm/aesni-x86_64.pl) processes the last blocks of a call with a routine for 4
+# or 6 blocks, which also loads the offsets of up to two blocks that are not there, while CRYPTO_ocb128_encrypt() and
+# CRYPTO_ocb128_decrypt() (crypto/modes/ocb128.c) size the table for the blocks that are.  It happens with valid calls,
+# when the data is given in more than one call and a power of 2 follows the last block.  It is a defect of OpenSSL, not
+# a false positive: https://github.com/openssl/openssl/issues/34408, with a proposed fix in
+# https://github.com/openssl/openssl/pull/34409 (neither merged nor released on 27 December 2026); remove these entries
+# when the distributions ship a fix.
+# examples/test/valgrind-repro/openssl-ocb-offsets/run.sh reproduces it with no Qore code.
+# The two innermost frames are the routine for 4 or 6 blocks and aesni_ocb_encrypt() or aesni_ocb_decrypt(), which
+# libcrypto's symbol table does not name.  The routine reads no buffer of the caller: aesni_ocb_*() reads the input
+# itself, one frame nearer to CRYPTO_ocb128_*(), so an input that is too short does not match and is still reported
+# (ValgrindSuppressions.qc checks it).
+{
+   openssl-ocb-offsets-encrypt
+   Memcheck:Addr16
+   obj:*/libcrypto.so.*
+   obj:*/libcrypto.so.*
+   fun:CRYPTO_ocb128_encrypt
+}
+{
+   openssl-ocb-offsets-decrypt
+   Memcheck:Addr16
+   obj:*/libcrypto.so.*
+   obj:*/libcrypto.so.*
+   fun:CRYPTO_ocb128_decrypt
+}

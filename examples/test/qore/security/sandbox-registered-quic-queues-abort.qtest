@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  sandbox-registered-quic-queues-abort.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires ../../PendingHttp3Request.qm
+
+%exec-class RegisteredQuicQueuesAbortTest
+
+#! the limit for each wait: a hang guard only
+const HangGuard = 60s;
+
+#! Reports when it is destroyed if another thread can end the operation then
+class OperationAbortingValue {
+    private {
+        Http3ServerPollOperation op;
+        string how;
+        Queue results;
+    }
+
+    constructor(Http3ServerPollOperation op, string how, Queue results) {
+        self.op = op;
+        self.how = how;
+        self.results = results;
+    }
+
+    destructor() {
+        Queue ended();
+        # not a closure: it would capture the object, which is being destroyed
+        background end_operation(op, how, ended);
+        try {
+            results.push(ended.get(10s));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+    }
+}
+
+#! Ends an operation and reports it
+nothing sub end_operation(Http3ServerPollOperation op, string how, Queue ended) {
+    try {
+        if (how == "abort") {
+            op.abort();
+        } else {
+            op.shutdown();
+        }
+        ended.push("ended");
+    } catch (hash<ExceptionInfo> ex) {
+        ended.push(sprintf("%s: %s", ex.err, ex.desc));
+    }
+}
+
+#! Its construction fails after it was registered: it is released without its destructor, so its value stays in it
+class FailingQueue inherits Queue {
+    constructor(code reg, auto value) {
+        push(value);
+        reg(self);
+        throw "TEST-FAILED-CONSTRUCTION";
+    }
+}
+
+#! The end of a server's poll operation while the sessions hold Queues that applications registered (qore#9742)
+/** The thread that ends an operation releases the Queues of its sessions once another thread that ends the operation
+    too does not wait for it any more: the release can run a destructor that waits for such a thread
+*/
+class RegisteredQuicQueuesAbortTest inherits QUnit::Test {
+    private {
+        #! a stream that the client has not opened yet: the registration of an ended stream ends at once
+        const StreamId = 4;
+        #! no session has this ID: the notice of the shutdown fails, and the operation is closed at once
+        const UnknownSession = 987654321;
+    }
+
+    constructor() : QUnit::Test("RegisteredQuicQueuesAbortTest", "1.0", \ARGV) {
+        foreach string how in ("abort", "shutdown") {
+            addTestCase("an abort releases a Queue whose value waits for another thread's " + how, \endTest(),
+                ("abort", how));
+            addTestCase("a failed shutdown releases a Queue whose value waits for another thread's " + how, \endTest(),
+                ("shutdown", how));
+        }
+        set_return_value(main());
+    }
+
+    #! @param ending how this thread ends the operation
+    #! @param other how the thread of the value ends it
+    endTest(string ending, string other) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        PendingRequest req();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Queue released();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                s.registerQuicDatagramQueue(req.session_id, StreamId, q);
+            }, new OperationAbortingValue(req.op, other, released));
+        });
+        assertEq(0, released.size(), "the session has the Queue");
+        if (ending == "abort") {
+            req.op.abort();
+        } else {
+            req.op.shutdown(UnknownSession);
+            assertEq("HTTP3-SHUTDOWN-ERROR", req.op.getError().err, "the shutdown closed the operation");
+        }
+        assertEq("ended", released.get(HangGuard));
+    }
+}

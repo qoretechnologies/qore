@@ -1,0 +1,333 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A request that was answered with a redirect whose target refuses the token (qore#10006), with the clients that tell
+    a refused token or get a new one in their own way: the Salesforce clients, also with the 403 answers that report an
+    expired token (qore#9997), and the Empathic Building clients (qore#9998).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires Logger
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires SalesforceRestClient
+%requires EmpathicBuildingDataProvider
+
+%exec-class RestClientRefusedRedirectClientsTest
+
+#! Records the requests; "/orders" answers with a redirect, any other request needs a new token
+class TokenPeer inherits AbstractHttpRequestHandler {
+    public {
+        #! the redirect of a request for orders: status and location
+        *hash<auto> redirect;
+        #! the answer to a request with another token
+        hash<auto> rejection;
+        #! the instance URL in the answer to a Salesforce token request
+        string instance_url = "";
+        #! no token is accepted
+        bool refuse_all = False;
+    }
+
+    private {
+        list<hash<auto>> requests = ();
+        int tokens = 0;
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        string path = cx.raw_path;
+        requests += {
+            "request": hdr.method + " " + path,
+            "authorization": hdr.authorization,
+            "size": body.size(),
+        };
+        if (path == "/token") {
+            return makeResponse(200, make_json({
+                "access_token": "new-" + ++tokens,
+                "token_type": "Bearer",
+                "refresh_token": "refresh-" + tokens,
+                "instance_url": instance_url,
+                "id": instance_url + "/id/made-up",
+            }), {"Content-Type": MimeTypeJson});
+        }
+        if (path == "/v1/login") {
+            return makeResponse(200, make_json({"token": "new-" + ++tokens}), {"Content-Type": MimeTypeJson});
+        }
+        if (redirect && path =~ /\/orders$/) {
+            return makeResponse(redirect.status, "", {"Location": redirect.location});
+        }
+        if (!refuse_all && hdr.authorization =~ /^Bearer new-/) {
+            return makeResponse(200, "{\"ok\":true}", {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(rejection.code, rejection.body, {"Content-Type": rejection.type});
+    }
+
+    reset(hash<auto> new_rejection, *hash<auto> new_redirect, string new_instance_url = "") {
+        AutoLock al(m);
+        requests = ();
+        tokens = 0;
+        refuse_all = False;
+        rejection = new_rejection;
+        redirect = new_redirect;
+        instance_url = new_instance_url;
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    list<string> getLines() {
+        AutoLock al(m);
+        return map $1.request, requests;
+    }
+}
+
+public class RestClientRefusedRedirectClientsTest inherits QUnit::Test {
+    private {
+        #! the answers that report an expired token to a Salesforce client
+        const Expired = {
+            "401": {"code": 401, "type": MimeTypeJson, "body": "[{\"errorCode\":\"INVALID_SESSION_ID\"}]"},
+            "403 text": {"code": 403, "type": MimeTypeText, "body": "Bad_OAuth_Token"},
+            "403 JSON": {"code": 403, "type": MimeTypeJson,
+                "body": "{\"error\":\"invalid_grant\",\"error_description\":\"token validity expired\"}"},
+        };
+
+        #! an answer with another meaning
+        const NoRight = {"code": 403, "type": MimeTypeJson, "body": "[{\"errorCode\":\"INSUFFICIENT_ACCESS\"}]"};
+
+        const Apis = ({"version": "60.0", "url": "/services/data/v60.0", "label": "Test"},);
+
+        const SalesforceWays = ("salesforce", "salesforce-poll", "salesforce-io");
+        const EmpathicWays = ("empathic", "empathic-io");
+
+        TokenPeer peer();
+        TokenPeer other();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        HttpServer other_server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        string url;
+        string other_url;
+    }
+
+    constructor() : Test("RestClientRefusedRedirectClients", "1.0", \ARGV) {
+        addTestCase("the target of a 303 redirect is requested again", \seeOtherTest());
+        addTestCase("a POST that was answered with 301 or 302 is not sent again", \foundTest());
+        addTestCase("a POST that a redirect repeats", \repeatedTest());
+        addTestCase("a target of another origin", \foreignTest());
+        addTestCase("a target that refuses the new token too", \refusedAgainTest());
+        addTestCase("a target that refuses the request for another reason", \noRightTest());
+        addTestCase("a new token with another URL of the client", \newOriginTest());
+        server.setDefaultHandler("peer", peer);
+        other_server.setDefaultHandler("peer", other);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        other_url = sprintf("http://127.0.0.1:%d", other_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+    }
+
+    #! Returns the clients with the answers that report a refused token to them
+    private list<hash<auto>> getRows() {
+        list<hash<auto>> rv = ();
+        foreach string way in (SalesforceWays) {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                rv += {"way": way, "rejection": i.value, "label": way + ", " + i.key, "token": "POST /token"};
+            }
+        }
+        foreach string way in (EmpathicWays) {
+            rv += {"way": way, "rejection": Expired."401", "label": way, "token": "POST /v1/login"};
+        }
+        return rv;
+    }
+
+    private reset(hash<auto> rejection, int status, string location) {
+        peer.reset(rejection, {"status": status, "location": location}, url);
+        other.reset(rejection, NOTHING, other_url);
+    }
+
+    #! Returns a client with a token that the server does not accept
+    private object getClient(string way) {
+        if (way =~ /^empathic/) {
+            hash<auto> opts = {"url": url, "token": "old", "username": "user", "password": "made-up"};
+            return way == "empathic" ? new EmpathicBuildingRestClient(opts, True) : new EmpathicBuildingRestClientIo(opts);
+        }
+        hash<auto> opts = {
+            "url": url,
+            "instance_url": url,
+            "token": "old",
+            "token_type": "Bearer",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "made-up-id",
+            "oauth2_client_secret": "made-up-secret",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_token_url": url + "/token",
+            "oauth2_auth_url": url + "/authorize",
+            "oauth2_auto_refresh": True,
+        };
+        if (way == "salesforce-io") {
+            return new SalesforceRestClientIo(opts + {"url": url + Apis[0].url});
+        }
+        # the API versions that the client would ask for before its first request
+        SalesforceRestClient rv(opts, True);
+        rv.processApis(Apis);
+        rv.setVerifyApi();
+        return rv;
+    }
+
+    #! Returns a request of the caller as the server gets it
+    private static string line(string way, string request) {
+        # the requests of the Salesforce clients go to the path of the REST API
+        return way =~ /^salesforce/ ? replace(request, " ", " " + Apis[0].url) : request;
+    }
+
+    #! Makes a request and returns the body of the response
+    private auto request(object rc, string way, string method, string path, *hash<auto> body) {
+        if (way =~ /-io$/) {
+            return cast<RestClientIo>(rc).restDoRequest(method, path, body).body;
+        }
+        if (way =~ /-poll$/) {
+            RestRequestPollOperation op = cast<RestClient>(rc).startPollDoRequest(method, path, body);
+            while (*hash<SocketPollInfo> i = op.continuePoll()) {
+                Socket::poll((i,), 20s);
+            }
+            return op.getOutput().body;
+        }
+        return cast<RestClient>(rc).doRequest(method, path, body).body;
+    }
+
+    private hash<ExceptionInfo> requestError(object rc, string way, string method, string path, *hash<auto> body) {
+        try {
+            request(rc, way, method, path, body);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", sprintf("%s: %s %s has no error", way, method, path);
+    }
+
+    private checkNote(hash<ExceptionInfo> ex, int status, string label) {
+        assertRegex(sprintf("the POST request was already answered with status %d and a redirect to 127.0.0.1", status),
+            ex.desc, label + ": the error says that the request was answered");
+    }
+
+    seeOtherTest() {
+        foreach hash<auto> row in (getRows()) {
+            reset(row.rejection, 303, "/result?a=b%20c");
+            object rc = getClient(row.way);
+            assertEq({"ok": True}, request(rc, row.way, "POST", "orders", {"a": 1}), row.label);
+            assertEq((line(row.way, "POST /orders"), "GET /result?a=b%20c", row.token, "GET /result?a=b%20c"),
+                peer.getLines(), row.label + ": requests");
+            hash<auto> last = peer.getRequests().last();
+            assertEq("Bearer new-1", last.authorization, row.label + ": the new token");
+            assertEq(0, last.size, row.label + ": no body");
+            checkNextRequest(rc, row);
+        }
+    }
+
+    foundTest() {
+        foreach int status in (301, 302) {
+            foreach hash<auto> row in (getRows()) {
+                string label = sprintf("%s, %d", row.label, status);
+                reset(row.rejection, status, "/result");
+                object rc = getClient(row.way);
+                hash<ExceptionInfo> ex = requestError(rc, row.way, "POST", "orders", {"a": 1});
+                assertEq((line(row.way, "POST /orders"), "GET /result", row.token), peer.getLines(),
+                    label + ": requests");
+                assertEq(row.rejection.code, ex.arg.status_code, label + ": the error of the target");
+                checkNote(ex, status, label);
+                checkNextRequest(rc, row);
+            }
+        }
+    }
+
+    #! The new token is stored: the next request of the caller needs one request
+    private checkNextRequest(object rc, hash<auto> row) {
+        peer.clear();
+        assertEq({"ok": True}, request(rc, row.way, "GET", "next"), row.label + ": the next request");
+        assertEq(({"request": line(row.way, "GET /next"), "authorization": "Bearer new-1", "size": 0},),
+            peer.getRequests(), row.label + ": a single request");
+    }
+
+    repeatedTest() {
+        foreach hash<auto> row in (getRows()) {
+            reset(row.rejection, 307, "/result");
+            assertEq({"ok": True}, request(getClient(row.way), row.way, "POST", "orders", {"a": 1}), row.label);
+            assertEq((line(row.way, "POST /orders"), "POST /result", row.token, line(row.way, "POST /orders"),
+                "POST /result"), peer.getLines(), row.label + ": requests");
+        }
+    }
+
+    foreignTest() {
+        foreach int status in (301, 302, 303) {
+            foreach hash<auto> row in (getRows()) {
+                string label = sprintf("%s, %d", row.label, status);
+                reset(row.rejection, status, other_url + "/result");
+                hash<ExceptionInfo> ex = requestError(getClient(row.way), row.way, "POST", "orders", {"a": 1});
+                assertEq((line(row.way, "POST /orders"),), peer.getLines(), label + ": no token request");
+                assertEq(({"request": "GET /result", "authorization": NOTHING, "size": 0},), other.getRequests(),
+                    label + ": no credentials for the other server");
+                checkNote(ex, status, label);
+            }
+        }
+    }
+
+    refusedAgainTest() {
+        foreach hash<auto> row in (getRows()) {
+            reset(row.rejection, 303, "/result");
+            peer.refuse_all = True;
+            hash<ExceptionInfo> ex = requestError(getClient(row.way), row.way, "POST", "orders", {"a": 1});
+            assertEq((line(row.way, "POST /orders"), "GET /result", row.token, "GET /result"), peer.getLines(),
+                row.label + ": one new token");
+            checkNote(ex, 303, row.label);
+        }
+    }
+
+    noRightTest() {
+        foreach string way in (SalesforceWays + EmpathicWays) {
+            reset(NoRight, 303, "/result");
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq((line(way, "POST /orders"), "GET /result"), peer.getLines(), way + ": no token request");
+            assertEq(403, ex.arg.status_code, way);
+            assertEq(False, ex.desc =~ /already answered/, way + ": the error as before");
+        }
+    }
+
+    newOriginTest() {
+        # the synchronous client uses the instance URL of the new token
+        foreach string way in ("salesforce", "salesforce-poll") {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                string label = way + ", " + i.key;
+                reset(i.value, 303, "/result");
+                peer.instance_url = other_url;
+                object rc = getClient(way);
+                hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
+                assertEq((line(way, "POST /orders"), "GET /result", "POST /token"), peer.getLines(),
+                    label + ": requests");
+                assertEq((), other.getLines(), label + ": the target is not requested from the other server");
+                checkNote(ex, 303, label);
+                assertEq({"ok": True}, request(rc, way, "GET", "next"), label + ": the next request");
+                assertEq((line(way, "GET /next"),), other.getLines(), label + ": goes to the URL of the client");
+            }
+        }
+    }
+}

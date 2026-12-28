@@ -798,6 +798,21 @@ public class ImapClientTest inherits QUnit::Test {
         assertEq(0, e2.seconds(), "missing seconds default to 0");
 
         assertNothing(ImapResponseParser::parseEnvelopeDate("nonsense"), "garbage rejected");
+
+        # a UTC offset of a day or more cannot be used
+        foreach string sign in ("+", "-") {
+            int max = sign == "+" ? 86340 : -86340;
+            assertEq(max, ImapResponseParser::parseInternalDate("17-Jul-1996 02:44:25 " + sign + "2359")
+                .getUtcOffset(), "largest offset " + sign);
+            assertEq(max, ImapResponseParser::parseEnvelopeDate("17 Jul 1996 02:23:25 " + sign + "2359")
+                .getUtcOffset(), "largest envelope offset " + sign);
+            foreach string offset in ("2400", "2360", "9999") {
+                assertNothing(ImapResponseParser::parseInternalDate("17-Jul-1996 02:44:25 " + sign + offset),
+                    sign + offset + " rejected");
+                assertNothing(ImapResponseParser::parseEnvelopeDate("17 Jul 1996 02:23:25 " + sign + offset),
+                    sign + offset + " rejected in an envelope date");
+            }
+        }
     }
 
     capabilityParsingTests() {

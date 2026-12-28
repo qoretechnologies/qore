@@ -49,6 +49,7 @@ class RuntimeConfig;
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
@@ -157,7 +158,8 @@ static_assert(qore_ir_lowering_retry_budget(1024 * 1024) == 1536 * 1024);
 // measured (qore#6861): the call path of a destructor needs up to 6.5 KB (IR/JIT debug build; AST 3.1 KB, AOT 2.6 KB),
 // so the destructor has about 25 KB for its body and the objects that it releases, and 48 KB of the guard (see
 // QORE_STACK_GUARD in macros-x86_64.h and macros-aarch64.h) remain for raising STACK-LIMIT-EXCEEDED and the native
-// frames of the functions that it calls
+// frames of the functions that it calls; 28 KB if an exit block that has QORE_EXIT_BLOCK_STACK_STEP runs it (see
+// QoreIRFrameCheck::getThreshold())
 #define QORE_DESTRUCTOR_STACK_SLICE (32 * 1024)
 #else
 // none where it has not been measured: such a destructor fails with STACK-LIMIT-EXCEEDED, chained to the exception
@@ -5162,6 +5164,102 @@ DLLLOCAL void end_thread_cancellation(bool terminating = false);
 */
 DLLLOCAL uint64_t qore_thread_destructor_runs();
 
+struct qore_es_private;
+
+//! True while a release of exceptions on the current thread has reached its hard cap (see
+//! QoreExceptionReleaseScope): the few builtin destructors that run a Qore method check this and skip that call, so
+//! the release can end (qore_es_private::releaseExceptions())
+DLLLOCAL bool qore_exception_release_at_hard_cap() noexcept;
+
+//! Leaves out the destructors of Qore code that the current thread would run while the object exists
+/** Used for the release of exceptions whose destructors raise exceptions without an end, see
+    qore_es_private::releaseExceptions().  The members and the private data of an object whose destructor is left out
+    are released, as for a destructor that QoreDestructorCancelHelper::skip() leaves out; the destructors of builtin
+    classes are run.
+*/
+class QoreDestructorSkipHelper {
+public:
+    DLLLOCAL QoreDestructorSkipHelper();
+    DLLLOCAL ~QoreDestructorSkipHelper();
+
+    //! records a destructor that was left out
+    DLLLOCAL void add(const char* user_class) noexcept;
+
+    //! returns the number of destructors that were left out
+    DLLLOCAL size_t count() const {
+        return skipped;
+    }
+
+    //! raises the exception that names the classes of the destructors that were left out
+    /** @param exceptions the number of exceptions raised before the destructors were left out
+        @param xsink raises the exception
+    */
+    DLLLOCAL void raise(unsigned exceptions, ExceptionSink* xsink) const;
+
+    DLLLOCAL QoreDestructorSkipHelper(const QoreDestructorSkipHelper&) = delete;
+    DLLLOCAL QoreDestructorSkipHelper& operator=(const QoreDestructorSkipHelper&) = delete;
+
+private:
+    //! the most class names that are recorded
+    static constexpr size_t MaxNames = 5;
+    //! the thread's data, or nullptr if the thread has none (it runs no destructor of Qore code then)
+    ThreadData* td;
+    //! the helper in effect before, if any
+    QoreDestructorSkipHelper* prev = nullptr;
+    size_t skipped = 0;
+    std::vector<std::string> names;
+    bool more_names = false;
+};
+
+//! Tracks the release of a chain of exceptions on the current thread (qore_es_private::releaseExceptions())
+/** The release state is kept on the thread, not on the call, so a destructor whose own release raises again (it
+    clears another sink, re-entering the release) shares one budget with the release it ran under; otherwise each
+    nested release would start its own and the recursion would be unbounded.  The soft limit
+    (QORE_EXCEPTION_RELEASE_MAX) leaves out the destructors of Qore classes that are not part of a library
+    module; the hard cap
+    (QORE_EXCEPTION_RELEASE_HARD_MAX) leaves out every Qore destructor and lets only builtin destructors run, so a
+    release that keeps raising ends at the cap; a chain of nested releases whose count returns (object deletions
+    deferred past the deletion-recursion depth) is bounded instead by the stack-depth check.  The limit counts
+    exceptions, not rounds: the number seen at once is
+    the finished-and-reported count plus the chain the working sink still holds plus the starting chains of the
+    nested releases that are still running.  Only the thread that creates the helper reads or writes the state it
+    changes.
+*/
+class QoreExceptionReleaseScope {
+public:
+    //! @param starting_chain the number of exceptions in the chain this release begins with; a nested release (one
+    //! entered while another is still running on the thread) counts its starting chain against the limit while it
+    //! runs, the outermost release does not
+    //! @param working_sink the release's working sink, whose live exception count is part of the number seen at once
+    DLLLOCAL QoreExceptionReleaseScope(unsigned starting_chain, qore_es_private* working_sink);
+    DLLLOCAL ~QoreExceptionReleaseScope();
+
+    //! true for the outermost release on the thread: the one that holds the skip recorder and reports the summary
+    DLLLOCAL bool outermost() const noexcept;
+
+    //! records one finished turn of the release: \a n exceptions were reported and detached from the working sink
+    DLLLOCAL void addFinished(unsigned n) noexcept;
+
+    //! true once the release has reached its hard cap (QORE_EXCEPTION_RELEASE_HARD_MAX)
+    DLLLOCAL bool hitHardCap() const noexcept;
+
+    //! the greatest number of exceptions the release held at once since the outermost release started
+    DLLLOCAL unsigned peak() const noexcept;
+
+    DLLLOCAL QoreExceptionReleaseScope(const QoreExceptionReleaseScope&) = delete;
+    DLLLOCAL QoreExceptionReleaseScope& operator=(const QoreExceptionReleaseScope&) = delete;
+
+private:
+    //! the thread's data, or nullptr if it has none
+    ThreadData* td;
+    //! the thread's working-sink pointer saved on entry and restored on return, so a nested release gives the outer
+    //! one back when it ends
+    qore_es_private* prev_sink = nullptr;
+    //! the starting-chain count this release added to the thread's nested total (0 for the outermost), removed on
+    //! return
+    unsigned added_nested = 0;
+};
+
 //! Applies the cancellation rule for destructors to the destructor of one class in an object's class hierarchy
 /** Used around the code of each class's own destructor (not its base classes', which have their own helper); see
     "Destructors" in design/cooperative-cancellation.md:
@@ -9772,6 +9870,189 @@ DLLLOCAL void q_set_destructor_floor_depth(unsigned depth);
 
 //! Restores the stack limit that the floor replaced; called when the destructor that set it returns
 DLLLOCAL void q_destructor_stack_floor_leave();
+//@}
+
+//! @defgroup exit_block_stack Exit blocks at the stack limit
+/** The code of an exit block (on_exit, on_success, on_error) releases what the code before it took, so it must be able
+    to run whenever its block is left, also when the stack is used up:
+    - registering an exit block requires QORE_EXIT_BLOCK_STACK_RESERVE bytes of stack (a quarter of a stack or of a
+      sandbox's limit smaller than four times that, but never less than QORE_EXIT_BLOCK_STACK_STEP).  If they are not
+      left, the block is registered and STACK-LIMIT-EXCEEDED is raised there, before the code after it runs.  An exit
+      block runs in the frame that registered it, so a block whose registration required the reserve has it at a normal
+      exit too.  Of exit blocks that follow each other only one requires it
+      (StatementBlock::chooseExitBlockStackChecks()), so that what they release together is released when it fails, as
+      in "on_success commit(); on_error rollback();"
+    - a function that an exit block calls needs only the step, so that the rest of an exit block's work is done with the
+      stack that was required for it: the block runs with at least the reserve at a normal exit.  The same applies to
+      a destructor on its slice of the stack guard, see @ref destructor_stack_floor
+    - an exit block in the body of another one, at any depth of its statements, runs in the frame of that one and
+      requires no stack of its own
+    - a block that starts with less than the step because of STACK-LIMIT-EXCEEDED gets the step from the stack guard,
+      once: the blocks nested in it get no other
+    - code in exit blocks that exceeds the limit again and again (a function that calls itself in its exit block) would
+      double at each level: after QORE_EXIT_BLOCK_STACK_FAILURES failures within an outermost block, each further block
+      can use the reserve below its own start, and after twice as many the step only.  With the step, no function that
+      a block calls can register an exit block, so an outermost block keeps the reserve, until it has exceeded the limit
+      with all of it: the same block gets the step at the levels after that.  At most QORE_EXIT_BLOCK_STACK_REPEATED
+      blocks are told apart; then each block that is not one of them gets the step too, which bounds the cost for any
+      number of functions that call each other
+    - each level of such a function runs an outermost block in its turn, which could go down to the end of the stack
+      again: the count of an outermost block starts with a part (QORE_EXIT_BLOCK_STACK_UNWIND_SHARE) of the failures
+      that the exception being raised has collected already, so that the cost is not the square of the stack size.
+      A block that needs much stack fails a few times near the end of the stack only, and is not affected, unless
+      exit blocks have failed a thousand times before it
+
+    In a call into a sandbox with a stack size limit the step goes beyond the one limit in force, the thread's own or
+    that of the innermost such call, and never beyond that of another call; it is not given where another call's limit
+    is in force, nor beyond a sandbox's limit in a trusted build or a module's init closure, nor where a sandbox's
+    stack is closed (see QoreSandboxBudgetStack::getExitBlockStepLimit()).
+*/
+//@{
+//! The stack that registering an exit block requires
+#define QORE_EXIT_BLOCK_STACK_RESERVE (32 * 1024)
+
+//! The stack that an exit block that runs because of the stack limit can use in any case
+/** A block that calls a function that releases a lock and calls another function, which formats a log message, must run
+    to its end at every offset.  The smallest sizes with which it does, measured in steps of 2 KB in a debug build,
+    whose frames are the largest: x86_64 IR 18 KB, JIT 14 KB, AST at most 12 KB; aarch64 IR 16 KB, JIT 14 KB, AST 8 KB.
+    With 24 KB or more on x86_64, QORE_EXIT_BLOCK_STACK_RESERVE is too small for a block that calls a function with an
+    exit block.  With the slice of a destructor (QORE_DESTRUCTOR_STACK_SLICE) it leaves 28 KB of the stack guard to
+    native code
+*/
+#define QORE_EXIT_BLOCK_STACK_STEP (20 * 1024)
+
+static_assert(QORE_EXIT_BLOCK_STACK_STEP < QORE_EXIT_BLOCK_STACK_RESERVE);
+
+//! The number of times that the limit can be exceeded within an outermost exit block before its nested blocks get less
+#define QORE_EXIT_BLOCK_STACK_FAILURES 100
+
+//! The number of outermost exit blocks that can exceed the limit with the whole reserve before each other gets less
+#define QORE_EXIT_BLOCK_STACK_REPEATED 16
+
+//! The number of exceptions up to which the chain of a block keeps those of the stack limit in its exit blocks
+/** See qore_exit_block_merge().  With the exception that gives the number of the others, a program gets them all from
+    the exception hash (QORE_MAX_EXCEPTIONS), and the default report shows them (its limit is 10)
+*/
+#define QORE_EXIT_BLOCK_STACK_KEPT 8
+
+//! An outermost exit block counts one in this number of the failures since the stack limit was exceeded first
+#define QORE_EXIT_BLOCK_STACK_UNWIND_SHARE 10
+
+//! Checks the stack for an exit block that was just registered; returns 0, or -1 with STACK-LIMIT-EXCEEDED raised
+DLLLOCAL int qore_exit_block_check_stack(ExceptionSink* xsink);
+
+//! Returns the last entry of the call stack that the exception being raised keeps, or nullptr for all of them
+/** The entry that was current when the innermost exit block that runs because of the stack limit started, for an
+    exception of the stack limit raised in it
+*/
+DLLLOCAL const QoreStackLocation* qore_exit_block_call_stack_end();
+
+//! The number of exit blocks running on the thread that a @ref QoreExitBlockRunning counts
+/** Those that native code runs as part of its function are counted by its list of exit blocks instead (see
+    qore_native_exit_blocks_running())
+*/
+extern DLLLOCAL constinit thread_local unsigned q_exit_blocks_running;
+
+//! Counts an exit block as running on the thread, from start() to end() or its destruction
+class QoreExitBlockRunning {
+public:
+    DLLLOCAL QoreExitBlockRunning() = default;
+
+    DLLLOCAL QoreExitBlockRunning(QoreExitBlockRunning&& old) noexcept : counted(old.counted) {
+        old.counted = false;
+    }
+
+    DLLLOCAL ~QoreExitBlockRunning() {
+        end();
+    }
+
+    QoreExitBlockRunning(const QoreExitBlockRunning&) = delete;
+    QoreExitBlockRunning& operator=(const QoreExitBlockRunning&) = delete;
+
+    //! Starts the count, if it has not been started
+    DLLLOCAL void start() {
+        if (!counted) {
+            counted = true;
+            ++q_exit_blocks_running;
+        }
+    }
+
+    //! Ends the count, if it has been started
+    DLLLOCAL void end() {
+        if (counted) {
+            counted = false;
+            assert(q_exit_blocks_running);
+            --q_exit_blocks_running;
+        }
+    }
+
+private:
+    bool counted = false;
+};
+
+//! Counts an exit block as running, and sets the stack limit for its run while an exception is pending
+class QoreExitBlockStackHelper {
+public:
+    /** @param pending the sink with the exception that leaves the block, or nullptr
+        @param code identifies the exit block: its source block, the same for each run of it by the AST, the IR
+        interpreter and the JIT, or its function in a precompiled module or executable; never read
+    */
+    DLLLOCAL QoreExitBlockStackHelper(const ExceptionSink* pending, const void* code) {
+        running.start();
+        if (pending && pending->isException()) {
+            enter(*pending, code);
+        }
+    }
+
+    DLLLOCAL ~QoreExitBlockStackHelper() {
+        if (active) {
+            leave();
+        }
+    }
+
+    QoreExitBlockStackHelper(const QoreExitBlockStackHelper&) = delete;
+    QoreExitBlockStackHelper& operator=(const QoreExitBlockStackHelper&) = delete;
+
+    //! Returns the last entry of the call stack that an exception of the stack limit raised in the block keeps
+    DLLLOCAL const QoreStackLocation* getLocation() const {
+        return location;
+    }
+
+    //! Returns the stack limit that was in force before this block and those around it replaced it
+    /** @param current the stack limit in force
+    */
+    DLLLOCAL size_t getReplacedLimit(size_t current) const {
+        for (const QoreExitBlockStackHelper* h = this; h; h = h->outer) {
+            if (h->limit == current) {
+                current = h->saved_limit;
+            }
+        }
+        return current;
+    }
+
+private:
+    size_t saved_limit = 0;
+    size_t limit = 0;
+    //! the location that was current when the block started
+    const QoreStackLocation* location = nullptr;
+    //! the block that ran because of the stack limit when this one started, if any
+    const QoreExitBlockStackHelper* outer = nullptr;
+    bool active = false;
+    bool stepped = false;
+    bool floor_set = false;
+    QoreExitBlockRunning running;
+
+    //! Out of line: an exit block that runs without an exception pays only for the test
+    DLLLOCAL void enter(const ExceptionSink& pending, const void* code);
+    DLLLOCAL void leave();
+};
+
+//! Moves the exceptions that an exit block raised to the sink of its block
+/** The exceptions of the exit block that the stack limit raised and that would make the chain longer than
+    QORE_EXIT_BLOCK_STACK_KEPT exceptions are dropped, and one more exception, the last of the merged chain, gives
+    their number
+*/
+DLLLOCAL void qore_exit_block_merge(ExceptionSink& xsink, ExceptionSink& block_xsink);
 //@}
 
 //! sets the code being parsed: its name, its return type and, for the code of a method variant, the variant

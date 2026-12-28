@@ -4114,6 +4114,11 @@ private:
     llvm::AllocaInst* promoteSsaEntryToAlloca(uint32_t result_id,
             llvm::Module& module, llvm::Function* llvm_func);
 
+    //! emits the call that makes the weak or opaque form of \a value for a store in the given mode; \a operand is the
+    //! operand of the assignment, from which a weak form takes over the record of its maker (qore#9599)
+    llvm::Value* emitAssignmentModeValue(AssignmentMode mode, llvm::Value* value, llvm::Value* operand,
+        llvm::Module& module);
+
     // Track a runtime helper result for cleanup at function exit.
     // Creates an alloca initialized to NOTHING in the entry block, stores the result,
     // and registers it for decref at exit.  For Return, the alloca can be cleared

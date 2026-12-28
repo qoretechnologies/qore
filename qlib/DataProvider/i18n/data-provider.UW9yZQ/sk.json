@@ -3472,8 +3472,8 @@
           "message": "Šifruje dáta"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string",
-          "message": "Vráti šifrované údaje ako hexadecimálny reťazec"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as AES-256, a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Vracia zašifrované dáta ako hexadecimálny reťazec; pri autentizovanom algoritme, ako je AES-256, sa na koniec pridá značka a na začiatok náhodný nonce, ak nie je zadaný inicializačný vektor"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Dešifruje dáta"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data",
-          "message": "Vráti dešifrované binárne dáta"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Vracia dešifrované binárne dáta; pri autentizovanom algoritme, ako je AES-256, musí hodnota obsahovať značku a, ak nie je zadaný inicializačný vektor, aj nonce, ktoré pridalo šifrovanie"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

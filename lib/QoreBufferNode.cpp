@@ -55,8 +55,9 @@ static constexpr size_t QORE_BUFFER_ALIGNMENT = 64;
 static constexpr int32_t QORE_BUFFER_DECIMAL128_DEFAULT_PRECISION = 38;
 static constexpr int32_t QORE_BUFFER_DECIMAL128_DEFAULT_SCALE = 0;
 
+//! Returns the size of a bitmap with one bit for each element, in whole 64-bit words; every size fits
 static size_t qore_buffer_bitmap_bytes(size_t elements) {
-    return ((elements + 63) / 64) * 8;
+    return (elements / 64 + (elements % 64 ? 1 : 0)) * 8;
 }
 
 static bool qore_buffer_external_storage_supported(QoreBufferElementType element_type) {
@@ -1973,6 +1974,38 @@ QoreBufferNode* qore_buffer_node_private::wrapExternalDeviceStorageImpl(QoreBuff
         null_count, device_info, copy_to_host, decimal_precision, decimal_scale);
 }
 
+size_t qore_buffer_node_private::getDataByteSize(QoreBufferElementType type, size_t n_length) {
+    if (type == QoreBufferElementType::Bool) {
+        return qore_buffer_bitmap_bytes(n_length);
+    }
+    size_t count = n_length;
+    size_t element_size = sizeof(uint64_t);
+    if (type == QoreBufferElementType::String) {
+        // the offsets: one more than there are elements
+        if (count == std::numeric_limits<size_t>::max()) {
+            return count;
+        }
+        ++count;
+    } else {
+        element_size = qore_buffer_element_storage_size(type);
+    }
+    size_t rv;
+    return __builtin_mul_overflow(count, element_size, &rv) ? std::numeric_limits<size_t>::max() : rv;
+}
+
+int qore_buffer_node_private::checkSize(QoreBufferElementType type, bool nullable, size_t n_length,
+        ExceptionSink* xsink) {
+    constexpr size_t max_size = static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max());
+    size_t size = getDataByteSize(type, n_length);
+    size_t bitmap_size = nullable ? qore_buffer_bitmap_bytes(n_length) : 0;
+    if (size > max_size || bitmap_size > max_size - size) {
+        xsink->raiseException("BUFFER-SIZE-ERROR", "a buffer<%s%s> with " QLLD " elements is too large",
+            nullable ? "*" : "", qore_buffer_element_type_name(type), static_cast<int64>(n_length));
+        return -1;
+    }
+    return 0;
+}
+
 void qore_buffer_node_private::resizeStorageImpl(QoreBufferNode* b, size_t n_length) {
 
     assert(!b->isView());
@@ -1984,15 +2017,17 @@ void qore_buffer_node_private::resizeStorageImpl(QoreBufferNode* b, size_t n_len
     b->external_device_validity = nullptr;
     b->external_device_info = QoreBufferDeviceInfo();
     b->external_device_copy_to_host = nullptr;
-    b->length = n_length;
-    qore_aligned_byte_buffer_ops(b->data_buffer).resize(qore_buffer_node_private(b).dataByteSize(b->length), true);
+    // the buffer has no elements until all of its storage exists: the allocation can fail
+    b->length = 0;
+    b->null_count = 0;
+    qore_aligned_byte_buffer_ops(b->data_buffer).resize(qore_buffer_node_private(b).dataByteSize(n_length), true);
     if (b->nullable_elements) {
-        qore_aligned_byte_buffer_ops(b->validity_buffer).resize(qore_buffer_bitmap_bytes(b->length), true);
-        b->null_count = b->length ? static_cast<int64>(b->length) : 0;
+        qore_aligned_byte_buffer_ops(b->validity_buffer).resize(qore_buffer_bitmap_bytes(n_length), true);
+        b->null_count = static_cast<int64>(n_length);
     } else {
         qore_aligned_byte_buffer_ops(b->validity_buffer).clear();
-        b->null_count = 0;
     }
+    b->length = n_length;
 }
 
 int qore_buffer_node_private::materializeDeviceStorageSlowImpl(QoreBufferNode* b, ExceptionSink* xsink) {

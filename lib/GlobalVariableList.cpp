@@ -274,10 +274,10 @@ void GlobalVariableList::parseAdd(Var* v) {
     vmap[v->getName()] = v;
 }
 
-void GlobalVariableList::parseRemove(const char* name, ExceptionSink* xsink) {
+void GlobalVariableList::parseTake(const char* name, std::vector<Var*>& removed) {
     map_var_t::iterator i = vmap.find(name);
     if (i != vmap.end()) {
-        i->second->deref(xsink);
+        removed.push_back(i->second);
         vmap.erase(i);
     }
 }

@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.23";
+    version = "1.25";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,15 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_25 HttpServerUtil 1.25
+    - @ref HttpServer::StreamResponseProducer::start() "StreamResponseProducer::start()" takes an optional call at the
+      end of the producer, and resets the response's stream if no thread can be started
+
+    @section httputil1_24 HttpServerUtil 1.24
+    - new listener option @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
+      "max_connection_handler_threads"; its default is @ref HttpServer::DefaultMaxConnectionHandlerThreads
+      "DefaultMaxConnectionHandlerThreads"
 
     @section httputil1_23 HttpServerUtil 1.23
     - an @ref HttpServer::AbstractHttpSocketHandlerInterface "AbstractHttpSocketHandlerInterface" object can be deleted
@@ -2089,6 +2098,14 @@ public hashdecl HttpListenerOptionInfo {
     */
     *timeout request_body_timeout;
 
+    #! The most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time; 0 = no limit
+    /** The next requests of the connection wait until another one ends.  Without a value, the \c
+        max_connection_handler_threads option of the server applies; see @ref httpserverasyncio_connection_threads
+
+        @since HttpServerUtil 1.24
+    */
+    *int max_connection_handler_threads;
+
     #! If True, skip bind/listen (for QUIC listeners that use a separate UDP socket)
     /** @since HttpServer 1.6
     */
@@ -3595,10 +3612,10 @@ string sub http_mask_host_header_value(string val) {
 /** The user information of a URL starts after the \c "//" of its authority and ends at the last \c "@" before the
     end of the authority.  In free text, such as the value of a header that is not a URL header, the end of a URL is not
     known, and a password can hold white space, quotes, angle brackets, \c "?", \c "#" and \c "@", so the text after
-    each \c "//" (also \c "\\\\", \c "/\\" and \c "\\/", which some clients take for \c "//") up to the last \c "@" before
-    the next \c "/", \c "\\", carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
+    each \c "//" (also <tt>\\\\</tt>, <tt>/\\</tt> and <tt>\\/</tt>, which some clients take for \c "//") up to the last \c "@" before
+    the next \c "/", <tt>\\</tt>, carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
     number of slashes or backslashes (also none) after a special scheme (\c http, \c https, \c ws, \c wss, \c ftp)
-    for the start of the authority, the text after such a scheme and one or no \c "/" or \c "\\" is masked in the same
+    for the start of the authority, the text after such a scheme and one or no \c "/" or <tt>\\</tt> is masked in the same
     way (\c "http:user:password@host", \c "http:/user:password@host").  Text between a \c "//" and a later \c "@" on
     the same line is masked too when it is not a URL: a value is masked rather than given when it cannot be told from
     user information.
@@ -3926,6 +3943,15 @@ public class HttpListenerInterface inherits AbstractLogger {
     /** @since HttpServerUtil 1.19
     */
     *int getRequestBodyTimeout() {
+        return NOTHING;
+    }
+
+    #! Returns the most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time
+    /** @return the listener's own value (0 = no limit), or nothing if the value of the server applies
+
+        @since HttpServerUtil 1.24
+    */
+    *int getMaxConnectionHandlerThreads() {
         return NOTHING;
     }
 
@@ -7456,6 +7482,17 @@ public const StreamStallTimeout = 30m;
 */
 public const DefaultStreamSendMinRate = 1024;
 
+#! The default for the most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time
+/** It is above the 100 streams that a client can have open at a time, so that a connection reaches it only if handlers
+    run on after their streams have ended (see @ref httpserverasyncio_connection_threads).
+
+    @see @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
+    "HttpListenerOptionInfo::max_connection_handler_threads"
+
+    @since HttpServerUtil 1.24
+*/
+public const DefaultMaxConnectionHandlerThreads = 128;
+
 #! The default minimum rate in bytes per second at which a client must send a request body
 /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "HttpListenerOptionInfo::request_body_min_rate"
 
@@ -8194,12 +8231,24 @@ public class StreamResponseProducer {
     #! Spawns the producer on a background thread
     /** The producer begins reading from the @c InputStream and pushing
         frames immediately after this call returns.
+
+        @param at_end called on the producer's thread when it has finished, whatever its result; not called if this
+        method raises an exception (since %HttpServerUtil 1.25)
+
+        @throw THREAD-CREATION-FAILURE no thread can be started; the response's stream is reset, as its headers were
+        submitted already (since %HttpServerUtil 1.25)
     */
-    start() {
+    start(*code<nothing()> at_end) {
         # Capture `self` in a closure reference so the object stays alive
         # for the duration of the background task.
         StreamResponseProducer me = self;
-        background sub () { me.run(); }();
+        on_error abandon();
+        background sub () {
+            on_exit if (at_end) {
+                at_end();
+            }
+            me.run();
+        }();
     }
 
     #! Blocks the caller until the producer has finished; returns any error
@@ -8237,12 +8286,19 @@ public class StreamResponseProducer {
             }
         } catch (hash<ExceptionInfo> ex) {
             error_info = ex;
+            abandon();
+        }
+    }
+
+    #! Resets the stream of a response that cannot be completed, also in a canceled thread; raises no exception
+    private abandon() {
+        defer_thread_cancel(sub () {
             try {
                 resetStream();
-            } catch (hash<ExceptionInfo> reset_ex) {
+            } catch (hash<ExceptionInfo> ex) {
                 # stream likely already closed; swallow
             }
-        }
+        });
     }
 
     #! Sends a chunk, waiting for the peer within the bound of the stream

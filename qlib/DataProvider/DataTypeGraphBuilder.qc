@@ -51,14 +51,20 @@ AbstractDataProviderType t = AbstractDataProviderType::getFromGraph(<DataTypeGra
 });
     @endcode
 
+    The types that only a @ref hashdecl "hashdecl" describes, such as those of the members of other hashdecls, are the
+    same type if they have the same hashdecl and the same name; every other type is only the same as itself.
+
     @note Only one type graph can be described at a time in a thread
 
     @since DataProvider 3.11
 */
 public class DataTypeGraphBuilder {
     private {
-        #! The key of each type in the graph, by unique hash
+        #! The key of each type in the graph, by its identity
         hash<string, string> key_map = {};
+
+        #! The identities of the types of hashdecls in the graph
+        hash<Priv::TypeIdentities> identities = <Priv::TypeIdentities>{};
 
         #! The descriptions of the types with fields and the union types, by key
         hash<string, hash<DataTypeInfo>> types = {};
@@ -102,6 +108,9 @@ public class DataTypeGraphBuilder {
             "key_map": key_map,
         };
         on_exit remove tgraph;
+        *hash<Priv::TypeIdentities> outer_identities = Priv::type_identities;
+        Priv::type_identities = identities;
+        on_exit Priv::type_identities = outer_identities;
         # the examples of all fields in the table have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
@@ -116,6 +125,7 @@ public class DataTypeGraphBuilder {
             new_types{item.key} = item.type.getInfo(simple);
         }
         key_map = tgraph.key_map;
+        identities = Priv::type_identities;
         types += new_types;
         return rv;
     }

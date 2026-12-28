@@ -87,8 +87,8 @@ public class QoreFloatDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreFloatDataTypeBase(base_type_hash{NT_NOTHING} ? SoftFloatOrNothingType : SoftFloatType,
-            getOptions()).copyWithConstraints(constraints);
+        return keepNullOption(new QoreFloatDataTypeBase(or_nothing_type ? SoftFloatOrNothingType : SoftFloatType,
+            getOptions())).copyWithConstraints(constraints);
     }
 }
 }

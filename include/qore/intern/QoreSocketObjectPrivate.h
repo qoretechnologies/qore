@@ -472,12 +472,42 @@ public:
     //! Configures the receive limit of the WebSocket on this QUIC stream before CONNECT is accepted.
     DLLLOCAL void setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size);
 
+    //! Returns QuicSession::getHeldStreamCount(), or 0 if the session is gone
+    DLLLOCAL int64_t getQuicHeldStreamCount(int64_t session_id) const;
+
+    //! Calls QuicSession::creditWaitingStream() and wakes the I/O thread, which sends the credit
+    DLLLOCAL void creditQuicWaitingStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
+
     //! Returns true if the given QUIC session of the socket is closed or no longer exists
     /** Takes the socket's lock and its QUIC session lock; it does not wait for the I/O thread.
 
         @param session_id the QUIC session
     */
     DLLLOCAL bool isQuicSessionClosedOrGone(int64_t session_id) const;
+
+    //! Returns true if nothing can reach the peer on the stream any more: it reset the stream, or the session is gone
+    /** See QuicSession::isStreamPeerReset(); takes the locks that isQuicSessionClosedOrGone() takes.
+
+        @param session_id the QUIC session
+        @param stream_id the QUIC stream
+    */
+    DLLLOCAL bool isQuicStreamPeerClosed(int64_t session_id, int64_t stream_id) const;
+
+    //! Returns true if nothing can reach the peer on the stream, also if the stream closed after its release
+    /** As @ref isQuicStreamPeerClosed(), but the session forgets the reset of a stream that the application has
+        released when the stream closes, so that a stream that was closed counts as well, but not one that the
+        client has not opened yet.
+
+        @param session_id the QUIC session
+        @param stream_id the QUIC stream
+    */
+    DLLLOCAL bool isQuicStreamGone(int64_t session_id, int64_t stream_id) const;
+
+    //! Returns true if the peer reset the HTTP/2 stream of a request whose dispatch has not ended
+    DLLLOCAL bool isHttp2StreamPeerReset(int32_t stream_id) const;
+
+    //! Returns true if the peer reset the HTTP/2 stream, or the stream of a request is closed; see isQuicStreamGone()
+    DLLLOCAL bool isHttp2StreamGone(int32_t stream_id) const;
 
     DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink);
 
@@ -603,6 +633,11 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
+
+    //! Ends a request stream of a client that the server has not processed, with H3_REQUEST_REJECTED
+    /** The client can send the request again (RFC 9114 section 4.1.1)
+    */
+    DLLLOCAL int refuseQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 
     //! Sets the limit of the data of an HTTP/2 stream that is buffered for sending; see Http2Session::setStreamSendLimit()
     /** @return 0 on success, -1 on error (exception raised)

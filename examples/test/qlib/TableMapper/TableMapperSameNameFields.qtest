@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Tests that TableMapper checks a mapping that names an input field with the name of the column like any other mapping
+# (qore#10333); runs on SQLite
+
+%modern
+
+%prepend-module-path ${SCRIPT_DIR}/../../../../qlib
+
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class TableMapperSameNameFieldsTest
+
+class TableMapperSameNameFieldsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TableMapperSameNameFieldsTest", "1.0", \ARGV) {
+        addTestCase("one record and many records", \insertTest());
+        addTestCase("the number of values in a block", \blockSizeTest());
+        addTestCase("the order of the columns of a block", \blockOrderTest());
+        set_return_value(main());
+    }
+
+    insertTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-same-name");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table same_name (id integer primary key, n integer)");
+        ds.commit();
+        Table table(ds, "same_name");
+        foreach auto field in (("n", {"name": "n"}, True, "other")) {
+            string input = field === "other" ? "other" : "n";
+            InboundTableMapper mapper(table, {"id": "id", "n": field}, {"insert_block": 2});
+            on_exit {
+                mapper.discard();
+            }
+            mapper.insertRow({"id": 1, input: 5});
+            mapper.insertRow({"id": 2, input: "7"});
+            mapper.insertRow({"id": 3});
+            assertThrows("TYPE-VALUE-ERROR", \mapper.insertRow(), {"id": 4, input: "x"});
+            mapper.queueData({"id": (5, 6), input: (8, "9")});
+            assertThrows("TYPE-VALUE-ERROR", \mapper.queueData(), {"id": (7, 8), input: ("x", 8)});
+            mapper.flush();
+            assertEq({"id": (1, 2, 3, 5, 6), "n": (5, 7, NULL, 8, 9)},
+                ds.select("select id, n from same_name order by id"), sprintf("%y", field.type()));
+            ds.rollback();
+        }
+%endif
+    }
+
+    #! The columns of a block are in the order of the table, whatever the mapping and the values are
+    blockOrderTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-same-name");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table same_name (id integer primary key, a text, c integer, n integer, r text, z text)");
+        ds.commit();
+        Table table(ds, "same_name");
+        foreach hash<auto> rec in (({"n": (1, 2), "z": ("a", "b")}, {"n": ("1", 2), "z": ("a", "b")},
+            {"n": (1, 2), "z": (1, "b")}, {"n": ("1", "2"), "z": (1, 2)})) {
+            BlockTableMapper mapper(table, {"z": {"name": "z"}, "r": {"runtime": "r"}, "n": "n", "c": {"constant": 1},
+                "a": "other", "id": True}, {"runtime": {"r": "x"}});
+            on_exit {
+                mapper.discard();
+            }
+            mapper.queueData({"other": ("o", "p"), "id": (1, 2)} + rec);
+            assertEq(("id", "a", "c", "n", "r", "z"), keys mapper.getWaiting(), sprintf("%y", rec));
+            mapper.queueData({"id": (3, 4), "other": ("q", "s")} + rec);
+            assertEq(("id", "a", "c", "n", "r", "z"), keys mapper.getWaiting(), sprintf("%y", rec));
+            assertEq((1, 2, 3, 4), mapper.getWaiting().id);
+        }
+%endif
+    }
+
+    #! A block with a wrong number of values in one column is refused and leaves the waiting records as they are
+    blockSizeTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-same-name");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table same_name (id integer primary key, n integer)");
+        ds.commit();
+        Table table(ds, "same_name");
+        foreach auto field in (("n", {"name": "n"}, True, "other")) {
+            string input = field === "other" ? "other" : "n";
+            string desc = sprintf("%y", field.type());
+            BlockTableMapper mapper(table, {"id": "id", "n": field});
+            on_exit {
+                mapper.discard();
+            }
+            mapper.queueData({"id": (1, 2), input: (5, 6)});
+            assertThrows("MAPPER-FIELD-LIST-ERROR", \mapper.queueData(), {"id": (3, 4), input: (7,)});
+            assertThrows("MAPPER-FIELD-LIST-ERROR", \mapper.queueData(), {"id": (3,), input: (7, 8)});
+            assertEq({"id": (1, 2), "n": (5, 6)}, mapper.getWaiting(), desc);
+            mapper.queueData({"id": (3,), input: (7,)});
+            assertEq({"id": (1, 2, 3), "n": (5, 6, 7)}, mapper.getWaiting(), desc);
+            assertEq(3, mapper.getCount(), desc);
+        }
+%endif
+    }
+}
+
+#! Collects blocks of records as with a driver that inserts them with one call
+class BlockTableMapper inherits InboundTableMapper {
+    constructor(Table table, hash<auto> mapv, *hash<auto> opts) : InboundTableMapper(table, mapv, opts) {
+        insert_block = 100;
+    }
+
+    hash<auto> getWaiting() {
+        return hbuf;
+    }
+}

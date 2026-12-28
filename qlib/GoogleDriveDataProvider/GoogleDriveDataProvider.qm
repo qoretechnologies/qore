@@ -40,7 +40,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -688,6 +688,15 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_5 GoogleDriveDataProvider v1.5
+    - a file of more than one chunk is uploaded with a resumable upload: a \c 308 answer to a chunk is not taken for a
+      redirect, and each request starts with the byte after those that Drive reports to hold, also after a last chunk
+      that was stored in part
+    - a chunk of such an upload of which nothing was stored is sent once more; \c GOOGLE-DRIVE-ERROR is raised if the
+      upload does not advance twice in a row, if the reported range cannot be right, if the upload is completed before
+      the last byte, and if it is not completed with a \c 2xx answer after it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10281">issue 10281</a>)
 
     @subsection googledrivedataprovider_v1_4 GoogleDriveDataProvider v1.4
     - files are downloaded and exported as the bytes that Google Drive sends, whatever their content type is; a file or

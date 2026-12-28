@@ -23,7 +23,7 @@
 class MethodReferenceDeepReleaseTest inherits QUnit::Test {
     public {
         #! levels that are released recursively, more than that, and more than a recursive release has room for
-        /** the script makes and releases the values in a thread with a stack of 128 KB */
+        /** the script makes and releases the values in a thread with a stack of 256 KB */
         const Levels = (3, 16, 17, 2000);
     }
 

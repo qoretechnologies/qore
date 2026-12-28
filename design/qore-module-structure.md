@@ -355,12 +355,22 @@ more than one "type" of content — split it into topical subpages.
   to Doxygen documentation comments, not application descriptions.
   Run `python3 doxygen/check-rendered-refs.py <documentation-root>...` after building to catch
   raw references and Markdown markup throughout the rendered pages, including subpages.
+- Never write an unpaired backtick in a documentation comment, also not in `<tt>` or after `\c`: name the
+  character in words. Doxygen takes it for the start of a code span even with `MARKDOWN_SUPPORT = NO`, reads over
+  the end of the comment looking for its end, and drops the documented class or method with only a warning.
+  `python3 doxygen/check-rendered-refs.py --sources <source file>...` finds them (in the
+  `check-module-release-notes` CI job for all sources), and with `--doxyfile <Doxyfile> <html directory>` it fails
+  when a class, hashdecl, enum or group of the `*.dox.h` input has no documentation (in the `docs-lang*` targets).
+  Doxygen never removes the pages of an earlier run, so the HTML directory must be empty before the run that is
+  checked, as the `docs-lang*` targets make it.
 - Keep `@ref` and `@subpage` outside `@htmlonly` blocks: Doxygen copies those
   blocks literally, leaving raw commands in the page without a warning. Keep
   quoted reference labels on one physical line for Doxygen 1.9 compatibility.
   For literal backslashes, use `<tt>\\</tt>` (for example `<tt>\\F\\</tt>`)
-  instead of a quoted `\c` argument ending in a backslash, which can consume
-  subsequent documentation commands.
+  instead of a quoted `\c` argument ending in a backslash, which consumes
+  the documentation commands up to a later quote; `check-rendered-refs.py --sources`
+  reports such places. A quoted `\c` argument is shown as it is written: write
+  `\c "#"` and `\c "@"`, as `\c "\#"` is shown with its backslash.
   Paragraph titles (`@par ...`) are also plain text: put references in the body
   below the title.
 - Reuse the primary companion `*DataProvider` SVG application icon as the binary
@@ -1143,7 +1153,7 @@ Current usages to migrate:
 - [ ] `CMakeLists.txt` module registered with a single `qore_user_module()` call (directory path for directory modules, `.qm` path for single-file modules) — no separate doc-list or packaging variables, and no dependency list (dependencies come from `%requires`)
 - [ ] any non-source assets the docs need (logo SVGs, YAMLs) passed as extra-file arguments to `qore_user_module()`
 - [ ] Docs module list (`doxygen/lang/120_modules.dox.tmpl`) updated when applicable
-- [ ] entry in `doxygen/lang/900_release_notes.dox.tmpl` for new modules or updates
+- [ ] entry in the language release notes for new modules or updates (`design/release-notes.md` says on which page)
 - [ ] Tests added/updated for the module
 - [ ] External module dependencies use `%try-module` (not `%requires`) — except modules delivered with Qore itself (e.g., `HttpServer`, `Mime`, `Logger`, `DataProvider`) which are always available and use hard `%requires`; only in-repo modules and Qore-delivered modules use hard `%requires`
 - [ ] Binary module `QoreNamespace` constructor uses full path (e.g., `"Qore::ML"`, not just `"ML"`)

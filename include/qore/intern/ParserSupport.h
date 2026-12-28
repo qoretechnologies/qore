@@ -154,12 +154,8 @@ struct TryModuleError {
    DLLLOCAL TryModuleError(char* v, QoreException* e) : var(v), ex(e) {
    }
 
-   DLLLOCAL ~TryModuleError() {
-      if (var)
-         free(var);
-      if (ex)
-         ex->del(0);
-   }
+   //! releases the exception, if it was not taken; the parse is held meanwhile
+   DLLLOCAL ~TryModuleError();
 
    // move down string to remove '$' sign from beginning
    DLLLOCAL void fixName() {

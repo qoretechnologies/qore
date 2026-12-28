@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires reflection
 
 %exec-class SandboxRegisteredHostStoreValuesTest
 
@@ -44,6 +45,47 @@ class HostBox {
     }
 }
 
+#! a host object with one of the members of HostBox: a merge of it leaves the other members of a HostBox as they are
+class HostPart {
+    public {
+        hash<auto> h = {};
+    }
+}
+
+#! the reason that the refusal of a weak reference names
+const NOT_HELD = "does not also hold";
+
+#! a host object with a pool, which submits work in an update scope of its own Program
+class HostPool {
+    private {
+        ThreadPool tp(1);
+    }
+
+    #! the object is shared, so that its methods can open update scopes
+    constructor() {
+        SandboxManager::shareObject(self);
+    }
+
+    #! ends the threads of the pool
+    stop() {
+        tp.stopWait();
+    }
+
+    #! submits a task with the data of its cancel callback, in an update scope or not
+    submit(bool scope, hash<auto> data) {
+        code run = sub () {
+            Counter c(1);
+            tp.submit(sub () { c.dec(); }, sub (auto x) {}, data);
+            c.waitForZero();
+        };
+        if (scope) {
+            SandboxManager::updateSharedObject(self, run);
+        } else {
+            run();
+        }
+    }
+}
+
 class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
     private {
         int reg_id = 0;
@@ -59,6 +101,7 @@ class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
         tenant.parse("class TenantBox { public { auto v; } }
             code sub closure() { return int sub () { return 1; }; }
             object sub obj() { return new TenantBox(); }
+            object sub iterator() { return new ListIterator((1, 2)); }
             auto sub get(object o, *string key) { return key ? o.get(key) : o.get(); }", "tenant");
 
         foreach hash<auto> i in (holders().pairIterator()) {
@@ -75,6 +118,8 @@ class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
         addTestCase("the object of a host callback that a lazy value builds", \lazyCallbackTest());
         addTestCase("a task for the threads of a registered pool", \poolTaskTest());
         addTestCase("a store through a weak reference", \weakTest());
+        addTestCase("a weak reference beside a value of the tenant", \weakTargetTest());
+        addTestCase("a weak reference in an exempted submission of work", \weakSubmitTest());
         addTestCase("a host's own copy of a registered list or hash", \copyTest());
         addTestCase("a store after another thread held a lock for a while", \waitTest());
         addTestCase("a store ends if the locks of the value stay held", \timeoutTest());
@@ -159,6 +204,83 @@ class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
             }
             assertEq(rv, srv, f + ": as the registration");
             assertEq(rv == "ok", exists b.v);
+        }
+    }
+
+    #! a store follows the rule for weak references (qore#9599) and the rule for a host's values, each alone and both
+    weakTargetTest() {
+        HostBox b();
+        b.v = (1, "s");
+        assertEq("ok", register(b));
+        hash<auto> held = {"n": 1, "x": "y"};
+        held.w := b.v;
+        b.h = held;
+        assertEq((1, 1), (b.h.n, b.h.w[0]), "a weak reference to a list that another member holds is accepted");
+        list<auto> other = (2, "s");
+        hash<auto> foreign = {"n": 2, "x": "y"};
+        foreign.w := other;
+        assertThrows("SANDBOX-REGISTRATION-ERROR", NOT_HELD, sub () { b.h = foreign; }, NOTHING,
+            "a weak reference to a list that nothing registered holds is refused");
+        # a value of the tenant beside an accepted weak reference, in each kind of store: an object that only the rule
+        # for a host's values refuses, and code
+        hash<string, code<nothing(auto)>> stores = {
+            "an assignment": nothing sub (auto v) { b.h = v; },
+            "a merge of a hash": nothing sub (auto v) { b += {"h": v}; },
+            "a merge of an object": nothing sub (auto v) {
+                HostPart o();
+                o.h = v;
+                b += o;
+            },
+            "a store by name": nothing sub (auto v) { Class::forName("HostBox").getNormalMember("h").setValue(b, v); },
+        };
+        foreach hash<auto> i in (stores.pairIterator()) {
+            code<nothing(auto)> store = i.value;
+            foreach string f in ("iterator", "obj", "closure") {
+                hash<auto> mixed = {"n": 3, "x": "y", "t": tenant.callFunction(f)};
+                mixed.w := b.v;
+                string desc;
+                try {
+                    store(mixed);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, i.key + ": " + f);
+                    desc = ex.desc;
+                }
+                assertTrue(desc.val(), sprintf("%s: %s of the tenant is refused", i.key, f));
+                assertEq(-1, desc.find(NOT_HELD), sprintf("%s: %s: for the value of the tenant", i.key, f));
+            }
+            assertThrows("SANDBOX-REGISTRATION-ERROR", NOT_HELD, store, foreign,
+                i.key + ": a weak reference that is not held");
+            hash<auto> both = foreign + {"t": tenant.callFunction("iterator")};
+            assertThrows("SANDBOX-REGISTRATION-ERROR", store, both, i.key + ": a value that breaks both rules");
+            assertEq((1, 1), (b.h.n, b.h.w[0]), i.key + ": the refused stores are not made");
+            # control: the same store of a value that follows both rules
+            hash<auto> fine = {"n": 1, "x": i.key};
+            fine.w := b.v;
+            store(fine);
+            assertEq((i.key, 1), (b.h.x, b.h.w[0]), i.key + ": a value that follows both rules is stored");
+        }
+    }
+
+    #! an update scope exempts objects of the tenant in a submission of work, but no weak reference (qore#9599)
+    weakSubmitTest() {
+        HostPool p();
+        on_exit p.stop();
+        assertEq("ok", register(p));
+        # the scope exempts the submission from the rule for objects of the tenant whose changes are not checked
+        hash<auto> task = {"t": tenant.callFunction("iterator")};
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \p.submit(), (False, task));
+        p.submit(True, task);
+        # but no code of the tenant's Program
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \p.submit(), (True, {"t": tenant.callFunction("closure")}));
+        hash<auto> held = {"l": (1, "s"), "x": "y"};
+        held.w := held.l;
+        list<auto> other = (2, "s");
+        hash<auto> foreign = {"n": 1, "x": "y"};
+        foreign.w := other;
+        foreach bool scope in (False, True) {
+            p.submit(scope, held);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", NOT_HELD, \p.submit(), (scope, foreign),
+                sprintf("update scope: %y", scope));
         }
     }
 

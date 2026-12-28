@@ -112,6 +112,8 @@ public const DpqlPreservesSandboxDenials = True;
     applications and applications listed in a host-configured provider index (\c QORE_PROVIDER_INDEX_DIR) are
     resolved; when no provider index is configured, sandboxed code does not load data provider modules on demand,
     and an unloaded application raises \c CONTEXT-ERROR explaining that its module is not loaded.
+
+    @note A session has one context and is not made for use by several threads at the same time.
 */
 public class DpqlActionSession {
     public {
@@ -254,6 +256,11 @@ public class DpqlActionSession {
     /** For \c dpql-set-context with an \c \@app/action provider spec, sandboxed callers resolve only
         already-registered applications or applications listed in a host-configured provider index; without a
         configured index, sandboxed code does not load data provider modules on demand and raises \c CONTEXT-ERROR.
+
+        If \c dpql-set-context ends with an error before the context is changed, the session keeps the context that it
+        had.  This includes a record with a field whose type needs too many type descriptions; see
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  An error in the
+        deletion of the old provider is raised after the change: the session has the new context then.
     */
     hash<auto> handleAction(string action, *hash<auto> args) {
         switch (action) {
@@ -385,28 +392,36 @@ public class DpqlActionSession {
             Logger::LoggerWrapper::setLoggerOf(next_provider, l, self);
         }
 
+        # the answer is complete before the context is changed, so the session keeps its context after an error
         *hash<string, AbstractDataField> next_fields = getRecordType(next_provider, rtype, args.options,
             args.recordOptions);
-        *hash<string, hash<DataProviderExpressionInfo>> next_expressions
+        *hash<string, hash<DataProviderExpressionInfo>> next_provider_expressions
             = next_provider.getExpressionsWithOptions(args.options);
+        # Merge base expressions with provider expressions; provider takes priority
+        *hash<string, hash<DataProviderExpressionInfo>> next_expressions
+            = base_expressions + next_provider_expressions;
+        hash<auto> rv = {
+            "provider": args.provider,
+            "recordType": rtype,
+            "recordRequiresSearchOptions": next_provider.recordRequiresSearchOptions(),
+            "fields": formatFields(next_fields),
+            "expressions": getExpressionInfo(next_expressions),
+        };
 
-        delete provider;
+        *AbstractDataProvider prev_provider = provider;
         provider = next_provider;
         fields = next_fields;
         # Store provider expressions separately for search context validation
-        provider_expressions = next_expressions;
-        # Merge base expressions with provider expressions; provider takes priority
-        expressions = base_expressions + next_expressions;
+        provider_expressions = next_provider_expressions;
+        expressions = next_expressions;
         record_type = rtype;
         provider_spec = args.provider;
+        # a factory can return a provider that it keeps
+        if (prev_provider !== next_provider) {
+            delete prev_provider;
+        }
 
-        return {
-            "provider": provider_spec,
-            "recordType": record_type,
-            "recordRequiresSearchOptions": provider.recordRequiresSearchOptions(),
-            "fields": formatFields(fields),
-            "expressions": getExpressionInfo(expressions),
-        };
+        return rv;
     }
 
     private hash<auto> handleTokenize(*hash<auto> args) {
@@ -930,6 +945,46 @@ public class DpqlActionSession {
         return result;
     }
 
+    #! Returns the description of a field; an error, except the denial of a sandbox or policy, names the field
+    private static hash<auto> getNamedFieldInfo(string name, AbstractDataField field) {
+        try {
+            return field.getInfo();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!dp_is_sandbox_denial_error(ex.err)) {
+                *string desc = DpqlActionSession::getFieldErrorText(ex.desc, name);
+                if (desc) {
+                    rethrow ex.err, desc, ex.arg;
+                }
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns the description of an error as text with the name of the field
+    /** @param desc the description of the error, which is not always a string
+        @param name the name of the field
+
+        @return the text, or @ref nothing if the description cannot be written as valid text
+    */
+    private static *string getFieldErrorText(auto desc, string name) {
+        string field = AbstractDataProvider::getErrorName(name);
+        if (!exists desc) {
+            return sprintf("the field cannot be described (field %s)", field);
+        }
+        try {
+            string text = desc.typeCode() == NT_STRING
+                ? sprintf("%s (field %s)", desc, field)
+                : sprintf("%y (field %s)", desc, field);
+            if (text.isEncodingValid()) {
+                return text;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
     private list<hash<auto>> getFieldInfoList(*hash<string, AbstractDataField> field_map) {
         if (!field_map) {
             return ();
@@ -937,7 +992,7 @@ public class DpqlActionSession {
 
         list<hash<auto>> info = ();
         foreach hash<auto> i in (field_map.pairIterator()) {
-            info += i.value.getInfo();
+            info += getNamedFieldInfo(i.key, i.value);
         }
         return info;
     }
@@ -948,7 +1003,7 @@ public class DpqlActionSession {
         }
         hash<string, hash<auto>> info = {};
         foreach hash<auto> i in (field_map.pairIterator()) {
-            info{i.key} = i.value.getInfo();
+            info{i.key} = getNamedFieldInfo(i.key, i.value);
         }
         return info;
     }

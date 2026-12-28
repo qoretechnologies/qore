@@ -6899,6 +6899,7 @@ group by p.index_name", schema.upr(), name.upr());
     /** @return the time zone of the option, or @ref nothing for the current time zone (the driver's default)
 
         @throw VALUE-ERROR the time zone of the option cannot be found
+        @throw TZINFO-ERROR the UTC offset of the option is a day or more
 
         @since OracleSqlUtilBase 1.7
     */
@@ -6919,6 +6920,7 @@ group by p.index_name", schema.upr(), name.upr());
         as \c "+01")
 
         @throw VALUE-ERROR the time zone cannot be found
+        @throw TZINFO-ERROR the UTC offset is a day or more
 
         @since OracleSqlUtilBase 1.7
     */

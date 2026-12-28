@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - HTTP/2 and HTTP/3 WebSocket connections whose client takes no data
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%include WebSocketEndBlockedSend.qc
+
+%exec-class WebSocketEndBlockedSendPart3
+
+#! runs part 3 of 3 of the cases of WebSocketEndBlockedSendBase:
+/** the data left on the stream of an ended connection, and the data that waits for the client
+*/
+class WebSocketEndBlockedSendPart3 inherits WebSocketEndBlockedSendBase {
+    constructor() : WebSocketEndBlockedSendBase("WebSocketEndBlockedSend 3", 3) {
+    }
+}

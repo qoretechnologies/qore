@@ -1209,6 +1209,25 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(int seconds_
     return ozi;
 }
 
+const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateCheckedOffsetZone(int64 seconds_east,
+        ExceptionSink* xsink) {
+    if (seconds_east > QORE_MAX_UTC_OFFSET || seconds_east < -QORE_MAX_UTC_OFFSET) {
+        xsink->raiseException("TZINFO-ERROR", "invalid UTC offset " QLLD "; the offset must be less than a day: from "
+            "%d to %d seconds", seconds_east, -QORE_MAX_UTC_OFFSET, QORE_MAX_UTC_OFFSET);
+        return nullptr;
+    }
+    return findCreateOffsetZone(static_cast<int>(seconds_east));
+}
+
+const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateDataOffsetZone(int64 seconds_east, ExceptionSink* xsink) {
+    if (seconds_east > QORE_MAX_DATA_UTC_OFFSET || seconds_east < -QORE_MAX_DATA_UTC_OFFSET) {
+        xsink->raiseException("DESERIALIZATION-ERROR", "invalid UTC offset " QLLD " in serialized data; expecting an "
+            "offset from %d to %d seconds", seconds_east, -QORE_MAX_DATA_UTC_OFFSET, QORE_MAX_DATA_UTC_OFFSET);
+        return nullptr;
+    }
+    return findCreateOffsetZone(static_cast<int>(seconds_east));
+}
+
 int QoreTimeZoneManager::setLocalTZ(std::string fname, AbstractQoreZoneInfo* tzi) {
     localtz = tzi;
     tzmap[fname] = localtz;
@@ -2708,18 +2727,24 @@ static void get_entry_name(int dirfd, const std::string& comp, std::string& name
     on the way resolved and, on macOS, the names of its components as they are stored; a symbolic link that is the
     last component is not resolved.  The region is the name of its entry if and only if it reaches the entry through
     directories, with the case of their names
+    @param missing set to true if -1 is returned because the zoneinfo directory or the entry of a component of the
+    region does not exist, otherwise to false: an entry that cannot be used, such as a symbolic link to a missing
+    file, is not missing (qore#10334)
 
     @return the descriptor of the file, which the caller closes and checks, or -1 if it cannot be opened: missing,
     outside of the directory, too many symbolic links, a path too long or an I/O error, which the caller does not
-    distinguish
+    distinguish, except for a missing file (\a missing)
 */
-static int open_region_file(const std::string& root, const char* region, std::string& rel, std::string* entry) {
+static int open_region_file(const std::string& root, const char* region, std::string& rel, std::string* entry,
+        bool& missing) {
     assert(QoreTimeZoneManager::isRegionName(region, strlen(region)));
+    missing = false;
 #ifdef HAVE_REALPATH
     // the directory is resolved for each load, as the operating system can replace the zoneinfo directory that a
     // symbolic link names (macOS)
     std::unique_ptr<char, decltype(&free)> real_root(realpath(root.c_str(), nullptr), &free);
     if (!real_root) {
+        missing = errno == ENOENT;
         return -1;
     }
     std::string real_root_str = real_root.get();
@@ -2836,6 +2861,8 @@ static int open_region_file(const std::string& root, const char* region, std::st
         char buf[PATH_MAX];
         ssize_t len = readlinkat(dirs.top(), comp.c_str(), buf, sizeof buf);
         if (len <= 0 || static_cast<size_t>(len) >= sizeof buf) {
+            // an entry that a link names is not an entry of the region: the link is broken
+            missing = len < 0 && errno == ENOENT && !links;
             return -1;
         }
         if (++links > QORE_TZ_MAX_SYMLINKS) {
@@ -3159,6 +3186,43 @@ void QoreTimeZoneManager::raiseChargeError(TzChargeResult res, const char* name,
     }
 }
 
+//! returns the TZif data of a region that does not need the system's zoneinfo files (qore#10334)
+/** UTC has no rules, so it can be used on a system without zoneinfo files (such as a small container image).  The data
+    is that of the zoneinfo file (as written by <tt>zic -b slim</tt>), so that the zone is the same as with the files;
+    it is used only if the file is missing.
+
+    @param region a region name
+
+    @return the data, or an empty string if the region is not \c "UTC", \c "Etc/UTC" or \c "GMT"
+*/
+static std::string get_builtin_region_data(const char* region) {
+    const char* abbr;
+    if (!strcmp(region, "UTC") || !strcmp(region, "Etc/UTC")) {
+        abbr = "UTC";
+    } else if (!strcmp(region, "GMT")) {
+        abbr = "GMT";
+    } else {
+        return std::string();
+    }
+    // the header of a version 2 file with one local time type and 4 bytes of designations and nothing else; the type
+    // has UT offset 0, no daylight saving time and the designation at index 0
+    static constexpr unsigned char block[] = {
+        'T', 'Z', 'i', 'f', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 1,  0, 0, 0, 4,
+        0, 0, 0, 0,  0,  0,
+    };
+    // the version 1 block and the 64-bit block are the same without transitions
+    std::string data;
+    for (unsigned i = 0; i < 2; ++i) {
+        data.append(reinterpret_cast<const char*>(block), sizeof block);
+        data.append(abbr, 4);
+    }
+    data += '\n';
+    data += abbr;
+    data += "0\n";
+    return data;
+}
+
 const AbstractQoreZoneInfo* QoreTimeZoneManager::loadRegion(const char* region, ExceptionSink* xsink,
         bool restricted) {
     // the name is checked before anything is accessed
@@ -3191,8 +3255,17 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadRegion(const char* region, 
     // the file is read without the lock; for code that is not restricted, with the name of the entry reached
     std::string rel;
     std::string entry;
-    int fd = open_region_file(zone_root, region, rel, restricted ? nullptr : &entry);
+    bool missing;
+    int fd = open_region_file(zone_root, region, rel, restricted ? nullptr : &entry, missing);
     if (fd < 0) {
+        // UTC can be used without zoneinfo files; a file that exists but cannot be used stays an error (qore#10334)
+        std::string builtin = missing ? get_builtin_region_data(region) : std::string();
+        if (!builtin.empty()) {
+            // no file has this device and inode number together with this data
+            struct stat no_file = {};
+            QoreStringMaker label("time zone region \"%s\"", region);
+            return getZone(region, builtin, no_file, region, true, region_aliases, label.c_str(), xsink);
+        }
         raiseUnknownRegion(region, xsink);
         return nullptr;
     }

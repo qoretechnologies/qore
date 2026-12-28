@@ -73,10 +73,14 @@ public class SharePointDataProviderBase inherits OneDriveDataProvider::OneDriveD
     }
 
     #! Creates the object from constructor options
-    constructor(*hash<auto> options)
+    /** @param options the options
+        @param con_opts the descriptions of the options that the provider accepts; if not given, then
+        @ref ConstructorOptions (since %SharePointDataProvider 1.5)
+    */
+    constructor(*hash<auto> options, *hash<string, hash<DataProviderOptionInfo>> con_opts)
             : OneDriveDataProvider::OneDriveDataProviderBase(
                 SharePointDataProviderBase::getRestClientFromOptions(options)) {
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", con_opts ?? ConstructorOptions, options);
         default_site_id = copts.site_id;
         default_drive_id = copts.drive_id;
     }

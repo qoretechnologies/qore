@@ -94,8 +94,8 @@ public:
 
     DLLLOCAL void reset();
     DLLLOCAL void namespaceDeleted(const qore_ns_private* ns);
-    //! Removes a specific enum by name (for selective rollback support)
-    DLLLOCAL void parseRemove(const char* name);
+    //! Takes an enum out of the list, if the list has it, and adds it with its reference to \a removed
+    DLLLOCAL void parseTake(const char* name, std::vector<QoreEnumDecl*>& removed);
 
     //! Moves the enums that a parse declares in a namespace to the namespace's list
     /** A public enum that an imported namespace inherited from the parent Program and that the parse declares again

@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.6";
+    version = "1.7";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -115,6 +115,7 @@ module ElasticSearchLoggerAppender {
         (e.g., \c "app-logs-%Y.%m.%d" creates daily indices)
     |\c batch_size|int|No|Maximum number of log events per batch before flushing (default: 100)
     |\c flush_interval_ms|int|No|Maximum time in milliseconds between flushes (default: 5000)
+    |\c close_timeout_ms|int|No|Maximum time in milliseconds to wait for unsent events at the end (default: 60000)
     |\c pipeline|string|No|ElasticSearch ingest pipeline name for document processing
     |\c allow_search_index_override|bool|No|Allow trusted search callers to override the configured index
     |\c fields|hash|No|Constant fields added to every document, for example the tenant that owns the logger; \
@@ -208,7 +209,85 @@ module ElasticSearchLoggerAppender {
     (\c \@timestamp, \c level, \c level_value, \c logger, \c message, \c thread_id, \c location,
     \c exception and \c host), so that a constant field can never replace event data.
 
+    Code in a sandbox (see @ref Qore::SandboxManager "SandboxManager") and code of a %Program that may not read external
+    information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") can log through an appender, with a
+    @ref Qore::Logger::Logger "Logger" or with \c post(), but it cannot pass a document of its own to
+    \c processEventImpl(): that raises \c ELASTICSEARCH-APPENDER-ERROR.  So these fields and the event's fields are the
+    appender's.  This also holds for code of the host that runs as governed code (see
+    @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()").
+
+    A document on a queue has a signature in the key \c _signature, which the appender removes when it processes the
+    event with \c processEvent(); an event with any other document is dropped there, whoever processes it, and the first
+    one is reported on @ref Qore::stderr "stderr", so that the other events on the queue are processed.
+
+    A derived class can change or leave out documents in its \c processEventImpl().  The appender does not check what
+    such a class passes on, so a class whose appenders are given to restricted code decides itself what it accepts from
+    a direct call, also for an appender that is registered or shared.  A derived class that changes documents in its
+    \c serializeImpl(), \c pushEvent() or \c processEvent() passes them on with \c ownDocument(); without that, an
+    appender with a queue drops the document, also in code of the host.
+
+    An event that such code logs through an appender that a process-wide registration accepted, or that is itself shared
+    (see @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"; a shared logger does not share its
+    appenders), has the current time and thread, and the name of a logger of the host that logs to the appender, or the
+    appender's own name.  Code that only parse options restrict can also give it the name of a logger that it made and
+    added the appender to.
+
+    @section elasticsearchloggerappendersandbox Sending Events
+
+    The caller whose event completes a batch sends it, and waits for the server, unless a sandbox governs it (see
+    @ref Qore::SandboxManager "SandboxManager") and the host made the appender: then a thread of the module sends the
+    batch, as the request is the work of the host.  The batches of the flush timer are sent in a thread of the module as
+    well.  The batches of an appender are always sent one after the other, in the order in which they were completed.
+
+    The host made an appender if no sandbox governed the code that created the appender and its REST client, and if
+    their classes are not declared in a sandboxed %Program.  Any other appender sends the events in the thread of the
+    caller, with the restrictions of its sandbox.
+
+    These limits apply to each appender of the host:
+    - eight batches can wait; after that, the events of sandboxed code stay in the buffer until another caller or the
+      flush timer sends them
+    - once four times \c batch_size events are in the buffer, further events of sandboxed code are dropped; their number
+      is reported on @ref Qore::stderr "stderr" for each isolation domain.  Events of the host are never dropped for
+      this reason
+    - \c close() and the destructor wait for events that have not been sent for the time given with the option
+      \c close_timeout_ms, by default 60 seconds, and report the number of those that remain on
+      @ref Qore::stderr "stderr".  If sandboxed code drops the last reference to an appender of the host, the end of
+      the appender is still the work of the host, but the time counts for the time limit of that code
+
+    The time of \c close_timeout_ms does not limit the requests of an appender that the host did not make, as they are
+    sent in the thread that ends the appender, nor those of any appender if the system cannot start another thread.
+
+    @par Derived Classes
+    The methods \c handleBulkResponse() and \c handleError() of a derived class can be called in another thread than
+    the one that logged the events, and for events of several callers, without a lock of the appender.  The thread of
+    the module calls them without the context of any caller; a caller of the host that sends in its own thread calls
+    them there, also for the events of others, with its thread data.  An exception that they raise is reported on
+    @ref Qore::stderr "stderr" and does not stop the other batches.
+
+    The methods can call \c close(): the batch that they handle counts as sent then, and the events that wait are sent
+    in another thread.  If the destructor ends the appender, the methods of the derived class are not called for the
+    batches that are sent from then on; to have them called for all events, call \c close() before the last reference is
+    released.
+
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv17 v1.7
+    - code in a sandbox or without access to external information cannot pass a document of its own to
+      \c processEventImpl(); it raises \c ELASTICSEARCH-APPENDER-ERROR
+    - \c processEvent() drops an event whose document the appender did not make, such as one that other code put on the
+      queue, and reports the first one on \c stderr; code of the host that calls \c processEvent() with a document of
+      its own calls \c post() with an event instead, and a derived class that changes documents in \c serializeImpl(),
+      \c pushEvent() or \c processEvent() passes them on with the new method \c ownDocument(), or they are dropped if
+      the appender has a queue
+    - an event that sandboxed code logs through an appender of the host (one that a process-wide registration accepted
+      or that is shared) gets the current time and thread, and the name of the host's logger or of the appender
+    - sandboxed code cannot copy an appender
+    - the events of a batch that sandboxed code completes in an appender of the host are sent by a thread of the module;
+      the batches of an appender are sent in their order, also those of the flush timer; see
+      @ref elasticsearchloggerappendersandbox
+    - an event becomes the text of the request when it is logged, so that a pattern with a date in the option \c index
+      uses the time of the event and not that of the request
+    - added the option \c close_timeout_ms: \c close() and the destructor no longer wait without a limit
 
     @subsection elasticsearchloggerappenderv16 v1.6
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -245,6 +324,202 @@ module ElasticSearchLoggerAppender {
 
 #! Main namespace for the ElasticSearchLoggerAppender module
 public namespace ElasticSearchLoggerAppender {
+# the document that the thread made last for an event of a restricted caller, with the timer owner tag of the appender;
+# see ownDocument(): not a member, as a sandboxed caller may not change those of a registered appender
+thread_local *hash<auto> t_own_document;
+
+# the batches whose answers the methods of an appender are handling in the thread; see BulkQueue::endOwnWork()
+thread_local *list<hash<auto>> t_handled;
+
+# the queues for which the thread is making a request, as a client can log in it; see
+# ElasticSearchLoggerAppender::sendBatches()
+thread_local *list<auto> t_requests;
+
+# the queue that the thread sends, with the ID of its claim; see BulkQueue::claimSender()
+thread_local *hash<auto> t_sender;
+
+#! The batches of an appender that are to be sent, oldest first
+class BulkQueue {
+    public {
+        #! The appender; a weak reference, as its destructor waits for its batches
+        ElasticSearchLoggerAppender appender;
+
+        #! The client that sends the batches
+        RestClientIo::RestClientIo rest;
+
+        #! Held while a request is sent, so that the batches are sent in order
+        Mutex sendMutex();
+
+        #! Counts the batches that wait or are being sent
+        WaitGroup active();
+    }
+
+    private:internal {
+        Mutex m();
+        list<hash<auto>> batches = ();
+        int lastId = 0;
+        # the number of events in the batches that wait or are being sent
+        int events = 0;
+        # the claim of the thread that has been started to send all batches, 0 if there is none
+        int sender = 0;
+        # the number of claims
+        int claims = 0;
+        # whether a thread added a batch while it made a request for the queue
+        bool more = False;
+        # the number of dropped events by isolation domain
+        hash<string, int> dropped = {};
+    }
+
+    constructor(ElasticSearchLoggerAppender appender, RestClientIo::RestClientIo rest) {
+        self.appender := appender;
+        self.rest = rest;
+    }
+
+    #! Adds a batch
+    add(list<string> lines) {
+        AutoLock al(m);
+        hash<auto> batch = {"id": lastId + 1, "lines": lines, "ended": new Sequence()};
+        active.add();
+        on_error active.done();
+        push batches, batch;
+        ++lastId;
+        events += lines.size();
+    }
+
+    #! Returns the oldest batch and removes it, unless it is newer than \a last
+    *hash<auto> take(*int last) {
+        AutoLock al(m);
+        if (batches && (!exists last || batches[0].id <= last)) {
+            return shift batches;
+        }
+    }
+
+    #! To be called when the work for a batch that take() returned has ended; only the first call counts
+    done(hash<auto> batch) {
+        # no lock: also a thread that is cancelled ends its batch
+        if (batch.ended.next()) {
+            return;
+        }
+        on_exit active.done();
+        AutoLock al(m);
+        events -= batch.lines.size();
+    }
+
+    #! Removes all batches that wait; returns the number of events in them and in those being sent
+    int abandon() {
+        AutoLock al(m);
+        int rv = events;
+        foreach hash<auto> batch in (batches) {
+            events -= batch.lines.size();
+            active.done();
+        }
+        batches = ();
+        return rv;
+    }
+
+    #! Claims the work of sending all batches for a thread that is to be started: there is one at a time
+    /** @return the ID of the claim, or 0 if there is another one
+    */
+    int claimSender() {
+        AutoLock al(m);
+        return sender ? 0 : (sender = ++claims);
+    }
+
+    #! To be called by the sending thread when it finds no batch; returns False if there is a new one
+    bool releaseSender(int claim) {
+        AutoLock al(m);
+        if (sender != claim) {
+            # another thread has the work; see endOwnWork()
+            return True;
+        }
+        if (batches) {
+            return False;
+        }
+        sender = 0;
+        return True;
+    }
+
+    #! Gives a claim back without a look at the batches
+    dropSender(int claim) {
+        AutoLock al(m);
+        if (sender == claim) {
+            sender = 0;
+        }
+    }
+
+    #! To be called before the thread waits for all batches: it must not wait for work that only it would do
+    /** The methods handleBulkResponse() and handleError() can end the appender, and the thread that sends the batches
+        can release the last reference to it.  The batch that such a method handles has been sent, and the thread gives
+        its claim back, so that another one can send the batches that wait
+    */
+    endOwnWork() {
+        foreach hash<auto> work in (t_handled) {
+            if (work.queue === self) {
+                done(work.batch);
+            }
+        }
+        if (t_sender && t_sender.queue === self) {
+            dropSender(t_sender.claim);
+        }
+    }
+
+    #! Returns True if the calling thread is making a request for the queue: it holds \c sendMutex
+    bool isRequestingHere() {
+        return (select t_requests, $1 === self) ? True : False;
+    }
+
+    #! Tells the thread that sends batches that there is a newer one
+    setMore() {
+        AutoLock al(m);
+        more = True;
+    }
+
+    #! Returns True once after setMore()
+    bool takeMore() {
+        AutoLock al(m);
+        on_exit more = False;
+        return more;
+    }
+
+    #! Returns the number of batches that wait
+    int size() {
+        AutoLock al(m);
+        return batches.size();
+    }
+
+    #! Returns the ID of the newest batch
+    int getLastId() {
+        AutoLock al(m);
+        return lastId;
+    }
+
+    #! Counts a dropped event of the calling sandboxed code
+    addDropped() {
+        string who;
+        try {
+            *string domain = SandboxManager::getCallerIsolationDomain();
+            who = exists domain ? sprintf("the isolation domain %y", domain) : "code without an isolation domain";
+        } catch (hash<ExceptionInfo> ex) {
+            who = "code of several isolation domains";
+        }
+        AutoLock al(m);
+        dropped{who} = (dropped{who} ?? 0) + 1;
+    }
+
+    bool hasDropped() {
+        AutoLock al(m);
+        return dropped ? True : False;
+    }
+
+    #! Returns the number of dropped events and starts a new count
+    hash<string, int> takeDropped() {
+        AutoLock al(m);
+        hash<string, int> rv = dropped;
+        dropped = {};
+        return rv;
+    }
+}
+
 #! ElasticSearch Logger Appender with batching support
 /** This appender sends log events to ElasticSearch using the Bulk API for efficient batch logging.
 
@@ -273,6 +548,9 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         #! Default flush interval in milliseconds
         const int DefaultFlushIntervalMs = 5000;
 
+        #! Default time in milliseconds that \c close() and the destructor wait for events that have not been sent
+        const int DefaultCloseTimeoutMs = 60000;
+
         #! Fields that every document gets from the event itself; the \c fields option cannot set them
         const ReservedDocumentFields = ("@timestamp", "level", "level_value", "logger", "message", "thread_id",
             "location", "exception", "host");
@@ -298,8 +576,22 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         #! Constant fields added to every document (optional)
         *hash<auto> documentFields;
 
-        #! Buffer for batched events
-        list<hash<auto>> eventBuffer = ();
+        #! The key for the signatures of the documents that this appender puts on a queue; see signDocument()
+        binary documentKey = get_random_bytes(32);
+
+        #! Whether a queued event was refused; only the first one is reported
+        bool refusalReported = False;
+
+        #! The key of the signature in a document on a queue
+        const SignatureKey = "_signature";
+
+        #! True if the host made the appender and its REST client; decided when the appender is made
+        bool hostMade = False;
+
+        #! The lines of the bulk request for each buffered event: finished text, oldest first
+        /** Empty for an event that could not be written and has been reported
+        */
+        list<string> eventBuffer = ();
 
         #! Maximum batch size
         int batchSize;
@@ -328,8 +620,40 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         #! Unique async I/O controller owner tag for this appender's flush timers
         string timerOwner = "elasticsearch-logger-appender-" + get_random_string(12);
 
-        #! WaitGroup for tracking active flush operations
-        WaitGroup flushCounter();
+        #! The number of batches that can wait before events of sandboxed callers and of the timer stay in the buffer
+        const MaxWaitingBatches = 8;
+
+        #! The number of batches in the buffer at which further events of sandboxed callers are dropped
+        const MaxBufferedBatches = 4;
+
+        #! The time that the end of the appender waits for the batches that have not been sent
+        date closeTimeout;
+
+        #! The operations of the capability \c hostCall
+        const HostTimer = 1;
+        const HostEnd = 2;
+        const HostSend = 3;
+        const HostQueue = 4;
+
+        #! The batches to be sent of each appender
+        /** Not in the appender: code under an isolation domain cannot change the objects of a registered appender
+        */
+        static hash<string, BulkQueue> bulkQueues = {};
+
+        #! The queues that the threads just started are to send, one entry for each thread
+        static list<hash<auto>> senderJobs = ();
+
+        #! Protects \c bulkQueues and \c senderJobs
+        static Mutex senderMutex();
+
+        #! Counts the errors of the module's own work
+        static Sequence failures(1);
+
+        #! Starts a thread that no sandbox governs and that sends the batches of a queue
+        static *code startSender = ElasticSearchLoggerAppender::initCapability(False);
+
+        #! Runs an operation of an appender of the host in the calling thread, without the sandbox of the caller
+        static *code hostCall = ElasticSearchLoggerAppender::initCapability(True);
 
         #! Whether the appender is open
         bool isOpened = False;
@@ -343,15 +667,17 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
             - \c index (required): Index name pattern (e.g., "logs-%Y.%m.%d")
             - \c batch_size: Maximum events per batch (default: 100)
             - \c flush_interval_ms: Flush interval in milliseconds (default: 5000)
+            - \c close_timeout_ms: the time in milliseconds that \c close() and the destructor wait for events that
+              have not been sent (default: 60000); events that remain are reported on @ref Qore::stderr "stderr"
             - \c pipeline: Ingest pipeline name (optional)
             - \c allow_search_index_override: allow trusted search callers to override \c index (default: False)
             - \c fields: constant fields added to every document; see @ref elasticsearchloggerappenderfields
             - \c connect_timeout: Connection timeout in milliseconds (optional)
             - \c timeout: Request timeout in milliseconds (optional)
 
-        @throw ELASTICSEARCH-APPENDER-ERROR the \c url or \c index option is missing, or the \c batch_size or
-            \c flush_interval_ms option is less than \c 1, or the \c fields option is not a hash or names a
-            field that the appender writes itself
+        @throw ELASTICSEARCH-APPENDER-ERROR the \c url or \c index option is missing, or the \c batch_size,
+            \c flush_interval_ms or \c close_timeout_ms option is less than \c 1, or the \c fields option is not a hash
+            or names a field that the appender writes itself
     */
     constructor(*string name, Logger::LoggerLayout layout, hash<auto> options)
             : LoggerAppenderWithLayout(name, layout) {
@@ -372,6 +698,7 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         setDocumentFields(options);
         # the hostname is external information: it is decided when the appender is created (qore#7586)
         add_host = SandboxManager::callerMayReadExternalInfo();
+        initSending();
     }
 
     #! Creates the ElasticSearch logger appender with an existing REST client
@@ -382,13 +709,15 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
             - \c index (required): Index name pattern
             - \c batch_size: Maximum events per batch (default: 100)
             - \c flush_interval_ms: Flush interval in milliseconds (default: 5000)
+            - \c close_timeout_ms: the time in milliseconds that \c close() and the destructor wait for events that
+              have not been sent (default: 60000); events that remain are reported on @ref Qore::stderr "stderr"
             - \c pipeline: Ingest pipeline name (optional)
             - \c allow_search_index_override: allow trusted search callers to override \c index (default: False)
             - \c fields: constant fields added to every document; see @ref elasticsearchloggerappenderfields
 
-        @throw ELASTICSEARCH-APPENDER-ERROR the \c index option is missing, or the \c batch_size or
-            \c flush_interval_ms option is less than \c 1, or the \c fields option is not a hash or names a
-            field that the appender writes itself
+        @throw ELASTICSEARCH-APPENDER-ERROR the \c index option is missing, or the \c batch_size,
+            \c flush_interval_ms or \c close_timeout_ms option is less than \c 1, or the \c fields option is not a hash
+            or names a field that the appender writes itself
     */
     constructor(*string name, Logger::LoggerLayout layout, RestClientIo::RestClientIo rest, hash<auto> options)
             : LoggerAppenderWithLayout(name, layout) {
@@ -404,35 +733,72 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         setDocumentFields(options);
         # the hostname is external information: it is decided when the appender is created (qore#7586)
         add_host = SandboxManager::callerMayReadExternalInfo();
+        initSending();
+    }
+
+    #! Refused in sandboxed code
+    /** A copy has the REST client and the waiting events of the original, and would send them again when it is
+        destroyed.  A copy that other code makes has a buffer, a timer and batches of its own; it sends the events that
+        it gets itself
+
+        @throw ELASTICSEARCH-APPENDER-ERROR sandboxed code cannot copy a log appender
+    */
+    copy() {
+        # first of all: the destructor of a copy that is refused must not reach the batches of the original
+        timerOwner = "elasticsearch-logger-appender-" + get_random_string(12);
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            # the copy is destroyed after the exception
+            isOpened = False;
+            eventBuffer = ();
+            throw "ELASTICSEARCH-APPENDER-ERROR", "sandboxed code cannot copy a log appender";
+        }
+        bufferMutex = new Mutex();
+        timerMutex = new Mutex();
+        eventBuffer = ();
+        remove flushTimerId;
+        timerStopped = True;
+        initSending();
+        if (isOpened) {
+            startFlushTimer();
+        }
     }
 
     #! Destructor - ensures cleanup
     destructor() {
-        if (isOpened) {
-            try {
-                closeImpl();
-            } catch (hash<ExceptionInfo> ex) {
-                # Log to stderr; exceptions must not propagate from a destructor
-                if (SandboxManager::isTerminalIoAllowed()) {
-                    stderr.printf("ElasticSearchLoggerAppender: error during cleanup (some log events may be lost): "
-                        "%s\n", log_get_masked_exception_summary(ex));
-                }
+        try {
+            closeImpl();
+        } catch (hash<ExceptionInfo> ex) {
+            # Log to stderr; exceptions must not propagate from a destructor
+            if (SandboxManager::isTerminalIoAllowed()) {
+                stderr.printf("ElasticSearchLoggerAppender: error during cleanup (some log events may be lost): "
+                    "%s\n", log_get_masked_exception_summary(ex));
             }
+        }
+        *BulkQueue queue;
+        {
+            AutoLock al(senderMutex);
+            # released after the lock: the end of a client can take time, and its class can be one of sandboxed code
+            queue = remove bulkQueues{timerOwner};
         }
     }
 
     #! Flushes any buffered events immediately
+    /** If sandboxed code calls the method on an appender of the host, a thread of the module sends the events, and the
+        method does not wait for it; the events stay in the buffer until the next flush if too many batches wait
+        already; see @ref elasticsearchloggerappendersandbox
+    */
     public flush() {
-        list<hash<auto>> toFlush;
+        BulkQueue queue = getBulkQueue();
+        bool sandboxed = sendsForSandbox();
         {
             AutoLock al(bufferMutex);
-            if (!eventBuffer.size()) {
+            if (!sandboxed || canQueueForSandbox(queue)) {
+                queueBufferLocked(queue);
+            } else if (!queue.size()) {
                 return;
             }
-            toFlush = eventBuffer;
-            eventBuffer = ();
         }
-        flushBatch(toFlush);
+        sendBatches(queue, sandboxed);
     }
 
     #! Returns the REST client
@@ -477,6 +843,7 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
             does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
             processing of an event
+        @throw ELASTICSEARCH-APPENDER-ERROR restricted code passed a document that this appender did not make
     */
     public processEventImpl(int type, auto params) {
         # the appender's own processing of the events that it accepted, also in its update scope; its buffer, timer
@@ -489,7 +856,8 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
             case LoggerAppender::EVENT_LOG:
                 # Serialization has already reported a failed event.
                 if (exists params) {
-                    addToBuffer(params);
+                    checkDocument(params);
+                    addToBuffer(withoutSignature(params));
                 }
                 break;
             case LoggerAppender::EVENT_CLOSE:
@@ -500,11 +868,15 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
 
     #! Serializes a log event into a document hash
     /** @param event the log event to serialize
-        @return NOTHING on failure, otherwise a hash suitable for indexing in ElasticSearch
+        @return NOTHING on failure, otherwise a hash suitable for indexing in ElasticSearch; if the appender has a
+        queue, it also has the signature of the document in the key \c _signature
     */
     public auto serializeImpl(Logger::LoggerEvent event) {
         try {
-            return createDocument(event);
+            return ownDocument(!SandboxManager::isProcessWideRegistrationAllowed()
+                    && (SandboxManager::isRegisteredObject(self) || SandboxManager::isSharedObject(self))
+                ? createSandboxDocument(event)
+                : createDocument(event));
         } catch (hash<ExceptionInfo> ex) {
             handleError(ex, 1);
             return NOTHING;
@@ -589,47 +961,236 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         startFlushTimer();
     }
 
-    #! Closes the appender, flushes remaining events, and stops the timer
+    #! Closes the appender, sends the remaining events, and stops the timer
     private closeImpl() {
         if (!isOpened) {
             return;
         }
+        # the last reference can be dropped by sandboxed code: the end of an appender of the host is the host's work
+        if (hostCall && sendsForSandbox()) {
+            code call = hostCall;
+            call(self, HostEnd);
+            return;
+        }
+        closeIntern();
+    }
 
+    #! Closes the appender in the calling thread
+    private:internal closeIntern() {
         # Stop timer first
         stopFlushTimer();
 
-        # Flush remaining events
-        flush();
-
-        # Wait for any in-progress flushes
-        flushCounter.wait();
+        BulkQueue queue = getBulkQueue();
+        {
+            AutoLock al(bufferMutex);
+            queueBufferLocked(queue);
+        }
+        queue.endOwnWork();
+        if (queue.size()) {
+            # another thread sends if the host made the appender, so that a server that does not answer, or a method of
+            # a derived class that does not return, cannot stop the end of the appender for ever
+            startSending(queue);
+        }
+        if (queue.active.wait(closeTimeout) < 0) {
+            int events = queue.abandon();
+            if (events && SandboxManager::isTerminalIoAllowed()) {
+                stderr.printf("ElasticSearchLoggerAppender: the appender ended after waiting %y: %d events have not "
+                    "been sent, or the server has not confirmed them\n", closeTimeout, events);
+            }
+        }
+        reportDropped(queue);
 
         isOpened = False;
     }
 
-    #! Adds a serialized event to the buffer
-    private addToBuffer(auto serializedEvent) {
-        if (serializedEvent.typeCode() != NT_HASH) {
-            # If not a hash (e.g., formatted string from layout), wrap it
-            serializedEvent = {
-                "@timestamp": format_date("YYYY-MM-DDTHH:mm:SS.xxZ", now_us()),
-                "message": string(serializedEvent),
-            };
-        }
+    #! Processes an event from a queue
+    /** @param type the event type (EVENT_OPEN, EVENT_LOG, EVENT_CLOSE)
+        @param params the event parameters; for EVENT_LOG, the document that the appender put on the queue
 
-        list<hash<auto>> toFlush;
+        A log event with any other document is dropped, as the document names the logger, the host and the constant
+        fields.  It is dropped without an exception for every caller, as an exception would end the processing of the
+        queue and lose events of others; the first one is reported on @ref Qore::stderr "stderr"
+    */
+    public processEvent(int type, auto params) {
+        if (type != LoggerAppender::EVENT_LOG) {
+            LoggerAppenderWithLayout::processEvent(type, params);
+            return;
+        }
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
+        if (!exists params) {
+            # no document: a failed event that its serialization has already reported
+            return;
+        }
+        if (!isSigned(params)) {
+            reportRefusal();
+            return;
+        }
+        params = withoutSignature(params);
+        keepDocument(params);
+        LoggerAppenderWithLayout::processEvent(type, params);
+    }
+
+    #! Marks a document as made by this appender
+    /** Any code can push events for the appender on its queue, so a document gets a signature for a queue
+
+        A derived class that changes documents in its \c serializeImpl() returns the result of this method
+
+        @param document the document of an event; a value that is not a hash becomes the message of a document if the
+        appender has a queue; @ref nothing "NOTHING" for no event is returned as it is
+
+        @return the document, with a signature in the key \c _signature if the appender has a queue
+
+        @since ElasticSearchLoggerAppender 1.7
+    */
+    private auto ownDocument(auto document) {
+        if (!exists document) {
+            # no event
+            return;
+        }
+        document = withoutSignature(document);
+        if (getQueue()) {
+            return signDocument(document instanceof hash ? document : wrapText(document));
+        }
+        keepDocument(document);
+        return document;
+    }
+
+    #! Keeps the document of a restricted caller for checkDocument(), at most one for each thread
+    /** Not for a derived class, whose own \c processEventImpl() can change it
+    */
+    private:internal keepDocument(auto document) {
+        if (get_class_name(self) == "ElasticSearchLoggerAppender"
+                && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            t_own_document = {"owner": timerOwner, "document": document};
+        }
+    }
+
+    #! Refuses a document that this appender did not make, if the caller is restricted
+    /** @throw ELASTICSEARCH-APPENDER-ERROR restricted code passed a document that this appender did not make
+    */
+    private:internal checkDocument(auto document) {
+        if (get_class_name(self) != "ElasticSearchLoggerAppender"
+                || SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        *hash<auto> own = remove t_own_document;
+        if ((own.owner !== timerOwner || document !== own.document) && !isSigned(document)) {
+            throwForeignDocument();
+        }
+    }
+
+    #! Returns a document with its signature, which is valid for this appender only
+    /** A document that JSON cannot have gets no signature: it could not be sent, and is dropped and reported when the
+        event is processed, and not in the code that logs
+    */
+    private:internal hash<auto> signDocument(hash<auto> doc) {
+        try {
+            doc{SignatureKey} = getSignature(doc);
+        } catch (hash<ExceptionInfo> ex) {
+            remove doc{SignatureKey};
+        }
+        return doc;
+    }
+
+    #! Returns the signature of a document
+    private:internal string getSignature(hash<auto> doc) {
+        return SHA256_hmac(make_json(doc), documentKey);
+    }
+
+    #! Returns True for a document that this appender put on a queue
+    private:internal bool isSigned(auto document) {
+        if (!(document instanceof hash)) {
+            return False;
+        }
+        try {
+            auto signature = document{SignatureKey};
+            return signature instanceof string && signature === getSignature(withoutSignature(document));
+        } catch (hash<ExceptionInfo> ex) {
+            # a hashdecl without this key, or a value that JSON cannot have
+            return False;
+        }
+    }
+
+    #! Returns a document as it was before it was put on a queue
+    private:internal auto withoutSignature(auto document) {
+        if (document instanceof hash) {
+            # a hashdecl becomes a hash that can have any key
+            document = {} + document;
+            remove document{SignatureKey};
+        }
+        return document;
+    }
+
+    #! Returns a document with the text of an event that is not a hash
+    private:internal hash<auto> wrapText(auto text) {
+        return {
+            "@timestamp": format_date("YYYY-MM-DDTHH:mm:SS.xxZ", now_us()),
+            "message": string(text),
+        };
+    }
+
+    private:internal throwForeignDocument() {
+        throw "ELASTICSEARCH-APPENDER-ERROR", "the document is not one that this appender made; log the event with a "
+            "logger or with LoggerAppender::post()";
+    }
+
+    #! Reports the first event that processEvent() dropped
+    private:internal reportRefusal() {
+        if (!SandboxManager::isTerminalIoAllowed()) {
+            return;
+        }
         {
             AutoLock al(bufferMutex);
-            push eventBuffer, serializedEvent;
-            if (eventBuffer.size() >= batchSize) {
-                toFlush = eventBuffer;
-                eventBuffer = ();
+            if (refusalReported) {
+                return;
+            }
+            refusalReported = True;
+        }
+        stderr.printf("ElasticSearchLoggerAppender: an event was dropped, as this appender did not make its document "
+            "or the document has no JSON form; others are not reported\n");
+    }
+
+    #! Adds a serialized event to the buffer
+    private addToBuffer(auto serializedEvent) {
+        if (!(serializedEvent instanceof hash)) {
+            # If not a hash (e.g., formatted string from layout), wrap it
+            serializedEvent = wrapText(serializedEvent);
+        }
+
+        # the event becomes text here, in the thread that logs it: what is sent later is finished text.  An event that
+        # cannot be written as JSON (text that is not valid in its encoding) does not reach the other events; it leaves
+        # an empty entry, as it still counts for the size of the batch
+        string lines = "";
+        try {
+            hash<auto> action = {"index": {"_index": resolveIndexName()}};
+            if (pipeline) {
+                action.index.pipeline = pipeline;
+            }
+            lines = make_json(action) + "\n" + make_json(serializedEvent) + "\n";
+        } catch (hash<ExceptionInfo> ex) {
+            # an override that raises does not reach the code that logs
+            try {
+                handleError(ex, 1);
+            } catch () {
             }
         }
 
-        if (toFlush) {
-            flushBatch(toFlush);
+        BulkQueue queue = getBulkQueue();
+        bool sandboxed = sendsForSandbox();
+        {
+            AutoLock al(bufferMutex);
+            # only events of sandboxed callers are dropped: any other caller sends a full buffer itself
+            if (sandboxed && eventBuffer.size() >= batchSize * MaxBufferedBatches) {
+                queue.addDropped();
+                return;
+            }
+            push eventBuffer, lines;
+            if (eventBuffer.size() < batchSize || (sandboxed && !canQueueForSandbox(queue))) {
+                return;
+            }
+            queueBufferLocked(queue);
         }
+        sendBatches(queue, sandboxed);
     }
 
     #! Validates and applies the constant document fields
@@ -663,7 +1224,8 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
     #! Applies and validates the batching options common to both constructors
     /** @param options the option hash passed to the constructor
 
-        @throw ELASTICSEARCH-APPENDER-ERROR the \c batch_size or \c flush_interval_ms option is less than \c 1
+        @throw ELASTICSEARCH-APPENDER-ERROR the \c batch_size, \c flush_interval_ms or \c close_timeout_ms option is
+            less than \c 1
     */
     private:internal setBatchOptions(hash<auto> options) {
         batchSize = options.batch_size ?? DefaultBatchSize;
@@ -675,6 +1237,11 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
             throw "ELASTICSEARCH-APPENDER-ERROR", sprintf("option 'flush_interval_ms' must be >= 1; got %d",
                 flushIntervalMs);
         }
+        int close_ms = options.close_timeout_ms ?? DefaultCloseTimeoutMs;
+        if (close_ms < 1) {
+            throw "ELASTICSEARCH-APPENDER-ERROR", sprintf("option 'close_timeout_ms' must be >= 1; got %d", close_ms);
+        }
+        closeTimeout = milliseconds(close_ms);
     }
 
     #! Starts periodic flushing
@@ -736,6 +1303,9 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
                     wself.flushTimerCallback(generation);
                 } catch (hash<ExceptionInfo> ex) {
                     # OBJECT-ALREADY-DELETED: the appender was deleted before the callback ran; nothing to flush
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        ElasticSearchLoggerAppender::reportFailure("flush timer", ex);
+                    }
                 }
             }, timerOwner);
         } catch (hash<ExceptionInfo> ex) {
@@ -752,10 +1322,17 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
     /** @param generation the timer generation that scheduled this callback
     */
     private flushTimerCallback(int generation) {
-        # register the callback with the flush WaitGroup so that closeImpl() waits for it to complete
-        flushCounter.add();
-        on_exit flushCounter.done();
+        # sandboxed code can have opened the appender: the timer of an appender of the host is the host's
+        if (hostCall && sendsForSandbox()) {
+            code call = hostCall;
+            call(self, HostTimer, generation);
+            return;
+        }
+        runFlushTimer(generation);
+    }
 
+    #! Sends the buffered events and schedules the next flush
+    private:internal runFlushTimer(int generation) {
         {
             AutoLock al(timerMutex);
             if (timerStopped || generation != flushTimerGeneration) {
@@ -765,69 +1342,344 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         }
 
         try {
-            flush();
+            BulkQueue queue = getBulkQueue();
+            {
+                AutoLock al(bufferMutex);
+                if (queue.size() < MaxWaitingBatches) {
+                    queueBufferLocked(queue);
+                }
+            }
+            if (queue.size()) {
+                # not in this thread, which serves other timers as well, if the host made the appender
+                startSending(queue);
+            }
         } catch (hash<ExceptionInfo> ex) {
-            # errors are reported by handleError(); a transient failure must not stop periodic flushing
+            # a transient failure must not stop periodic flushing
+            ElasticSearchLoggerAppender::reportFailure("flush timer", ex);
         }
 
         AutoLock al(timerMutex);
         scheduleFlushTimerLocked(generation);
     }
 
-    #! Flushes a batch of events to ElasticSearch
-    private flushBatch(list<hash<auto>> batch) {
-        if (!batch.size()) {
+    #! Initializes what the appender needs to send its events
+    private:internal initSending() {
+        # isHostAppender() checks the classes
+        hostMade = !SandboxManager::isSandboxed() && !SandboxManager::isGovernedObject(rest);
+    }
+
+    #! Returns the batches to be sent of this appender
+    private:internal BulkQueue getBulkQueue() {
+        {
+            AutoLock al(senderMutex);
+            if (*BulkQueue queue = bulkQueues{timerOwner}) {
+                return queue;
+            }
+        }
+        # not made by the constructor: there is no destructor call if the constructor of a derived class raises
+        if (hostCall && sendsForSandbox()) {
+            # the queue of an appender of the host is an object of the host
+            code call = hostCall;
+            call(self, HostQueue);
+        } else {
+            createBulkQueue();
+        }
+        AutoLock al(senderMutex);
+        return bulkQueues{timerOwner};
+    }
+
+    #! Makes the queue of the appender, if another thread has not made it
+    private:internal createBulkQueue() {
+        BulkQueue queue(self, rest);
+        AutoLock al(senderMutex);
+        if (!bulkQueues{timerOwner}) {
+            bulkQueues{timerOwner} = queue;
+        }
+    }
+
+    #! Returns True if the host made the appender, its class and its REST client
+    /** A sandbox can have been set later for the Program of a class
+    */
+    private:internal bool isHostAppender() {
+        return hostMade && !SandboxManager::isFromSandboxedProgram(self)
+            && !SandboxManager::isFromSandboxedProgram(rest);
+    }
+
+    #! Returns True if a sandbox governs the caller, but not the appender: a thread of the module sends the events then
+    /** The request with the events of all callers is the work of the host.  An appender or a client that sandboxed code
+        made sends in the thread of the caller, governed by the sandbox
+    */
+    private:internal bool sendsForSandbox() {
+        return SandboxManager::isSandboxed() && isHostAppender();
+    }
+
+    #! Returns True if a sandboxed caller can have a batch sent, otherwise the events stay in the buffer
+    private:internal bool canQueueForSandbox(BulkQueue queue) {
+        return startSender && queue.size() < MaxWaitingBatches;
+    }
+
+    #! Makes a batch of the events in the buffer; \a bufferMutex must be held, so that the batches are in order
+    private:internal queueBufferLocked(BulkQueue queue) {
+        if (!eventBuffer) {
             return;
         }
+        list<string> lines = select eventBuffer, $1 != "";
+        # first: the change is refused if code of a tenant flushes a registered appender, and the events stay here then
+        eventBuffer = ();
+        if (lines) {
+            queue.add(lines);
+        }
+    }
 
-        flushCounter.add();
-        on_exit flushCounter.done();
-
-        # events of the batch that were dropped and reported alone: not lost again if the request fails
-        int dropped = 0;
-        try {
-            string indexName = resolveIndexName();
-            string bulkBody = "";
-
-            int sent = 0;
-            foreach hash<auto> doc in (batch) {
-                # Action line
-                hash<auto> action = {"index": {"_index": indexName}};
-                if (pipeline) {
-                    action.index.pipeline = pipeline;
-                }
-                # Document line; one that cannot be written as JSON (text that is not valid in its encoding) must not
-                # take the other events with it
-                string line;
-                try {
-                    line = make_json(doc);
-                } catch (hash<ExceptionInfo> ex1) {
-                    ++dropped;
-                    # an override that raises does not take the other events with it
-                    try {
-                        handleError(ex1, 1);
-                    } catch () {
-                    }
-                    continue;
-                }
-                bulkBody += make_json(action) + "\n" + line + "\n";
-                ++sent;
+    #! Sends the batches that wait now, or has them sent if a sandbox governs the caller
+    private:internal sendBatches(BulkQueue queue, bool sandboxed) {
+        if (sandboxed) {
+            startSending(queue);
+            return;
+        }
+        if (queue.isRequestingHere()) {
+            # the client logs to the appender for which it sends: the batch is sent after this request
+            queue.setMore();
+            return;
+        }
+        int last = queue.getLastId();
+        while (ElasticSearchLoggerAppender::sendNext(queue, last)) {
+            if (queue.takeMore()) {
+                last = queue.getLastId();
             }
-            if (!sent) {
+        }
+        reportDropped(queue);
+    }
+
+    #! Creates a capability of the module
+    /** Called when the module is loaded.  The methods are called by name, as restricted code can load the module, and
+        there is no capability if such code loads it first by path: the flush timer sends the events then
+
+        @return the capability, or @ref NOTHING if it cannot be created
+    */
+    private:internal static *code initCapability(bool same_thread) {
+        try {
+            if (same_thread) {
+                return call_static_method("SandboxManager", "createTrustedBuildCall",
+                    \ElasticSearchLoggerAppender::doAsHost());
+            }
+            return call_static_method("SandboxManager", "createSystemThreadCall",
+                \ElasticSearchLoggerAppender::senderMain());
+        } catch (hash<ExceptionInfo> ex) {
+            # see above
+        }
+    }
+
+    #! The callback of \c hostCall: it takes only an appender of the host, and no code or data of its caller
+    private:internal static doAsHost(ElasticSearchLoggerAppender appender, int operation, *int generation) {
+        if (!appender.isHostAppender()) {
+            throw "ELASTICSEARCH-APPENDER-ERROR", "the host did not make the appender";
+        }
+        switch (operation) {
+            case HostTimer:
+                appender.runFlushTimer(generation);
+                break;
+            case HostEnd:
+                appender.closeIntern();
+                break;
+            case HostSend:
+                appender.sendBatches(appender.getBulkQueue(), False);
+                break;
+            case HostQueue:
+                appender.createBulkQueue();
+                break;
+        }
+    }
+
+    #! Has a thread that no sandbox governs send the batches that wait, if the host made the appender
+    /** Any other appender sends in the thread of the caller, governed by its sandbox
+    */
+    private:internal startSending(BulkQueue queue) {
+        if (startSender && isHostAppender()) {
+            int claim = queue.claimSender();
+            if (!claim) {
+                # the thread that sends the batches takes the new ones as well
                 return;
             }
+            try {
+                {
+                    AutoLock al(senderMutex);
+                    push senderJobs, {"queue": queue, "claim": claim};
+                }
+                code start = startSender;
+                start();
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # no thread starts once the exit hooks of the process have started, or if there are too many threads
+                {
+                    AutoLock al(senderMutex);
+                    int jobs = senderJobs.size();
+                    senderJobs = select senderJobs, $1.queue !== queue;
+                    if (senderJobs.size() == jobs) {
+                        # the thread of another appender has taken the work, and takes that of its own appender later
+                        return;
+                    }
+                }
+                queue.dropSender(claim);
+            }
+        }
+        # the last way to send the events
+        if (hostCall && sendsForSandbox()) {
+            code call = hostCall;
+            call(self, HostSend);
+            return;
+        }
+        sendBatches(queue, False);
+    }
 
-            hash<auto> response = rest.restDoRawRequest("POST", "_bulk", bulkBody, {
-                "Content-Type": "application/x-ndjson",
-            }).body;
-            handleBulkResponse(response, sent);
-        } catch (hash<ExceptionInfo> ex) {
-            handleError(ex, batch.size() - dropped);
+    #! Sends the batches of the queues that wait for a thread, in a thread that no sandbox governs
+    private:internal static senderMain() {
+        # more than one if a thread could not be started
+        while (True) {
+            *hash<auto> job;
+            {
+                AutoLock al(senderMutex);
+                job = shift senderJobs;
+            }
+            if (!job) {
+                return;
+            }
+            ElasticSearchLoggerAppender::sendQueue(job.queue, job.claim);
+        }
+    }
+
+    #! Sends the batches of a queue until there is none, or until another thread has the work
+    private:internal static sendQueue(BulkQueue queue, int claim) {
+        t_sender = {"queue": queue, "claim": claim};
+        on_exit remove t_sender;
+        {
+            on_error queue.dropSender(claim);
+            do {
+                while (ElasticSearchLoggerAppender::sendNext(queue)) {
+                }
+            } while (!queue.releaseSender(claim));
+        }
+        ElasticSearchLoggerAppender::reportDropped(queue);
+    }
+
+    #! Sends the oldest batch of a queue
+    /** @param queue the queue
+        @param last the ID of the last batch to send, if any
+
+        @return False if there is no such batch; every batch up to \a last has been sent then
+    */
+    private:internal static bool sendNext(BulkQueue queue, *int last) {
+        *hash<auto> batch;
+        on_exit if (batch) {
+            queue.done(batch);
+        }
+        auto response;
+        *hash<ExceptionInfo> error;
+        {
+            # one request at a time, so that the batches arrive in order
+            AutoLock al(queue.sendMutex);
+            batch = queue.take(last);
+            if (!batch) {
+                return False;
+            }
+            *list<auto> requests = t_requests;
+            t_requests = (requests ?? ()) + (queue,);
+            on_exit t_requests = requests;
+            try {
+                response = queue.rest.restDoRawRequest("POST", "_bulk", batch.lines.join(""), {
+                    "Content-Type": "application/x-ndjson",
+                }).body;
+                if (response.typeCode() != NT_HASH) {
+                    throw "ELASTICSEARCH-APPENDER-ERROR",
+                        sprintf("the server answered with type %y instead of a hash", response.type());
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }
+        # no lock is held here: a derived class can replace the methods
+        int events = batch.lines.size();
+        # nothing if the appender has ended without this batch, after the time of close_timeout_ms
+        *ElasticSearchLoggerAppender appender = queue.appender;
+        bool ended = !appender;
+        if (appender) {
+            try {
+                # a method can end the appender, which waits for the batches; see BulkQueue::endOwnWork()
+                *list<hash<auto>> outer = t_handled;
+                t_handled = (outer ?? ()) + ({"queue": queue, "batch": batch},);
+                on_exit t_handled = outer;
+                if (error) {
+                    appender.handleError(error, events);
+                } else {
+                    appender.handleBulkResponse(response, events);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "OBJECT-ALREADY-DELETED") {
+                    # the appender is being destroyed, and waits for this batch
+                    ended = True;
+                } else {
+                    ElasticSearchLoggerAppender::reportFailure("handler of a derived class", ex);
+                    if (error) {
+                        ElasticSearchLoggerAppender::reportError(error, events);
+                    }
+                }
+            }
+        }
+        if (ended) {
+            try {
+                if (error) {
+                    ElasticSearchLoggerAppender::reportError(error, events);
+                } else {
+                    ElasticSearchLoggerAppender::reportBulkErrors(response, events);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # an answer in an unknown form must not end the thread while batches wait
+                ElasticSearchLoggerAppender::reportFailure("answer of the server", ex);
+            }
+        }
+        # before the reference to the appender is released: if it is the last one, the destructor runs in this thread,
+        # and another thread sends the batches that wait; see BulkQueue::endOwnWork()
+        queue.done(remove batch);
+        remove appender;
+        return True;
+    }
+
+    #! Reports an error of the appender's own work, with the number of such errors in the process
+    private:internal static reportFailure(string what, hash<ExceptionInfo> ex) {
+        int count = failures.next();
+        if (SandboxManager::isTerminalIoAllowed()) {
+            stderr.printf("ElasticSearchLoggerAppender: error in the %s: %s: %s (error %d)\n", what,
+                log_mask_value(ex.err), log_get_masked_exception_desc(ex), count);
+        }
+    }
+
+    #! Reports the events of sandboxed callers that were dropped
+    private:internal static reportDropped(BulkQueue queue) {
+        if (!queue.hasDropped() || !SandboxManager::isTerminalIoAllowed()) {
+            return;
+        }
+        hash<string, int> dropped = queue.takeDropped();
+        if (dropped) {
+            stderr.printf("ElasticSearchLoggerAppender: events of sandboxed code were dropped, as the buffer was "
+                "full: %s\n",
+                (map sprintf("%d of %s", $1.value, $1.key), dropped.pairIterator()).join(", "));
         }
     }
 
     #! Handles the bulk API response
+    /** A derived class can replace the method.  It can run in another thread than the one that logged the events, and
+        for events of several callers: it is called without the context of any of them, and no lock of the appender is
+        held.  The end of the appender waits for it for the time of the \c close_timeout_ms option at most
+
+        @param response the response of the server
+        @param batchSize the number of events in the request
+    */
     private handleBulkResponse(hash<auto> response, int batchSize) {
+        ElasticSearchLoggerAppender::reportBulkErrors(response, batchSize);
+    }
+
+    #! Reports the events that the server refused
+    private:internal static reportBulkErrors(hash<auto> response, int batchSize) {
         if (!response.errors) {
             return;  # All successful
         }
@@ -851,7 +1703,18 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
     }
 
     #! Handles errors during bulk operations
+    /** A derived class can replace the method.  It can run in another thread than the one that logged the events; see
+        handleBulkResponse()
+
+        @param ex the exception
+        @param lost the number of events that are lost
+    */
     private handleError(hash<ExceptionInfo> ex, int lost) {
+        ElasticSearchLoggerAppender::reportError(ex, lost);
+    }
+
+    #! Reports an error that lost events
+    private:internal static reportError(hash<ExceptionInfo> ex, int lost) {
         # A closed stderr or a failure to format the diagnostic must not break the caller.
         try {
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -881,7 +1744,7 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
     }
 
     private hash<auto> getRestClientOptions(hash<auto> options) {
-        hash<auto> rest_opts = options - ("index", "batch_size", "flush_interval_ms", "pipeline",
+        hash<auto> rest_opts = options - ("index", "batch_size", "flush_interval_ms", "close_timeout_ms", "pipeline",
             "allow_search_index_override", "fields");
         if (!exists rest_opts.data) {
             rest_opts.data = "json";
@@ -1169,6 +2032,40 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
             "truncated": False,
             "reason": reason,
         };
+    }
+
+    #! Creates the document of an event that sandboxed code logs through an appender of the host
+    /** Such code can make an event itself, or override its methods: what tells where the event comes from is therefore
+        not read from the event.  The time and the thread are the current ones, as for an event that a logger just made.
+        The name is that of the event's logger, if that is a logger of the host that logs to this appender: code that
+        holds such a logger can log with it anyway.  It is the appender's name for any other event.  The message, the
+        level, the code location and the exception are what the code logs.
+
+        A logger that code without a sandbox created counts as one of the host, also if parse options restrict the code
+    */
+    private:internal hash<auto> createSandboxDocument(Logger::LoggerEvent event) {
+        hash<auto> doc = createDocument(event);
+        doc."@timestamp" = format_date("YYYY-MM-DDTHH:mm:SS.xxZ", now_us());
+        doc.thread_id = gettid();
+        *object logger = event.getLogger();
+        doc.logger = logger instanceof Logger::Logger && !SandboxManager::isFromSandboxedProgram(logger)
+                && !SandboxManager::isGovernedObject(logger) && logsHere(cast<Logger::Logger>(logger))
+            ? cast<Logger::Logger>(logger).getName()
+            : getName() ?* "ElasticSearchLoggerAppender";
+        return doc;
+    }
+
+    #! Returns True if the events of a logger reach this appender
+    private:internal bool logsHere(*Logger::Logger logger) {
+        while (logger) {
+            foreach Logger::LoggerAppender appender in (logger.getAppenders()) {
+                if (appender == self) {
+                    return True;
+                }
+            }
+            logger = logger.getAdditivity() ? logger.getParent() : NOTHING;
+        }
+        return False;
     }
 
     #! Creates an ElasticSearch document from a log event

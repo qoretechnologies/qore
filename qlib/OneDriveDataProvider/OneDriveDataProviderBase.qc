@@ -227,7 +227,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
     }
 
     #! Returns a drive item name as it is written as one segment of a request path
-    /** @param name the item name; it has no \c "/" or \c "\\", and is not empty, \c "." or \c ".."
+    /** @param name the item name; it has no \c "/" or <tt>\\</tt>, and is not empty, \c "." or \c ".."
 
         @return the name, percent-encoded
 

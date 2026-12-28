@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class PendingRegistrationDiscoveryTest
+
+#! what a module registered for later is not expected in a discovery any more if its initialization fails
+/** The modules of the test are made as in CatalogOwnerRollback.qtest; every discovery has only the app of its case in
+    its scope
+*/
+class PendingRegistrationDiscoveryTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        const Missing = "DATA-PROVIDER-EXPECTED-IDENTITY-MISSING";
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+    }
+
+    constructor() : Test("PendingRegistrationDiscovery", "1.0") {
+        addTestCase("a discovery that begins after the failure", \beginAfterTest());
+        addTestCase("a discovery that is open during the failure", \openTest());
+        addTestCase("a discovery in which the dropped app is asked for", \askedTest());
+        addTestCase("a pending action of an app of others", \actionTest());
+        addTestCase("the app is initialized before the module fails", \initializedTest());
+        addTestCase("the app is being initialized when the module fails", \runningTest());
+        addTestCase("the app is registered again while the discovery is open", \againTest());
+        addTestCase("the caller expects the app", \callerTest());
+        addTestCase("a producer inventory expects the app", \producerTest());
+        addTestCase("the module does not fail", \noFailureTest());
+        addTestCase("the app is deregistered while the discovery is open", \deregisteredTest());
+        set_return_value(main());
+    }
+
+    beginAfterTest() {
+        string app = newName("App");
+        failWith(app);
+        # nobody asked for the app
+        assertEq({"failures": (), "expected": ()}, seal(DataProviderActionCatalog::beginDiscovery((), (app,))));
+    }
+
+    openTest() {
+        string app = newName("App");
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        failWith(app);
+        # nobody asked for the app
+        assertEq({"failures": (), "expected": ()}, seal(session));
+    }
+
+    askedTest() {
+        string app = newName("App");
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        failWith(app);
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertEq({"failures": (), "expected": ()}, seal(session));
+    }
+
+    actionTest() {
+        string app = newName("App");
+        regApp(app);
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        string name = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () { regAction(app, "action"); });
+            throw "INIT-FAILED", "after the registration";
+        });
+        assertEq("INIT-FAILED", loadModule(name));
+        assertEq({"failures": (), "expected": ()}, seal(session));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+    }
+
+    initializedTest() {
+        string app = newName("App");
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        string seen = "not read";
+        failWith(app, sub () { seen = DataProviderActionCatalog::getApp(app).name; });
+        assertEq(app, seen);
+        assertEq({"failures": (), "expected": ()}, seal(session));
+    }
+
+    runningTest() {
+        string app = newName("App");
+        Counter started(1);
+        Counter sealed(1);
+        Counter ended(1);
+        int start_rc = -1;
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        string name = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                started.dec();
+                sealed.waitForZero(WaitLimit);
+                regApp(app);
+            });
+            background sub () {
+                on_exit ended.dec();
+                DataProviderActionCatalog::getApp(app);
+            }();
+            start_rc = started.waitForZero(WaitLimit);
+            throw "INIT-FAILED", "while the app is initialized";
+        });
+        *string err = loadModule(name);
+        hash<auto> open = seal(session);
+        hash<auto> later = seal(DataProviderActionCatalog::beginDiscovery((), (app,)));
+        sealed.dec();
+        int end_rc = ended.waitForZero(WaitLimit);
+        assertEq("INIT-FAILED", err);
+        assertEq(0, start_rc);
+        assertEq(0, end_rc);
+        assertEq({"failures": (), "expected": ()}, open, "open during the failure");
+        assertEq({"failures": (), "expected": ()}, later, "begun after the failure");
+    }
+
+    againTest() {
+        string app = newName("App");
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        failWith(app);
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+        DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () { regAction(app, "action"); });
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(1, DataProviderActionCatalog::getActions(app).size());
+        assertEq({"failures": (), "expected": (app, app + "/action")}, seal(session));
+    }
+
+    callerTest() {
+        string app = newName("App");
+        list<hash<DataProviderDiscoveryExpectedIdentityInfo>> expected = (getIdentity(app), getIdentity(app, "action"));
+        # the caller gives the identities before the failure
+        DataProviderDiscoverySession first = DataProviderActionCatalog::beginDiscovery(expected, (app,));
+        # and adds them to an open discovery after the module registered them
+        DataProviderDiscoverySession second = DataProviderActionCatalog::beginDiscovery((), (app,));
+        failWith(app, sub () { DataProviderActionCatalog::addDiscoveryExpectedInventory(second, expected); });
+        # and gives them after the failure
+        DataProviderDiscoverySession third = DataProviderActionCatalog::beginDiscovery(expected, (app,));
+        hash<auto> missing = {
+            "failures": (app + " " + Missing, app + "/action " + Missing),
+            "expected": (app, app + "/action"),
+        };
+        assertEq(missing, seal(first), "given before");
+        assertEq(missing, seal(second), "added");
+        assertEq(missing, seal(third), "given after");
+    }
+
+    producerTest() {
+        string app = newName("App");
+        string producer = newName("Producer");
+        DataProviderActionCatalog::registerDiscoveryInventoryProvider(producer,
+            list<hash<DataProviderDiscoveryExpectedIdentityInfo>> sub () {
+                return (getIdentity(app),);
+            });
+        on_exit DataProviderActionCatalog::deregisterDiscoveryInventoryProvider(producer);
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        failWith(app);
+        DataProviderActionCatalog::collectDiscoveryExpectedInventory(session);
+        # only the producer's identity is expected
+        assertEq({"failures": (app + " " + Missing,), "expected": (app,)}, seal(session));
+    }
+
+    noFailureTest() {
+        string app = newName("App");
+        DataProviderDiscoverySession first = DataProviderActionCatalog::beginDiscovery((), (app,));
+        DataProviderDiscoverySession second = DataProviderActionCatalog::beginDiscovery((), (app,));
+        string name = makeModule(sub () { registerBoth(app); });
+        assertNothing(loadModule(name));
+        assertEq({
+            "failures": (app + " " + Missing, app + "/action " + Missing),
+            "expected": (app, app + "/action"),
+        }, seal(first), "not initialized");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(1, DataProviderActionCatalog::getActions(app).size());
+        assertEq({"failures": (), "expected": (app, app + "/action")}, seal(second), "initialized");
+    }
+
+    deregisteredTest() {
+        string app = newName("App");
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery((), (app,));
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app, {"dynamic": True}); });
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        assertEq({"failures": (app + " " + Missing,), "expected": (app,)}, seal(session));
+    }
+
+    #! registers a pending app and a pending action of it
+    private registerBoth(string app) {
+        DataProviderActionCatalog::registerPendingApp(app, sub () { regApp(app); });
+        DataProviderActionCatalog::registerPendingAppAction(app, "action", sub () { regAction(app, "action"); });
+    }
+
+    #! loads a module that registers a pending app with an action, and whose initialization fails after that
+    /** @param app the name of the app
+        @param before code to run between the registrations and the failure
+    */
+    private failWith(string app, *code before) {
+        string name = makeModule(sub () {
+            registerBoth(app);
+            if (before) {
+                before();
+            }
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(name));
+    }
+
+    #! seals a discovery; returns its failures and the identities that it expected, both sorted
+    private hash<auto> seal(DataProviderDiscoverySession session) {
+        try {
+            DataProviderQualifiedDiscovery qualification = DataProviderActionCatalog::sealDiscovery(session);
+            return {"failures": (), "expected": getKeys(qualification.getReport().expected)};
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DATA-PROVIDER-DISCOVERY-ERROR") {
+                rethrow;
+            }
+            return {
+                "failures": sort(map $1.identity + " " + $1.error, ex.arg.failures),
+                "expected": getKeys(ex.arg.expected),
+            };
+        }
+    }
+
+    #! returns the sorted names of identities
+    private list<string> getKeys(list<hash<DataProviderDiscoveryExpectedIdentityInfo>> identities) {
+        return sort(map $1.action ? $1.app + "/" + $1.action : $1.app, identities);
+    }
+
+    #! returns an expected identity
+    private hash<DataProviderDiscoveryExpectedIdentityInfo> getIdentity(string app, *string action) {
+        hash<DataProviderDiscoveryExpectedIdentityInfo> rv = <DataProviderDiscoveryExpectedIdentityInfo>{"app": app};
+        if (action) {
+            rv.action = action;
+        }
+        return rv;
+    }
+
+    #! returns a name that no other test case uses
+    private string newName(string kind) {
+        return sprintf("PendingRegistrationDiscovery%s%d", kind, ++seq);
+    }
+
+    #! writes a module whose initialization runs the given code; returns the name of the module
+    private string makeModule(code init) {
+        string name = newName("Module");
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        return name;
+    }
+
+    #! loads a module in a savepoint; returns the error of the load, if any
+    private *string loadModule(string name) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    #! registers an app
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes));
+    }
+
+    #! registers an action
+    private regAction(string app, string action, int action_code = DPAT_API) {
+        DataProviderActionCatalog::registerAction(getAction(app, action, action_code));
+    }
+
+    #! returns the definition of an action
+    private hash<DataProviderActionInfo> getAction(string app, string action, int action_code = DPAT_API) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "Test action",
+            "desc": "Test action",
+            "action_code": action_code,
+        };
+    }
+}

@@ -1007,27 +1007,23 @@ string sub pair_own_object() {
 
     multiHopWeakTest() {
         # a registered closure variable holds a registered object whose member is a weak alias of a container of
-        # another registered object: the write through the path is a write of that container
+        # another registered object: the write through the path is a write of that container; the closure and both
+        # objects are registered in one value, as the weak reference is refused otherwise (qore#9599)
         rec = new HostRec();
-        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-o2", rec);
         HostRec o1();
         o1.lv := rec.lv;
-        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-o1", o1);
         hash<auto> v = {"o1": o1};
         code write = sub (auto x) { v.o1.lv[0] = x; };
-        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn", write);
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn", (write, o1, rec));
         HostBox b();
         write(b);
         assertTrue(rec.lv[0] == b, "the object is stored");
         assertTrue(SandboxManager::isRegisteredObject(b), "the object stored through the path is marked");
     }
 
-    #! pins today's behaviour of a known residual (qore#6948 GF restack): a registered value may hold a weak reference
-    #! to a list or hash only if it also holds it strongly, or if the container carries the mark of a registered graph
-    #! (qore#8936); that mark is never cleared, so a container that left its registered graph keeps it, and a new
-    #! registration that holds only a weak reference to it is still accepted, while unregistered code holds it
-    #! strongly and changes it in place; when the mark is cleared or revalidated as the container leaves the graph,
-    #! this registration must be refused and the test changed
+    #! a registered value may hold a weak reference to a list or hash only if it also holds it strongly: the mark of a
+    #! registered graph (qore#8936) stays when a container leaves the graph, and does not make a registration that holds
+    #! only a weak reference to it accepted (qore#9599)
     staleMarkWeakTargetTest() {
         HostRec r();
         SandboxManager::checkProcessWideRegistrationOf("q6948-stale-rec", r);
@@ -1041,13 +1037,9 @@ string sub pair_own_object() {
         # a new registration that holds the list only through a weak reference
         HostRec o1();
         o1.lv := kept;
-        # residual: accepted (without the mark it is refused with "weak reference")
-        SandboxManager::checkProcessWideRegistrationOf("q6948-stale-o1", o1);
-        assertEq(3, o1.lv.size());
-        # the unregistered holder can change what the registered object sees
-        push kept, 3;
-        assertEq(4, o1.lv.size());
-        assertEq(3, o1.lv[3]);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "does not also hold",
+            \SandboxManager::checkProcessWideRegistrationOf(), ("q6948-stale-o1", o1));
+        assertFalse(SandboxManager::isRegisteredObject(o1));
     }
 
     weakCellFailClosedTest() {
@@ -1055,15 +1047,14 @@ string sub pair_own_object() {
             testSkip("the debug hooks are only available in debug builds");
         }
         rec = new HostRec();
-        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
-        # a weak alias that a registered closure captured, in a hash and as a variable
+        # a weak alias that a registered closure captured, in a hash and as a variable; registered in one value with the
+        # object that holds the list, as the weak reference is refused otherwise (qore#9599)
         hash<auto> v = {};
         v.w := rec.lv;
         list<auto> w := rec.lv;
         code write_hash = sub (auto x) { v.w[0] = x; };
         code write_var = sub (auto x) { w[0] = x; };
-        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn1", write_hash);
-        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn2", write_var);
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn", (write_hash, write_var, rec));
         HostBox b1();
         assertThrows("SANDBOX-REGISTRATION-ERROR", "itself",
             sub () { call_function("dbg_with_object_storage_locked", b1, sub () { write_hash(b1); }); });

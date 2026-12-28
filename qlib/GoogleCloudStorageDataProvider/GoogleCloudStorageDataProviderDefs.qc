@@ -48,6 +48,9 @@ public const ResumableUploadThreshold = 8 * 1024 * 1024;
 */
 public const ResumableChunkSize = 8 * 1024 * 1024;
 
+#! The HTTP status of the answer to a chunk of a resumable upload that is not complete
+public const ResumeIncompleteStatusCode = 308;
+
 #! The required multiple for a non-final resumable upload chunk
 public const ResumableChunkMultiple = 256 * 1024;
 

@@ -511,7 +511,7 @@ For every action, assert **specific field values** in the response:
 
 ### Documentation
 - [ ] Entry in `doxygen/lang/120_modules.dox.tmpl`
-- [ ] Release note in `doxygen/lang/900_release_notes.dox.tmpl`
+- [ ] Release note in the language release notes (`design/release-notes.md` says on which page)
 - [ ] Copyright year is current (2026)
 
 ---

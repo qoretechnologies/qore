@@ -64,6 +64,9 @@
 //! parsing the operand of the reference (\\x), delete or remove operator, which does not read a variable that is the
 //! operand (qore#5937)
 #define PF_LVALUE_NOT_READ       (1 << 15)
+//! parsing the body of an exit block (on_exit, on_success, on_error), with the blocks of the statements in it; not the
+//! closures in it, which have a parse context of their own (see StatementBlock::chooseExitBlockStackChecks())
+#define PF_EXIT_BLOCK_BODY       (1 << 16)
 
 // all definitions in this file are private to the library and subject to change
 // forward references

@@ -3472,8 +3472,8 @@
           "message": "データを暗号化"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string",
-          "message": "暗号化されたデータを十六進文字列として返します"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as AES-256, a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "暗号化されたデータを16進文字列として返します。AES-256などの認証付きアルゴリズムでは、末尾にタグが追加され、初期化ベクトルを指定しない場合は先頭にランダムなノンスが追加されます"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "データを復号"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data",
-          "message": "暗号解読済みのバイナリデータを返します"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as AES-256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "復号されたバイナリデータを返します。AES-256などの認証付きアルゴリズムでは、暗号化時に追加されたタグと、初期化ベクトルを指定しない場合はノンスが値に含まれている必要があります"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

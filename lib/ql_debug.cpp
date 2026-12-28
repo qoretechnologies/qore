@@ -38287,6 +38287,15 @@ static QoreValue f_dbg_quic_silent_server_close(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: the poll operations of QUIC servers do not send what waits for their sessions while this is set
+/** See qore_quic_test_hold_server_output()
+*/
+static QoreValue f_dbg_quic_hold_server_output(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_quic_test_hold_server_output(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
 //! Debug-only: the path of the next migration of a QUIC client cannot be validated (qore#7847)
 /** See qore_quic_test_client_dead_next_migration()
 */
@@ -49437,6 +49446,66 @@ public:
             }
         }
 
+        // A connection closed by its idle timeout, whose state ngtcp2 does not change, reads no more packets (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), -1, 0, false, 0};
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, s->isClosed(), "QUIC idle close: the session is closed");
+                ExceptionSink xsink;
+                UT_ASSERT_EQ(c, 0, s->readPacketBatch(batch, 3, &xsink), "QUIC idle close: the batch read returns 0");
+                UT_ASSERT_EQ(c, 0, s->readPacket(garbage, sizeof(garbage), batch[0].path, &xsink),
+                    "QUIC idle close: the single read returns 0");
+                UT_ASSERT_EQ(c, 0, state.calls, "QUIC idle close: no packet is processed");
+                UT_ASSERT(c, !xsink, "QUIC idle close: no exception");
+                xsink.clear();
+            }
+        }
+
+        // The first end of a request body counts, whoever ends it: the client, the connection or the server (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer, true);
+            if (s) {
+                // returns who ended the body of the stream
+                auto ended_by = [&s](int64_t id) -> std::string {
+                    const char* rv;
+                    const char* reason = s->getStreamBodyIncompleteReason(id, rv);
+                    return reason ? (rv ? rv : "unknown") : "none";
+                };
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    for (int64_t id : {0, 4, 8}) {
+                        s->streams_[id] = std::make_unique<QuicStreamInfo>();
+                    }
+                    s->streams_[0]->peer_reset_received = true;
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(0) == "client", "QUIC body end: reset, then the server stops");
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[4]->peer_reset_received = true;
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops, then a reset and the close");
+                UT_ASSERT(c, ended_by(8) == "server", "QUIC body end: the server stops, then the close");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[12] = std::make_unique<QuicStreamInfo>();
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(12) == "connection", "QUIC body end: the close, then the server stops");
+            }
+        }
+
         // 9. Wire-level end-to-end verification through handleDispatchReadError() over a loopback UDP socketpair:
         // proves that the peer decodes the actual CONNECTION_CLOSE error code (NGTCP2_CRYPTO_ERROR | alert for
         // CRYPTO, NGTCP2_FRAME_ENCODING_ERROR for protocol error), both for batch (batch_count > 0) and non-Linux
@@ -57411,6 +57480,10 @@ DerefPointHold& weak_source_copy_hold = weak_source_copy_hold_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
 DerefPointHold& container_free_hold = container_free_hold_storage.value;
+//! the hold of dbg_hold_weak_hash_read(); its class name is "hash"
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> weak_hash_read_hold_storage;
+DerefPointHold& weak_hash_read_hold = weak_hash_read_hold_storage.value;
 #endif
 
 //! runs in the dereferencing thread with no lock held; disarms the hook, so it holds that thread once
@@ -57485,6 +57558,11 @@ void dbg_hold_weak_source_copy_hook(const char* type_name) {
 void dbg_hold_container_free_hook(const char* type_name) {
     dbg_run_deref_point_hold(container_free_hold, qore_dbg_container_free_hook, type_name,
         "dbg_hold_container_free");
+}
+
+void dbg_hold_weak_hash_read_hook(const char* type_name) {
+    dbg_run_deref_point_hold(weak_hash_read_hold, qore_dbg_weak_hash_read_hook, type_name,
+        "dbg_hold_weak_hash_read");
 }
 #endif
 
@@ -57864,6 +57942,27 @@ static QoreValue f_dbg_hold_container_free(const QoreListNode* params, RuntimeCo
         params, xsink);
 #else
     xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_container_free() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! holds the next thread that takes a reference to a hash through a weak reference
+/** The hold is taken once, in WeakHashReferenceNode::lock(), when the thread has its reference to the hash and before
+    it reads the hash.  If another thread releases all other references meanwhile, the held thread releases the last one
+    after the read, and the destructors of the values run in it; tests use the hold to make that deterministic.
+
+    @param type_name \c "hash"
+    @param held decremented once the reading thread is held
+    @param release the reading thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the build is not a debug build
+*/
+static QoreValue f_dbg_hold_weak_hash_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return dbg_arm_deref_point_hold(weak_hash_read_hold, qore_dbg_weak_hash_read_hook, dbg_hold_weak_hash_read_hook,
+        params, xsink);
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_hash_read() requires a debug build");
     return QoreValue();
 #endif
 }
@@ -60779,6 +60878,8 @@ static QoreValue f_dbg_quic_connect_queue_stats(const QoreListNode* params, Runt
 
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent{0};
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_received{0};
+std::atomic<int64_t> qore_dbg_quic_read_ends_reset{0};
+std::atomic<int64_t> qore_dbg_quic_read_ends_close{0};
 std::atomic<int64_t> qore_dbg_quic_responses_on_closed_streams{0};
 std::atomic<int64_t> qore_dbg_quic_server_retries_sent{0};
 std::atomic<int64_t> qore_dbg_quic_server_validated_drops{0};
@@ -60805,6 +60906,18 @@ static QoreValue f_dbg_quic_stateless_reset_counts(const QoreListNode* params, R
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("sent", qore_dbg_quic_stateless_resets_sent.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("received", qore_dbg_quic_stateless_resets_received.load(std::memory_order_relaxed), xsink);
+    return h.release();
+}
+
+//! returns how often the HTTP/3 servers of the process woke the reads of request bodies because the body ended early
+/** As a hash with the keys \c reset (a client reset a stream) and \c close (a connection closed; once for each),
+    counted since the process started.  A read can also run again for another reason, such as a packet of any client, so
+    its result does not tell whether it was woken (qore#9817)
+*/
+static QoreValue f_dbg_quic_read_ends(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("reset", qore_dbg_quic_read_ends_reset.load(std::memory_order_relaxed), xsink);
+    h->setKeyValue("close", qore_dbg_quic_read_ends_close.load(std::memory_order_relaxed), xsink);
     return h.release();
 }
 
@@ -65098,6 +65211,19 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     qore_sandbox_dbg_fail_next_budgets(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+
+//! Returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without a limit
+/** An exit block that gets stack beyond the limit has that limit while it runs (see
+    design/native-block-exit-handlers.md)
+*/
+static QoreValue f_dbg_stack_limit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_MANAGE_STACK
+    return static_cast<int64>(qore_dbg_stack_limit());
+#else
+    return 0;
+#endif
+}
+
 namespace {
 //! a stack location of an external module, as the language modules push when their code calls Qore code (qore#8257)
 class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
@@ -68202,6 +68328,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_budgets", f_dbg_sandbox_fail_next_budgets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_stack_limit", f_dbg_stack_limit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
@@ -68687,6 +68814,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "silent");
+    qns.addBuiltinVariant("dbg_quic_hold_server_output", f_dbg_quic_hold_server_output,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_quic_client_dead_next_migration", f_dbg_quic_client_dead_next_migration,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "on");
@@ -69494,6 +69624,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_hold_weak_hash_read", f_dbg_hold_weak_hash_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
     qns.addBuiltinVariant("dbg_hold_deref_delete", f_dbg_hold_deref_delete,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
@@ -69591,6 +69725,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_release_stream_data", f_dbg_quic_release_stream_data, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_stateless_reset_counts", f_dbg_quic_stateless_reset_counts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_read_ends", f_dbg_quic_read_ends, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);

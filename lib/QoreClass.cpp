@@ -15566,7 +15566,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         {
             // the cancellation rule for destructors applies to each class in the hierarchy on its own; see
             // QoreDestructorCancelHelper
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
             if (!dch.skip()) {
                 if (destructor) {
                     destructor->priv->evalSystemDestructor(self, rc, &de);
@@ -15589,7 +15589,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             budgets.enterPart(*this);
             // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
             // native destructor of a builtin class never (qore#9751)
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
             if (!dch.skip()) {
                 budgets.destructorRuns();
                 if (destructor) {
@@ -15621,7 +15621,7 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
         if (!dch.skip()) {
             if (budgets) {
                 budgets->destructorRuns();
@@ -15648,7 +15648,7 @@ void qore_class_private::execBaseClassSystemDestructor(QoreObject* self, Runtime
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
         if (!dch.skip()) {
             if (destructor) {
                 destructor->priv->evalSystemDestructor(self, rc, &de);

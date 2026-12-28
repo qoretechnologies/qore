@@ -77,14 +77,25 @@ string sub check(string kind, int levels, string how) {
 }
 ";
 
-# runs the code in a thread with a stack of 128 KB, where a recursive release has no room for 2000 levels
+# runs the code in a thread with a stack of 256 KB, where a recursive release has no room for 2000 levels; an exception in
+# the thread is raised here
 string sub in_thread(code f) {
     int size = get_default_thread_stack_size();
-    set_default_thread_stack_size(128 * 1024);
+    set_default_thread_stack_size(256 * 1024);
     on_exit set_default_thread_stack_size(size);
     Queue q();
-    background sub () { q.push(f()); }();
-    return q.get();
+    background sub () {
+        try {
+            q.push({"rv": f()});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"ex": ex});
+        }
+    }();
+    hash<auto> h = q.get();
+    if (h.ex) {
+        throw h.ex.err, h.ex.desc;
+    }
+    return h.rv;
 }
 
 foreach bool sandboxed in (False, True) {

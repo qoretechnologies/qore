@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class UnionListIndexTest
+
+# The first indexed write creates the list and must check its element type (qore#9993).
+typedef IntListOrString = union<list<int>, string>;
+
+class ListMember {
+    public {
+        union<list<int>, string> items;
+    }
+
+    write(auto value) {
+        items[0] = value;
+    }
+}
+
+class UnionListIndexTest inherits QUnit::Test {
+    constructor() : Test("UnionListIndex", "1.0") {
+        addTestCase("list first in union", \listFirstTest());
+        addTestCase("list last in optional union", \listLastTest());
+        addTestCase("dynamic index and object member", \pathTest());
+        addTestCase("nested union", \alternativesTest());
+        addTestCase("replacing another alternative", \replaceTest());
+        addTestCase("hash and nested list paths", \nestedPathTest());
+        addTestCase("captured variable and rejected gap", \captureTest());
+        addTestCase("restore an object after refusal", \objectTest());
+        addTestCase("plain and multiple list alternatives", \listTypeTest());
+        set_return_value(main());
+    }
+
+    listFirstTest() {
+        union<list<int>, string> l;
+        try {
+            l[0] = "bad";
+            fail("accepted a string in a list of integers");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, l);
+        l[0] = 4;
+        assertEq("list<int>", l.fullType());
+        assertEq((4,), l);
+    }
+
+    listLastTest() {
+        *union<int, list<string>> l;
+        try {
+            l[0] = 7;
+            fail("accepted an integer in a list of strings");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, l);
+        l[0] = "ok";
+        assertEq("list<string>", l.fullType());
+        assertEq(("ok",), l);
+    }
+
+    pathTest() {
+        union<list<int>, string> l;
+        int i = 0;
+        try {
+            l[i] = "bad";
+            fail("accepted a string through a dynamic index");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, l);
+        l[i] = 9;
+        assertEq((9,), l);
+        ListMember obj();
+        assertThrows("RUNTIME-TYPE-ERROR", \obj.write(), "bad");
+        assertEq(NOTHING, obj.items);
+        obj.write(5);
+        assertEq((5,), obj.items);
+    }
+
+    alternativesTest() {
+        union<IntListOrString, float> nested;
+        try {
+            nested[0] = "bad";
+            fail("lost the element type of a nested union");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertEq(NOTHING, nested);
+        nested[0] = 7;
+        assertEq((7,), nested);
+    }
+
+    replaceTest() {
+        foreach auto old in ("", "abc", 42) {
+            union<list<int>, string, int> l = old;
+            try {
+                l[0] = "bad";
+                fail("no exception on a rejected write with a constant index");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("RUNTIME-TYPE-ERROR", ex.err);
+            }
+            assertEq(old, l);
+            l[0] = 4;
+            assertEq((4,), l);
+            union<string, int, list<int>> other = old;
+            int i = 0;
+            try {
+                other[i] = "bad";
+                fail("no exception on a rejected write with a dynamic index");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("RUNTIME-TYPE-ERROR", ex.err);
+            }
+            assertEq(old, other);
+            other[i] = 8;
+            assertEq((8,), other);
+        }
+        ListMember obj();
+        obj.items = "before";
+        assertThrows("RUNTIME-TYPE-ERROR", \obj.write(), "bad");
+        assertEq("before", obj.items);
+    }
+
+    nestedPathTest() {
+        hash<string, IntListOrString> h();
+        h.items[0] = 3;
+        assertEq("list<int>", h.items.fullType());
+        assertEq((3,), h.items);
+        union<list<list<int>>, string> l;
+        l[0][0] = 7;
+        assertEq("list<list<int>>", l.fullType());
+        assertEq("list<int>", l[0].fullType());
+        assertEq(7, l[0][0]);
+    }
+
+    captureTest() {
+        IntListOrString l;
+        code write = sub (int i) { l[i] = 9; };
+        assertThrows("RUNTIME-TYPE-ERROR", write, 5);
+        assertEq(NOTHING, l);
+        write(0);
+        assertEq("list<int>", l.fullType());
+        assertEq(9, l[0]);
+    }
+
+    objectTest() {
+        ListMember old();
+        union<list<int>, ListMember> l = old;
+        try {
+            l[0] = "bad";
+            fail("accepted a string while replacing an object");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertTrue(l === old);
+        l[0] = 1;
+        assertEq((1,), l);
+    }
+
+    listTypeTest() {
+        list<int> ints = (1,);
+        union<list, string> plain;
+        plain[0] = ints;
+        assertEq("list", plain.fullType());
+        assertEq("list", plain[0].fullType());
+        # qore#10310 tracks how an empty union selects among several list types.
+        union<list<int>, list<string>> both;
+        both[0] = 1;
+        assertEq((1,), both);
+        both = ("a",);
+        both[0] = "b";
+        assertEq("list<string>", both.fullType());
+        assertEq(("b",), both);
+    }
+}

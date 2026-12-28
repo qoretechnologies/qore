@@ -224,14 +224,16 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         @param path the URI path
         @param body the already-serialized request body
         @param hdr the request headers; the caller sets \c Content-Type
+        @param call_opts options of the REST client for this request only
 
         @return the response
 
         @throw GOOGLE-DRIVE-ERROR the request failed; the Drive error reason and message are included when the
         response carried them
     */
-    private hash<auto> doRawRestCommand(string method, string path, *data body, *hash<auto> hdr) {
-        return doRestCommandIntern(method, path, body, hdr, True);
+    private hash<auto> doRawRestCommand(string method, string path, *data body, *hash<auto> hdr,
+            *hash<auto> call_opts) {
+        return doRestCommandIntern(method, path, body, hdr, True, NOTHING, call_opts);
     }
 
     #! Common request path for @ref doRestCommand() and @ref doRawRestCommand()
@@ -241,13 +243,14 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         @param hdr any additional request headers
         @param raw if the body is already serialized and must be sent unchanged
         @param raw_response if the body of the response is the content of a file and must be returned unchanged
+        @param call_opts options of the REST client for this request only, if \a raw is @ref True "True"
 
         @return the response
 
         @throw GOOGLE-DRIVE-ERROR the request failed
     */
     private hash<auto> doRestCommandIntern(string method, string path, auto body, *hash<auto> hdr, bool raw,
-            *bool raw_response) {
+            *bool raw_response, *hash<auto> call_opts) {
         path = GoogleDriveDataProviderBase::addSharedDriveSupport(path);
         int retries = 0;
         while (True) {
@@ -256,7 +259,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                     debug("Google Drive %s %y", method, http_mask_url(path));
                 }
                 if (raw) {
-                    return rest.restDoRawRequest(method.upr(), path, body, hdr);
+                    return rest.restDoRawRequestWithOptions(method.upr(), path, body, hdr, call_opts);
                 }
                 if (raw_response) {
                     return rest.restDoRequestWithOptions(method.upr(), path, body, hdr, {"raw_response": True});
@@ -458,7 +461,9 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
 
         @return the response carrying the file resource
 
-        @throw GOOGLE-DRIVE-ERROR the server did not return a resumable session URI
+        @throw GOOGLE-DRIVE-ERROR the server did not return a resumable session URI, completes the upload before the
+        last byte, does not complete it after the last byte, stores nothing of the same bytes twice, or reports a range
+        that cannot be right; also an error answer to a chunk if the client has the \c error_passthru option
         @throw PART-ERROR the content MIME type is not a media type (see @ref checkMimeType())
     */
     private hash<auto> uploadResumable(string method, string path, hash<auto> metadata, Qore::InputStream is,
@@ -497,46 +502,54 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
             binary next = GoogleDriveDataProviderBase::readExactly(is, ResumableChunkSize);
             bool last = !next.size();
             int end = offset + buf.size();
-            hash<auto> resp = sendResumableChunk(session_path, buf, mime,
-                sprintf("bytes %d-%d/%s", offset, end - 1, last ? end.toString() : "*"), last);
-            if (last) {
-                return resp;
-            }
-
-            # Drive cannot complete an upload whose total it has not been told, so a chunk declaring "/*"
-            # must come back as 308; a 2xx here would mean it stored the file early, and continuing would
-            # silently drop everything still to be sent
-            if (resp.status_code != ResumeIncompleteStatusCode) {
-                throw "GOOGLE-DRIVE-ERROR", sprintf("Drive answered an incomplete resumable upload chunk "
-                    "with HTTP %d rather than %d; the remaining content cannot be sent", resp.status_code,
-                    ResumeIncompleteStatusCode);
-            }
-
             # Drive reports the range it actually holds, and it is authoritative: continuing from our own
             # count after a short write would leave a gap, and the upload would then complete into a file of
             # the right length holding the wrong bytes.  The chunk is still in hand, so any unacknowledged
-            # tail of it is simply sent again.
-            offset = GoogleDriveDataProviderBase::getAcknowledgedEnd(resp, offset, end);
+            # tail of it is simply sent again; this is also possible for the last chunk
+            bool advanced = True;
             while (offset < end) {
-                int from = buf.size() - (end - offset);
-                resp = sendResumableChunk(session_path, buf.substr(from), mime,
-                    sprintf("bytes %d-%d/*", offset, end - 1), False);
-                int ack = GoogleDriveDataProviderBase::getAcknowledgedEnd(resp, offset, end);
-                if (ack <= offset) {
-                    throw "GOOGLE-DRIVE-ERROR", sprintf("the resumable upload stalled: Drive acknowledges "
-                        "holding %d bytes after being sent %d", ack, end);
+                hash<auto> resp = sendResumableChunk(session_path, buf.substr(buf.size() - (end - offset)), mime,
+                    sprintf("bytes %d-%d/%s", offset, end - 1, last ? end.toString() : "*"));
+                if (resp.status_code != ResumeIncompleteStatusCode) {
+                    if (last) {
+                        # a client with the error_passthru option returns error answers too
+                        if (resp.status_code < 200 || resp.status_code >= 300) {
+                            throw "GOOGLE-DRIVE-ERROR", sprintf("Drive answered the last resumable upload chunk with "
+                                "HTTP %d; the upload is not complete", resp.status_code);
+                        }
+                        return resp;
+                    }
+                    # Drive cannot complete an upload whose total it has not been told, so a chunk declaring "/*"
+                    # must come back as 308; a 2xx here would mean it stored the file early, and continuing would
+                    # silently drop everything still to be sent
+                    throw "GOOGLE-DRIVE-ERROR", sprintf("Drive answered an incomplete resumable upload chunk "
+                        "with HTTP %d rather than %d; the remaining content cannot be sent", resp.status_code,
+                        ResumeIncompleteStatusCode);
                 }
+
+                int ack = GoogleDriveDataProviderBase::getAcknowledgedEnd(resp, offset, end);
+                # a chunk of which nothing was kept is sent once more
+                if (ack == offset && !advanced) {
+                    throw "GOOGLE-DRIVE-ERROR", sprintf("the resumable upload stalled: Drive acknowledges "
+                        "holding %d bytes after being sent %d twice", ack, end);
+                }
+                advanced = ack > offset;
                 offset = ack;
+            }
+            if (last) {
+                throw "GOOGLE-DRIVE-ERROR", sprintf("Drive answered the last resumable upload chunk with HTTP %d, "
+                    "although it acknowledges holding all %d bytes; the upload is not complete",
+                    ResumeIncompleteStatusCode, end);
             }
             buf = next;
         }
     }
 
     #! Sends one chunk of a resumable upload
-    /** Drive answers a chunk that is not the last with <b>HTTP 308 Resume Incomplete</b>, which means "this chunk
-        was stored, send the next one".  That is a success, but it is \>= 300, so the REST client raises it as
-        an error -- correctly, in the general case, since only this endpoint knows that a 308 here is not a
-        redirect.  Only the final chunk is answered with a 2xx.
+    /** Drive answers with <b>HTTP 308 Resume Incomplete</b> until it holds the whole file, and then with a 2xx.
+        For HTTP, 308 is a permanent redirect: with the \c redirect_passthru option, the REST client raises it as
+        an error with the response instead of following it, as only this endpoint knows that a 308 here is not a
+        redirect.  The option applies to this request only.
 
         Without this, <b>no upload larger than one chunk could ever complete</b>: the first chunk was stored and
         then reported as a failure.
@@ -545,21 +558,19 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         @param chunk the bytes to send
         @param mime the MIME type of the content
         @param range the \c Content-Range header value describing this chunk
-        @param last whether this chunk completes the upload
 
-        @return the response; for an intermediate chunk this is the 308's own response info, whose \c Range
-            header reports the byte range Drive holds
+        @return the response; for an upload that is not complete this is the 308's own response info, whose
+            \c Range header reports the byte range Drive holds
     */
-    private hash<auto> sendResumableChunk(string session_path, binary chunk, string mime, string range,
-            bool last) {
+    private hash<auto> sendResumableChunk(string session_path, binary chunk, string mime, string range) {
         try {
             return doRawRestCommand("PUT", session_path, chunk, {
                 "Content-Type": mime,
                 "Content-Range": range,
-            });
+            }, {"redirect_passthru": True});
         } catch (hash<ExceptionInfo> ex) {
             *hash<auto> arg = GoogleDriveDataProviderBase::getErrorArg(ex.arg);
-            if (!last && arg.status_code == ResumeIncompleteStatusCode) {
+            if (arg.status_code == ResumeIncompleteStatusCode) {
                 return arg;
             }
             rethrow;
@@ -570,11 +581,14 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
     /** Drive reports what it holds in a \c Range header of the form \c "bytes=0-<end>", where \c end is
         inclusive.  The header is absent when Drive holds nothing yet.
 
-        @param resp the response to an intermediate chunk
+        @param resp the 308 response to a chunk
         @param offset the offset the chunk started at
         @param end the offset just past the chunk that was sent
 
-        @return the offset just past the last byte Drive acknowledges holding, never past \a end
+        @return the offset just past the last byte Drive acknowledges holding, from \a offset to \a end
+
+        @throw GOOGLE-DRIVE-ERROR the header is not a range that starts with the first byte, or Drive reports
+        fewer bytes than it had before the chunk or more than were sent
     */
     static int getAcknowledgedEnd(hash<auto> resp, int offset, int end) {
         *string range = resp.headers.range ?? resp.headers.Range;
@@ -582,13 +596,18 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
             # nothing acknowledged; the whole chunk has to be sent again
             return offset;
         }
-        *list<*string> m = (range =~ x/bytes=(\d+)-(\d+)/);
-        if (!exists m[1]) {
-            return offset;
+        *string last_byte = (range =~ x/^(?:bytes=)?0-(\d{1,18})$/)[0];
+        if (!exists last_byte) {
+            throw "GOOGLE-DRIVE-ERROR", "Drive answered a resumable upload chunk with a Range header that is not a "
+                "range of bytes from the start of the file";
         }
         # the range is inclusive and always starts at 0, so the byte count is the end plus one
-        int ack = m[1].toInt() + 1;
-        return ack > end ? end : ack;
+        int ack = last_byte.toInt() + 1;
+        if (ack < offset || ack > end) {
+            throw "GOOGLE-DRIVE-ERROR", sprintf("Drive reports that it holds %d bytes of a resumable upload; it had "
+                "%d and %d were sent", ack, offset, end);
+        }
+        return ack;
     }
 
     #! Returns the path and query of a resumable session URI

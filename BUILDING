@@ -386,6 +386,10 @@ OS-Specific Issues
 there are no particular issues on Linux, this is one of the main development platforms.
 Various distributions have been tested: FC3-8, Gentoo, Ubuntu, ARCH, etc
 
+Alpine Linux: install the time zone data (apk add tzdata), which Alpine images do not have by default.  Without it, the
+only time zone regions are UTC, Etc/UTC and GMT, any other region (such as Europe/Prague) raises an exception, and the
+tests that use one fail.  This applies to building Qore and to running it, and also to other small container images.
+
 *) FreeBSD:
 building from source - for FreeBSD up to 9.1: flex has to be installed from ports
 as long as all the prerequisite libraries are installed, cmake should set up Qore for building and installing on FreeBSD without the need for any particular options or environment variables

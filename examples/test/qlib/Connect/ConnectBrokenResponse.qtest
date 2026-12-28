@@ -39,12 +39,24 @@ class BytesHandler inherits AbstractHttpRequestHandler {
         self.answers = answers;
     }
 
-    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
         hash<auto> info = cx."header-info";
         protocols.push(info.http3 ? "h3" : (info.http2 ? "h2" : "h1"));
-        return makeResponse(200, answers{basename(cx.url.path)}, {
-            "Content-Type": "application/connect+yaml",
-        });
+        binary answer = answers{basename(cx.url.path)};
+        hash<auto> headers = {"Content-Type": "application/connect+yaml"};
+        if (!answer) {
+            # the server gives a response of a handler without a body the status 204, so this one is sent here
+            if (info.http3) {
+                s.submitQuicResponse(info.session_id, info.stream_id, 200, headers);
+            } else if (info.http2) {
+                s.submitHttp2Response(info.stream_id, 200, headers);
+            } else {
+                s.sendHTTPResponse(200, "OK", "1.1", headers + {"Content-Length": "0", "Connection": "close"});
+            }
+            return <HttpResponseInfo>{"code": 200, "reply_sent": True, "close": True};
+        }
+        return makeResponse(200, answer, headers);
     }
 }
 

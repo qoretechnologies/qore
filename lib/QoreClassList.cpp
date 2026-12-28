@@ -325,6 +325,7 @@ int QoreClassList::resolveCopy(ExceptionSink* xsink) {
 
 int QoreClassList::parseInit() {
     int err = 0;
+    // the iterators stay valid when classes are added meanwhile, as hm_qc_t is a std::map
     for (auto& i : hm) {
         printd(5, "QoreClassList::parseInit() this: %p initializing %p '%s' (%s)\n", this, i.second.cls, i.first,
             i.second.cls->getName());
@@ -354,19 +355,22 @@ void QoreClassList::parseResolveAbstract() {
     }
 }
 
-void QoreClassList::parseRollback(ExceptionSink* xsink) {
+void QoreClassList::parseRollback(std::vector<QoreClass*>& changed) {
     for (auto& i : hm) {
-        qore_class_private::parseRollback(*(i.second.cls), xsink);
+        // the pending classes have been taken out, and a committed class cannot be changed; a class of an AOT object
+        // that a compile loaded is committed with the source only: its values are released later
+        if (qore_class_private::get(*i.second.cls)->has_new_user_changes) {
+            changed.push_back(i.second.cls);
+            continue;
+        }
+        qore_class_private::parseRollback(*(i.second.cls), nullptr);
     }
 }
 
-void QoreClassList::parseRemove(const char* name, ExceptionSink* xsink) {
+void QoreClassList::parseTake(const char* name, std::vector<cl_rec_t>& removed) {
     hm_qc_t::iterator i = hm.find(name);
     if (i != hm.end()) {
-        // Roll back any pending variants first
-        qore_class_private::parseRollback(*(i->second.cls), xsink);
-        // Then delete the class
-        qore_class_private::derefClass(*i->second.cls, i->second.consts, i->second.vars, i->second.data);
+        removed.push_back(i->second);
         hm.erase(i);
     }
 }

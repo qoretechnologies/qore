@@ -28,9 +28,9 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.12
 %requires HttpUtil
-%requires RestClientIo >= 1.28
+%requires RestClientIo >= 1.29
 %requires HttpClientIo >= 1.22
-%requires RestClient >= 2.44
+%requires RestClient >= 2.46
 %requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.18";
+    version = "1.19";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -158,6 +158,11 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_19 DataStreamClientIo v1.19
+    - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
+      again when the target of the redirect refuses the authentication (see @ref restclient_refused_redirects;
+      <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
 
     @subsection datastreamclientiov1_18 DataStreamClientIo v1.18
     - a streamed request replaces default headers regardless of letter case
@@ -505,6 +510,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     private hash<RestClient::RestResponseInfo> doDataStreamRequest(string method, string path, auto body,
             *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        # the redirect that already answered the request, if the target of the redirect refused the authentication
+        *hash<RestClient::RefusedRedirectInfo> refused;
+        # if the errors of the request say that it was already answered
+        bool add_note = False;
         bool entered = enterRequestOptions();
         on_exit leaveRequestOptions(entered);
         *hash<auto> call_opts = getActiveCallOptions(request_context);
@@ -530,7 +539,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
-                rethrow mex.err, mex.desc, mex.arg;
+                rethrow mex.err, add_note ? RestClient::RedirectedRequest::addNote(mex.desc, refused) : mex.desc,
+                    mex.arg;
+            }
+            if (add_note) {
+                rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
             }
         }
         # Save originals for potential retry
@@ -570,11 +583,27 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
 
-        # 401 retry for OAuth2
-        if (raw.status_code == 401 && canRetryAuth()) {
+        refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
+        add_note = refused && isRefusedResponse(raw);
+
+        # the token was rejected: retry for OAuth2
+        if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
             try {
                 refreshTokenForRequest(hdr);
             } catch () {
+                if (raisesRenewalError()) {
+                    add_note = exists refused;
+                    rethrow;
+                }
+                return buildAndWrapResponse(raw, prepared, method, path, hdr);
+            }
+            if (refused) {
+                if (refused.repeat) {
+                    # only the refused request is sent again, not the one that was already answered
+                    hdr -= getAuthHeaderName();
+                    raw = retryRequest(method, \path, save_body, \hdr, False, \prepared, \refused, raw, req_to, True,
+                        req_opts);
+                }
                 return buildAndWrapResponse(raw, prepared, method, path, hdr);
             }
             path = save_path;
@@ -2485,34 +2514,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         info = cur;
     }
 
-    #! Internal: read response headers from a stream, returning any initial body data
-    /** @param stream the stream handle
-        @param timeout_ms read timeout
-        @param initial_data output reference for any body data received with/instead of headers
-        @return response headers hash, or empty hash if headers not received separately
-    */
-    private hash<auto> readStreamHeaders(HttpClientIo::HttpClientStreamHandle stream,
-            timeout timeout_ms, *reference<*binary> initial_data) {
-        auto rd = stream.readData(timeout_ms);
-        if (!exists rd) {
-            return {};
-        }
-        if (rd.typeCode() == NT_HASH) {
-            if (rd.headers) {
-                hash<auto> rhdr = rd.headers;
-                if (rd.status_code) {
-                    rhdr.status_code = rd.status_code;
-                }
-                return rhdr;
-            }
-            # end_stream or error without headers
-            return {};
-        }
-        # Body data arrived first (no separate headers) — save for caller
-        initial_data = rd.typeCode() == NT_BINARY ? rd : binary(rd);
-        return {};
-    }
-
     #! Resolves the per-read inactivity timeout for streaming reads
     /** Uses \a timeout_ms if positive, otherwise @ref getTimeout() (which honors @ref setTimeout() and the
         connection manager's request timeout), falling back to \c 30s if that is 0 so a blocking read never passes
@@ -2544,14 +2545,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     }
 
     #! Internal: extract response headers after stream completion
-    /** HTTP/2 and HTTP/3 streams commonly deliver headers and body bytes
-        inline together; the channel-based @ref HttpClientIo::HttpClientStreamHandle::readData() returns body
-        bytes in those cases and does not surface a standalone headers
-        event. This helper pulls headers out of the stream handle's
-        accumulated response state — which is populated synchronously by
-        @ref HttpClientIo::HttpClientStreamHandle::readData() as soon as headers are available — and returns
-        them in the shape produced by @ref readStreamHeaders() (status_code
-        folded into the headers hash).
+    /** Takes the headers from the response that the stream handle keeps, which
+        @ref HttpClientIo::HttpClientStreamHandle::readData() sets when it returns them, and adds the status as
+        \c status_code to the headers hash.
 
         Meant to be called once the stream has reached a terminal state
         (end_stream or error).

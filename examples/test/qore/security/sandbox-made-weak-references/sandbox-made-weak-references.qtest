@@ -1,0 +1,175 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - registrySchemeTest registers a connection scheme in the test's own process
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ConnectionProvider
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class SandboxMadeWeakReferencesTest
+
+#! the options of a connection scheme that the code of a sandbox made
+our hash<auto> g_options;
+
+sub store_options(hash<auto> h) {
+    g_options = h;
+}
+
+#! Weak references to lists and hashes that code that a sandbox governs made (qore#9599)
+/** A registration of host code, and a later change of a registered value by it, refuses such a weak reference also if
+    the value holds the list or hash as well.  The record stays with the weak reference, and one that is made from it
+    takes it over.  The checks run in a worker in each execution mode and as an executable that qcc built.
+*/
+class SandboxMadeWeakReferencesTest inherits QUnit::Test {
+    public {
+        const Kinds = ("plain", "isolated", "trusted");
+
+        #! the results of the checks for each kind of sandbox
+        const KindExpected = {
+            "to_list": "sandbox",
+            "to_hash": "sandbox",
+            "nested": "sandbox",
+            "host_made": "sandbox",
+            "local_first": "sandbox",
+            "no_weak": "accepted",
+            "dead": "accepted",
+            "uses": "4",
+        };
+
+        #! the results of the other checks
+        const Expected = {
+            "kept/merge": "sandbox",
+            "kept/slice": "sandbox",
+            "kept/changed": "sandbox",
+            "kept/copied-list": "3/3/sandbox",
+            "kept/copied-hash": "3/3/sandbox",
+            "kept/list": "sandbox",
+            "kept/closure": "sandbox",
+            "taken/member": "sandbox",
+            "taken/local": "sandbox",
+            "taken/local-hash": "2/sandbox",
+            "taken/element": "sandbox",
+            "taken/captured": "sandbox",
+            "host/own": "accepted",
+            "host/new": "accepted",
+            "host/read": "accepted",
+            "host/removed": "accepted",
+            "write/member": "sandbox n,x",
+            "write/merge": "sandbox n,x",
+            "write/merge-object": "sandbox n,x",
+            "write/object": "sandbox n,x",
+            "write/element": "sandbox n,x",
+            "write/alias": "sandbox n,x",
+            "write/variable": "sandbox n,x",
+            "write/same": "accepted accepted 2",
+            "write/same-made": "accepted accepted 2",
+            "write/dropped-made": "accepted sandbox 1",
+            "write/other-made": "accepted sandbox 1",
+        };
+    }
+
+    private {
+        string worker = get_script_dir() + DirSep + "sandbox-made-weak-references-worker.q";
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("SandboxMadeWeakReferences", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("each execution mode", \execModesTest());
+        addTestCase("the IR tier", \irTierTest());
+        addTestCase("a qcc executable", \qccTest());
+        addTestCase("a connection scheme", \registrySchemeTest());
+        set_return_value(main());
+    }
+
+    execModesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s WEAK_TEST_MODE=%s %s -b --enable-debug "
+                "--exec-mode=%s %s", libqore_dir, mode, qore_bin, mode, worker)));
+        }
+    }
+
+    irTierTest() {
+        checkOutput(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b "
+            "--enable-debug --exec-mode=tiered %s", libqore_dir, qore_bin, worker)));
+    }
+
+    qccTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-sandbox-made-weak-");
+        string exe = tmp.path + DirSep + "worker";
+        string build = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, libqore_dir,
+            qcc, exe, worker));
+        assertTrue(is_executable(exe), "the executable: " + build);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b "
+            "--enable-debug", libqore_dir, exe));
+        assertEq(0, r.rc, "exit code: " + r.stderr);
+        assertEq("", r.stderr, "stderr");
+        checkOutput("qcc", r.stdout);
+    }
+
+    #! the registry stores the options as a sorted copy: a weak reference to the options hash would lose its holder
+    registrySchemeTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_ALLOW_WEAK_REFERENCES);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.importFunction("store_options");
+        p.parse("sub make() {
+            hash<auto> h = {'options': {'b': {'type': 'int', 'desc': 'b'}, 'a': {'type': 'int', 'desc': 'a'}}, 'n': 1};
+            h.w := h.options;
+            store_options(h);
+        }", "tenant");
+        p.callFunction("make");
+        string scheme = sprintf("q9599-%d", getpid());
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(scheme);
+        }
+        hash<ConnectionSchemeInfo> entry(<ConnectionSchemeInfo>{
+            "cls": Class::forName("ConnectionProvider::HttpConnection"),
+            "options": {
+                "b": <ConnectionOptionInfo>{"type": "int", "desc": "b", "default_value": g_options},
+                "a": <ConnectionOptionInfo>{"type": "int", "desc": "a"},
+            },
+        });
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "weak reference to a hash or a list that code that a sandbox "
+            "governs made", sub () {
+            ConnectionSchemeCache::registerScheme(scheme, entry);
+        });
+        assertNothing(ConnectionSchemeCache::getScheme(scheme));
+    }
+
+    #! checks the lines "name=value" of the worker
+    private checkOutput(string label, string out) {
+        hash<string, string> results = {};
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> parts = (line =~ x/^([-_a-z\/]+)=(.*)$/);
+            if (!parts) {
+                fail(sprintf("%s: unexpected worker output: %y", label, out));
+                continue;
+            }
+            results{parts[0]} = parts[1];
+        }
+        hash<string, string> expected = Expected;
+        foreach string kind in (Kinds) {
+            expected += map {kind + "/" + $1.key: $1.value}, KindExpected.pairIterator();
+        }
+        assertEq(sort(keys expected), sort(keys results), label + ": checks run");
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", label, i.key));
+        }
+    }
+}

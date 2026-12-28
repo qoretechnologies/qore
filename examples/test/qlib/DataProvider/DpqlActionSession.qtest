@@ -95,10 +95,217 @@ class PushdownTestFactory inherits DataProvider::AbstractDataProviderFactory {
     }
 }
 
+#! Provider whose record has a field with more types than getInfo() describes
+class LargeRecordProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "LargeRecordProvider",
+            "supports_read": True,
+            "has_record": True,
+        };
+
+        #! The number of fields, each with a type object of its own; getInfo() makes at most 10000 descriptions
+        const LargeFields = 10001;
+
+        #! The number of providers made and destroyed
+        static Counter Made();
+        static Counter Destroyed();
+
+        #! If @ref False, the record has only the small field
+        bool large = True;
+    }
+
+    constructor(*hash<auto> options) {
+        Made.inc();
+    }
+
+    destructor() {
+        Destroyed.inc();
+    }
+
+    string getName() {
+        return "large-record-test";
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        hash<string, AbstractDataField> rv = {
+            "small": new QoreDataField("small", "Small", AbstractDataProviderType::get(StringType)),
+        };
+        if (large) {
+            HashDataType type("large");
+            for (int i = 0; i < LargeFields; ++i) {
+                type.addField(new QoreDataField("f" + i, "a field", new QoreDataType(StringType)));
+            }
+            rv.big = new QoreDataField("big", "Big", type);
+        }
+        return rv;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+}
+
+#! Factory for LargeRecordProvider so it is resolvable via a DPQL provider spec
+class LargeRecordFactory inherits DataProvider::AbstractDataProviderFactory {
+    private {
+        static Class cls = new Class("LargeRecordProvider");
+
+        const FactoryInfo = <DataProviderFactoryInfo>{
+            "name": "large-record-test",
+            "desc": "large record test data provider factory",
+        };
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return FactoryInfo;
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return LargeRecordProvider::ProviderInfo;
+    }
+
+    private Class getClassImpl() {
+        return cls;
+    }
+}
+
+#! Factory for providers whose record has only the small field
+class SmallRecordFactory inherits LargeRecordFactory {
+    private {
+        const SmallFactoryInfo = <DataProviderFactoryInfo>{
+            "name": "small-record-test",
+            "desc": "small record test data provider factory",
+        };
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return SmallFactoryInfo;
+    }
+
+    AbstractDataProvider create(*hash<auto> options) {
+        LargeRecordProvider rv();
+        rv.large = False;
+        return rv;
+    }
+
+    AbstractDataProvider createWithTemplate(*hash<auto> template_options, *hash<auto> options) {
+        return create(options);
+    }
+}
+
+#! Factory that returns the provider that it keeps
+class KeptRecordFactory inherits LargeRecordFactory {
+    private {
+        *AbstractDataProvider kept;
+
+        const KeptFactoryInfo = <DataProviderFactoryInfo>{
+            "name": "kept-record-test",
+            "desc": "kept record test data provider factory",
+        };
+    }
+
+    constructor(AbstractDataProvider kept) {
+        self.kept = kept;
+    }
+
+    #! Gives up the provider, as the factory stays registered until the process ends
+    release() {
+        remove kept;
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return KeptFactoryInfo;
+    }
+
+    AbstractDataProvider create(*hash<auto> options) {
+        return kept;
+    }
+
+    AbstractDataProvider createWithTemplate(*hash<auto> template_options, *hash<auto> options) {
+        return kept;
+    }
+}
+
+#! Field whose description raises an error
+class ErrorField inherits DataProvider::QoreDataField {
+    private {
+        string err;
+        auto desc_value;
+    }
+
+    constructor(string name, string err, auto desc_value)
+            : QoreDataField(name, "a field", AbstractDataProviderType::get(StringType)) {
+        self.err = err;
+        self.desc_value = desc_value;
+    }
+
+    hash<DataFieldInfo> getInfo() {
+        throw err, desc_value, {"reason": "test"};
+    }
+}
+
+#! Provider whose record has a small field and a field that cannot be described
+class ErrorFieldProvider inherits LargeRecordProvider {
+    private {
+        AbstractDataField bad;
+    }
+
+    constructor(AbstractDataField bad) {
+        self.bad = bad;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        hash<string, AbstractDataField> rv = {
+            "small": new QoreDataField("small", "Small", AbstractDataProviderType::get(StringType)),
+        };
+        rv{bad.getName()} = bad;
+        return rv;
+    }
+}
+
+#! Factory for ErrorFieldProvider
+class ErrorFieldFactory inherits LargeRecordFactory {
+    private {
+        string factory_name;
+        AbstractDataField bad;
+    }
+
+    #! Creates the factory
+    /** @param factory_name the name of the factory
+        @param bad the field that cannot be described
+    */
+    constructor(string factory_name, AbstractDataField bad) {
+        self.factory_name = factory_name;
+        self.bad = bad;
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProviderFactoryInfo>{
+            "name": factory_name,
+            "desc": "test data provider factory",
+        };
+    }
+
+    AbstractDataProvider create(*hash<auto> options) {
+        return new ErrorFieldProvider(bad);
+    }
+
+    AbstractDataProvider createWithTemplate(*hash<auto> template_options, *hash<auto> options) {
+        return create(options);
+    }
+}
+
 class DpqlActionSessionTest inherits QUnit::Test {
     constructor() : QUnit::Test("DpqlActionSession", "1.0") {
         ensureNullFactory();
         addTestCase("dpql-set-context", \testSetContext());
+        addTestCase("a refused dpql-set-context keeps the context", \testRefusedContext());
+        addTestCase("dpql-set-context with a provider that the factory keeps", \testKeptProvider());
+        addTestCase("a denial while a field is described is raised unchanged", \testFieldDenial());
+        addTestCase("another error while a field is described names the field", \testFieldError());
+        addTestCase("the description of such an error keeps its content", \testFieldErrorDescription());
+        addTestCase("the name of such a field is not valid in its encoding", \testFieldErrorName());
         addTestCase("dpql-parse with fields", \testParseWithFields());
         addTestCase("dpql-parse unknown field", \testParseUnknownField());
         addTestCase("dpql-parse validation warnings and errors", \testParseValidationSeverity());
@@ -157,6 +364,127 @@ class DpqlActionSessionTest inherits QUnit::Test {
         assertEq("record", result.recordType, "Record type should be default");
         assertTrue(result.hasKey("fields"), "Context should include fields");
         assertTrue(result.hasKey("expressions"), "Context should include expressions");
+    }
+
+    testRefusedContext() {
+        foreach AbstractDataProviderFactory factory in ((new SmallRecordFactory(), new LargeRecordFactory())) {
+            try {
+                DataProvider::registerFactory(factory);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PROVIDER-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+        foreach string format in (("map", "list")) {
+            DataProvider::DpqlActionSession session({"field_format": format});
+            session.handleAction("dpql-set-context", {"provider": "small-record-test{}"});
+            hash<auto> completion = {"text": "@s", "position": 2};
+            hash<auto> before = session.handleAction("dpql-get-completions", completion);
+            assertEq(("small",), (map $1.label, before.completions, $1.label == "small"),
+                format + ": a field is offered");
+
+            int made = LargeRecordProvider::Made.getCount();
+            int destroyed = LargeRecordProvider::Destroyed.getCount();
+            try {
+                session.handleAction("dpql-set-context", {"provider": "large-record-test{}"});
+                fail(format + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DATA-TYPE-INFO-ERROR", ex.err, format);
+                assertRegex("\\(field \"big\"\\)$", ex.desc, format + ": the error names the field");
+            }
+            assertEq(made + 1, LargeRecordProvider::Made.getCount(), format + ": the provider was made");
+            assertEq(destroyed + 1, LargeRecordProvider::Destroyed.getCount(),
+                format + ": only the refused provider is released");
+
+            assertEq("small-record-test{}", session.getProviderSpec(), format + ": the provider spec");
+            assertEq("large-record-test", session.getProvider().getName(), format + ": the provider");
+            assertEq(("small",), keys session.getFields(), format + ": the fields");
+            assertEq(before, session.handleAction("dpql-get-completions", completion), format + ": the completions");
+        }
+    }
+
+    testKeptProvider() {
+        LargeRecordProvider kept();
+        kept.large = False;
+        KeptRecordFactory factory(kept);
+        on_exit factory.release();
+        DataProvider::registerFactory(factory);
+        int destroyed = LargeRecordProvider::Destroyed.getCount();
+        DataProvider::DpqlActionSession session = newSession();
+        session.handleAction("dpql-set-context", {"provider": "kept-record-test{}"});
+        session.handleAction("dpql-set-context", {"provider": "kept-record-test{}"});
+        assertEq(destroyed, LargeRecordProvider::Destroyed.getCount(), "set again: the provider is not destroyed");
+        assertEq("large-record-test", session.getProvider().getName(), "set again: the session has the provider");
+
+        kept.large = True;
+        try {
+            session.handleAction("dpql-set-context", {"provider": "kept-record-test{}"});
+            fail("the context is not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATA-TYPE-INFO-ERROR", ex.err);
+        }
+        assertEq(destroyed, LargeRecordProvider::Destroyed.getCount(), "refused: the provider is not destroyed");
+        assertEq("large-record-test", session.getProvider().getName(), "refused: the session has the provider");
+        assertEq(("small",), keys session.getFields(), "refused: the session has the fields");
+    }
+
+    testFieldDenial() {
+        # the test class raises the error; no sandbox is involved
+        checkFieldError("denial-text-test", new ErrorField("bad", "PERMISSION-DENIED", "not described"),
+            "PERMISSION-DENIED", "not described");
+        checkFieldError("denial-hash-test", new ErrorField("bad", "PERMISSION-DENIED", {"code": 5}),
+            "PERMISSION-DENIED", {"code": 5});
+    }
+
+    testFieldError() {
+        checkFieldError("error-text-test", new ErrorField("bad", "FIELD-TEST-ERROR", "not described"),
+            "FIELD-TEST-ERROR", "not described (field \"bad\")");
+    }
+
+    testFieldErrorDescription() {
+        checkFieldError("error-hash-test", new ErrorField("bad", "FIELD-TEST-ERROR", {"code": 5}),
+            "FIELD-TEST-ERROR", sprintf("%y (field \"bad\")", {"code": 5}));
+        checkFieldError("error-none-test", new ErrorField("bad", "FIELD-TEST-ERROR", NOTHING),
+            "FIELD-TEST-ERROR", "the field cannot be described (field \"bad\")");
+        # a description that cannot be written as valid text is raised as it is
+        string invalid = binary_to_string(<61ff62>, "UTF-8");
+        checkFieldError("error-invalid-test", new ErrorField("bad", "FIELD-TEST-ERROR", invalid),
+            "FIELD-TEST-ERROR", invalid);
+    }
+
+    testFieldErrorName() {
+        checkFieldError("error-name-test",
+            new ErrorField(binary_to_string(<61ff62>, "UTF-8"), "FIELD-TEST-ERROR", "not described"),
+            "FIELD-TEST-ERROR", "not described (field a name that is not valid in its encoding)");
+    }
+
+    #! Checks the error of a context with a field that cannot be described, and that the session keeps its context
+    /** @param factory_name the name of the factory that is registered for the check
+        @param bad the field that cannot be described
+        @param err the expected error
+        @param desc the expected description of the error
+    */
+    private checkFieldError(string factory_name, AbstractDataField bad, string err, auto desc) {
+        DataProvider::registerFactory(new ErrorFieldFactory(factory_name, bad));
+        foreach string format in (("map", "list")) {
+            string label = factory_name + ", " + format;
+            DataProvider::DpqlActionSession session({"field_format": format});
+            session.handleAction("dpql-set-context", {"provider": "null{}"});
+            AbstractDataProvider before = session.getProvider();
+            *hash<string, AbstractDataField> fields = session.getFields();
+            try {
+                session.handleAction("dpql-set-context", {"provider": factory_name + "{}"});
+                fail(label + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(err, ex.err, label + ": the error");
+                assertEq(desc, ex.desc, label + ": the description");
+                assertEq({"reason": "test"}, ex.arg, label + ": the argument");
+            }
+            assertEq("null{}", session.getProviderSpec(), label + ": the provider spec");
+            assertTrue(before === session.getProvider(), label + ": the provider");
+            assertEq(keys fields, keys session.getFields(), label + ": the fields");
+        }
     }
 
     testParseWithFields() {

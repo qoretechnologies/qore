@@ -138,6 +138,8 @@ DLLLOCAL const QoreStackLocation* qore_dbg_foreign_call_reference_frame();
 DLLLOCAL size_t qore_dbg_close_stack();
 //! restores the stack limit that qore_dbg_close_stack() returned
 DLLLOCAL void qore_dbg_restore_stack(size_t limit);
+//! returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without one
+DLLLOCAL size_t qore_dbg_stack_limit();
 #endif
 
 //! called by ConstantEntry::setRuntimeValue() at the point where a thread copying the entry can run
@@ -193,6 +195,12 @@ DLLLOCAL extern std::atomic<qore_dbg_program_take_over_hook_t> qore_dbg_program_
 //! dbg_hold_container_free() (qore#7198)
 typedef void (*qore_dbg_container_free_hook_t)(const char* type_name);
 DLLLOCAL extern std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook;
+
+//! called by WeakHashReferenceNode::lock() with the reference that it took to the hash, before the caller reads it, so
+//! that this reference can become the last one; called with no lock held; \a type_name is "hash"; set by
+//! dbg_hold_weak_hash_read()
+typedef void (*qore_dbg_weak_hash_read_hook_t)(const char* type_name);
+DLLLOCAL extern std::atomic<qore_dbg_weak_hash_read_hook_t> qore_dbg_weak_hash_read_hook;
 
 //! called by LValueHelper::pinWeakSource() with the lvalue locked when the source of a weak assignment, a list or a
 //! hash, is about to be copied (\a type_name "list" or "hash"), or when it was found designated by weak references
@@ -394,6 +402,11 @@ DLLLOCAL void qore_dbg_stream_pipe_reader_waits(bool start);
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
 
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_received;
+
+//! see dbg_quic_read_ends()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_read_ends_reset;
+//! see dbg_quic_read_ends()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_read_ends_close;
 
 //! Adds to the bytes that bounded CONNECT stream Queues had no room for (negative to remove them; issue #5877)
 /** Tells the Queue that dbg_quic_connect_queue_watch() gave, once, when the bytes reach its threshold

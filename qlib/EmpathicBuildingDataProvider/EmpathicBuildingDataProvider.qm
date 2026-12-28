@@ -31,8 +31,8 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) RestClientIo >= 1.3
-%requires RestClient >= 2.22
+%requires(reexport) RestClientIo >= 1.29
+%requires RestClient >= 2.46
 %requires json
 %requires Logger >= 1.12
 %try-module uuid
@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,13 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_12 EmpathicBuildingDataProvider v1.12
+    - @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClient "EmpathicBuildingRestClient" acquires a new token
+      when a request is rejected with HTTP status code 401, and accepts a login response without a token type, as the
+      asynchronous client does (<a href="https://github.com/qoretechnologies/qore/issues/9998">issue 9998</a>)
+    - @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClientIo "EmpathicBuildingRestClientIo" also acquires a new
+      token when the rejected request had an authorization header of its own
 
     @subsection empathicbuildingdataprovider_v1_11 EmpathicBuildingDataProvider v1.11
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

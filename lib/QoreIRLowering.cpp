@@ -4093,6 +4093,9 @@ bool QoreIRLowering::lowerOnBlockExitStatement(const OnBlockExitStatement* on_bl
             return false;
         }
         auto* obe_inst = builder.createOnBlockExit(on_block_exit_stmt, scope_stack.back(), stmt->loc);
+        // the registration raises an exception if the stack left is not enough for the handler
+        obe_inst->checks_stack = on_block_exit_stmt->checksStack();
+        obe_inst->exception_target = getCurrentExceptionTarget();
 
         // Register for inline lowering at exit points and handler IR compilation
         block_handlers.emplace_back(InlineHandler{
@@ -7528,6 +7531,7 @@ int QoreIRLowering::compileBlockHandlerIRs(const std::vector<InlineHandler>& han
         handler_func->native_throw_terminates = parent_func->native_throw_terminates;
         handler_func->lower_call_forms_for_debug_ir = parent_func->lower_call_forms_for_debug_ir;
         handler_func->handler_body = true;
+        handler_func->handler_code = handler.code;
 
         uint32_t parent_slot_count = parent_func->local_var_slots.size();
         handler_func->local_var_slots = parent_func->local_var_slots;
@@ -7697,6 +7701,7 @@ int QoreIRLowering::compileAllHandlerIRs(std::string& error) {
         handler_func->native_throw_terminates = parent_func->native_throw_terminates;
         handler_func->lower_call_forms_for_debug_ir = parent_func->lower_call_forms_for_debug_ir;
         handler_func->handler_body = true;
+        handler_func->handler_code = handler.code;
 
         // Phase B1: Pre-seed handler's local_var_slots with parent's entries
         // This allows handler code to reference parent-scope variables by their parent slot IDs
@@ -8131,6 +8136,7 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
     // cleanup_stack where there's nothing to protect against.  In
     // that case we skip the barrier entirely.
     const bool have_barrier = (barrier_depth != SIZE_MAX);
+    const size_t barrier_index = cleanup_stack.size();
     if (have_barrier) {
         BlockCleanupEntry barrier;
         barrier.type = BlockCleanupEntry::HandlerBarrier;
@@ -8279,6 +8285,12 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
         --inline_handler_body_depth;
     }
 
+    if (!ok) {
+        // the lowering ended in the body (ex: for lack of stack), which can leave its own entries
+        assert(cleanup_stack.size() >= barrier_index);
+        cleanup_stack.resize(barrier_index);
+        return false;
+    }
     if (have_barrier) {
         // The barrier must still be on top — handler bodies push
         // their own entries above it and are responsible for popping
@@ -8288,9 +8300,6 @@ bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t kee
             && cleanup_stack.back().type == BlockCleanupEntry::HandlerBarrier
             && "HandlerBarrier disturbed by handler body");
         cleanup_stack.pop_back();
-    }
-    if (!ok) {
-        return false;
     }
     // a debugger's request that ended the handler: the exit goes on after it (#6201)
     if (QoreIRBasicBlock* join = handler_flow_paths ? inline_handler_flow_stack.back().join : nullptr) {
@@ -9154,6 +9163,11 @@ static bool isConstIndexListSubscript(const std::unordered_set<const LocalVar*>&
     }
     if (vr->ref.id) {
         const QoreTypeInfo* container_ti = reinterpret_cast<const LocalVar*>(vr->ref.id)->getTypeInfo();
+        // A union can hold a non-list alternative. Use the same lvalue path as a dynamic index so that
+        // the write creates a typed list and restores the old value on failure (qore#9993).
+        if (qore_union_list_member(container_ti)) {
+            return false;
+        }
         if (QoreTypeInfo::isType(container_ti, NT_BUFFER)
                 || QoreTypeInfo::getReturnComplexBufferOrNothing(container_ti)) {
             return false;
@@ -23979,9 +23993,9 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
             // turns out at runtime to be a hashdecl-typed hash without the key.  The int variants
             // require an element type that is a hash with int values or, for the offset and the scale,
             // a hashdecl with an int member of that name (an unknown member of a known hashdecl is a
-            // parse error).  The read of a weak reference can release the last strong reference to the hash; an
-            // exception of a destructor that runs then is reported as unhandled where the hash is released, and is
-            // not raised in the expression.  A limit of sandboxed code can raise an exception in all of them.
+            // parse error).  In all of them, the read of a weak reference can release the last strong reference to
+            // the hash, and the destructors of its values that run then can raise an exception, as the declared type
+            // does not prove that a hash has only int values; and a limit of sandboxed code can raise one.
 
             if (hk_opcode != QoreIROpcode::MapAny) {
                 // Lower all operands before creating the specialized instruction so that the

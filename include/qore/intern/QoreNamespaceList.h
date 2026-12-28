@@ -60,6 +60,7 @@ typedef std::map<std::string, QoreNamespace*> nsmap_t;
 
 class qore_ns_private;
 class qore_root_ns_private;
+class QoreRollbackRemoval;
 
 struct GVEntryBase {
     NamedScope* name;
@@ -172,9 +173,14 @@ public:
     DLLLOCAL void parseResolveAbstract();
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* sink);
-    DLLLOCAL void parseRollback(ExceptionSink* sink, bool atomic_rollback = false);
+    //! Takes what the pending parse added out of the namespaces; see qore_ns_private::parseRollback()
+    DLLLOCAL void parseRollback(QoreRollbackRemoval& removed);
+    //! Resets the namespaces; see qore_ns_private::parseReset()
+    DLLLOCAL void parseReset(ExceptionSink* sink);
     //! Removes a specific namespace by name (for selective rollback support)
     DLLLOCAL void parseRemove(const char* name, ExceptionSink* xsink);
+    //! Takes a namespace out of the list, if the list has it, and adds it to \a removed
+    DLLLOCAL void parseTake(const char* name, std::vector<QoreNamespace*>& removed);
     DLLLOCAL void deleteAllConstants(ExceptionSink *xsink);
     DLLLOCAL void reset();
 

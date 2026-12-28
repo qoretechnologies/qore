@@ -41,7 +41,7 @@
 module GoogleCloudStorageDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Google Cloud Storage";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -489,6 +489,15 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     and until now nothing could put a file in a bucket or read one back.
 
     @section googlecloudstoragedataproviderrelnotes Release Notes
+
+    @subsection googlecloudstoragedataproviderv1_5 GoogleCloudStorageDataProvider v1.5
+    - an object of more than one chunk is uploaded with a resumable upload: a \c 308 answer to a chunk is not taken for
+      a redirect, and each request starts with the byte after those that the service reports to hold, also after a last
+      chunk that was stored in part
+    - a chunk of such an upload of which nothing was stored is sent once more; \c GCS-UPLOAD-ERROR is raised if the
+      upload does not advance twice in a row, if the reported range cannot be right, if the upload is completed before
+      the last byte, and if it is not completed with a \c 2xx answer after it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10281">issue 10281</a>)
 
     @subsection googlecloudstoragedataproviderv1_4 GoogleCloudStorageDataProvider v1.4
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

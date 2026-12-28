@@ -101,6 +101,8 @@ hash<string, string> sub attack(Socket s, int own, int victim, *AsyncSocketIo::A
         \"other_stream\": try_it(sub () { s.getHttp2StreamTakenBytes(victim); }),
         \"own_waits\": try_it(sub () { s.endHttp2StreamDrainWaits(own); }),
         \"other_waits\": try_it(sub () { s.endHttp2StreamDrainWaits(victim); }),
+        \"own_buffer\": try_it(sub () { s.getHttp2StreamBufferedBytes(own); }),
+        \"other_buffer\": try_it(sub () { s.getHttp2StreamBufferedBytes(victim); }),
         \"response\": try_it(sub () { s.submitHttp2Response(victim, 200, NOTHING, \"FORGED\"); }),
         \"reset\": try_it(sub () { s.resetHttp2Stream(victim); }),
     };
@@ -254,6 +256,8 @@ hash<string, string> sub run_fake() {
             "other_stream": "HTTP2-HANDLER-SOCKET-ERROR",
             "own_waits": "ok",
             "other_waits": "HTTP2-HANDLER-SOCKET-ERROR",
+            "own_buffer": "ok",
+            "other_buffer": "HTTP2-HANDLER-SOCKET-ERROR",
             "response": "HTTP2-HANDLER-SOCKET-ERROR",
             "reset": "HTTP2-HANDLER-SOCKET-ERROR",
             "send_bound": "HTTP2-HANDLER-SOCKET-ERROR",

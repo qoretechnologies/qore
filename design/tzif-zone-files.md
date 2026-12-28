@@ -110,6 +110,16 @@ parsed from memory (`QoreZoneInfo::init()`):
   `unknown time zone region "<name>"` (`raiseUnknownRegion()`), so the error does not show whether a path exists.
   `checkRegion()` gives it for a region string with a NUL character, a `..` or empty component or a backslash. The
   zoneinfo directory must not be writable by untrusted code (hard links and files put there cannot be told apart).
+- `UTC`, `Etc/UTC` and `GMT` without files (qore#10334): when `open_region_file()` reports that the zoneinfo directory
+  or an entry of the region does not exist (`ENOENT`; no link followed for an entry, while the directory itself is
+  resolved with `realpath()`, so one that is a link to a missing directory does not exist either), `loadRegion()`
+  gives these exact names the zone of built-in TZif data (`get_builtin_region_data()`, the bytes of the zoneinfo file)
+  through `getZone()`, so the zone is a region like one read from a file (name, abbreviation, serialization, cache).
+  This is in the region loader, so it applies to every way to a region, also to the local zone at startup (`TZ=UTC`,
+  no local time file). A file that is there but cannot be used (not a zoneinfo file, not readable, an entry that is a
+  broken link) stays an unknown region: it is a fault of the installation. For restricted code the name is canonical
+  as given; with files it can be that of the link's target (`Etc/UTC` for `UTC` where the zoneinfo package has a
+  link). On Windows, zones come from the registry.
 - `parse()` checks the version 1 header, computes the size of each data block from the header counts in 64-bit
   arithmetic and checks it against the file size before anything in the block is read. A version 1 file is read
   from its 32-bit block. In a version 2+ file the version 1 header and block are only skipped; the 64-bit block

@@ -2,9 +2,9 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# A streaming call that the server or a proxy refuses with an HTTP status and no body gives the error of the status over
-# each protocol, and HttpClientStreamHandle::readData() returns the status of a response without a body also when the
-# response ends with its headers.
+# A streaming call that the server or a proxy answers with an HTTP status other than 200 gives the error of the status
+# over each protocol, and HttpClientStreamHandle::readData() returns the status of a response without a body also when
+# the response ends with its headers.
 # test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) client streams over TLS
 
 %modern
@@ -22,7 +22,11 @@
 #! a bound that only guards against a hang
 const HangGuard = 30s;
 
-#! answers with the status in the path and no body
+#! a complete answer to a streaming call: a message and the end-of-stream record
+const Answer = ConnectHelper::frameMessage(binary("{\"a\": 1}"))
+    + ConnectHelper::frameMessage(binary("{}"), CONNECT_FLAG_END_STREAM);
+
+#! answers with the status in the path and no body, or with a complete stream for 202
 class StatusHandler inherits AbstractHttpRequestHandler {
     public {
         #! lets the handler answer a request whose path starts with "/w", for each entry
@@ -52,7 +56,30 @@ class StatusHandler inherits AbstractHttpRequestHandler {
             }
             return <HttpResponseInfo>{"code": status, "reply_sent": True, "close": True};
         }
-        return <HttpResponseInfo>{"code": status, "hdr": {"x-test": "y"}};
+        hash<HttpResponseInfo> rv(<HttpResponseInfo>{"code": status, "hdr": {"x-test": "y"}});
+        if (status == 202) {
+            rv.body = Answer;
+        }
+        return rv;
+    }
+}
+
+#! a stream whose first item is data, with the status only in its response
+class DataFirstStream inherits HttpClientIo::Http1ClientStreamHandle {
+    private {
+        list<auto> items = (Answer, {"end_stream": True});
+    }
+
+    constructor() : HttpClientIo::Http1ClientStreamHandle(new HttpClientIo::Http1ClientConnection(
+            {"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING, 1)) {
+    }
+
+    auto readData(*timeout timeout_ms) {
+        return shift items;
+    }
+
+    *hash<auto> getResponse() {
+        return {"status_code": 202, "headers": {}};
     }
 }
 
@@ -67,7 +94,7 @@ class ConnectRefusedCallTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("ConnectRefusedCall", "1.0", \ARGV) {
         foreach string protocol in (Protocols) {
-            foreach int status in (401, 404, 503) {
+            foreach int status in (201, 204, 401, 404, 503) {
                 # a client streaming call over HTTP/1.1 is not checked here
                 foreach bool client_stream in (protocol == "h1" ? (False,) : (False, True)) {
                     addTestCase(sprintf("%s: a %s call refused with %d", protocol,
@@ -75,7 +102,8 @@ class ConnectRefusedCallTest inherits QUnit::Test {
                         (protocol, status, client_stream));
                 }
             }
-            addTestCase(protocol + ": a call answered with 204", \noContentTest(), protocol);
+            addTestCase(protocol + ": a call answered with 202 and data", \dataTest(), protocol);
+            addTestCase(protocol + ": a call whose handler returns 200 and no body", \emptyTest(), protocol);
             # the server answers 204 for a 200 without a body
             foreach int status in (201, 204, 401, 404, 503) {
                 addTestCase(sprintf("%s: readData() of a response with %d and no body", protocol, status),
@@ -83,6 +111,7 @@ class ConnectRefusedCallTest inherits QUnit::Test {
             }
             addTestCase(protocol + ": readData() of the response to HEAD", \readTest(), (protocol, "HEAD", 200));
         }
+        addTestCase("data before the status item", \dataFirstTest());
         set_return_value(main());
     }
 
@@ -143,16 +172,42 @@ class ConnectRefusedCallTest inherits QUnit::Test {
         assertEq(code, startCall(client, status, client_stream).finish().error.code, "finish() alone");
     }
 
-    #! a 204 response is not taken for a refusal by its status
-    /** The missing end-of-stream record is reported now; the row shows that nothing changes for this response, not that
-        this is the right result for it.
-    */
-    noContentTest(string protocol) {
+    #! data of an answer that is no stream is not taken for messages
+    dataTest(string protocol) {
         ConnectClient client = getClient(protocol);
         on_exit client.shutdown();
-        ConnectClientStream stream = startCall(client, 204, False);
-        assertNothing(stream.read(HangGuard));
-        assertEq(CONNECT_ERROR_INTERNAL, stream.finish().error.code);
+        checkUnknown(startCall(client, 202, False));
+        assertEq(CONNECT_ERROR_UNKNOWN, startCall(client, 202, False).finish().error.code, "finish() alone");
+    }
+
+    #! the server gives a response of a handler with 200 and no body the status 204, which is an error here
+    emptyTest(string protocol) {
+        ConnectClient client = getClient(protocol);
+        on_exit client.shutdown();
+        ConnectClientStream stream = startCall(client, 200, False);
+        assertThrows("CONNECT-ERROR", "HTTP 204", \stream.read(), HangGuard);
+        assertEq((CONNECT_ERROR_UNKNOWN, "HTTP 204"), stream.finish().error{"code", "message"}.values());
+        assertEq((CONNECT_ERROR_UNKNOWN, "HTTP 204"),
+            startCall(client, 200, False).finish().error{"code", "message"}.values(), "finish() alone");
+    }
+
+    #! the status is taken from the response of the stream if the first item is data
+    dataFirstTest() {
+        checkUnknown(new ConnectClientStream(new DataFirstStream(), new JsonConnectCodec(), True));
+    }
+
+    private checkUnknown(ConnectClientStream stream) {
+        *hash<ExceptionInfo> ex;
+        auto v;
+        try {
+            v = stream.read(HangGuard);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertNothing(v);
+        assertEq("CONNECT-ERROR", ex.err);
+        assertEq(CONNECT_ERROR_UNKNOWN, ex.arg.code);
+        assertEq(CONNECT_ERROR_UNKNOWN, stream.finish().error.code);
     }
 
     #! the status is returned once, not after the end, and the end once

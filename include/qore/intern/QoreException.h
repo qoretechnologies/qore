@@ -33,6 +33,7 @@
 
 #define _QORE_QOREEXCEPTION_H
 
+#include <climits>
 #include <cstdarg>
 #include <memory>
 #include <string>
@@ -127,6 +128,11 @@ private:
     QoreValue v;
 };
 
+//! Adds two numbers of exceptions of the stack limit without passing the greatest number
+DLLLOCAL inline unsigned qore_add_stack_failures(unsigned a, unsigned b) {
+    return b > UINT_MAX - a ? UINT_MAX : a + b;
+}
+
 struct QoreExceptionBase {
     qore_call_t type;
     //! the call stack; made by the constructor, so that a failure to make it releases the values given (qore#8452)
@@ -158,6 +164,15 @@ struct QoreExceptionBase {
     //! external information that receives it gets the paths of the host in its text by their file names only;
     //! copies (rethrows) keep it (qore#9181)
     bool host_origin = false;
+    //! true if the runtime raised the exception because the stack limit was exceeded; kept by a rethrow without new
+    //! values only, as the text of others can be the code's own: only an exception with it is dropped (see
+    //! qore_exit_block_merge())
+    bool stack_limit = false;
+    //! the number of exceptions of the stack limit that the exception stood for before a rethrow gave it new values
+    //! (see qore_es_private::countStackLimit())
+    unsigned stack_failures = 0;
+    //! the number of exceptions that were dropped in the place of this one (see qore_exit_block_merge()), or 0
+    unsigned dropped = 0;
     //! for OBJECT-ALREADY-DELETED raised by the runtime, the address of the deleted QoreObject (never dereferenced;
     //! compared only for identity while the caller holds a strong reference to the target object); preserved only on
     //! QoreException::rethrow() and cleared on other copies (such as stored static-init or chain copies) and on
@@ -189,6 +204,12 @@ struct QoreExceptionBase {
             QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
             const QoreCallStackFramePids& n_loc_pids) noexcept : type(n_type), callStack(n_callStack), err(n_err),
             desc(n_desc), arg(n_arg), frame_pids(std::move(n_frame_pids)), loc_pids(n_loc_pids) {
+    }
+
+    //! returns the number of exceptions of the stack limit that the exception stands for, also after a rethrow that
+    //! gave it new values
+    DLLLOCAL unsigned countStackLimit() const {
+        return stack_limit ? qore_add_stack_failures(stack_failures, dropped ? dropped : 1) : stack_failures;
     }
 
     //! returns true if code that is sandboxed or acts for sandboxed code raised the exception (qore#7139)
@@ -572,6 +593,15 @@ public:
     }
 };
 
+//! the number of releases in a row of exceptions that the release of exceptions raised before the destructors of Qore
+//! code that is not part of a library module are left out (see qore_es_private::releaseExceptions())
+#define QORE_EXCEPTION_RELEASE_MAX 100
+
+//! the hard cap on qore_es_private::releaseExceptions(): the release ends after this many exceptions
+//! raised one after the other even if destructors keep raising (a builtin destructor that runs Qore code is not
+//! left out by QoreDestructorSkipHelper), releasing what remains without reporting it further
+#define QORE_EXCEPTION_RELEASE_HARD_MAX (QORE_EXCEPTION_RELEASE_MAX * 2)
+
 struct qore_es_private {
     QoreException* head = nullptr, * tail = nullptr;
     // exception count
@@ -605,6 +635,17 @@ struct qore_es_private {
         return pending;
     }
 
+    //! Releases a chain of exceptions, and reports and releases the exceptions that the release raises
+    /** The release of the values of an exception can run destructors that raise further exceptions, whose release can
+        do so again: they are released in a loop, not by recursion.  After QORE_EXCEPTION_RELEASE_MAX exceptions
+        raised so, one after the other, the destructors of Qore classes that are not part of a library module are left
+        out, so that the release ends; the members and the private data of their objects are released, the destructors
+        of trusted and builtin classes still run, and one exception reported at the end names the classes left out (see
+        QoreDestructorSkipHelper).  After QORE_EXCEPTION_RELEASE_HARD_MAX exceptions the release ends even then.  The
+        caller passes the working sink \a xs, allocated before it detached the chain, so clear() does not begin the
+        teardown without the memory it needs; it is empty after each turn and reused (see ExceptionSink::clear())
+    */
+    DLLLOCAL static void releaseExceptions(QoreException* e, ExceptionSink& xs);
     DLLLOCAL void insert(QoreException *e);
 
     DLLLOCAL void appendListIntern(QoreString& str) const {
@@ -654,6 +695,18 @@ struct qore_es_private {
     }
 
     DLLLOCAL void assimilate(qore_es_private& es);
+
+    //! Returns the number of exceptions that the runtime raised for the stack limit, with those that were dropped
+    DLLLOCAL unsigned countStackLimit() const;
+
+    //! Removes exceptions that the runtime raised for the stack limit and returns the number of those they stand for
+    /** Those that stand for others that were dropped before are always removed (see qore_exit_block_merge())
+
+        @param keep the number of exceptions at the start of the chain that are not removed otherwise
+        @param note set to the first removed one that stands for others, if it is not set yet; the caller owns it; the
+        others are deleted
+    */
+    DLLLOCAL unsigned dropStackLimit(unsigned keep, QoreException*& note);
 
     DLLLOCAL void rethrow(QoreException* old) {
         insert(old->rethrow());

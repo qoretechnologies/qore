@@ -560,6 +560,10 @@ if (accepted) {
     //! Submit HTTP/2 streaming response with InputStream body (non-blocking)
     /** Handler thread calls this and returns immediately. The I/O thread reads from
         the InputStream and sends DATA frames incrementally.
+
+        The caller keeps its reference of \a body.  An exception does not mean that the response was not submitted: the
+        wait for the I/O thread can be canceled
+
         @since %Qore 3.0
     */
     DLLEXPORT int submitHttp2StreamingResponseWithStream(int32_t stream_id, int status_code,
@@ -965,7 +969,19 @@ if (accepted) {
         const void* data, size_t len, bool end_stream, ExceptionSink* xsink);
 
     //! Set InputStream for I/O thread streaming on a QUIC session stream
-    /** @since %Qore 3.0
+    /** The stream sends the content of a response whose headers have been submitted for streaming.
+
+        @param session_id the QUIC session ID
+        @param stream_id the HTTP/3 stream ID
+        @param body the InputStream; this call takes the caller's reference in every case, also if it raises an
+        exception.  If other code still has the object then, it must call reassignThread() before it uses it again
+        @param xsink for exceptions: \c QUIC-ERROR if the response was submitted with a complete body, has or had an
+        InputStream already, or its content has ended (the content that is being sent is not changed), if the stream is
+        not I/O thread safe or has no descriptor for its non-blocking I/O, or if the session is closed or not found;
+        \c QUIC-HTTP3-ERROR if no response was submitted; \c QUIC-STREAM-CLOSED if the HTTP/3 stream is closed;
+        \c STREAM-THREAD-ERROR if \a body is assigned to another thread
+
+        @since %Qore 3.0
     */
     DLLEXPORT void setQuicStreamInputStream(int64_t session_id, int64_t stream_id,
         InputStream* body, ExceptionSink* xsink);

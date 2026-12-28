@@ -54,8 +54,17 @@
 #include <limits>
 
 CaseNode::~CaseNode() {
+    if (value_pgm) {
+        value_pgm->removePendingCaseValue(this);
+    }
     val.discard(nullptr);
     qore_delete_statement(code);
+}
+
+void CaseNode::takeValues(std::vector<QoreValue>& values) {
+    has_ascii_str = false;
+    values.push_back(val);
+    val.clear();
 }
 
 bool CaseNode::isCaseNodeImpl() const {
@@ -603,6 +612,7 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
                 QoreValue nv = se.takeReferencedValue();
                 w->val.discard(nullptr);
                 w->val = nv;
+                qore_program_private::get(*parse_context.pgm)->addPendingCaseValue(w);
             } else if (qore_aot_source_parse_active()) {
                 QoreValue ex_err = xsink.getExceptionErr();
                 bool defer_case = false;
@@ -756,6 +766,15 @@ QoreValue QoreSwitchValueOperatorNode::evalImpl(bool& needs_deref, ExceptionSink
 
 CaseNodeWithOperator::~CaseNodeWithOperator() {
     cmp.discard(nullptr);
+}
+
+void CaseNodeWithOperator::takeValues(std::vector<QoreValue>& values) {
+    CaseNode::takeValues(values);
+    // matchesSlow() matches nothing without a comparison
+    cmp_op = nullptr;
+    cmp_scalar = nullptr;
+    values.push_back(cmp);
+    cmp.clear();
 }
 
 bool CaseNodeWithOperator::isCaseNodeImpl() const {

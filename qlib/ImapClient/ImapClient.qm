@@ -35,7 +35,7 @@
 %modern
 
 module ImapClient {
-    version = "1.4";
+    version = "1.5";
     desc = "IMAP4rev1 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,6 +120,9 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @ref connectionproviderintro "ConnectionProvider" infrastructure.
 
     @section imapclient_relnotes ImapClient Release Notes
+
+    @subsection imapclient_v1_5 ImapClient 1.5
+    - a message date with a UTC offset of a day or more, such as \c "+2400", is treated as a date that cannot be parsed
 
     @subsection imapclient_v1_4 ImapClient 1.4
     - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

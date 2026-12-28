@@ -381,11 +381,11 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerStartHook worker-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetWorkerStopHook worker-test-hooks
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
-entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dropFailed
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHash
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHashEx
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActions
@@ -456,6 +456,7 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::rollbackContributor
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runJob
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runOutsideOwnerLock
@@ -595,6 +596,15 @@ entry never-handed-out+code qlib/DropboxDataProvider/DropboxDataProvider.qc Drop
 getter frozen-on-publish qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::getRelease
 entry frozen-on-publish qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::loadRelease
 helper - qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::publish
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::checkDocument  # the appender's own signature of a document, not a registry
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::copy  # refuses the copy to sandboxed code
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::initSending  # whether the host made the appender
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::keepDocument  # whose document an event has
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::ownDocument  # signs the document that the appender made
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::processEvent  # takes only documents that the appender made
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::processEventImpl  # takes only documents that the appender made
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::sendsForSandbox  # decides only which thread sends
+gate - qlib/ElasticSearchLoggerAppender.qm ElasticSearchLoggerAppender::serializeImpl  # whose document an event has
 entry never-handed-out+code qlib/ElevenLabsDataProvider/ElevenLabsDataProvider.qc ElevenLabsDataProvider::registerChild
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::getCapabilityRoot
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::setCreatorBound
@@ -699,6 +709,7 @@ entry data-only qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncS
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetH3TargetHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetHandlerTaskErrorHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetLingeringCloseHook
+entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRequestPlaceHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopPhaseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetPoolStopDoneHook
@@ -747,6 +758,15 @@ getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.q
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRequestTypeImpl rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::prepareCachedType rest-schema-types
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::checkDocument  # the appender's own signature of a document, not a registry
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::copy  # refuses the copy to sandboxed code
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::initSending  # whether the host made the appender
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::keepDocument  # whose document an event has
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::ownDocument  # signs the document that the appender made
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::processEvent  # takes only documents that the appender made
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::processEventImpl  # takes only documents that the appender made
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::sendsForSandbox  # decides only which thread sends
+gate - qlib/OpenSearchLoggerAppender/OpenSearchLoggerAppender.qm OpenSearchLoggerAppender::serializeImpl  # whose document an event has
 entry never-handed-out+code qlib/PerplexityDataProvider/PerplexityDataProvider.qc PerplexityDataProvider::registerChild
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::createDataProviderIndex
 gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::index_diagnostics

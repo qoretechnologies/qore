@@ -358,6 +358,8 @@ public namespace Schema {
             hash<string, AbstractTable> shared_tables = checkSharedTables();
 
             bool first_time_install = checkFirstTimeInstall();
+            # record whether the schema was created (vs upgraded) for the alignment info hash (qore#9427)
+            sch.schema_created = first_time_install;
 
             *hash<auto> initial_schema_info;
 
@@ -366,9 +368,16 @@ public namespace Schema {
                     logpf("creating %s schema %s", name, version);
                 }
             } else {
-                if (!checkUpdateSchema(force, \initial_schema_info)) {
+                bool can_update = checkUpdateSchema(force, \initial_schema_info);
+                # the version stored in the database before the alignment, for the alignment info hash (qore#9427)
+                sch.from_version = initial_schema_info.current_version;
+                if (!can_update) {
                     return sch;
                 }
+                # an existing schema is actually being updated (upgrade, downgrade, forced re-check, or migration);
+                # this is reached only when can_update is True and the schema is not a first-time install, so it
+                # marks a migration-only upgrade (which may make no counted change) as an update (qore#9427)
+                sch.schema_updated = True;
                 sch.sql_cache = ();
             }
 

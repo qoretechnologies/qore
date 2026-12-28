@@ -401,7 +401,9 @@ public:
         @param xsink if an error occurs, the Qore-language exception information will be added here
         @param warn_sink if a warning is raised, the warning information will be added here (0 = no warnings)
         @param warn_mask the warning mask to set (-1 sets all possible warnings)
-        @param only_first_except is flag to stop parsing exceptions printing after 1st exception
+        @param only_first_except if true, a parse error is not added if \a xsink has an exception already, or a
+        warning, if both sinks are the same; errors that are raised while constants, regular expressions and other
+        values are evaluated during the parse are always added
     */
     DLLEXPORT void parseFile(const char* filename, ExceptionSink* xsink, ExceptionSink* warn_sink = 0, int warn_mask = QP_WARN_ALL, bool only_first_except = false);
 
@@ -1090,6 +1092,9 @@ public:
     /** A failure to copy the parent's external data is raised in \a xsink (issue #6786): the Program then has none
         of the parent's external data, and the caller must delete it without using it; with \a xsink nullptr, the
         exception is reported as unhandled
+
+        The constructor does not check whether the parent has code that is not committed or is rolling it back at that
+        moment: the caller must make sure that it does not (as Program::constructor() does).
     */
     DLLLOCAL QoreProgram(QoreProgram* pgm, const QoreParseOptions& po, bool ec = false, const char* ecn = nullptr,
             const QoreParseOptions* parent_po = nullptr, ExceptionSink* xsink = nullptr);

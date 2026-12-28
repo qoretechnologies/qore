@@ -52,11 +52,12 @@ class Blocker {
         release.waitForZero();
     }
 }
-sub save(object value) {
+sub save(object value, Counter go) {
     save_thread_data(\"blocker\", value);
+    go.waitForZero();
 }
-int sub start(object value) {
-    return background save(value);
+int sub start(object value, Counter go) {
+    return background save(value, go);
 }
 Future sub start_async(Counter started, Counter release) {
     return call_async(sub () { save_thread_data(\"blocker\", new Blocker(started, release)); });
@@ -140,7 +141,14 @@ auto sub try_start() {
         on_exit if (!released) {
             release.dec();
         }
-        int tid = p.callFunction("start", new HostBlocker(started, release));
+        # the thread ends only after the call has returned: until then the arguments of the call hold the object as well, and
+        # its destructor would run in this thread if the other one ended first
+        Counter go(1);
+        int tid;
+        {
+            on_exit go.dec();
+            tid = p.callFunction("start", new HostBlocker(started, release), go);
+        }
         # the destructor of the thread's data runs: the thread has left the Program, and still has its slot; the
         # destructor is code of this Program, as a destructor of the Program's own code would enter it again
         started.waitForZero();
