@@ -51,23 +51,16 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         return getEnrichmentResource();
     }
 
-    #! Handle incoming webhook events - enriches custom action payloads with full resource data
-    private handleWebhookEvent(hash<auto> payload) {
-        # Ignore WooCommerce ping/verification callbacks
-        if (payload.hasKey("webhook_id") && !payload.hasKey("id")) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring ping for webhook_id %y",
-                payload.webhook_id);
-            return;
-        }
-
+    #! Handles the content of a delivery whose signature is right: enriches it with the full resource data
+    private handleVerifiedEvent(hash<auto> payload) {
         string event_type = getEventType();
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s custom action event", event_type);
+        log(LoggerLevel::DEBUG, "handleVerifiedEvent: received %s custom action event", event_type);
 
         # Custom action payloads: {"action": "...", "arg": <id>}
         auto arg = payload.arg;
         if (!arg || arg == 0) {
             # Non-scalar argument or missing - cannot enrich
-            log(LoggerLevel::WARN, "handleWebhookEvent: cannot enrich %s - arg is %y", event_type, arg);
+            log(LoggerLevel::WARN, "handleVerifiedEvent: cannot enrich %s - arg is %y", event_type, arg);
             return;
         }
 
@@ -77,7 +70,7 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
             # the argument comes from the webhook payload; the REST client sends request paths verbatim
             full_data = doGet(sprintf("%s/%s", getEnrichmentResource(), encode_url(string(arg), True)));
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "handleWebhookEvent: error enriching %s/%s: %s",
+            log(LoggerLevel::ERROR, "handleVerifiedEvent: error enriching %s/%s: %s",
                 getEnrichmentResource(), string(arg), http_get_masked_exception_string(ex));
             return;
         }

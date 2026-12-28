@@ -30,11 +30,17 @@ public namespace WooCommerceDataProvider {
 
     WooCommerce webhooks are registered via POST /webhooks and deliver events via HTTP POST.
     For built-in topics (e.g., order.created), the webhook payload contains the full resource JSON.
+
+    Each webhook is registered with a new secret, which WooCommerce signs each delivery with; a delivery without the
+    right signature is refused and logged.
 */
 public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBase, DataProvider::DelayedObservable {
     public {
         #! Constructor options for event data providers
         const ConstructorOptions = WooCommerceDataProviderBase::BaseConstructorOptions;
+
+        #! The header with the signature: the HMAC-SHA256 of the body in base64
+        const SignatureHeader = "x-wc-webhook-signature";
     }
 
     private {
@@ -44,23 +50,20 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
         #! WooCommerce webhook ID (returned when creating the webhook)
         *int webhook_id;
 
-        #! Webhook secret sent to WooCommerce for delivery signing
-        string webhook_secret;
+        #! The secret that the webhook is registered with; WooCommerce signs each delivery with it
+        *string webhook_secret;
     }
 
     #! Creates the object with a REST client
     constructor(WooCommerceRestClient::WooCommerceRestClientIo rest) : WooCommerceDataProviderBase(rest) {
-        webhook_secret = get_random_string(32);
     }
 
     #! Creates the object with a connection
     constructor(WooCommerceRestClient::WooCommerceRestConnection conn) : WooCommerceDataProviderBase(conn) {
-        webhook_secret = get_random_string(32);
     }
 
     #! Creates the object with options
     constructor(*hash<auto> options) : WooCommerceDataProviderBase(options) {
-        webhook_secret = get_random_string(32);
     }
 
     #! Stops observing and deletes the object
@@ -91,10 +94,13 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader,),
         });
 
         # Register webhook with WooCommerce
         try {
+            # WooCommerce decodes HTML entities in the secret before it signs: this one has none
+            webhook_secret = DataProvider::WebhookDelivery::makeSecret();
             hash<auto> response = doPost("webhooks", {
                 "name": sprintf("Qorus %s webhook", getEventType()),
                 "topic": getWebhookTopic(),
@@ -108,6 +114,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
+            remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
@@ -157,23 +164,45 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
     /** Must be overridden by subclasses to return resource-specific fake data */
     abstract hash<auto> getFakeExampleData();
 
-    #! Handle incoming webhook events from WooCommerce
-    /** For built-in topics, the payload IS the full resource JSON.
+    #! Handles an incoming webhook delivery
+    /** Checks the signature of the delivery; handleVerifiedEvent() gets the content only if it is right.
 
-        WooCommerce also sends a ping/verification callback with Content-Type
-        application/x-www-form-urlencoded and body "webhook_id=N" — these are
-        ignored.
+        When a webhook is registered, WooCommerce sends an unsigned test request with the body \c "webhook_id=N" to its
+        address, which is ignored.
     */
-    private handleWebhookEvent(hash<auto> payload) {
-        # Ignore WooCommerce ping/verification callbacks
-        if (payload.hasKey("webhook_id") && !payload.hasKey("id")) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring ping for webhook_id %y",
-                payload.webhook_id);
+    private final handleWebhookEvent(hash<auto> request) {
+        if (isPing(request)) {
+            log(LoggerLevel::DEBUG, "%s: ignoring the test request of WooCommerce for a new webhook", self.className());
             return;
         }
+        string refusal;
+        *hash<auto> payload = DataProvider::WebhookDelivery::getSignedJson(request, webhook_secret, SignatureHeader,
+            \refusal, "base64");
+        if (!payload) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: %s", self.className(), getEventType(),
+                refusal);
+            return;
+        }
+        handleVerifiedEvent(payload);
+    }
+
+    #! Handles the content of a delivery whose signature is right
+    /** For built-in topics, the payload IS the full resource JSON.
+    */
+    private handleVerifiedEvent(hash<auto> payload) {
         string event_type = getEventType();
-        log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
+        log(LoggerLevel::DEBUG, "handleVerifiedEvent: received %s event", event_type);
         notifyObservers(event_type, payload);
+    }
+
+    #! Returns @ref True for the unsigned test request that WooCommerce sends when a webhook is registered
+    private bool isPing(hash<auto> request) {
+        if (exists DataProvider::WebhookDelivery::getHeader(request, SignatureHeader)) {
+            return False;
+        }
+        *data body = DataProvider::WebhookDelivery::getRawBody(request);
+        # also binary: "webhook_id=" and a number
+        return exists body && body.size() < 40 && body.toHex() =~ /^776562686f6f6b5f69643d(3[0-9])+$/i;
     }
 
     #! Stops the webhook and cleans up
@@ -190,6 +219,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             }
             remove webhook_id;
         }
+        remove webhook_secret;
 
         # Delete local webhook endpoint
         if (webhook_info) {

@@ -11,6 +11,8 @@
 %requires HttpServerUtil
 %requires LinearRestClient
 %requires LinearDataProvider
+%requires WooCommerceRestClient
+%requires WooCommerceDataProvider
 %requires Logger
 %requires json
 
@@ -18,6 +20,11 @@
 
 #! The address of the webhook, which knows who may deliver
 const Address = "https://hooks.example.invalid/7f3a9c-random-part";
+
+#! The answer of a service to a request
+hash<RestClient::RestResponseInfo> sub answer(hash<auto> body) {
+    return <RestClient::RestResponseInfo>{"body": body};
+}
 
 class FakeLinearClient inherits LinearRestClient::LinearRestClientIo {
     public {
@@ -41,6 +48,39 @@ class FakeLinearClient inherits LinearRestClient::LinearRestClientIo {
             return {"body": {"data": {"webhookCreate": {"success": success, "webhook": {"id": "wh-1"}}}}};
         }
         return {"body": {"data": {"webhookDelete": {"success": True}}}};
+    }
+}
+
+class FakeWooCommerceClient inherits WooCommerceRestClient::WooCommerceRestClientIo {
+    public {
+        #! the input of each webhook that was registered
+        list<hash<auto>> registered = ();
+        #! the paths that were read
+        list<string> read = ();
+        #! raised instead of an answer
+        bool fail;
+    }
+
+    constructor() : WooCommerceRestClientIo({
+        "store_url": "https://shop.example.invalid",
+        "consumer_key": "ck_fake",
+        "consumer_secret": "cs_fake",
+    }) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (method == "POST") {
+            registered += body;
+            if (fail) {
+                throw "TEST-ERROR", "no";
+            }
+            return answer({"id": 42});
+        }
+        if (method == "GET") {
+            read += path;
+            return answer({"id": 7, "number": "7"});
+        }
+        return answer({});
     }
 }
 
@@ -104,6 +144,18 @@ class Trigger {
                 header = "Linear-Signature";
                 provider = new LinearDataProvider::LinearCommentEventDataProvider(client);
                 break;
+            case "WooCommerce order created":
+                client = new FakeWooCommerceClient();
+                header = "X-WC-Webhook-Signature";
+                encoding = "base64";
+                provider = new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(client);
+                break;
+            case "WooCommerce payment complete":
+                client = new FakeWooCommerceClient();
+                header = "X-WC-Webhook-Signature";
+                encoding = "base64";
+                provider = new WooCommerceDataProvider::WooCommercePaymentCompleteEventDataProvider(client);
+                break;
         }
         Logger logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
@@ -127,8 +179,10 @@ class Trigger {
                 return sprintf("{ \"action\": \"create\",\n  \"type\": \"Comment\", \"webhookTimestamp\": %d, "
                     "\"data\": {\"id\": \"c-\\u00e4\", \"issue\": {\"identifier\": \"ENG-1\"}, "
                     "\"body\": \"Note-4711\"} }", now);
+            case "WooCommerce order created":
+                return "{ \"id\": 7,\n  \"number\": \"\\u00e4\", \"customer_note\": \"Note-4711\" }";
         }
-        throw "TEST-ERROR", name;
+        return "{ \"action\": \"woocommerce_payment_complete\",\n  \"arg\": 7 }";
     }
 
     #! Returns the secret that the service has for the current webhook
@@ -165,6 +219,8 @@ class WebhookDeliveryTest inherits QUnit::Test {
             "Linear issue created",
             "Linear issue updated",
             "Linear comment created",
+            "WooCommerce order created",
+            "WooCommerce payment complete",
         );
 
         #! What the module asked the infrastructure for
@@ -197,6 +253,7 @@ class WebhookDeliveryTest inherits QUnit::Test {
             addTestCase(name + ": a delivery of another time is refused", \timeTest(), (name,));
             addTestCase(name + ": Linear does not make the webhook", \noSuccessTest(), (name,));
         }
+        addTestCase("WooCommerce: the test request for a new webhook", \pingTest());
         set_return_value(main());
     }
 
@@ -225,7 +282,11 @@ class WebhookDeliveryTest inherits QUnit::Test {
         config.callback({"hdr": {trigger.header.upr(): trigger.sign(body).firstValue()}, "body": body});
         assertEq(3, trigger.observer.events.size(), trigger.log.text);
         assertEq(trigger.observer.events[0], trigger.observer.events[1]);
-        assertEq(parse_json(body), trigger.observer.events[0]);
+        if (name =~ /payment/) {
+            assertEq(("orders/7", "orders/7", "orders/7"), map $1 =~ x/(orders\/7)/[0], trigger.client.read);
+        } else {
+            assertEq(parse_json(body), trigger.observer.events[0]);
+        }
         # neither the address nor the secret is logged
         assertEq(-1, trigger.log.text.find("7f3a9c"), trigger.log.text);
         assertEq(-1, trigger.log.text.find(trigger.getSecret()));
@@ -253,6 +314,9 @@ class WebhookDeliveryTest inherits QUnit::Test {
         # one in another header
         deliver(body, {"X-Hub-Signature-256": hdr{header}});
         assertEq((), trigger.observer.events);
+        if (name =~ /payment/) {
+            assertEq((), trigger.client.read, "nothing is read for a delivery that is refused");
+        }
         assertEq(9, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
         assertEq(-1, trigger.log.text.find("no-signature-9417"));
         assertEq(-1, trigger.log.text.find(hdr{header}));
@@ -447,5 +511,25 @@ class WebhookDeliveryTest inherits QUnit::Test {
         string body = trigger.getBody(-200000);
         deliver(body, trigger.sign(body));
         assertEq(1, trigger.observer.events.size(), trigger.log.text);
+    }
+
+    pingTest() {
+        Trigger trigger("WooCommerce order created");
+        trigger.provider.observersReady();
+        on_exit trigger.provider.stopEvents();
+
+        deliver("webhook_id=42", {});
+        deliver(binary("webhook_id=42"), {});
+        assertEq(-1, trigger.log.text.find("dropping"), trigger.log.text);
+        assertEq(2, (trigger.log.text =~ x/(ignoring the test request)/g).size(), trigger.log.text);
+
+        # nothing else is taken for one
+        foreach string body in (("webhook_id=", "webhook_id=4x", "webhook_id=42&id=7", "webhook_id=42\n",
+                "{\"webhook_id\": 42}")) {
+            deliver(body, {});
+        }
+        deliver("webhook_id=42", {trigger.header: "x"});
+        assertEq(6, (trigger.log.text =~ x/(dropping a delivery)/g).size(), trigger.log.text);
+        assertEq((), trigger.observer.events);
     }
 }
