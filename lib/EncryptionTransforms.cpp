@@ -34,6 +34,7 @@
 #include "qore/intern/EncryptionTransforms.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/SharedTransform.h"
 #include "qore/intern/QoreForkHandlers.h"
 
 #include <bzlib.h>
@@ -151,7 +152,7 @@ static bool needs_all_data(const EVP_CIPHER* c) {
         || ((flags & EVP_CIPH_FLAG_AEAD_CIPHER) && !EVP_CIPHER_is_a(c, "ChaCha20-Poly1305"));
 }
 
-class CryptoTransform : public Transform {
+class CryptoTransform : public SharedTransform {
 public:
     DLLLOCAL CryptoTransform(const char* cipher, bool do_crypt, const char* key, size_t key_len, const char* iv,
             size_t iv_len, const char* mac, size_t mac_len, size_t tag_length, const ReferenceNode* mac_ref,

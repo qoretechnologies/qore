@@ -88,6 +88,8 @@ public class StreamInUseTest inherits QUnit::Test {
         addTestCase("transform output streams", \transformOutputTest());
         addTestCase("another thread", \threadTest());
         addTestCase("one transform for several streams", \transformTest());
+        addTestCase("the thread and the line end of an iterator", \iteratorStateTest());
+        addTestCase("the method in an error", \methodNameTest());
         addTestCase("one after another", \ordinaryTest());
         addTestCase("streams that close early", \closedTest());
         set_return_value(main());
@@ -337,41 +339,68 @@ public class StreamInUseTest inherits QUnit::Test {
         outer.write(get_random_bytes(100000));
         assertEq(1, calls);
 
-        # two threads with one transform: a call is refused if it comes in the middle of another one, and nothing else
-        # happens; the loop ends when this was seen
-        t = get_compressor(COMPRESSION_ALG_BZIP2, 9);
-        binary data = get_random_bytes(500000);
-        hash<string, int> seen();
-        Mutex m();
-        bool stop = False;
-        code work = sub () {
-            TransformOutputStream s(new HookOutputStream(), t);
-            # bounded: more than enough for one call to come in the middle of another one
-            for (int i = 0; i < 400 && !stop; ++i) {
-                string rv = "ok";
-                try {
-                    s.write(data);
-                } catch (hash<ExceptionInfo> ex) {
-                    rv = ex.err;
-                }
-                AutoLock al(m);
-                ++seen{rv};
-                if (rv == Err) {
-                    stop = True;
-                }
-            }
-        };
-        Counter c();
-        for (int i = 0; i < 2; ++i) {
-            c.inc();
+        # two threads in the middle of a call: stream_peek.cpp has a transform that waits for the second call
+    }
+
+    iteratorStateTest() {
+        # the current line is given in the thread of the iterator only, as its documentation says
+        string path = tmp_location() + DirSep + get_random_string() + ".txt";
+        File file();
+        file.open2(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        on_exit unlink(path);
+        file.write("one\ntwo\n");
+        file.close();
+        foreach AbstractLineIterator i in ((new InputStreamLineIterator(new BinaryInputStream(binary("one\ntwo\n"))),
+                new FileLineIterator(path), new DataLineIterator("one\ntwo\n"))) {
+            assertTrue(i.next());
+            Queue q();
             background sub () {
-                on_exit c.dec();
-                work();
+                foreach string method in (("getValue", "getLine", "next")) {
+                    try {
+                        q.push(call_object_method(i, method));
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push(ex.err);
+                    }
+                }
             }();
+            list<auto> given = map q.get(), xrange(0, 3);
+            assertEq(("ITERATOR-THREAD-ERROR", "ITERATOR-THREAD-ERROR", "ITERATOR-THREAD-ERROR"), given,
+                i.className());
+            assertEq(("one", "one"), (i.getValue(), i.getLine()), i.className());
+            assertTrue(i.next());
+            assertEq("two", i.getValue());
+            assertFalse(i.next());
+            assertThrows("ITERATOR-ERROR", \i.getValue());
         }
-        c.waitForZero();
-        assertEq((), select keys seen, $1 != "ok" && $1 != Err);
-        assertGt(0, seen{Err} ?? 0);
+
+        # two iterators with one reader: a quoted field that goes on keeps the end of its own line
+        StreamReader r(new BinaryInputStream(binary("a,\"b\r\nother\nc\",d\n")));
+        InputStreamLineIterator first(r);
+        InputStreamLineIterator second(r);
+        assertTrue(first.next());
+        assertTrue(second.next());
+        assertEq("other", second.getValue());
+        assertEq(("a", "b\r\nc", "d"), first.getSplitLine(",", "\""));
+    }
+
+    methodNameTest() {
+        # a refused call doesn't change what the error of the running one says
+        HookInputStream is(<c328>);
+        EncodingConversionInputStream s(is, "UTF-8", "UTF-16LE");
+        is.hook = sub () {
+            assertThrows(Err, \s.peek());
+        };
+        assertThrows("INVALID-ENCODING", "::read\\(", \s.read(), 10);
+        # a character that is cut off by the end is found by close(), and a refused close() is none
+        HookOutputStream os();
+        EncodingConversionOutputStream out(os, "UTF-8", "ISO-8859-1");
+        os.hook = sub () {
+            assertThrows(Err, \out.close());
+        };
+        assertThrows("INVALID-ENCODING", "::write\\(", sub () {
+            out.write(binary("abc"));
+            out.write(<ff41>);
+        });
     }
 
     ordinaryTest() {

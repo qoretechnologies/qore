@@ -93,7 +93,6 @@ class CountedInputStream inherits InputStream {
     }
 }
 
-#! tests Avro object container file reading and writing
 #! calls a closure before each read
 class HookInputStream inherits CountedInputStream {
     private {
@@ -110,6 +109,7 @@ class HookInputStream inherits CountedInputStream {
     }
 }
 
+#! tests Avro object container file reading and writing
 class AvroContainerTest inherits QUnit::Test {
     public {
         const RecordSchema = '{"type": "record", "name": "Event", "fields": [

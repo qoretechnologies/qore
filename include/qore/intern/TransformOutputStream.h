@@ -33,8 +33,8 @@
 #define _QORE_TRANSFORMOUTPUTSTREAM_H
 
 #include "qore/OutputStream.h"
-#include "qore/Transform.h"
 #include "qore/intern/QoreInUseMark.h"
+#include "qore/intern/SharedTransform.h"
 
 #include <memory>
 
@@ -59,24 +59,9 @@ public:
     DLLLOCAL void close(ExceptionSink* xsink) override {
         // the write() method of a stream written in Qore can call this object again
         QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
-        if (!call) {
-            return;
+        if (call) {
+            closeIntern(xsink);
         }
-        // the transform's output buffer size can be large, so the buffer is not on the stack
-        std::unique_ptr<char[]> buf(new char[bufsize]);
-        while (true) {
-            std::pair<int64, int64> r = t->applyShared(nullptr, 0, buf.get(), bufsize, xsink);
-            if (*xsink) {
-                break;
-            }
-            if (!r.second) {
-                break;
-            }
-            if (writeOutput(buf.get(), r.second, xsink)) {
-                break;
-            }
-        }
-        closed = true;
     }
 
     DLLLOCAL void write(const void* ptr, int64 len, ExceptionSink* xsink) override {
@@ -92,7 +77,7 @@ public:
         // the transform's output buffer size can be large, so the buffer is not on the stack
         std::unique_ptr<char[]> buf(new char[bufsize]);
         while (true) {
-            std::pair<int64, int64> r = t->applyShared(src, len, buf.get(), bufsize, xsink);
+            std::pair<int64, int64> r = t.apply(src, len, buf.get(), bufsize, xsink);
             if (*xsink) {
                 return;
             }
@@ -110,6 +95,26 @@ public:
         }
     }
 
+protected:
+    //! close() of an object that is marked as in use
+    DLLLOCAL virtual void closeIntern(ExceptionSink* xsink) {
+        // the transform's output buffer size can be large, so the buffer is not on the stack
+        std::unique_ptr<char[]> buf(new char[bufsize]);
+        while (true) {
+            std::pair<int64, int64> r = t.apply(nullptr, 0, buf.get(), bufsize, xsink);
+            if (*xsink) {
+                break;
+            }
+            if (!r.second) {
+                break;
+            }
+            if (writeOutput(buf.get(), r.second, xsink)) {
+                break;
+            }
+        }
+        closed = true;
+    }
+
 private:
     //! writes to the stream; returns 0 for OK, -1 if an exception was raised
     DLLLOCAL int writeOutput(const char* ptr, int64 len, ExceptionSink* xsink) {
@@ -124,7 +129,7 @@ private:
     }
 
     SimpleRefHolder<OutputStream> os;
-    SimpleRefHolder<Transform> t;
+    StreamTransform t;
     QoreInUseMark mark;
     size_t bufsize;
     bool closed;

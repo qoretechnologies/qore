@@ -34,6 +34,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <string>
 
 #include "qore/InputStream.h"
 #include "qore/intern/BufferedStreamReader.h"
@@ -126,6 +127,10 @@ public:
         validp = getLine(xsink);
         if (validp) {
             ++num;   // Increment line number.
+            if (trim) {
+                // of this line: another iterator or the caller can read the next one from the same reader
+                line_terminator = reader->getLineTerminator();
+            }
         } else if (*xsink) {
             // a line whose bytes were read, all or some, and that raised an exception is counted, so that the lines
             // after it keep their numbers: a line that is not valid in the encoding (INVALID-ENCODING), and a line
@@ -172,7 +177,7 @@ public:
     }
 
     DLLLOCAL const std::string& getRemovedLineTerminator() const override {
-        return validp && trim ? reader->getLineTerminator() : noLineTerminator();
+        return validp && trim ? line_terminator : noLineTerminator();
     }
 
     DLLLOCAL const QoreEncoding* getEncoding() const {
@@ -258,6 +263,8 @@ private:
     int64 num = 0;
     //! the class name given in the exception raised for a line that is not valid in the encoding
     const char* owner_name = "InputStreamLineIterator";
+    //! the end-of-line marker removed from the current line, if they are removed
+    std::string line_terminator;
     bool validp = false;
     bool trim;
 };

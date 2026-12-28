@@ -32,7 +32,6 @@
 #include "qore/Qore.h"
 #include "qore/Transform.h"
 #include "qore/intern/EncodingConvertor.h"
-#include "qore/intern/QoreInUseMark.h"
 
 #define TRANSFORM_OUTPUT_BUFFER_SIZE 1024
 #define TRANSFORM_INPUT_BUFFER_SIZE 4096
@@ -43,12 +42,6 @@ size_t Transform::outputBufferSize() {
 
 size_t Transform::inputBufferSize() {
    return TRANSFORM_INPUT_BUFFER_SIZE;
-}
-
-std::pair<int64, int64> Transform::applyShared(const void* src, int64 srcLen, void* dst, int64 dstLen,
-      ExceptionSink* xsink) {
-   QoreInUseHelper call(in_use, "STREAM-IN-USE-ERROR", "Transform", xsink);
-   return call ? apply(src, srcLen, dst, dstLen, xsink) : std::pair<int64, int64>(0, 0);
 }
 
 Transform* q_get_encoding_conversion_transform(const QoreEncoding* src, const QoreEncoding* dst, const char* cls,

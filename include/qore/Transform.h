@@ -34,8 +34,6 @@
 
 #include "qore/AbstractPrivateData.h"
 
-#include <atomic>
-
 /**
  * @brief Interface for private data of transformations.
  */
@@ -53,13 +51,6 @@ public:
    virtual std::pair<int64, int64> apply(const void* src, int64 srcLen, void* dst, int64 dstLen,
          ExceptionSink* xsink) = 0;
 
-   //! Applies a transformation that other objects can use, too
-   /** One object can be given to several streams, which can be used in different threads.  A call that is made while
-       another one runs raises \c STREAM-IN-USE-ERROR.  The parameters and the return value are those of apply().
-   */
-   DLLLOCAL std::pair<int64, int64> applyShared(const void* src, int64 srcLen, void* dst, int64 dstLen,
-         ExceptionSink* xsink);
-
    //! returns the default output buffer size for the object
    DLLLOCAL virtual size_t outputBufferSize();
 
@@ -73,9 +64,6 @@ protected:
    Transform() = default;
 
 private:
-   //! true while applyShared() runs
-   std::atomic<bool> in_use{false};
-
    Transform(const Transform &) = delete;
    Transform(Transform &&) = delete;
    Transform &operator=(const Transform &) = delete;

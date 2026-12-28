@@ -105,7 +105,8 @@ AvroFileWriter::constructor(string path, AvroSchema[QoreAvroSchema] schema,
 
 //! Writes an Avro object container file to an output stream
 /** The stream is not closed when the writer is closed or destroyed; the caller owns it.  The writer keeps a reference
-    to it.  The stream can be written to only in the thread that it belongs to.
+    to it.  The stream can be written to only in the thread that it belongs to: the writer has to be closed in that
+    thread, too, as otherwise the last block isn't written, also if the writer is only deleted.
 
     @param output_stream the stream to write the container file to
     @param schema the schema every object written to the file must conform to
@@ -154,6 +155,7 @@ AvroFileWriter::destructor() {
     @throw AVRO-FILE-ERROR the writer has already been closed, or the file cannot be written
     @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
         by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @note if encoding raises an exception the writer is closed, because a partially-encoded value
@@ -172,6 +174,7 @@ nothing AvroFileWriter::write(auto datum) {
     @throw AVRO-FILE-ERROR the writer has already been closed, or the file cannot be written
     @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
         by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @since %avro 1.0
@@ -193,6 +196,7 @@ nothing AvroFileWriter::writeAll(list<auto> data) {
     @throw AVRO-FILE-ERROR the writer has already been closed, or the file cannot be written
     @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
         by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @since %avro 1.0
@@ -208,6 +212,7 @@ nothing AvroFileWriter::flush() {
     @throw AVRO-FILE-ERROR the file cannot be written
     @throw AVRO-IN-USE-ERROR the writer writes to a stream, and another call of the object runs, in another thread or
         by a method of the stream; the calls of a writer of a file wait for each other
+    @throw STREAM-THREAD-ERROR the writer writes to a stream that belongs to another thread
     @throw AVRO-CODEC-ERROR a block cannot be compressed
 
     @since %avro 1.0

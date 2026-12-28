@@ -34,9 +34,9 @@
 
 #include <cassert>
 #include "qore/InputStream.h"
-#include "qore/Transform.h"
 #include "qore/intern/CheckedStreamRead.h"
 #include "qore/intern/QoreInUseMark.h"
+#include "qore/intern/SharedTransform.h"
 
 class TransformInputStream : public InputStream {
 public:
@@ -75,9 +75,12 @@ public:
 
     DLLLOCAL int64 peek(ExceptionSink* xsink) override {
         QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
-        if (!call) {
-            return -2;
-        }
+        return call ? peekIntern(xsink) : -2;
+    }
+
+protected:
+    //! peek() of an object that is marked as in use
+    DLLLOCAL virtual int64 peekIntern(ExceptionSink* xsink) {
         // the byte is returned as an unsigned value, so that 0xff is not taken for the end of the stream
         if (outBufCount > 0) {
             return static_cast<unsigned char>(outBuf[outBufOffset]);
@@ -107,7 +110,7 @@ private:
             // it is drained with empty input before more input is read, as reading can block
             if (drain && !bufCount) {
                 drain = false;
-                std::pair<int64, int64> r = t->applyShared(buf, 0, outBuf, outBufSize, xsink);
+                std::pair<int64, int64> r = t.apply(buf, 0, outBuf, outBufSize, xsink);
                 if (*xsink) {
                     return 0;
                 }
@@ -137,7 +140,7 @@ private:
             assert(eof || bufCount > 0);
             // issue #3111: do not read directly into output buffer, transformations have a fixed output size;
             // read into the object's output buffer and then read this into ptr
-            std::pair<int64, int64> r = t->applyShared(bufCount ? buf : nullptr, bufCount, outBuf, outBufSize, xsink);
+            std::pair<int64, int64> r = t.apply(bufCount ? buf : nullptr, bufCount, outBuf, outBufSize, xsink);
             //printd(5, "TransformInputStream::read() ptr: %p limit: %lld xsink: %d buf: %p bufCount: %lu r: {%lld, %lld}\n", ptr, limit, (bool)*xsink, bufCount ? buf : nullptr, bufCount, r.first, r.second);
             if (*xsink) {
                 return 0;
@@ -165,7 +168,7 @@ private:
     }
 
     SimpleRefHolder<InputStream> is;
-    SimpleRefHolder<Transform> t;
+    StreamTransform t;
     QoreInUseMark mark;
     size_t inBufSize; //!< Input buffer size.
     size_t outBufSize; //!< Output buffer size.

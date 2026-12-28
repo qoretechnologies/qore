@@ -50,8 +50,8 @@ while (it.next()) {
 
     @see @ref Qore::DataLineIterator
 
-    @note An object of this class is used by one call at a time.  A second call while one is running, from another thread
-    or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
+    @note An object of this class is used by one call at a time.  A second call while one is running, from another
+    thread or from a method of the stream that the object uses, raises \c STREAM-IN-USE-ERROR; the first call goes on
 
     @see @ref Qore::FileLineIterator
  */
@@ -172,7 +172,7 @@ while (i.next()) {
     @see InputStreamLineIterator::getLine()
  */
 string InputStreamLineIterator::getValue() [flags=RET_VALUE_ONLY] {
-    return isli->checkValid(xsink) ? nullptr : isli->getValue();
+    return isli->check(xsink) || isli->checkValid(xsink) ? nullptr : isli->getValue();
 }
 
 //! Returns the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid.
@@ -191,7 +191,7 @@ while (i.next()) {
     @see InputStreamLineIterator::getValue()
  */
 string InputStreamLineIterator::getLine() [flags=RET_VALUE_ONLY] {
-    return isli->checkValid(xsink) ? nullptr : isli->getValue();
+    return isli->check(xsink) || isli->checkValid(xsink) ? nullptr : isli->getValue();
 }
 
 //! Returns @ref True if the iterator is currently pointing at a valid element, @ref False if not.
@@ -228,6 +228,9 @@ StreamReader sr = i.getStreamReader();
     @endcode
 
     @return the @ref StreamReader object used internally
+
+    @note The object keeps the @ref InputStream object that the iterator reads from, so
+    @ref Qore::StreamReader::getInputStream() "StreamReader::getInputStream()" returns that object
 
     @note The object shares its state with the iterator: if a sandbox governs the iterator, it governs and owns the
     object too, whoever calls this method; otherwise the object is created for the calling code (see

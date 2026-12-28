@@ -9,12 +9,28 @@
 #include "qore/intern/BinaryInputStream.h"
 #include "qore/intern/StringInputStream.h"
 #include "qore/intern/BufferedStreamReader.h"
+#include "qore/intern/SharedTransform.h"
 
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+extern QoreClass* QC_TRANSFORM;
+
+// the library does not export the base class's own versions of these, which a transform defined here inherits
+size_t Transform::outputBufferSize() {
+    return 4096;
+}
+
+size_t Transform::inputBufferSize() {
+    return 4096;
+}
 
 static void require(bool valid, const std::string& message) {
     if (!valid) {
@@ -196,12 +212,139 @@ static void check_counts() {
     }
 }
 
+//! gives its input as it is; waits in its first call until it is let go
+class WaitingTransform : public SharedTransform {
+public:
+    DLLLOCAL std::pair<int64, int64> apply(const void* src, int64 srcLen, void* dst, int64 dstLen,
+            ExceptionSink* xsink) override {
+        std::unique_lock<std::mutex> lock(m);
+        if (!calls++) {
+            cond.notify_all();
+            cond.wait(lock, [this] { return released; });
+        }
+        int64 size = std::min(srcLen, dstLen);
+        if (size) {
+            memcpy(dst, src, size);
+        }
+        return {size, size};
+    }
+
+    //! returns when the first call runs
+    DLLLOCAL void waitForCall() {
+        std::unique_lock<std::mutex> lock(m);
+        require(cond.wait_for(lock, std::chrono::minutes(5), [this] { return calls > 0; }),
+            "the transform is not called");
+    }
+
+    DLLLOCAL void release() {
+        std::lock_guard<std::mutex> lock(m);
+        released = true;
+        cond.notify_all();
+    }
+
+    DLLLOCAL int getCalls() {
+        std::lock_guard<std::mutex> lock(m);
+        return calls;
+    }
+
+private:
+    std::mutex m;
+    std::condition_variable cond;
+    int calls = 0;
+    bool released = false;
+};
+
+//! a class of a binary module, which knows nothing of the mark
+class PlainTransform : public Transform {
+public:
+    DLLLOCAL std::pair<int64, int64> apply(const void* src, int64 srcLen, void* dst, int64 dstLen,
+            ExceptionSink* xsink) override {
+        int64 size = std::min(srcLen, dstLen);
+        if (size) {
+            memcpy(dst, src, size);
+        }
+        return {size, size};
+    }
+};
+
+static const char* transform_program = R"(
+%modern
+our Queue results();
+string sub use(string cls, Transform t) {
+    try {
+        if (cls == "in") {
+            TransformInputStream s(new BinaryInputStream(<0102>), t);
+            return s.read(10).toHex();
+        }
+        BinaryOutputStream os();
+        TransformOutputStream s(os, t);
+        s.write(<0102>);
+        return os.getData().toHex();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+sub start(string cls, Transform t) {
+    background sub () { results.push(use(cls, t)); }();
+}
+string sub finish() {
+    return results.get();
+}
+)";
+
+//! calls a function of the program and returns its string
+static std::string call_program(QoreProgram* pgm, const char* name, const char* cls, QoreObject* transform) {
+    ExceptionSink xsink;
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink);
+    if (cls) {
+        args->push(new QoreStringNode(cls), &xsink);
+        args->push(transform->refSelf(), &xsink);
+    }
+    ValueHolder rv(pgm->callFunction(name, *args, &xsink), &xsink);
+    require(!xsink, std::string("the call of ") + name);
+    return rv->getType() == NT_STRING ? rv->get<const QoreStringNode>()->c_str() : "";
+}
+
+//! checks that a transform refuses a call that comes in the middle of another one, in another thread
+static void check_transforms() {
+    ExceptionSink xsink;
+    QoreProgramHelper pgm(PO_DEFAULT, xsink);
+    pgm->parse(transform_program, "transforms", &xsink);
+    require(!xsink, "the program for the transforms");
+    // creates the queue
+    pgm->run(&xsink);
+    require(!xsink, "the start of the program for the transforms");
+    for (const char* first : {"in", "out"}) {
+        for (const char* second : {"in", "out"}) {
+            std::string label = std::string(first) + " and " + second;
+            // the object owns the transform
+            WaitingTransform* t = new WaitingTransform;
+            ReferenceHolder<QoreObject> obj(new QoreObject(QC_TRANSFORM, *pgm, t), &xsink);
+            call_program(*pgm, "start", first, *obj);
+            t->waitForCall();
+            std::string err = call_program(*pgm, "use", second, *obj);
+            int calls = t->getCalls();
+            t->release();
+            std::string rv = call_program(*pgm, "finish", nullptr, nullptr);
+            require(err == "STREAM-IN-USE-ERROR", label + ": " + err);
+            require(calls == 1, label + ": the transform was called");
+            require(rv == "0102", label + ": the first call gave " + rv);
+            require(call_program(*pgm, "use", second, *obj) == "0102", label + ": a later call");
+        }
+    }
+    for (const char* cls : {"in", "out"}) {
+        ReferenceHolder<QoreObject> obj(new QoreObject(QC_TRANSFORM, *pgm, new PlainTransform), &xsink);
+        require(call_program(*pgm, "use", cls, *obj) == "0102", std::string("a transform of a module: ") + cls);
+    }
+}
+
 int main() {
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     int status = 0;
     try {
         check_stream_peek();
         check_counts();
+        check_transforms();
         for (int64 bufsize : {0, 1, 3, 4096}) {
             check_reader_peek(bufsize);
             check_reader_strings(bufsize);
