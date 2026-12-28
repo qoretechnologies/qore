@@ -45,10 +45,7 @@ public class OpenApi3DataProviderCommon inherits DataProvider::AbstractDataProvi
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        if (rest) {
-            Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the OpenAPI 3 schema

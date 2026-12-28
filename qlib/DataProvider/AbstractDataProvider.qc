@@ -5610,6 +5610,55 @@ if (provider.supportsRequestObservation()) {
         return provider;
     }
 
+    #! Synchronizes the logger of a lazily-created client with this provider's logger (or a fallback client's logger)
+    /** Publish-before-sync pattern for lazily-created clients (qore#10282):
+        - The lazy getter assigns the newly-created client to its member first, then calls this method with the
+          primary client as \a fallback_client (so when this provider has no logger of its own, the lazy client
+          inherits the primary client's logger).
+        - After @ref Logger::LoggerWrapper::setLoggerAndGiveTo() completes in \c setLogger(), the setter re-reads
+          the lazy client member; if a client appeared that was not in the snapshot passed to
+          @ref Logger::LoggerWrapper::setLoggerAndGiveTo(), it calls this method with no \a fallback_client so the
+          newly-created client receives this provider's present logger (including @ref nothing when clearing).
+
+        No lock is held across any call into a logger or client.  All-or-nothing rollback of
+        @ref Logger::LoggerWrapper::setLoggerAndGiveTo() stays intact for the clients that were in its list.  When
+        \a skip_disallowed is @ref True "True" (used by lazy getters so reading data never fails because of a logger
+        on a host-owned or foreign client), clients for which
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()" returns @ref False "False"
+        are skipped and keep their logger.  When \a skip_disallowed is @ref False "False" (the default, used by the
+        post-step in \c setLogger()), if giving the logger to a newly-created lazy client is refused (for example,
+        \c SANDBOX-OBJECT-ACCESS-ERROR or a client error), the exception is raised directly rather than silently
+        leaving a stale logger on the client; in that case this provider and the clients that were in the initial
+        list already have the new logger while the newly-created lazy client keeps its prior logger.
+
+        @param client the lazily-created client; nothing is done if @ref nothing or identical to \a fallback_client
+        @param fallback_client optional primary client whose logger is used when this provider has no logger of its
+        own; pass @ref nothing to synchronize strictly to this provider's own logger
+        @param skip_disallowed if @ref True "True", skip calling
+        @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" when
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()" returns @ref False "False"
+    */
+    private syncLazyClientLogger(*object client, *object fallback_client, bool skip_disallowed = False) {
+        if (!client || client === fallback_client) {
+            return;
+        }
+        *LoggerInterface l = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
+        if (l !== client.getLogger()
+                && (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self))) {
+            Logger::LoggerWrapper::setLoggerOf(client, l, self);
+        }
+        while (True) {
+            *LoggerInterface l2 = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
+            if (l2 === l) {
+                break;
+            }
+            l = l2;
+            if (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self)) {
+                Logger::LoggerWrapper::setLoggerOf(client, l, self);
+            }
+        }
+    }
+
     #! Resolves a child provider, handling the reserved generic API call child name framework-side
     /** @ref GenericApiCallChildName "__call__" is reserved framework-wide, so it is always resolved here
         and never passed to @ref getChildProviderImpl(); providers that resolve children dynamically would

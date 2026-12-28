@@ -119,9 +119,15 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
     */
     setLogger(*LoggerInterface logger) {
-        # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
-        # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+        *PdfCoRestClient::PdfCoRestClientIo cur_v2 = rest_v2;
+        # the owner check, then the REST clients (read once here), which get the logger only if the caller may give it
+        # to them, and the logger of the provider, which its child providers get: all or nothing (qore#9623, qore#10282)
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_v2,));
+        if (*PdfCoRestClient::PdfCoRestClientIo after_v2 = rest_v2) {
+            if (after_v2 !== cur_v2) {
+                syncLazyClientLogger(after_v2);
+            }
+        }
     }
 
     #! Returns the supported reference data types for this provider
@@ -281,8 +287,10 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
             v2_url += (v1_url =~ /\/$/ ? "v2" : "/v2");
         }
         # the copy keeps the configuration of the v1 client, including the API key, and shares its connection manager
-        rest_v2 = cast<PdfCoRestClient::PdfCoRestClientIo>(rest.copyWithUrl(v2_url));
-        return rest_v2;
+        PdfCoRestClient::PdfCoRestClientIo v2 = cast<PdfCoRestClient::PdfCoRestClientIo>(rest.copyWithUrl(v2_url));
+        rest_v2 = v2;
+        syncLazyClientLogger(v2, rest, True);
+        return v2;
     }
 
     #! Makes a GET request to the PDF.co API

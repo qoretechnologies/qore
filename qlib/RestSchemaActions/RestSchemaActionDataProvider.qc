@@ -94,6 +94,19 @@ public class RestSchemaActionDataProvider inherits AbstractDataProvider {
         return router;
     }
 
+    #! Sets the logger of the data provider, its request provider, and its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, req_dp,));
+    }
+
     #! Returns the action ID
     string getName() {
         return op.getAction();
@@ -275,6 +288,9 @@ public class RestSchemaActionDataProvider inherits AbstractDataProvider {
 
         RestSchemaActionDataProvider lookup = new RestSchemaActionDataProvider(owner,
             owner.getOperationEx(hs.action), rest);
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(lookup, l, self);
+        }
         auto resp = lookup.doRequest((hs.options ?? {}) + {(hs.lookup_option ?? hs.key_option): key});
         foreach string field in (hs.host_field) {
             if (resp.typeCode() != NT_HASH) {
@@ -421,6 +437,9 @@ public class RestSchemaActionDataProvider inherits AbstractDataProvider {
         # from that schema's base path
         RestSchemaActionDataProvider lister = new RestSchemaActionDataProvider(owner,
             owner.getOperationEx(rd.action), rest, router);
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(lister, l, self);
+        }
         # a collection an API will not list whole is read once per partition; see
         # RestSchemaReferenceDataInfo::option_sets
         list<hash<auto>> variants = rd.option_sets ?* ({},);

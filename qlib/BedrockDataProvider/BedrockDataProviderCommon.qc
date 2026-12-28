@@ -598,8 +598,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
     #! Accepts a LoggerInterface object for logging (or clears it)
     /** @param logger logger to use, or @ref nothing to clear logging */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Makes a REST call against the Bedrock runtime with retry on transient errors
