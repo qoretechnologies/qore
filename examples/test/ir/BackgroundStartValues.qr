@@ -1,0 +1,1093 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of CheckedLocalStores.qtest: background expressions that use local variables which get their values in each
+# way whose value is not proven to have the declared type; one line per call: the case, the value, "=", and the type
+# that the new thread saw, "refused" if the call in the new thread was refused (its exception is written to stderr), or
+# the error raised in the starting thread
+
+%modern
+%no-child-restrictions
+
+# the calls of each case with values of the declared type before the others, so that they run as native code
+const Rounds = 20;
+
+hashdecl Record {
+    string a = "a";
+    int e = 5;
+}
+
+class Source {
+    public {
+        auto value;
+    }
+
+    constructor(auto v) { value = v; }
+    string string_value() { return "abc"; }
+    list<string> string_list() { return ("abc", "a longer text"); }
+    int int_value() { return 7; }
+    list<int> int_list() { return (7, 8); }
+    hash<Record> record_value() { return <Record>{"a": "abc"}; }
+    list<hash<Record>> record_list() { return (<Record>{"a": "abc"}, <Record>{"e": 9}); }
+}
+
+# the class of the object decides which method runs
+class Other inherits Source {
+    constructor(auto v) : Source(v) { }
+    auto string_value() { return value; }
+    auto string_list() { return (value,); }
+    auto int_value() { return value; }
+    auto int_list() { return (value,); }
+    auto record_value() { return value; }
+    auto record_list() { return (value,); }
+}
+
+# made in the new thread as the last argument: gives the result to the starting thread, also if the call is refused
+class Result {
+    private {
+        Queue q;
+        bool given = False;
+    }
+
+    constructor(Queue q) { self.q = q; }
+    destructor() {
+        if (!given) {
+            q.push("refused");
+        }
+    }
+    give(string v) {
+        given = True;
+        q.push(v);
+    }
+}
+
+# top-level variables, which every function can assign
+string top_string = "abc";
+int top_int = 7;
+hash<Record> top_record = <Record>{"a": "abc"};
+
+sub report(string v, Result r) { r.give(v); }
+sub take_info(hash<ExceptionInfo> v, Result r) { r.give(v.type() + " " + v.err); }
+
+string sub result(Queue q) { return q.get(30s); }
+
+string sub info_caught(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.value;
+    } catch (hash<ExceptionInfo> ex) {
+        background take_info(ex, new Result(q));
+    }
+    return result(q);
+}
+
+string sub info_caught_read(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.value;
+    } catch (hash<ExceptionInfo> ex) {
+        background report(ex.type() + " " + ex.err, new Result(q));
+    }
+    return result(q);
+}
+
+sub take_string(string v, Result r) { r.give(v.type()); }
+final class Taker_string { take(string v, Result r) { r.give(v.type()); } }
+
+string sub string_foreach(Source s) {
+    Queue q();
+    foreach string x in (s.string_list()) {
+        background take_string(x, new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub string_foreach_method(Source s) {
+    Queue q();
+    Taker_string o();
+    foreach string x in (s.string_list()) {
+        background o.take(x, new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub string_foreach_read(Source s) {
+    Queue q();
+    foreach string x in (s.string_list()) {
+        background report(x.type(), new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub string_caught(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.string_value();
+    } catch (hash<ExceptionInfo> ex) {
+        string x = ex.arg;
+        background take_string(x, new Result(q));
+    }
+    return result(q);
+}
+
+string sub string_caught_method(Source s) {
+    Queue q();
+    Taker_string o();
+    try {
+        throw "E", "e", s.string_value();
+    } catch (hash<ExceptionInfo> ex) {
+        string x = ex.arg;
+        background o.take(x, new Result(q));
+    }
+    return result(q);
+}
+
+string sub string_caught_read(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.string_value();
+    } catch (hash<ExceptionInfo> ex) {
+        string x = ex.arg;
+        background report(x.type(), new Result(q));
+    }
+    return result(q);
+}
+
+string sub string_captured(Source s) {
+    Queue q();
+    string x = "abc";
+    code c = sub () { x = s.string_value(); };
+    c();
+    background take_string(x, new Result(q));
+    return result(q);
+}
+
+string sub string_captured_method(Source s) {
+    Queue q();
+    Taker_string o();
+    string x = "abc";
+    code c = sub () { x = s.string_value(); };
+    c();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub string_captured_read(Source s) {
+    Queue q();
+    string x = "abc";
+    code c = sub () { x = s.string_value(); };
+    c();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub string_closure(Source s) {
+    Queue q();
+    code c = sub (string x) {
+        background take_string(x, new Result(q));
+    };
+    c(s.string_value());
+    return result(q);
+}
+
+string sub string_closure_method(Source s) {
+    Queue q();
+    Taker_string o();
+    code c = sub (string x) {
+        background o.take(x, new Result(q));
+    };
+    c(s.string_value());
+    return result(q);
+}
+
+string sub string_closure_read(Source s) {
+    Queue q();
+    code c = sub (string x) {
+        background report(x.type(), new Result(q));
+    };
+    c(s.string_value());
+    return result(q);
+}
+
+string sub string_reference(Source s) {
+    Queue q();
+    string x = "abc";
+    reference<string> r = \x;
+    r = s.string_value();
+    background take_string(x, new Result(q));
+    return result(q);
+}
+
+string sub string_reference_method(Source s) {
+    Queue q();
+    Taker_string o();
+    string x = "abc";
+    reference<string> r = \x;
+    r = s.string_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub string_reference_read(Source s) {
+    Queue q();
+    string x = "abc";
+    reference<string> r = \x;
+    r = s.string_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub string_dereferenced(Source s) {
+    Queue q();
+    string v = "abc";
+    reference<string> x = \v;
+    x = s.string_value();
+    background take_string(x, new Result(q));
+    return result(q);
+}
+
+string sub string_dereferenced_method(Source s) {
+    Queue q();
+    Taker_string o();
+    string v = "abc";
+    reference<string> x = \v;
+    x = s.string_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub string_dereferenced_read(Source s) {
+    Queue q();
+    string v = "abc";
+    reference<string> x = \v;
+    x = s.string_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub string_top(Source s) {
+    Queue q();
+    top_string = s.string_value();
+    background take_string(top_string, new Result(q));
+    return result(q);
+}
+
+string sub string_top_method(Source s) {
+    Queue q();
+    Taker_string o();
+    top_string = s.string_value();
+    background o.take(top_string, new Result(q));
+    return result(q);
+}
+
+string sub string_top_read(Source s) {
+    Queue q();
+    top_string = s.string_value();
+    background report(top_string.type(), new Result(q));
+    return result(q);
+}
+
+string sub string_handler(Source s) {
+    Queue q();
+    string x = "abc";
+    {
+        on_exit { x = s.string_value(); }
+    }
+    background take_string(x, new Result(q));
+    return result(q);
+}
+
+string sub string_handler_method(Source s) {
+    Queue q();
+    Taker_string o();
+    string x = "abc";
+    {
+        on_exit { x = s.string_value(); }
+    }
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub string_handler_read(Source s) {
+    Queue q();
+    string x = "abc";
+    {
+        on_exit { x = s.string_value(); }
+    }
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub string_removed(Source s) {
+    Queue q();
+    string x = "abc";
+    if (!exists s.value) {
+        remove x;
+    }
+    background take_string(x, new Result(q));
+    return result(q);
+}
+
+string sub string_removed_method(Source s) {
+    Queue q();
+    Taker_string o();
+    string x = "abc";
+    if (!exists s.value) {
+        remove x;
+    }
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub string_removed_read(Source s) {
+    Queue q();
+    string x = "abc";
+    if (!exists s.value) {
+        remove x;
+    }
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub string_top_removed(Source s) {
+    Queue q();
+    top_string = "abc";
+    if (!exists s.value) {
+        remove top_string;
+    }
+    background take_string(top_string, new Result(q));
+    return result(q);
+}
+
+string sub string_top_removed_method(Source s) {
+    Queue q();
+    Taker_string o();
+    top_string = "abc";
+    if (!exists s.value) {
+        remove top_string;
+    }
+    background o.take(top_string, new Result(q));
+    return result(q);
+}
+
+string sub string_top_removed_read(Source s) {
+    Queue q();
+    top_string = "abc";
+    if (!exists s.value) {
+        remove top_string;
+    }
+    background report(top_string.type(), new Result(q));
+    return result(q);
+}
+
+sub take_int(int v, Result r) { r.give(v.type()); }
+final class Taker_int { take(int v, Result r) { r.give(v.type()); } }
+
+string sub int_foreach(Source s) {
+    Queue q();
+    foreach int x in (s.int_list()) {
+        background take_int(x, new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub int_foreach_method(Source s) {
+    Queue q();
+    Taker_int o();
+    foreach int x in (s.int_list()) {
+        background o.take(x, new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub int_foreach_read(Source s) {
+    Queue q();
+    foreach int x in (s.int_list()) {
+        background report(x.type(), new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub int_caught(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.int_value();
+    } catch (hash<ExceptionInfo> ex) {
+        int x = ex.arg;
+        background take_int(x, new Result(q));
+    }
+    return result(q);
+}
+
+string sub int_caught_method(Source s) {
+    Queue q();
+    Taker_int o();
+    try {
+        throw "E", "e", s.int_value();
+    } catch (hash<ExceptionInfo> ex) {
+        int x = ex.arg;
+        background o.take(x, new Result(q));
+    }
+    return result(q);
+}
+
+string sub int_caught_read(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.int_value();
+    } catch (hash<ExceptionInfo> ex) {
+        int x = ex.arg;
+        background report(x.type(), new Result(q));
+    }
+    return result(q);
+}
+
+string sub int_captured(Source s) {
+    Queue q();
+    int x = 7;
+    code c = sub () { x = s.int_value(); };
+    c();
+    background take_int(x, new Result(q));
+    return result(q);
+}
+
+string sub int_captured_method(Source s) {
+    Queue q();
+    Taker_int o();
+    int x = 7;
+    code c = sub () { x = s.int_value(); };
+    c();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub int_captured_read(Source s) {
+    Queue q();
+    int x = 7;
+    code c = sub () { x = s.int_value(); };
+    c();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_closure(Source s) {
+    Queue q();
+    code c = sub (int x) {
+        background take_int(x, new Result(q));
+    };
+    c(s.int_value());
+    return result(q);
+}
+
+string sub int_closure_method(Source s) {
+    Queue q();
+    Taker_int o();
+    code c = sub (int x) {
+        background o.take(x, new Result(q));
+    };
+    c(s.int_value());
+    return result(q);
+}
+
+string sub int_closure_read(Source s) {
+    Queue q();
+    code c = sub (int x) {
+        background report(x.type(), new Result(q));
+    };
+    c(s.int_value());
+    return result(q);
+}
+
+string sub int_reference(Source s) {
+    Queue q();
+    int x = 7;
+    reference<int> r = \x;
+    r = s.int_value();
+    background take_int(x, new Result(q));
+    return result(q);
+}
+
+string sub int_reference_method(Source s) {
+    Queue q();
+    Taker_int o();
+    int x = 7;
+    reference<int> r = \x;
+    r = s.int_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub int_reference_read(Source s) {
+    Queue q();
+    int x = 7;
+    reference<int> r = \x;
+    r = s.int_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_dereferenced(Source s) {
+    Queue q();
+    int v = 7;
+    reference<int> x = \v;
+    x = s.int_value();
+    background take_int(x, new Result(q));
+    return result(q);
+}
+
+string sub int_dereferenced_method(Source s) {
+    Queue q();
+    Taker_int o();
+    int v = 7;
+    reference<int> x = \v;
+    x = s.int_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub int_dereferenced_read(Source s) {
+    Queue q();
+    int v = 7;
+    reference<int> x = \v;
+    x = s.int_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_top(Source s) {
+    Queue q();
+    top_int = s.int_value();
+    background take_int(top_int, new Result(q));
+    return result(q);
+}
+
+string sub int_top_method(Source s) {
+    Queue q();
+    Taker_int o();
+    top_int = s.int_value();
+    background o.take(top_int, new Result(q));
+    return result(q);
+}
+
+string sub int_top_read(Source s) {
+    Queue q();
+    top_int = s.int_value();
+    background report(top_int.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_handler(Source s) {
+    Queue q();
+    int x = 7;
+    {
+        on_exit { x = s.int_value(); }
+    }
+    background take_int(x, new Result(q));
+    return result(q);
+}
+
+string sub int_handler_method(Source s) {
+    Queue q();
+    Taker_int o();
+    int x = 7;
+    {
+        on_exit { x = s.int_value(); }
+    }
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub int_handler_read(Source s) {
+    Queue q();
+    int x = 7;
+    {
+        on_exit { x = s.int_value(); }
+    }
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_removed(Source s) {
+    Queue q();
+    int x = 7;
+    if (!exists s.value) {
+        remove x;
+    }
+    background take_int(x, new Result(q));
+    return result(q);
+}
+
+string sub int_removed_method(Source s) {
+    Queue q();
+    Taker_int o();
+    int x = 7;
+    if (!exists s.value) {
+        remove x;
+    }
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub int_removed_read(Source s) {
+    Queue q();
+    int x = 7;
+    if (!exists s.value) {
+        remove x;
+    }
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub int_top_removed(Source s) {
+    Queue q();
+    top_int = 7;
+    if (!exists s.value) {
+        remove top_int;
+    }
+    background take_int(top_int, new Result(q));
+    return result(q);
+}
+
+string sub int_top_removed_method(Source s) {
+    Queue q();
+    Taker_int o();
+    top_int = 7;
+    if (!exists s.value) {
+        remove top_int;
+    }
+    background o.take(top_int, new Result(q));
+    return result(q);
+}
+
+string sub int_top_removed_read(Source s) {
+    Queue q();
+    top_int = 7;
+    if (!exists s.value) {
+        remove top_int;
+    }
+    background report(top_int.type(), new Result(q));
+    return result(q);
+}
+
+sub take_record(hash<Record> v, Result r) { r.give(v.type()); }
+final class Taker_record { take(hash<Record> v, Result r) { r.give(v.type()); } }
+
+string sub record_foreach(Source s) {
+    Queue q();
+    foreach hash<Record> x in (s.record_list()) {
+        background take_record(x, new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub record_foreach_method(Source s) {
+    Queue q();
+    Taker_record o();
+    foreach hash<Record> x in (s.record_list()) {
+        background o.take(x, new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub record_foreach_read(Source s) {
+    Queue q();
+    foreach hash<Record> x in (s.record_list()) {
+        background report(x.type(), new Result(q));
+        break;
+    }
+    return result(q);
+}
+
+string sub record_caught(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.record_value();
+    } catch (hash<ExceptionInfo> ex) {
+        hash<Record> x = ex.arg;
+        background take_record(x, new Result(q));
+    }
+    return result(q);
+}
+
+string sub record_caught_method(Source s) {
+    Queue q();
+    Taker_record o();
+    try {
+        throw "E", "e", s.record_value();
+    } catch (hash<ExceptionInfo> ex) {
+        hash<Record> x = ex.arg;
+        background o.take(x, new Result(q));
+    }
+    return result(q);
+}
+
+string sub record_caught_read(Source s) {
+    Queue q();
+    try {
+        throw "E", "e", s.record_value();
+    } catch (hash<ExceptionInfo> ex) {
+        hash<Record> x = ex.arg;
+        background report(x.type(), new Result(q));
+    }
+    return result(q);
+}
+
+string sub record_captured(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    code c = sub () { x = s.record_value(); };
+    c();
+    background take_record(x, new Result(q));
+    return result(q);
+}
+
+string sub record_captured_method(Source s) {
+    Queue q();
+    Taker_record o();
+    hash<Record> x = <Record>{"a": "abc"};
+    code c = sub () { x = s.record_value(); };
+    c();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub record_captured_read(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    code c = sub () { x = s.record_value(); };
+    c();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub record_closure(Source s) {
+    Queue q();
+    code c = sub (hash<Record> x) {
+        background take_record(x, new Result(q));
+    };
+    c(s.record_value());
+    return result(q);
+}
+
+string sub record_closure_method(Source s) {
+    Queue q();
+    Taker_record o();
+    code c = sub (hash<Record> x) {
+        background o.take(x, new Result(q));
+    };
+    c(s.record_value());
+    return result(q);
+}
+
+string sub record_closure_read(Source s) {
+    Queue q();
+    code c = sub (hash<Record> x) {
+        background report(x.type(), new Result(q));
+    };
+    c(s.record_value());
+    return result(q);
+}
+
+string sub record_reference(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    reference<hash<Record>> r = \x;
+    r = s.record_value();
+    background take_record(x, new Result(q));
+    return result(q);
+}
+
+string sub record_reference_method(Source s) {
+    Queue q();
+    Taker_record o();
+    hash<Record> x = <Record>{"a": "abc"};
+    reference<hash<Record>> r = \x;
+    r = s.record_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub record_reference_read(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    reference<hash<Record>> r = \x;
+    r = s.record_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub record_dereferenced(Source s) {
+    Queue q();
+    hash<Record> v = <Record>{"a": "abc"};
+    reference<hash<Record>> x = \v;
+    x = s.record_value();
+    background take_record(x, new Result(q));
+    return result(q);
+}
+
+string sub record_dereferenced_method(Source s) {
+    Queue q();
+    Taker_record o();
+    hash<Record> v = <Record>{"a": "abc"};
+    reference<hash<Record>> x = \v;
+    x = s.record_value();
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub record_dereferenced_read(Source s) {
+    Queue q();
+    hash<Record> v = <Record>{"a": "abc"};
+    reference<hash<Record>> x = \v;
+    x = s.record_value();
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub record_top(Source s) {
+    Queue q();
+    top_record = s.record_value();
+    background take_record(top_record, new Result(q));
+    return result(q);
+}
+
+string sub record_top_method(Source s) {
+    Queue q();
+    Taker_record o();
+    top_record = s.record_value();
+    background o.take(top_record, new Result(q));
+    return result(q);
+}
+
+string sub record_top_read(Source s) {
+    Queue q();
+    top_record = s.record_value();
+    background report(top_record.type(), new Result(q));
+    return result(q);
+}
+
+string sub record_handler(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    {
+        on_exit { x = s.record_value(); }
+    }
+    background take_record(x, new Result(q));
+    return result(q);
+}
+
+string sub record_handler_method(Source s) {
+    Queue q();
+    Taker_record o();
+    hash<Record> x = <Record>{"a": "abc"};
+    {
+        on_exit { x = s.record_value(); }
+    }
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub record_handler_read(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    {
+        on_exit { x = s.record_value(); }
+    }
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub record_removed(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    if (!exists s.value) {
+        remove x;
+    }
+    background take_record(x, new Result(q));
+    return result(q);
+}
+
+string sub record_removed_method(Source s) {
+    Queue q();
+    Taker_record o();
+    hash<Record> x = <Record>{"a": "abc"};
+    if (!exists s.value) {
+        remove x;
+    }
+    background o.take(x, new Result(q));
+    return result(q);
+}
+
+string sub record_removed_read(Source s) {
+    Queue q();
+    hash<Record> x = <Record>{"a": "abc"};
+    if (!exists s.value) {
+        remove x;
+    }
+    background report(x.type(), new Result(q));
+    return result(q);
+}
+
+string sub record_top_removed(Source s) {
+    Queue q();
+    top_record = <Record>{"a": "abc"};
+    if (!exists s.value) {
+        remove top_record;
+    }
+    background take_record(top_record, new Result(q));
+    return result(q);
+}
+
+string sub record_top_removed_method(Source s) {
+    Queue q();
+    Taker_record o();
+    top_record = <Record>{"a": "abc"};
+    if (!exists s.value) {
+        remove top_record;
+    }
+    background o.take(top_record, new Result(q));
+    return result(q);
+}
+
+string sub record_top_removed_read(Source s) {
+    Queue q();
+    top_record = <Record>{"a": "abc"};
+    if (!exists s.value) {
+        remove top_record;
+    }
+    background report(top_record.type(), new Result(q));
+    return result(q);
+}
+
+sub run(string name, code c) {
+    # the class with the declared types, then the other class with the same type and with other values
+    hash<string, auto> declared = {
+        "info": 1, "string": "abc", "int": 7, "record": <Record>{"a": "abc"},
+    };
+    hash<string, auto> values = {
+        "same": declared{name.split("_")[0]},
+        "string": "a longer text of another type",
+        "integer": 1152921504606846976,
+        "float": 1.5,
+        "date": 2026-01-01,
+        "hash": {"a": 1},
+        "nothing": NOTHING,
+    };
+    Source s(1);
+    string r;
+    for (int i = 0; i < Rounds; ++i) {
+        r = c(s);
+    }
+    printf("%s declared=%s\n", name, r);
+    foreach hash<auto> v in (values.pairIterator()) {
+        Other o(v.value);
+        try {
+            r = c(o);
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        printf("%s %s=%s\n", name, v.key, r);
+    }
+}
+
+run("info_caught", \info_caught());
+run("info_caught_read", \info_caught_read());
+run("string_foreach", \string_foreach());
+run("string_foreach_method", \string_foreach_method());
+run("string_foreach_read", \string_foreach_read());
+run("string_caught", \string_caught());
+run("string_caught_method", \string_caught_method());
+run("string_caught_read", \string_caught_read());
+run("string_captured", \string_captured());
+run("string_captured_method", \string_captured_method());
+run("string_captured_read", \string_captured_read());
+run("string_closure", \string_closure());
+run("string_closure_method", \string_closure_method());
+run("string_closure_read", \string_closure_read());
+run("string_reference", \string_reference());
+run("string_reference_method", \string_reference_method());
+run("string_reference_read", \string_reference_read());
+run("string_dereferenced", \string_dereferenced());
+run("string_dereferenced_method", \string_dereferenced_method());
+run("string_dereferenced_read", \string_dereferenced_read());
+run("string_top", \string_top());
+run("string_top_method", \string_top_method());
+run("string_top_read", \string_top_read());
+run("string_handler", \string_handler());
+run("string_handler_method", \string_handler_method());
+run("string_handler_read", \string_handler_read());
+run("string_removed", \string_removed());
+run("string_removed_method", \string_removed_method());
+run("string_removed_read", \string_removed_read());
+run("string_top_removed", \string_top_removed());
+run("string_top_removed_method", \string_top_removed_method());
+run("string_top_removed_read", \string_top_removed_read());
+run("int_foreach", \int_foreach());
+run("int_foreach_method", \int_foreach_method());
+run("int_foreach_read", \int_foreach_read());
+run("int_caught", \int_caught());
+run("int_caught_method", \int_caught_method());
+run("int_caught_read", \int_caught_read());
+run("int_captured", \int_captured());
+run("int_captured_method", \int_captured_method());
+run("int_captured_read", \int_captured_read());
+run("int_closure", \int_closure());
+run("int_closure_method", \int_closure_method());
+run("int_closure_read", \int_closure_read());
+run("int_reference", \int_reference());
+run("int_reference_method", \int_reference_method());
+run("int_reference_read", \int_reference_read());
+run("int_dereferenced", \int_dereferenced());
+run("int_dereferenced_method", \int_dereferenced_method());
+run("int_dereferenced_read", \int_dereferenced_read());
+run("int_top", \int_top());
+run("int_top_method", \int_top_method());
+run("int_top_read", \int_top_read());
+run("int_handler", \int_handler());
+run("int_handler_method", \int_handler_method());
+run("int_handler_read", \int_handler_read());
+run("int_removed", \int_removed());
+run("int_removed_method", \int_removed_method());
+run("int_removed_read", \int_removed_read());
+run("int_top_removed", \int_top_removed());
+run("int_top_removed_method", \int_top_removed_method());
+run("int_top_removed_read", \int_top_removed_read());
+run("record_foreach", \record_foreach());
+run("record_foreach_method", \record_foreach_method());
+run("record_foreach_read", \record_foreach_read());
+run("record_caught", \record_caught());
+run("record_caught_method", \record_caught_method());
+run("record_caught_read", \record_caught_read());
+run("record_captured", \record_captured());
+run("record_captured_method", \record_captured_method());
+run("record_captured_read", \record_captured_read());
+run("record_closure", \record_closure());
+run("record_closure_method", \record_closure_method());
+run("record_closure_read", \record_closure_read());
+run("record_reference", \record_reference());
+run("record_reference_method", \record_reference_method());
+run("record_reference_read", \record_reference_read());
+run("record_dereferenced", \record_dereferenced());
+run("record_dereferenced_method", \record_dereferenced_method());
+run("record_dereferenced_read", \record_dereferenced_read());
+run("record_top", \record_top());
+run("record_top_method", \record_top_method());
+run("record_top_read", \record_top_read());
+run("record_handler", \record_handler());
+run("record_handler_method", \record_handler_method());
+run("record_handler_read", \record_handler_read());
+run("record_removed", \record_removed());
+run("record_removed_method", \record_removed_method());
+run("record_removed_read", \record_removed_read());
+run("record_top_removed", \record_top_removed());
+run("record_top_removed_method", \record_top_removed_method());
+run("record_top_removed_read", \record_top_removed_read());

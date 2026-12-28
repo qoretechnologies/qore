@@ -118,6 +118,16 @@ auto sub f_adjacent_three() { try { return (map (new E("a3" + $1), 1).size() + (
 auto sub p_f_adjacent_three() { return (map (new E("a3" + $1), 1).size() + (y, 3).size() + (y, 4).size(), (1, 2)); }
 auto sub f_fold_adjacent() { try { return (foldl $1 + (new E("fa" + $2), 1).size() + (y, 2).size(), (1, 2, 3)); } catch (hash<ExceptionInfo> ex) { return errs(ex); } }
 auto sub p_f_fold_adjacent() { return (foldl $1 + (new E("fa" + $2), 1).size() + (y, 2).size(), (1, 2, 3)); }
+# a fold over a list of no declared element type, whose expression's list of scalars is replaced by its size
+auto sub f_fold_adjacent_auto() { list<auto> l = (1, 2, 3); try { return (foldl $1 + (new E("fu" + $2), 1).size() + (y, 2).size(), l); } catch (hash<ExceptionInfo> ex) { return errs(ex); } }
+auto sub p_f_fold_adjacent_auto() { list<auto> l = (1, 2, 3); return (foldl $1 + (new E("fu" + $2), 1).size() + (y, 2).size(), l); }
+# the same with a call of a function that reads the size of a list literal or a key of a hash literal, and a fold over
+# a fused map whose element's list is replaced by its size
+int sub fold_list_size(list<int> l) { return l.size(); }
+int sub fold_hash_key(hash<string, int> h) { return h.a; }
+auto sub p_f_fold_size_call() { list<auto> l = (1, 2, 3); return (foldl $1 + (new E("fs" + $2), 1).size() + fold_list_size((1, 2)), l); }
+auto sub p_f_fold_key_call() { list<auto> l = (1, 2, 3); return (foldl $1 + (new E("fk" + $2), 1).size() + fold_hash_key({"a": 2}), l); }
+auto sub p_f_fold_fused_size() { list<auto> l = (1, 2, 3); return (foldl $1 + $2.size(), (map ($1, 2), l)); }
 auto sub f_map_over_select() { try { return (map (new E("mo" + $1), 1).size(), (select (1, 2, 3), $1 < 3)); } catch (hash<ExceptionInfo> ex) { return errs(ex); } }
 auto sub p_f_map_over_select() { return (map (new E("mo" + $1), 1).size(), (select (1, 2, 3), $1 < 3)); }
 auto sub f_hash_3_keys() { try { return (map {"e": new E("h3" + $1), "p": new P3("p" + $1), "v": $1}.v, (1, 2, 3)); } catch (hash<ExceptionInfo> ex) { return errs(ex); } }
@@ -177,6 +187,11 @@ for (int i = 0; i < 2; ++i) {
     try { p_f_adjacent_three(); printf("leaves adjacent-three: none\n"); } catch (hash<ExceptionInfo> ex) { printf("leaves adjacent-three: %s\n", errs(ex)); }
     printf("function fold-adjacent: %y\n", f_fold_adjacent());
     try { p_f_fold_adjacent(); printf("leaves fold-adjacent: none\n"); } catch (hash<ExceptionInfo> ex) { printf("leaves fold-adjacent: %s\n", errs(ex)); }
+    printf("function fold-adjacent-auto: %y\n", f_fold_adjacent_auto());
+    try { p_f_fold_adjacent_auto(); printf("leaves fold-adjacent-auto: none\n"); } catch (hash<ExceptionInfo> ex) { printf("leaves fold-adjacent-auto: %s\n", errs(ex)); }
+    try { p_f_fold_size_call(); printf("leaves fold-size-call: none\n"); } catch (hash<ExceptionInfo> ex) { printf("leaves fold-size-call: %s\n", errs(ex)); }
+    try { p_f_fold_key_call(); printf("leaves fold-key-call: none\n"); } catch (hash<ExceptionInfo> ex) { printf("leaves fold-key-call: %s\n", errs(ex)); }
+    printf("fold-fused-size: %y\n", p_f_fold_fused_size());
     printf("function map-over-select: %y\n", f_map_over_select());
     try { p_f_map_over_select(); printf("leaves map-over-select: none\n"); } catch (hash<ExceptionInfo> ex) { printf("leaves map-over-select: %s\n", errs(ex)); }
     printf("function hash-3-keys: %y\n", f_hash_3_keys());

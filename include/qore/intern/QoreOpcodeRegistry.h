@@ -284,7 +284,7 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::MapOffsetFloat, "MapOffsetFloat"                , false, false, false,  2, "MapOffsetFloat", false, true , "ParseNode", true , false, false, false, false }, // 212
     { QoreIROpcode::MapSquareInt, "MapSquareInt"                  , false, false, false,  2, "MapSquareInt", false, true , "ParseNode", true , false, false, false, false }, // 213
     { QoreIROpcode::MapSquareFloat, "MapSquareFloat"                , false, false, false,  2, "MapSquareFloat", false, true , "ParseNode", true , false, false, false, false }, // 214
-    { QoreIROpcode::MapHashKeyValue, "MapHashKeyValue"               , false, false, false,  1, "MapHashKeyValue", false, true , "ParseNode", true , false, false, false, false }, // 215
+    { QoreIROpcode::MapHashKeyValue, "MapHashKeyValue"               , false, false, false, OPCODE_MIN_OPERANDS(1), "MapHashKeyValue", false, true , "ParseNode", true , false, false, false, false }, // 215
     { QoreIROpcode::MapHashKeyInt, "MapHashKeyInt"                 , false, false, false,  1, "MapHashKeyInt", false, true , "ParseNode", true , false, false, false, false }, // 216
     { QoreIROpcode::MapHashKeyOffsetInt, "MapHashKeyOffsetInt"           , false, false, false,  2, "MapHashKeyOffsetInt", false, true , "ParseNode", true , false, false, false, false }, // 217
     { QoreIROpcode::MapHashKeyScaleInt, "MapHashKeyScaleInt"            , false, false, false,  2, "MapHashKeyScaleInt", false, true , "ParseNode", true , false, false, false, false }, // 218

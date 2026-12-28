@@ -1,0 +1,504 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a fixture of RefusedValueExit.qtest: an operator refuses a value of another type than the declared one in a loop with
+# on_exit and on_error handlers, and int, float and bool variables are read in the handlers and after the exception;
+# one line per case: the case, the values, "=", and what the code logged
+
+%modern
+
+class Declared {
+    int asInt(auto v) { return v; }
+    list<hash<string, string>> rows() { return ({"k": "1"}, {"k": "2"}, {"k": "3"}); }
+    Source source() { return new Source(("1", "2", "3")); }
+}
+
+# the last of the three values has another type than the declared one
+class Given inherits Declared {
+    auto asInt(auto v) { return v == 3 ? "abc" : v; }
+    auto rows() { return ({"k": "1"}, {"k": "2"}, {"k": 3}); }
+    Source source() { return new GivenSource(("1", "2", 3)); }
+}
+
+class Source inherits AbstractIterator<string> {
+    private {
+        list<auto> values;
+        int index = -1;
+    }
+
+    constructor(list<auto> values) { self.values = values; }
+    bool next() { return ++index < values.size(); }
+    bool valid() { return index >= 0 && index < values.size(); }
+    string getValue() { return values[index]; }
+}
+
+class GivenSource inherits Source {
+    constructor(list<auto> values) : Source(values) { }
+    auto getValue() { return values[index]; }
+}
+
+class Log {
+    public { string text; }
+    add(string s) { text += s + " "; }
+}
+
+sub map_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            list<int> l = map d.asInt($1), (1, 2, 3);
+            log.add(sprintf("size %d", l.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub map_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        list<int> l = map d.asInt($1), (1, 2, 3);
+        f += g + l.size();
+        log.add(sprintf("size %d %d %y", l.size(), m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub map_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            map_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub map_condition_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            list<int> l = map d.asInt($1), (1, 2, 3), $1 > 0;
+            log.add(sprintf("size %d", l.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub map_condition_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        list<int> l = map d.asInt($1), (1, 2, 3), $1 > 0;
+        f += g + l.size();
+        log.add(sprintf("size %d %d %y", l.size(), m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub map_condition_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            map_condition_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub map_key_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            list<string> l = map $1.k, d.rows();
+            log.add(sprintf("size %d", l.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub map_key_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        list<string> l = map $1.k, d.rows();
+        f += g + l.size();
+        log.add(sprintf("size %d %d %y", l.size(), m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub map_key_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            map_key_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub select_iterator_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            list<string> l = select d.source(), $1.typeCode() >= 0;
+            log.add(sprintf("size %d", l.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub select_iterator_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        list<string> l = select d.source(), $1.typeCode() >= 0;
+        f += g + l.size();
+        log.add(sprintf("size %d %d %y", l.size(), m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub select_iterator_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            select_iterator_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub take_iterator_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            list<string> l = take 3, d.source();
+            log.add(sprintf("size %d", l.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub take_iterator_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        list<string> l = take 3, d.source();
+        f += g + l.size();
+        log.add(sprintf("size %d %d %y", l.size(), m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub take_iterator_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            take_iterator_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub take_map_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            list<int> l = take 3, (map d.asInt($1), (1, 2, 3));
+            log.add(sprintf("size %d", l.size()));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub take_map_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        list<int> l = take 3, (map d.asInt($1), (1, 2, 3));
+        f += g + l.size();
+        log.add(sprintf("size %d %d %y", l.size(), m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub take_map_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            take_map_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub foreach_literal_caught(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        try {
+            on_exit log.add(sprintf("exit %d %y", m, g));
+            on_error log.add(sprintf("error %d %y", m + n, b));
+            n += m;
+            int l = 0;
+            foreach int x in ((7, d.asInt(3))) {
+                l += x;
+            }
+            log.add(sprintf("size %d", l));
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d %y", ex.err, m, g));
+        }
+        f += g + m;
+        b = m > 6;
+        log.add(sprintf("%d %d %y %y %y;", n, m, f, g, b));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub foreach_literal_raised(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    bool b = False;
+    foreach Declared d in (rounds) {
+        int m = n * 2 + $#;
+        float g = f * 2.0;
+        on_exit log.add(sprintf("exit %d %d %y %y;", n, m, g, b));
+        on_error log.add(sprintf("error %d %y", m + n, f));
+        n += m;
+        b = m > 1;
+        int l = 0;
+        foreach int x in ((7, d.asInt(3))) {
+            l += x;
+        }
+        f += g + l;
+        log.add(sprintf("size %d %d %y", l, m, f));
+    }
+    log.add(sprintf("end %d %y %y", n, f, b));
+}
+
+sub foreach_literal_caller(list<Declared> rounds, Log log) {
+    int n = 1;
+    float f = 0.5;
+    for (int i = 0; i < 2; ++i) {
+        int m = n * 3 + i;
+        bool b = m > 3;
+        try {
+            on_exit log.add(sprintf("caller exit %d %y", m, b));
+            n += m;
+            foreach_literal_raised(rounds, log);
+        } catch (hash<ExceptionInfo> ex) {
+            log.add(sprintf("%s %d", ex.err, m));
+        }
+        f += m;
+        log.add(sprintf("caller %d %d %y %y;", n, m, f, b));
+    }
+    log.add(sprintf("caller end %d %y", n, f));
+}
+
+sub run(string name, code c) {
+    Declared right();
+    Given other();
+    hash<string, list<Declared>> cases = {
+        "right": (right, right, right),
+        "first": (other, right, right),
+        "second": (right, other, right),
+        "every": (other, other, other),
+    };
+    foreach hash<auto> h in (cases.pairIterator()) {
+        # the values of the declared type first, and each case more than once
+        for (int i = 1; i <= 2; ++i) {
+            Log log();
+            c(h.value, log);
+            printf("%s %s %d=%s\n", name, h.key, i, log.text);
+        }
+    }
+}
+
+run("map_caught", \map_caught());
+run("map_caller", \map_caller());
+run("map_condition_caught", \map_condition_caught());
+run("map_condition_caller", \map_condition_caller());
+run("map_key_caught", \map_key_caught());
+run("map_key_caller", \map_key_caller());
+run("select_iterator_caught", \select_iterator_caught());
+run("select_iterator_caller", \select_iterator_caller());
+run("take_iterator_caught", \take_iterator_caught());
+run("take_iterator_caller", \take_iterator_caller());
+run("take_map_caught", \take_map_caught());
+run("take_map_caller", \take_map_caller());
+run("foreach_literal_caught", \foreach_literal_caught());
+run("foreach_literal_caller", \foreach_literal_caller());

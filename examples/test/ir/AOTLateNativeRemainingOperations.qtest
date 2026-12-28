@@ -404,12 +404,13 @@ hash<string, int> specialization_counts = (
     "unaryResults": 4,
     "compoundResults": 8,
     "dynamicCompoundResults": 1,
-    "cmpKernel": 3,
-    "divModKernel": 3,
+    # the type of the result of float() is not proven, so the calls with such an argument bind it
+    "cmpKernel": 1,
+    "divModKernel": 2,
     "bitwiseKernel": 3,
     "shiftKernel": 2,
-    "unaryKernel": 4,
-    "compoundKernel": 8,
+    "unaryKernel": 2,
+    "compoundKernel": 4,
     "dynamicDivModKernel": 2,
     "dynamicShiftKernel": 2,
 );
