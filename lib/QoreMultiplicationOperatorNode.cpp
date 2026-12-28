@@ -210,6 +210,7 @@ int QoreMultiplicationOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
         }
     }
 
+    may_give_nothing = qore_arith_may_give_nothing(left, leftTypeInfo, right, rightTypeInfo);
     parse_context.typeInfo = returnTypeInfo;
     set_binary_analysis_mul(parse_context, left_analysis, right_analysis);
     return err;

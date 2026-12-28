@@ -10547,9 +10547,11 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     if (param_scope) {
         param_scope->cleanup();
     }
-    if (!ok && !(xsink && *xsink)) {
-        ir_return_value.discard(xsink);
-        return false;
+    // execute() fails only with an exception raised in the sink given to it (see qore_ir_inline_call_silent_fail());
+    // the body has run, and is not run again by the generic call path
+    assert(ok || (xsink && *xsink));
+    if (!ok && !(xsink && *xsink)) [[unlikely]] {
+        qore_ir_inline_call_silent_fail("<closure>", xsink);
     }
     // the references that the caller gave to the call are released in the callee's frame
     if constexpr (GIVEN) {
@@ -12806,9 +12808,14 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
     int outer_flow = qore_ir_take_handler_flow();
     // without a debugger, the handler has the current Program, from which its calls are made, but no block, so that it
     // makes no debugger events (qore#9827)
-    QoreIRInterpreter::execute(*handler.handler_ir, rv, obe_xsink, nullptr, nullptr, nullptr,
-                               &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements,
-                               dbg_pgm ? dbg_pgm : getProgram(), nullptr, parent_slot_cache, true);
+    bool ok = QoreIRInterpreter::execute(*handler.handler_ir, rv, obe_xsink, nullptr, nullptr, nullptr,
+                                         &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements,
+                                         dbg_pgm ? dbg_pgm : getProgram(), nullptr, parent_slot_cache, true);
+    // the handler fails only with an exception raised in the sink given to it, as the body of a call does
+    assert(ok || (obe_xsink && *obe_xsink));
+    if (!ok && !(obe_xsink && *obe_xsink)) [[unlikely]] {
+        qore_ir_inline_call_silent_fail("<on_exit, on_error or on_success code>", obe_xsink);
+    }
     int flow = qore_ir_take_handler_flow();
     // the request of the handler that ran this one goes on, unless a value that this run handed over to the same
     // function replaced it (see qore_ir_handler_return(), qore#7625)

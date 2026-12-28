@@ -79,10 +79,16 @@ public:
         check_date_timeout_variant = date_timeout;
     }
 
+    //! Returns true if both operands can have no value, and the type of one of them does not show it
+    DLLLOCAL virtual bool mayGiveNothing() const override {
+        return may_give_nothing;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
         QorePlusOperatorNode* rv = copyBackgroundExplicit<QorePlusOperatorNode>(xsink);
         if (rv) {
             rv->returnTypeInfo = returnTypeInfo;
+            rv->may_give_nothing = may_give_nothing;
             rv->check_timeout_date_variant = check_timeout_date_variant;
             rv->check_date_timeout_variant = check_date_timeout_variant;
         }
@@ -93,6 +99,8 @@ protected:
     const QoreTypeInfo* returnTypeInfo;
     bool check_timeout_date_variant = false;
     bool check_date_timeout_variant = false;
+    //! see mayGiveNothing()
+    bool may_give_nothing = false;
 
     DLLLOCAL static QoreString& plus_str;
 

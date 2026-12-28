@@ -345,6 +345,7 @@ int QoreMinusOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
         }
     }
 
+    may_give_nothing = qore_arith_may_give_nothing(left, leftTypeInfo, right, rightTypeInfo);
     parse_context.typeInfo = returnTypeInfo;
     set_binary_analysis_minus(parse_context, left_analysis, right_analysis);
     return err;

@@ -461,6 +461,201 @@ string sub overload_plain(int i) {
     return variant_of({"a": i});
 }
 
+# operators with a fold as operand: ?: gives the value of a fold, and +, - and * give no value for two operands without
+# a value; the type found by the parser for the operand does not show that it can have none
+
+auto sub operand_hash_cond_right(list<int> l, int v, *int q, bool ok) {
+    return {"a": ok ? v : (foldl $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_cond_right(list<int> l, int v, *int q, bool ok) {
+    return (ok ? v : (foldl $1 + $2, l), 3);
+}
+
+auto sub operand_hash_cond_left(list<int> l, int v, *int q, bool ok) {
+    return {"a": !ok ? (foldl $1 + $2, l) : 7, "b": 3};
+}
+
+auto sub operand_list_cond_left(list<int> l, int v, *int q, bool ok) {
+    return (!ok ? (foldl $1 + $2, l) : 7, 3);
+}
+
+auto sub operand_hash_cond_foldr(list<int> l, int v, *int q, bool ok) {
+    return {"a": ok ? 7 : (foldr $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_cond_foldr(list<int> l, int v, *int q, bool ok) {
+    return (ok ? 7 : (foldr $1 + $2, l), 3);
+}
+
+auto sub operand_hash_cond_both(list<int> l, int v, *int q, bool ok) {
+    return {"a": ok ? (foldl $1 + $2, l) : (foldr $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_cond_both(list<int> l, int v, *int q, bool ok) {
+    return (ok ? (foldl $1 + $2, l) : (foldr $1 + $2, l), 3);
+}
+
+auto sub operand_hash_cond_nested(list<int> l, int v, *int q, bool ok) {
+    return {"a": ok ? 1 : (v ? (foldl $1 + $2, l) : 2), "b": 3};
+}
+
+auto sub operand_list_cond_nested(list<int> l, int v, *int q, bool ok) {
+    return (ok ? 1 : (v ? (foldl $1 + $2, l) : 2), 3);
+}
+
+auto sub operand_hash_sum(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + (foldr $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_sum(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + (foldr $1 + $2, l), 3);
+}
+
+auto sub operand_hash_sum_three(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + (foldl $1 + $2, l) + (foldr $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_sum_three(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + (foldl $1 + $2, l) + (foldr $1 + $2, l), 3);
+}
+
+auto sub operand_hash_difference(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) - (foldl $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_difference(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) - (foldl $1 + $2, l), 3);
+}
+
+auto sub operand_hash_product(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) * (foldl $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_product(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) * (foldl $1 + $2, l), 3);
+}
+
+auto sub operand_hash_sum_cond(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + (ok ? 1 : (foldl $1 + $2, l)), "b": 3};
+}
+
+auto sub operand_list_sum_cond(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + (ok ? 1 : (foldl $1 + $2, l)), 3);
+}
+
+auto sub operand_hash_cond_sum(list<int> l, int v, *int q, bool ok) {
+    return {"a": ok ? 1 : ((foldl $1 + $2, l) + (foldl $1 + $2, l)), "b": 3};
+}
+
+auto sub operand_list_cond_sum(list<int> l, int v, *int q, bool ok) {
+    return (ok ? 1 : ((foldl $1 + $2, l) + (foldl $1 + $2, l)), 3);
+}
+
+auto sub operand_hash_sum_optional(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + q, "b": 3};
+}
+
+auto sub operand_list_sum_optional(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + q, 3);
+}
+
+auto sub operand_hash_optional_sum(list<int> l, int v, *int q, bool ok) {
+    return {"a": q + (foldl $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_optional_sum(list<int> l, int v, *int q, bool ok) {
+    return (q + (foldl $1 + $2, l), 3);
+}
+
+auto sub operand_hash_difference_optional(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) - q, "b": 3};
+}
+
+auto sub operand_list_difference_optional(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) - q, 3);
+}
+
+auto sub operand_hash_product_optional(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) * q, "b": 3};
+}
+
+auto sub operand_list_product_optional(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) * q, 3);
+}
+
+auto sub operand_hash_sum_select(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + (select v, ok), "b": 3};
+}
+
+auto sub operand_list_sum_select(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + (select v, ok), 3);
+}
+
+auto sub operand_hash_select_sum(list<int> l, int v, *int q, bool ok) {
+    return {"a": (select v, ok) + (foldl $1 + $2, l), "b": 3};
+}
+
+auto sub operand_list_select_sum(list<int> l, int v, *int q, bool ok) {
+    return ((select v, ok) + (foldl $1 + $2, l), 3);
+}
+
+auto sub operand_hash_sum_one(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + 1, "b": 3};
+}
+
+auto sub operand_list_sum_one(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + 1, 3);
+}
+
+auto sub operand_hash_sum_variable(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) + v, "b": 3};
+}
+
+auto sub operand_list_sum_variable(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) + v, 3);
+}
+
+auto sub operand_hash_quotient(list<int> l, int v, *int q, bool ok) {
+    return {"a": (foldl $1 + $2, l) / 2, "b": 3};
+}
+
+auto sub operand_list_quotient(list<int> l, int v, *int q, bool ok) {
+    return ((foldl $1 + $2, l) / 2, 3);
+}
+
+auto sub operand_hash_cond_variable(list<int> l, int v, *int q, bool ok) {
+    return {"a": ok ? v : 7, "b": 3};
+}
+
+auto sub operand_list_cond_variable(list<int> l, int v, *int q, bool ok) {
+    return (ok ? v : 7, 3);
+}
+
+auto sub operand_hash_sum_variables(list<int> l, int v, *int q, bool ok) {
+    return {"a": v + v, "b": 3};
+}
+
+auto sub operand_list_sum_variables(list<int> l, int v, *int q, bool ok) {
+    return (v + v, 3);
+}
+
+auto sub operand_float_cond(list<float> l, bool ok) {
+    return {"a": ok ? 2.5 : (foldl $1 + $2, l), "b": 2.5};
+}
+
+auto sub operand_float_sum(list<float> l, bool ok) {
+    return {"a": (foldl $1 + $2, l) + (foldr $1 + $2, l), "b": 2.5};
+}
+
+string sub overload_cond(list<int> l, bool ok) {
+    return variant_of({"a": ok ? 7 : (foldl $1 + $2, l)});
+}
+
+string sub overload_sum(list<int> l, bool ok) {
+    return variant_of({"a": (foldl $1 + $2, l) + (foldl $1 + $2, l)});
+}
+
 int sub int_only(hash<string, int> h) {
     return h.a;
 }
@@ -648,6 +843,24 @@ foreach string name in ("overload_foldl", "overload_foldr") {
     foreach list<int> l in ((cast<list<int>>(()), (1, 2))) {
         show(name, call_function(name, l));
     }
+}
+foreach string name in (
+        "cond_right", "cond_left", "cond_foldr", "cond_both", "cond_nested", "sum", "sum_three", "difference",
+        "product", "sum_cond", "cond_sum", "sum_optional", "optional_sum", "difference_optional",
+        "product_optional", "sum_select", "select_sum", "sum_one", "sum_variable", "quotient", "cond_variable",
+        "sum_variables") {
+    foreach string kind in ("operand_hash_", "operand_list_") {
+        show(kind + name, call_function(kind + name, cast<list<int>>(()), 3, NOTHING, False));
+        show(kind + name, call_function(kind + name, (1, 2), 3, 4, True));
+    }
+}
+foreach string name in ("operand_float_cond", "operand_float_sum") {
+    show(name, call_function(name, cast<list<float>>(()), False));
+    show(name, call_function(name, (1.0, 2.5), True));
+}
+foreach string name in ("overload_cond", "overload_sum") {
+    show(name, call_function(name, cast<list<int>>(()), False));
+    show(name, call_function(name, (1, 2), True));
 }
 show("overload_plain", overload_plain(3));
 show("overload_int_only", overload_int_only((1, 2)));

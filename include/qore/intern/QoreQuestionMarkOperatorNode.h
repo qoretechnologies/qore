@@ -49,6 +49,8 @@ protected:
     static QoreString& question_mark_str;
 
     const QoreTypeInfo* typeInfo = nullptr;
+    //! see mayGiveNothing()
+    bool may_give_nothing = false;
 
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
 
@@ -87,6 +89,11 @@ public:
         return question_mark_str.getBuffer();
     }
 
+    //! Returns true if the operand of a branch can have no value although its type does not show it
+    DLLLOCAL virtual bool mayGiveNothing() const override {
+        return may_give_nothing;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
         ValueHolder n_e0(copy_value_and_resolve_lvar_refs(e[0], xsink), xsink);
         if (*xsink)
@@ -97,8 +104,10 @@ public:
         ValueHolder n_e2(copy_value_and_resolve_lvar_refs(e[2], xsink), xsink);
         if (*xsink)
             return nullptr;
-        return create(getSemanticPolicy(), get_runtime_location(), n_e0.release(), n_e1.release(),
-            n_e2.release());
+        QoreQuestionMarkOperatorNode* rv = create(getSemanticPolicy(), get_runtime_location(), n_e0.release(),
+            n_e1.release(), n_e2.release());
+        rv->may_give_nothing = may_give_nothing;
+        return rv;
     }
 
     DLLLOCAL virtual bool hasEffectAsRoot() const {

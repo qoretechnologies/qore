@@ -37,6 +37,8 @@
 class QoreMultiplicationOperatorNode : public QoreBinaryOperatorNode<> {
 protected:
     const QoreTypeInfo* returnTypeInfo;
+    //! see mayGiveNothing()
+    bool may_give_nothing = false;
 
     DLLLOCAL static QoreString& multiplication_str;
 
@@ -68,8 +70,17 @@ public:
         return returnTypeInfo;
     }
 
+    //! Returns true if both operands can have no value, and the type of one of them does not show it
+    DLLLOCAL virtual bool mayGiveNothing() const override {
+        return may_give_nothing;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
-        return copyBackgroundExplicit<QoreMultiplicationOperatorNode>(xsink);
+        QoreMultiplicationOperatorNode* rv = copyBackgroundExplicit<QoreMultiplicationOperatorNode>(xsink);
+        if (rv) {
+            rv->may_give_nothing = may_give_nothing;
+        }
+        return rv;
     }
 };
 

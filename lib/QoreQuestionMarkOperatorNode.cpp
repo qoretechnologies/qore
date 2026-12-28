@@ -178,6 +178,7 @@ int QoreQuestionMarkOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext
         common_left = QoreTypeInfo::getRuntimeValueType(common_left);
         common_right = QoreTypeInfo::getRuntimeValueType(common_right);
     }
+    may_give_nothing = qore_operator_may_give_nothing(e[1]) || qore_operator_may_give_nothing(e[2]);
     parse_context.typeInfo = QoreTypeInfo::isOutputIdentical(common_left, common_right) ? common_left : nullptr;
     set_ternary_analysis(parse_context, left_analysis, right_analysis);
     return err;
