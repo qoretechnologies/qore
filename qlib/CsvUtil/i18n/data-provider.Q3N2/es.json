@@ -448,8 +448,8 @@
           "message": "Verifica los datos de entrada para garantizar que tengan la estructura esperada"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "si es `true` (predeterminado `false`), si una línea se procesa con un recuento de columnas o campos diferente al de otras líneas, se genera una excepción `CSVFILEITERATOR-DATA-ERROR`\n\nTenga en cuenta que habilitar esta opción afectará al rendimiento"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "si es `true` (predeterminado `false`), si una línea se procesa con un recuento de columnas o campos diferente al de otras líneas, se genera una excepción `ABSTRACTCSVITERATOR-ERROR`\n\nTenga en cuenta que habilitar esta opción afectará al rendimiento"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "Verifica los datos de entrada para garantizar que tengan la estructura esperada"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "si es `true` (predeterminado `false`), si una línea se procesa con un recuento de columnas o campos diferente al de otras líneas, se genera una excepción `CSVFILEITERATOR-DATA-ERROR`\n\nTenga en cuenta que habilitar esta opción afectará al rendimiento"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `ABSTRACTCSVITERATOR-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "si es `true` (predeterminado `false`), si una línea se procesa con un recuento de columnas o campos diferente al de otras líneas, se genera una excepción `ABSTRACTCSVITERATOR-ERROR`\n\nTenga en cuenta que habilitar esta opción afectará al rendimiento"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",
@@ -1216,8 +1216,8 @@
           "message": "Verifica los datos de entrada para garantizar que tengan la estructura esperada"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Si es `true` (el valor predeterminado es `false`), si se analiza una línea con un recuento de columnas diferente al de otras líneas, se genera una excepción `CSVFILEWRITER-DATA-ERROR`.\n\nTenga en cuenta que habilitar esta opción implicará una penalización de rendimiento"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "Si es `true` (el valor predeterminado es `false`), si se analiza una línea con un recuento de columnas diferente al de otras líneas, se genera una excepción `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR`.\n\nTenga en cuenta que habilitar esta opción implicará una penalización de rendimiento"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",
@@ -1416,8 +1416,8 @@
           "message": "Verifica los datos de entrada para garantizar que tengan la estructura esperada"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Si es `true` (el valor predeterminado es `false`), si se analiza una línea con un recuento de columnas diferente al de otras líneas, se genera una excepción `CSVFILEWRITER-DATA-ERROR`.\n\nTenga en cuenta que habilitar esta opción implicará una penalización de rendimiento"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "Si es `true` (el valor predeterminado es `false`), si se analiza una línea con un recuento de columnas diferente al de otras líneas, se genera una excepción `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR`.\n\nTenga en cuenta que habilitar esta opción implicará una penalización de rendimiento"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",

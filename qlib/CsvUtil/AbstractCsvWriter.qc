@@ -48,7 +48,7 @@ public namespace CsvUtil {
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) written before a \c "quote" character in a quoted field; if not given or an empty string (the default), the quote character itself, so a quote is escaped by doubling it, as in RFC 4180 CSV data; before %CsvUtil 1.12 the default was a backslash (\c '\\'), which a reader reads with its \c "quote_escape" option set to \c '\\'
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
         |\c "timezone"|@ref string_type "string"|the time zone region (ex: \c "Europe/Prague") whose wall-clock time dates are written in; a field's \c "timezone" attribute overrides it; if not given, dates are written in their own time zone, and dates written with a \c "mask" in the current time zone (@since %CsvUtil 1.12)
-        |\c "verify_columns"|\c bool_type "bool"|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column count than other lines, a \c CSVFILEWRITER-DATA-ERROR exception is thrown
+        |\c "verify_columns"|\c bool_type "bool"|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column count than other lines, an exception is thrown with the error code of the class: \c CSVFILEWRITER-ERROR (@ref CsvUtil::CsvFileWriter "CsvFileWriter"), \c CSVSTRINGWRITER-ERROR (@ref CsvUtil::CsvStringWriter "CsvStringWriter") or \c CSVSTREAMWRITER-ERROR (@ref CsvUtil::CsvWriter "CsvWriter")
         |\c "write_headers"|\c bool_type "bool"|set to @ref False "False" to suppress the output of headers; the default is @ref True "True", meaning to output headers if they are present. The value is @ref False "False" for multi-type lines.
 
         <b>AbstractCsvIterator Single-type-only Options </b>
@@ -154,7 +154,7 @@ public namespace CsvUtil {
             #! end of line sequence
             string eol = EOL_UNIX;
 
-            #! verify the column count for every row; if a row does not match, then throw a \c CSVFILEITERATOR-DATA-ERROR exception
+            #! verify the column count for every row; a row that does not match raises the error in "errname"
             bool checkElementCounts = False;
 
             #! the latest line number
@@ -486,7 +486,7 @@ public namespace CsvUtil {
         /**
             @param values a list with values.
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints
          */
         writeLine(list<auto> values) {
             writeLine(CSV_TYPE_SINGLE, values);
@@ -496,7 +496,7 @@ public namespace CsvUtil {
         /**
             @param values a hash with keys as column headers in single-type format or with hash with \"type\" and \"record\" members for multi-type. The format is automatically detected.  The hash can also be a typed hash (@ref hashdecl "hashdecl").
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints
          */
         writeLine(hash<auto> values) {
             # a typed hash (hashdecl) has these members only if it declares them, and reading an undeclared member
@@ -513,7 +513,7 @@ public namespace CsvUtil {
             @param type record type
             @param values as list of values
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints
          */
         writeLine(string type, list<auto> values) {
             lineNo++;
@@ -719,7 +719,7 @@ public namespace CsvUtil {
             @param type record type
             @param values a hash of values
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints
          */
         writeLine(string type, hash<auto> values) {
             if (!m_specs{type}) {
@@ -751,7 +751,7 @@ public namespace CsvUtil {
             The iterator has to return @ref list or @ref hash from the
             @ref Qore::AbstractIterator::getValue() "getValue()" method
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints or when
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints or when
             @ref Qore::AbstractIterator::getValue() "getValue()" does not return list or hash
          */
         write(Qore::AbstractIterator iterator) {
@@ -775,7 +775,7 @@ public namespace CsvUtil {
         /**
             @param iterator an @ref Qore::SQL::SQLStatement "SQLStatement" iterator to stream data into file; @ref Qore::SQL::SQLStatement::fetchColumns() "SQLStatement::fetchColumns()" is used to leverage bulk DML for more efficient SQL I/O
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints
 
             @note if any \c "info_log" option is set in the constructor; it is used here to log each block of SQL data used to generate the corresponding number of lines; log messages look like: \c "query input generated bulk output lines: 1000"
          */
@@ -796,7 +796,7 @@ public namespace CsvUtil {
 
             The list has to contain @ref list or @ref hash elements that can be formatted according to the CSV definition
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints or when the list elements have the wrong type or values
+            @throw CSV<errname>WRITER-ERROR when the data does not fit defined column constraints or when the list elements have the wrong type or values
          */
         write(list<auto> l) {
             write(l.iterator());

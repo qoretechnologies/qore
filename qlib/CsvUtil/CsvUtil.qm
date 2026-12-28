@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.17.2";
+    version = "1.18";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -232,6 +232,13 @@ module CsvUtil {
 */
 /** @page csvutil_relnotes Release Notes
 
+
+    @section csvutil_v1_18 Version 1.18
+    - the option \c verify_columns counts an empty field after a separator at the end of a line, with or without quotes:
+      <tt>1,</tt> has two fields and was refused with a header of two columns, and <tt>1,2,</tt> has three and was
+      accepted.  With the option, a header line that ends with a separator has a last column without a name, which each
+      line must have, and where a value is refused; it is no field of the records.  The documentation names the errors
+      that the option raises (<a href="https://github.com/qoretechnologies/qore/issues/10409">issue 10409</a>)
 
     @section csvutil_v1_17_2 Version 1.17.2
     - fixed the writers and @ref CsvUtil::CsvWriteDataProvider "CsvWriteDataProvider", which refused a record that is a

@@ -76,7 +76,7 @@ public namespace CsvUtil {
 
             The iterator has to contain @ref list or @ref hash as a return value of \c getValue() method.
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints or when \c getValue does not return list or hash
+            @throw CSVSTRINGWRITER-ERROR when the data does not fit defined column constraints or when \c getValue does not return list or hash
          */
         string write(Qore::AbstractIterator iterator) {
             AbstractCsvWriter::write(iterator);
@@ -91,7 +91,7 @@ public namespace CsvUtil {
 
             The list has to contain @ref list or @ref hash elements that can be formatted according to the CSV definition
 
-            @throw CSVFILEWRITER-DATA-ERROR when the data does not fit defined column constraints or when the list elements have the wrong type or values
+            @throw CSVSTRINGWRITER-ERROR when the data does not fit defined column constraints or when the list elements have the wrong type or values
          */
         string write(list l) {
             AbstractCsvWriter::write(l);

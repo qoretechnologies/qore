@@ -2417,6 +2417,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)
     - @ref Qore::Logger::LoggerAppender::close() "LoggerAppender::close()" no longer blocks the threads that log to the
       appender: a close that waited for such a thread did not end, or ended only with its time limit
+    - the option \c verify_columns of the @ref csvutilintro "CsvUtil" readers counts an empty field after a separator at
+      the end of a line, so that such a line is no longer refused (see @ref csvutil_v1_18 "CsvUtil 1.18";
+      <a href="https://github.com/qoretechnologies/qore/issues/10409">issue 10409</a>)
     - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
       the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13 "CsvUtil 1.13")
       (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
