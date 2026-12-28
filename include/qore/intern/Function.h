@@ -4068,6 +4068,12 @@ public:
         UserClosureFunction::parseInitClosure() instead.
     */
     DLLLOCAL int parseInit(qore_ns_private* ns);
+
+    //! Returns true if parseInit() has nothing to do
+    DLLLOCAL bool parseInitDone() const {
+        return parse_init_done;
+    }
+
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseRollback();
 

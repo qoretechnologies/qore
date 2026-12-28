@@ -260,9 +260,11 @@ int FunctionList::parseInit() {
     int err = 0;
     // a copy of the entries: functions can be added meanwhile, which are initialized already
     std::vector<FunctionEntry*> entries;
-    entries.reserve(size());
     for (auto& i : *this) {
-        entries.push_back(i.second);
+        // every commit comes here with all the functions of the namespace, and most of them are initialized
+        if (!i.second->getFunction()->parseInitDone()) {
+            entries.push_back(i.second);
+        }
     }
     for (FunctionEntry* entry : entries) {
         if (entry->parseInit() && !err) {

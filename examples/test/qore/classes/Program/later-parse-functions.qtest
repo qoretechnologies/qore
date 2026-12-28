@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class LaterParseFunctionsTest
+
+#! Each parse initializes the functions that it adds, however many initialized functions the Program has already
+/** A commit goes through all the functions of the Program and initializes only those that are not initialized yet
+*/
+public class LaterParseFunctionsTest inherits QUnit::Test {
+    constructor() : Test("functions of later parses", "1.0") {
+        addTestCase("each parse adds functions that call earlier ones", \callsTest());
+        addTestCase("an error in a function of a later parse is reported", \errorTest());
+        addTestCase("several variants and namespaces in later parses", \variantsTest());
+        addTestCase("a variant for a function of an earlier parse is refused", \laterVariantTest());
+        set_return_value(main());
+    }
+
+    private callsTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse("int sub f0(int i) { return i; }", "0");
+        for (int i = 1; i < 40; ++i) {
+            p.parse(sprintf("int sub f%d(int i) { return f%d(i) + 1; }", i, i - 1), i.toString());
+        }
+        for (int i = 0; i < 40; ++i) {
+            assertEq(100 + i, p.callFunction("f" + i, 100), "f" + i);
+        }
+
+        # two pending parses with one commit: the first calls a function of the second
+        p.parsePending("int sub a() { return b() + f39(1); }", "a");
+        p.parsePending("int sub b() { return 2; }", "b");
+        p.parseCommit();
+        assertEq(42, p.callFunction("a"));
+    }
+
+    private errorTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse("int sub f(int i) { return i; }", "0");
+        for (int i = 0; i < 3; ++i) {
+            # the body is checked when the function is initialized
+            assertThrows("PARSE-EXCEPTION", "no_such_function", \p.parse(),
+                (sprintf("int sub bad%d() { return no_such_function(); }", i), "bad"));
+            assertFalse(p.existsFunction("bad" + i));
+            p.parse(sprintf("int sub g%d() { return f(%d); }", i, i), "good");
+            assertEq(i, p.callFunction("g" + i));
+        }
+
+        # the error in the second of two pending parses rolls back both
+        p.parsePending("int sub h1() { return f(1); }", "h1");
+        p.parsePending("int sub h2() { return no_such_function(); }", "h2");
+        assertThrows("PARSE-EXCEPTION", "no_such_function", \p.parseCommit());
+        assertFalse(p.existsFunction("h1"));
+        assertFalse(p.existsFunction("h2"));
+        assertEq(7, p.callFunction("f", 7));
+    }
+
+    private variantsTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse("namespace N { int sub f() { return 1; } }", "0");
+        p.parse("string sub v(int i) { return \"int\"; } string sub v(string s) { return \"string\"; } "
+            "list<string> sub call() { return (v(1), v(\"a\")); }", "1");
+        assertEq(("int", "string"), p.callFunction("call"));
+
+        p.parse("namespace N { int sub g() { return f() + 1; } "
+            "namespace I { int sub h() { return N::g() + 1; } } }", "2");
+        p.parse("list<int> sub all() { return (N::f(), N::g(), N::I::h()); }", "3");
+        assertEq((1, 2, 3), p.callFunction("all"));
+    }
+
+    private laterVariantTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse("string sub v(int i) { return \"int\"; }", "0");
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("PARSE-EXCEPTION", "variant v\\(string s\\) cannot be added to an existing function",
+                \p.parse(), ("string sub v(string s) { return \"string\"; }", "1"));
+            assertEq("int", p.callFunction("v", 1));
+        }
+        p.parse("string sub call() { return v(1); }", "2");
+        assertEq("int", p.callFunction("call"));
+    }
+}
