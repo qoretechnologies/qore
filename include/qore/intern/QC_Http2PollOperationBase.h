@@ -616,6 +616,8 @@ private:
 
     //! set by startDrain(); read on every read cycle, so only the drain itself pays for the session check
     std::atomic<bool> drain_requested{false};
+    //! true if a lightweight session flush operation was submitted when returning REQUEST_READY (qore#9967); under op_lock
+    bool flush_op_submitted = false;
     //! true once abort() has taken the inner operation to abort it without op_lock (qore#8496); under op_lock
     bool current_op_taken = false;
     //! the aborts of the inner operation: another abort returns once the one that took it has aborted it (qore#8496)
@@ -756,11 +758,14 @@ private:
 
     //! Drives the read state (INIT, READING, WAIT_READ)
     /** @param released receives the references of the registrations that end, which the caller releases after op_lock
+        @param pending_flush_events set to the poll events (SOCK_POLLIN / SOCK_POLLOUT) needed by remaining outbound
+        HTTP/2 session data when a request completes (REQUEST_READY), or 0 otherwise (qore#9967)
         @param xsink exception sink
 
         @return poll info hash if more polling needed, nullptr if done
     */
-    DLLLOCAL QoreHashNode* continueReadPoll(ReleasedRegistrations& released, ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* continueReadPoll(ReleasedRegistrations& released, int& pending_flush_events,
+        ExceptionSink* xsink);
 
     //! Drives the send state (SENDING)
     /** @param released receives the references of ended registrations, which the caller releases after op_lock

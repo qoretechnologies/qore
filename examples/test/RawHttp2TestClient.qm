@@ -161,6 +161,11 @@ public class RawHttp2Client {
         return stream_id;
     }
 
+    #! Returns True if bytes are available to read on the underlying socket within @p to
+    bool isDataAvailable(timeout to) {
+        return sock.isDataAvailable(to);
+    }
+
     #! Sends a GET request for @p path with one more header field, given literally (a malformed name is sent as it is); returns its stream ID
     int getWithHeader(string path, string name, string value) {
         int stream_id = next_stream_id;

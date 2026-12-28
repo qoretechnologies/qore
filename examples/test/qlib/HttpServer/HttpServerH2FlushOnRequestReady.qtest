@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 server flushes pending outbound data while paused at REQUEST_READY
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class HttpServerH2FlushOnRequestReadyTest
+
+#! Larger than Linux loopback TCP send+recv buffers (up to ~36 MB) so the server hits EAGAIN / SOCK_POLLOUT
+const BodySize = 64 * 1024 * 1024;
+
+#! Verifies that pending HTTP/2 outbound data on stream 1 is flushed when Http2PollOperation completes stream 2
+#! (REQUEST_READY) and is not immediately resubmitted (qore#9967)
+class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerH2FlushOnRequestReadyTest", "1.0", \ARGV) {
+        addTestCase("HTTP/2 server flushes pending stream 1 response while paused at REQUEST_READY for stream 2",
+            \testFlushWhilePausedAtRequestReady());
+        set_return_value(main());
+    }
+
+    testFlushWhilePausedAtRequestReady() {
+        binary big_body = binary(strmul("a", BodySize));
+
+        # Listen on a raw TLS socket with ALPN h2
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.setAlpnProtocols(("h2",));
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        on_exit listener.close();
+
+        # Accept the TLS HTTP/2 connection in a background thread so RawHttp2Client can connect concurrently
+        Queue accepted_q();
+        background sub () {
+            try {
+                Socket s = listener.acceptSSL(15s);
+                accepted_q.push({"sock": s});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted_q.push({"ex": ex});
+            }
+        }();
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+
+        hash<auto> acc = accepted_q.get(15s);
+        assertNothing(acc.ex, sprintf("server accepted TLS HTTP/2 connection (ex=%y)", acc.ex));
+        Socket srv_sock = acc.sock;
+        on_exit {
+            try { AsyncSocketIo::getGlobalAsyncIoController().cancel(srv_sock); } catch () {}
+            try { srv_sock.close(); } catch () {}
+        }
+
+        # Drive Http2PollOperation directly on the global AsyncIoController
+        HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+
+        Queue<hash<SocketPollResultInfo>> res_q();
+        auto submit_h2 = sub () {
+            ctl.submit(<SocketPollOperationInfo>{
+                "sock": srv_sock,
+                "spop": h2op,
+                "owner": "h2-flush-9967",
+                "resultQueue": res_q,
+                "to": 30s,
+            });
+        };
+        submit_h2();
+
+        # 1. Client sends stream 1 (/big) and does NOT read yet
+        int s1 = c.get("/big");
+        hash<SocketPollResultInfo> r_req1 = res_q.get(15s);
+        assertNothing(r_req1.ex, sprintf("stream 1 request received (ex=%y)", r_req1.ex));
+        hash<auto> req1 = h2op.getOutput();
+        assertEq(s1, req1.stream_id, "received stream 1 request");
+
+        # Submit the 64 MB response on stream 1 and resume reading for stream 2
+        srv_sock.submitHttp2Response(s1, 200, {"content-type": "application/octet-stream"}, big_body);
+        h2op.continueReading();
+        submit_h2();
+
+        # Wait until the server has written initial data and filled the loopback TCP buffers
+        assertTrue(c.isDataAvailable(10s), "server wrote initial data for stream 1");
+        usleep(500ms);
+
+        # 2. Client sends stream 2 (/second). Http2PollOperation reads stream 2 while stream 1 still has
+        #    unflushed data (flush_events = SOCK_POLLOUT) and completes at REQUEST_READY (nullptr).
+        #    We deliberately do NOT resubmit h2op while handling stream 2.
+        int s2 = c.get("/second");
+        hash<SocketPollResultInfo> r_req2 = res_q.get(15s);
+        assertNothing(r_req2.ex, sprintf("stream 2 request received (ex=%y)", r_req2.ex));
+        hash<auto> req2 = h2op.getOutput();
+        assertEq(s2, req2.stream_id, "received stream 2 request while h2op paused at REQUEST_READY");
+
+        # 3. Read stream 1 to completion WHILE h2op is still paused at REQUEST_READY (not resubmitted)!
+        #    Without the fix, flush_events was dropped at REQUEST_READY so stream 1 stalls after the buffered
+        #    bytes and readStream() times out; with the fix, the session's flush op delivers all 64 MB.
+        hash<RawHttp2StreamResult> r1 = c.readStream(s1, 5s);
+        assertEq(BodySize, r1.data_bytes, "entire 64 MB body on stream 1 arrived while h2op was paused at REQUEST_READY");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertNothing(r1.reset_code, "stream 1 was not reset");
+
+        # 4. Now finish stream 2 and resume h2op cleanly
+        srv_sock.submitHttp2Response(s2, 200, {"content-type": "text/plain"}, binary("ok"));
+        h2op.continueReading();
+        submit_h2();
+        hash<RawHttp2StreamResult> r2 = c.readStream(s2, 10s);
+        assertTrue(r2.ended, "stream 2 ended cleanly");
+        assertNothing(r2.reset_code, "stream 2 was not reset");
+    }
+}
