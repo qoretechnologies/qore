@@ -101,6 +101,9 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
         #! True if the webhook signing key is a key of its own, False if it is the API key
         bool has_signing_key = False;
+
+        #! True if code set the webhook signing key, so that it is not the one of the connection or of the client
+        bool signing_key_set = False;
     }
 
     #! Creates the object with no arguments for child classes
@@ -206,11 +209,49 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Sets the webhook signing key
-    /** @param key the webhook signing key (if different from API key)
+    /** Child providers that are created afterwards have this key as well, and it stays if the connection changes
+
+        @param key the webhook signing key (if different from API key), without the whitespace around it; without a
+        key, every event is refused
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     setWebhookSigningKey(string key) {
-        webhook_signing_key = key;
-        has_signing_key = True;
+        SandboxManager::checkObjectOwnedByCaller(self, "change the webhook signing key of");
+        webhook_signing_key = trim(key);
+        has_signing_key = signing_key_set = True;
+    }
+
+    #! Updates the REST client, and the connection if the provider was created with one
+    /** A trigger that is running verifies the next event with the webhook signing key of the new client.  The domain
+        stays as it is, and webhooks that are already registered are not moved, so a trigger has to be started again
+        after a change of the domain, the region, or the account
+
+        @param conn the new connection
+        @param connobj the new REST client
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw UPDATE-CONNECTION-ERROR \a connobj is not a
+        @ref MailgunRestClient::MailgunRestClientIo "MailgunRestClientIo" object; nothing is changed
+    */
+    updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        if (!(connobj instanceof MailgunRestClient::MailgunRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"MailgunRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        rest = cast<MailgunRestClient::MailgunRestClientIo>(connobj);
+        if (self.conn) {
+            self.conn = conn instanceof MailgunRestClient::MailgunRestConnection
+                ? cast<MailgunRestClient::MailgunRestConnection>(conn)
+                : NOTHING;
+        }
+        if (!signing_key_set) {
+            hash<auto> rest_opts = rest.getConstructorOptions();
+            initSigningKey(rest_opts, rest_opts.password);
+            # the key is the client's: the provider has no owner of its own (qore#7945)
+            remove secret_owner;
+        }
     }
 
     #! Sets the webhook signing key from the options of the connection or of the REST client
@@ -218,8 +259,24 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         @param apikey the API key, which is the signing key if the options have none
     */
     private initSigningKey(hash<auto> opts, *string apikey) {
-        has_signing_key = opts.webhook_signing_key.val();
-        webhook_signing_key = has_signing_key ? opts.webhook_signing_key : apikey;
+        # a key that was copied can have a line break or blanks around it, and would refuse every event
+        string signing_key = trim(opts.webhook_signing_key.toString());
+        has_signing_key = signing_key.val();
+        webhook_signing_key = has_signing_key ? signing_key : apikey;
+    }
+
+    #! Gives a new child provider the webhook signing key of this provider
+    /** The child provider has the key of the client otherwise, also if code gave this provider another one
+
+        @param child the child provider
+
+        @return the child provider
+    */
+    private MailgunDataProviderBase giveSigningKeyTo(MailgunDataProviderBase child) {
+        child.webhook_signing_key = webhook_signing_key;
+        child.has_signing_key = has_signing_key;
+        child.signing_key_set = signing_key_set;
+        return child;
     }
 
     #! Sets the logger of the data provider and of its REST client
@@ -410,10 +467,22 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         @throw MAILGUN-API-ERROR if the response indicates an error
     */
     hash<auto> doDelete(string path) {
-        @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
+        return doDeleteWith(rest, path);
+    }
+
+    #! Makes a DELETE request to the Mailgun API with the given REST client
+    /** @param client the REST client for the request
+        @param path the API path
+
+        @return the response data
+
+        @throw MAILGUN-API-ERROR if the response indicates an error
+    */
+    private hash<auto> doDeleteWith(MailgunRestClient::MailgunRestClientIo client, string path) {
+        @assert(path.val(), "API path cannot be empty");
         @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", regex_subst(path, "\\?.*$", "")));
-        hash<auto> response = rest.restDel(path, NOTHING);
+        hash<auto> response = client.restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));
         return response.body;

@@ -104,12 +104,12 @@
           "message": "웹훅 서명 키"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.short_desc": {
-          "source": "The key with which Mailgun signs events, required for triggers",
-          "message": "Mailgun이 이벤트에 서명하는 키이며 트리거에 필요합니다"
+          "source": "The key with which Mailgun signs the events for triggers",
+          "message": "Mailgun이 트리거용 이벤트에 서명하는 키"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.desc": {
-          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.",
-          "message": "Mailgun이 보내는 이벤트에 서명하는 키입니다. 트리거는 이 키로 이벤트가 Mailgun에서 온 것인지 확인하고 그 외의 모든 이벤트를 거부합니다.\n\n**웹훅 서명 키를 얻는 방법:**\n1. https://app.mailgun.com 에서 Mailgun 계정에 로그인하세요\n2. Settings > API Security로 이동하세요\n3. **HTTP webhook signing key**를 복사하세요\n\n값이 없으면 API 키가 사용되며, 이는 두 키가 같은 계정에서만 올바릅니다."
+          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.\n\nTriggers that are running use a new key as soon as the connection is saved. After a change of the region, the domain, or the account, start them again.",
+          "message": "Mailgun이 보내는 이벤트에 서명하는 키입니다. 트리거는 이 키로 이벤트가 Mailgun에서 온 것인지 확인하고 그 외의 모든 이벤트를 거부합니다.\n\n**웹훅 서명 키를 얻는 방법:**\n1. https://app.mailgun.com 에서 Mailgun 계정에 로그인하세요\n2. Settings > API Security로 이동하세요\n3. **HTTP webhook signing key**를 복사하세요\n\n값이 없으면 API 키가 사용되며, 이는 두 키가 같은 계정에서만 올바릅니다.\n\n실행 중인 트리거는 연결이 저장되는 즉시 새 키를 사용합니다. 리전, 도메인 또는 계정을 변경한 후에는 트리거를 다시 시작하세요."
         }
       }
     }

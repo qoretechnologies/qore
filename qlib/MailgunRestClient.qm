@@ -312,7 +312,7 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
                 },
                 "webhook_signing_key": <ConnectionOptionInfo>{
                     "display_name": "Webhook signing key",
-                    "short_desc": "The key with which Mailgun signs events, required for triggers",
+                    "short_desc": "The key with which Mailgun signs the events for triggers",
                     "type": "string",
                     "desc": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure "
                         "that an event is from Mailgun, and refuse every other event.\n\n"
@@ -321,7 +321,9 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
                         "2. Go to Settings > API Security\n"
                         "3. Copy the **HTTP webhook signing key**\n\n"
                         "Without a value, the API key is used, which is only right for accounts where both keys are "
-                        "the same.",
+                        "the same.\n\n"
+                        "Triggers that are running use a new key as soon as the connection is saved. After a change "
+                        "of the region, the domain, or the account, start them again.",
                     "sensitive": True,
                     "preselected": True,
                 },

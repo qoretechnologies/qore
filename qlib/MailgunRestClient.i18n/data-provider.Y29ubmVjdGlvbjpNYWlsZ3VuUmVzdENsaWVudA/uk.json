@@ -104,12 +104,12 @@
           "message": "Ключ підпису вебхуків"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.short_desc": {
-          "source": "The key with which Mailgun signs events, required for triggers",
-          "message": "Ключ, яким Mailgun підписує події; потрібен для тригерів"
+          "source": "The key with which Mailgun signs the events for triggers",
+          "message": "Ключ, яким Mailgun підписує події для тригерів"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.desc": {
-          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.",
-          "message": "Ключ, яким Mailgun підписує події, що надсилає. Тригери перевіряють ним, що подія надійшла від Mailgun, і відхиляють усі інші події.\n\n**Щоб отримати ключ підпису вебхуків:**\n1. Увійдіть у свій обліковий запис Mailgun за адресою https://app.mailgun.com\n2. Перейдіть до Settings > API Security\n3. Скопіюйте **HTTP webhook signing key**\n\nБез значення використовується ключ API, що правильно лише для облікових записів, де обидва ключі однакові."
+          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.\n\nTriggers that are running use a new key as soon as the connection is saved. After a change of the region, the domain, or the account, start them again.",
+          "message": "Ключ, яким Mailgun підписує події, що надсилає. Тригери перевіряють ним, що подія надійшла від Mailgun, і відхиляють усі інші події.\n\n**Щоб отримати ключ підпису вебхуків:**\n1. Увійдіть у свій обліковий запис Mailgun за адресою https://app.mailgun.com\n2. Перейдіть до Settings > API Security\n3. Скопіюйте **HTTP webhook signing key**\n\nБез значення використовується ключ API, що правильно лише для облікових записів, де обидва ключі однакові.\n\nЗапущені тригери використовують новий ключ, щойно підключення збережено. Після зміни регіону, домену або облікового запису запустіть їх знову."
         }
       }
     }

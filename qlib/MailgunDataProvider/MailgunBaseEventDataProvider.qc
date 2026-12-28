@@ -62,6 +62,9 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
 
         #! Mailgun webhook name (the event type)
         *string webhook_name;
+
+        #! The REST client that registered the webhook
+        *MailgunRestClient::MailgunRestClientIo webhook_rest;
     }
 
     #! Creates the object with a REST client
@@ -120,6 +123,7 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
                 "url": webhook_info.url,
             };
 
+            webhook_rest = rest;
             hash<auto> response = doPostFormEncoded(sprintf("%s/domains/%s/webhooks", ApiV3, domain), body);
 
             log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: registered webhook %y for %s events on domain %s",
@@ -174,15 +178,30 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         # Remove this trigger's own address from Mailgun first: a webhook of a domain has up to three addresses, and
         # the request of version 3 of the API to delete it removes those of other triggers and systems as well
         if (webhook_name && domain && webhook_info) {
-            try {
-                doDelete(sprintf("%s/domains/%s/webhooks?url=%s", ApiV4, domain, encode_url(webhook_info.url, True)));
-                log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: deleted the address of this trigger from the "
-                    "Mailgun webhook %s for domain %s", webhook_name, domain);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "MailgunBaseEventDataProvider: error deleting Mailgun webhook: %s",
-                    http_get_masked_exception_string(ex));
+            string path = sprintf("%s/domains/%s/webhooks?url=%s", ApiV4, domain, encode_url(webhook_info.url, True));
+            # if the connection was changed since the start, the new client can have another account or region, where
+            # the webhook is not known, and the key of the client that registered it can be invalid: try both
+            list<MailgunRestClient::MailgunRestClientIo> clients = (rest,);
+            if (webhook_rest && webhook_rest != rest) {
+                clients += webhook_rest;
+            }
+            list<string> errors = ();
+            foreach MailgunRestClient::MailgunRestClientIo client in (clients) {
+                try {
+                    doDeleteWith(client, path);
+                    errors = ();
+                    log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: deleted the address of this trigger from "
+                        "the Mailgun webhook %s for domain %s", webhook_name, domain);
+                    break;
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += http_get_masked_exception_string(ex);
+                }
+            }
+            foreach string error in (errors) {
+                log(LoggerLevel::ERROR, "MailgunBaseEventDataProvider: error deleting Mailgun webhook: %s", error);
             }
             remove webhook_name;
+            remove webhook_rest;
         }
 
         # Delete local webhook endpoint
@@ -274,13 +293,13 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             return False;
         }
 
-        # Get the webhook signing key; read from the member, as the public getter refuses restricted code, for which
-        # a lent provider verifies the signatures of the webhooks too
+        # the key is read once, as a change of the connection can replace it at any time
         *string signing_key = webhook_signing_key;
         if (!signing_key) {
-            log(LoggerLevel::WARN, "verifyWebhookSignature: no webhook signing key configured, skipping verification");
-            # Allow through if no signing key is configured (for backwards compatibility)
-            return True;
+            # only possible if code set an empty key: a connection and a client always have an API key
+            log(LoggerLevel::ERROR, "verifyWebhookSignature: no webhook signing key is set, so no event can be "
+                "verified");
+            return False;
         }
 
         # Compute the expected signature: HMAC-SHA256 over timestamp + token, keyed with the signing key

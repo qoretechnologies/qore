@@ -104,12 +104,12 @@
           "message": "Clé de signature des webhooks"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.short_desc": {
-          "source": "The key with which Mailgun signs events, required for triggers",
-          "message": "La clé avec laquelle Mailgun signe les événements ; requise pour les déclencheurs"
+          "source": "The key with which Mailgun signs the events for triggers",
+          "message": "La clé avec laquelle Mailgun signe les événements pour les déclencheurs"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.d2ViaG9va19zaWduaW5nX2tleQ.desc": {
-          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.",
-          "message": "La clé avec laquelle Mailgun signe les événements qu'il envoie. Les déclencheurs l'utilisent pour vérifier qu'un événement provient de Mailgun et refusent tout autre événement.\n\n**Pour obtenir votre clé de signature des webhooks :**\n1. Connectez-vous à votre compte Mailgun sur https://app.mailgun.com\n2. Allez dans Settings > API Security\n3. Copiez la **HTTP webhook signing key**\n\nSans valeur, la clé d'API est utilisée, ce qui n'est correct que pour les comptes où les deux clés sont identiques."
+          "source": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure that an event is from Mailgun, and refuse every other event.\n\n**To obtain your webhook signing key:**\n1. Log in to your Mailgun account at https://app.mailgun.com\n2. Go to Settings > API Security\n3. Copy the **HTTP webhook signing key**\n\nWithout a value, the API key is used, which is only right for accounts where both keys are the same.\n\nTriggers that are running use a new key as soon as the connection is saved. After a change of the region, the domain, or the account, start them again.",
+          "message": "La clé avec laquelle Mailgun signe les événements qu'il envoie. Les déclencheurs l'utilisent pour vérifier qu'un événement provient de Mailgun et refusent tout autre événement.\n\n**Pour obtenir votre clé de signature des webhooks :**\n1. Connectez-vous à votre compte Mailgun sur https://app.mailgun.com\n2. Allez dans Settings > API Security\n3. Copiez la **HTTP webhook signing key**\n\nSans valeur, la clé d'API est utilisée, ce qui n'est correct que pour les comptes où les deux clés sont identiques.\n\nLes déclencheurs en cours d'exécution utilisent une nouvelle clé dès que la connexion est enregistrée. Après un changement de région, de domaine ou de compte, redémarrez-les."
         }
       }
     }
