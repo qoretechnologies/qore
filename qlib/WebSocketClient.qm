@@ -459,6 +459,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     @section wsc_v2_22 v2.22
     - a connection whose data was not read yet, because its I/O thread is late, is not closed by the idle timeout
       (<a href="https://github.com/qoretechnologies/qore/issues/10349">issue 10349</a>)
+    - the \c http3_mode option value \c "disabled" is respected: HTTP/3 is not used then, and it is refused together
+      with the \c http_version \c "3.0"; previously it had the effect of \c "auto"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10418">issue 10418</a>)
 
     @section wsc_v2_21 v2.21
     - the \c headers option of the data provider declares which of its entries are sensitive (see
@@ -4923,6 +4926,10 @@ ws.setEventQueue();
             http_opts.http_version = "auto";
         }
         normalizeHttp3ModeOption();
+        if (isHttp3Disabled() && http_opts.http_version == "3.0") {
+            raiseError("option hash to WebSocketClient::constructor() has the 'http_version' value \"3.0\" and the "
+                "'http3_mode' value \"disabled\", which exclude each other");
+        }
         # the headers are set in an "auto!" local: a caller's headers option may be narrowed (e.g. hash<string, int>
         # for {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> hdr = http_opts.headers;
@@ -7291,6 +7298,11 @@ ws.setEventQueue();
         return http_opts.http3_mode == "required";
     }
 
+    #! Returns True if HTTP/3 was disabled by the constructor options
+    private bool isHttp3Disabled() {
+        return http_opts.http3_mode == "disabled";
+    }
+
     #! Performs the HTTP socket connection to the WebSocket server
     /** All connections use the HttpClientIo path. TLS connections with "auto" or
         explicit H2/H3 race protocols via the HCIO manager; all other connections
@@ -7482,6 +7494,7 @@ ws.setEventQueue();
             "logger": logger,
             "request_timeout": timeout_ms,
             "max_connections_per_host": 1,
+            "enable_http3": !isHttp3Disabled(),
         };
         # the TLS options given: ssl_verify_cert (or ssl_verify_mode, which takes precedence) selects the
         # verification mode, and the CA and trust-store options are passed on; when none is given, the manager's
