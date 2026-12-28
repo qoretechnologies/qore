@@ -812,7 +812,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     #! Returns @ref True if the connection is made with TLS to the server of the request
     /** An \c http request that is sent through a proxy with TLS has no TLS connection to its server
 
-        @since HttpClientIo 1.43
+        @since HttpClientIo 1.41
     */
     bool usesTls() {
         return url_info.protocol == "https";
@@ -824,7 +824,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @throw HTTPCLIENT-TLS-MISMATCH the connection has TLS and the URL has the scheme \c http, or the other way
         round
 
-        @since HttpClientIo 1.43
+        @since HttpClientIo 1.41
     */
     checkTls(bool required) {
         if (usesTls() != required) {

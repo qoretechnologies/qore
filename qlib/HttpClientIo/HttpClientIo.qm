@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.43";
+    version = "1.41";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -337,7 +337,7 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
-    @subsection httpclientio_v1_43 Version 1.43
+    @subsection httpclientio_v1_41 Version 1.41
     - connections for \c http and \c https URLs with the same host and port are kept in pools of their own: the pool key
       of an \c https URL has the suffix \c "|tls" (see
       @ref HttpClientIo::HttpClientConnectionManager::getPoolKey() "getPoolKey()"), also in the \c per_host statistics;

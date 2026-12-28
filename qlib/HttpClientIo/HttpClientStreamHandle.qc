@@ -678,7 +678,7 @@ public class HttpClientStreamHandle {
 
         @throw PERMISSION-DENIED the caller is not the code of this module
 
-        @since HttpClientIo 1.43
+        @since HttpClientIo 1.41
     */
     setTlsRequired(*object access, bool required) {
         HttpClientStreamHandle::checkModuleAccess(access);
@@ -691,7 +691,7 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-TLS-MISMATCH the connection has TLS and the URL has the scheme \c http, or the other way
         round; nothing was sent
 
-        @since HttpClientIo 1.43
+        @since HttpClientIo 1.41
     */
     private checkTls() {
         if (exists tls_required) {

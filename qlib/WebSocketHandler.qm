@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.17
 %requires WebSocketUtil >= 1.7
 %requires Util
-%requires AsyncSocketIo >= 3.6
+%requires AsyncSocketIo >= 3.7
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.22";
+    version = "2.23";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,12 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_23 Version 2.23
+    - while the code of a connection is busy, the server receives only a bounded amount from the client, whose sending
+      then waits until messages are processed; while messages wait, the client counts as active for the heartbeat
+    - the limit for the messages that wait to be sent no longer counts the automatic answers to PINGs
+    - data that arrives behind the close frame of a client is ignored
 
     @section websockethandler_v2_22 Version 2.22
     - if the \c finishConnection() method of a subclass raises an exception before it calls the method of the parent
