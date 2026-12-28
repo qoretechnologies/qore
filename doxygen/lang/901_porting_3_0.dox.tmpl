@@ -2632,6 +2632,11 @@
     @ref QoreTypeSafeReferenceHelper::removeHashObjKey() "QoreTypeSafeReferenceHelper::removeHashObjKey()" removed a
     member of an object that the reference reaches through a lock; read it again (issue #9672).
 
+    @par An Iterator Stored as a List Is Read Before the Store
+    A store that makes a list of an iterator, such as an assignment to a <tt>list<int></tt>, reads it with no lock held
+    and then finds its target again, so it sees what the iterator changed; an operation that adds to an object, or to a
+    list or hash that threads can share, reads it before it checks the other values (issue #9672).
+
     @anchor porting_3_0_parse_option_constants
     @par Four Integer Parse Option Constants Are 0
     @ref Qore::PO_NO_CLASS_DEFS "PO_NO_CLASS_DEFS", @ref Qore::PO_NO_CONSTANT_DEFS "PO_NO_CONSTANT_DEFS",
