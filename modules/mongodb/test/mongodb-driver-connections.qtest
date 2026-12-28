@@ -28,6 +28,7 @@ class FakeMongoServer {
         Mutex m();
         int connections = 0;
         bool stopping;
+        Counter ready(1);
         Counter running();
         list<Socket> clients = ();
     }
@@ -39,6 +40,7 @@ class FakeMongoServer {
         port = listener.getSocketInfo().port;
         running.inc();
         background acceptLoop();
+        ready.waitForZero();
     }
 
     int getPort() {
@@ -62,6 +64,7 @@ class FakeMongoServer {
 
     private acceptLoop() {
         on_exit running.dec();
+        ready.dec();
         while (True) {
             {
                 AutoLock al(m);
@@ -291,6 +294,8 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
 ';
 
         const Timeouts = "serverSelectionTimeoutMS=3000&connectTimeoutMS=3000";
+        #! positive connection tests wait long enough for macOS lsof peer verification under heavy load
+        const ConnectTimeouts = "serverSelectionTimeoutMS=30000&connectTimeoutMS=30000";
     }
 
     constructor() : QUnit::Test("MongoDB driver connections", "1.0", \ARGV) {
@@ -324,9 +329,10 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         Program p = tenant(server.getPort());
         # the server answers the handshake and fails the command: the connection was made
         *hash<ExceptionInfo> ex = p.callFunction("ping", sprintf("mongodb://127.0.0.1:%d/?%s", server.getPort(),
-            Timeouts));
-        assertTrue(exists ex);
-        assertGt(0, server.getConnections());
+            ConnectTimeouts));
+        assertTrue(exists ex, "ping() fails on the test server's unsupported command");
+        assertRegex("not supported by the test server", ex.desc, sprintf("%y", ex));
+        assertGt(0, server.getConnections(), sprintf("%y", ex));
     }
 
     awsCreationTest() {
@@ -457,7 +463,7 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         FakeMongoServer server(tls);
         on_exit server.stop();
         string url = sprintf("mongodb://127.0.0.1:%d/?tls=true&tlsCAFile=%s&%s", server.getPort(), dir + "/ca.pem",
-            Timeouts);
+            ConnectTimeouts);
         *hash<ExceptionInfo> ex = tenant(server.getPort(), dir).callFunction("ping", url);
         assertTrue(exists ex, "the test server fails the command");
         if (ex.desc =~ /are not supported with libmongoc/) {
