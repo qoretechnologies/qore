@@ -71,7 +71,9 @@ class ByteSentOnceTest inherits QUnit::Test {
         addTestCase("values that are sent", sub () { bothTest(\sentTest()); });
         addTestCase("keywords for the base64 text", sub () { bothTest(\keywordTest()); });
         addTestCase("values that are received", sub () { bothTest(\receivedTest()); });
+        addTestCase("not", sub () { bothTest(\notTest()); });
         addTestCase("lists of objects", sub () { bothTest(\objectListTest()); });
+        addTestCase("lists of objects with a not", sub () { bothTest(\objectListNotTest()); });
         addTestCase("schemas without components", \inlineTest());
         set_return_value(main());
     }
@@ -148,6 +150,22 @@ class ByteSentOnceTest inherits QUnit::Test {
         }
     }
 
+    #! A "not" judges the text that is sent
+    private notTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach hash<auto> i in ({"two members": (Byte, Byte), "lists": (Bytes, Bytes)}.pairIterator()) {
+                auto sent = i.key == "lists" ? ("YWJj",) : "YWJj";
+                auto value = i.key == "lists" ? ("abc",) : "abc";
+                hash<auto> schemas = load(api, {
+                    "a": {"allOf": i.value, "not": {"enum": (sent,)}},
+                    "b": {"allOf": i.value, "not": {"enum": (value,)}},
+                });
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schemas.a, True, value), api + ", " + i.key);
+                assertEq(sent, check(schemas.b, True, value), api + ", " + i.key);
+            }
+        }
+    }
+
     #! Schemas for a list of objects with the format, where more than one schema checks each object
     private static hash<auto> objectLists(string api, hash<auto> first, hash<auto> second) {
         hash<auto> a = {"type": "array", "items": first};
@@ -185,6 +203,32 @@ class ByteSentOnceTest inherits QUnit::Test {
                     }
                     assertEq(({"l": ({"b": row[1]},)},),
                         check(nested_schemas{key}, True, ({"l": ({"b": row[0]},)},)), info);
+                }
+            }
+        }
+    }
+
+    #! The "not" of an object in a list judges the text that is sent or received, also if another schema converts it
+    private objectListNotTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach string text in ("YWJj", "eHl6") {
+                hash<auto> excluded = Holder + {"not": {"properties": {"b": {"enum": (text,)}}, "required": ("b",)}};
+                foreach bool last in (True, False) {
+                    hash<auto> schemas = load(api, last
+                        ? objectLists(api, Holder, excluded) : objectLists(api, excluded, Holder));
+                    foreach string key in (keys schemas) {
+                        # it is the only schema with the "not"
+                        if (!last && key == "member") {
+                            continue;
+                        }
+                        string info = sprintf("%s, %s, last: %y, not %y", api, key, last, text);
+                        foreach auto value in (("abc", <616263>)) {
+                            assertEq(text == "YWJj" ? "SCHEMA-VALIDATION-ERROR" : ({"b": "YWJj"},),
+                                check(schemas{key}, True, ({"b": value},)), info);
+                        }
+                        assertEq(text == "YWJj" ? "SCHEMA-VALIDATION-ERROR" : ({"b": <616263>},),
+                            check(schemas{key}, False, ({"b": "YWJj"},)), info);
+                    }
                 }
             }
         }

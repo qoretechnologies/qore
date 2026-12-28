@@ -33,6 +33,46 @@ class CancelledSchema inherits SchemaObject {
     }
 }
 
+#! A schema with a "not" whose evaluation is cancelled by another thread
+class CancelledNotSchema inherits SchemaObject {
+    public {
+        Counter started(1);
+        Counter cancelled(1);
+    }
+
+    constructor(OpenApi3Schema doc)
+            : SchemaObject("a", {"not": {"type": "integer"}}, doc, NOTHING, NOTHING, NOTHING, NOTHING, {"not": True}) {
+    }
+
+    private bool checkNot(bool request, string path, string method, string name, auto value) {
+        defer_thread_cancel(sub () {
+            started.dec();
+            cancelled.waitForZero();
+        });
+        # the start of an iteration raises the error
+        while (True) {
+            break;
+        }
+        return False;
+    }
+}
+
+#! A schema with a "not" whose evaluation always ends with the same error
+class EndedNotSchema inherits SchemaObject {
+    private {
+        string err;
+    }
+
+    constructor(OpenApi3Schema doc, string err)
+            : SchemaObject("a", {"not": {"type": "integer"}}, doc, NOTHING, NOTHING, NOTHING, NOTHING, {"not": True}) {
+        self.err = err;
+    }
+
+    private bool checkNot(bool request, string path, string method, string name, auto value) {
+        throw err, "ended";
+    }
+}
+
 #! A schema whose check always ends with the same error
 class EndedSchema inherits SchemaObject {
     private {
@@ -520,11 +560,16 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
                 "type": "object",
                 "properties": {"a": {"type": "integer"}},
             };
-            desc{keyword} = keyword == "not" ? alternative : (alternative,);
-            SchemaObject schema = SchemaObject::newSchemaObject("value", desc, doc);
-            SchemaObject part = keyword == "not" ? schema.notSchema : schema{keyword}[0];
-            CancelledSchema last(doc);
-            part.properties.a = last;
+            # the schema of a "not" is evaluated by its source
+            object last = keyword == "not" ? new CancelledNotSchema(doc) : new CancelledSchema(doc);
+            SchemaObject schema;
+            if (keyword == "not") {
+                schema = last;
+            } else {
+                desc{keyword} = (alternative,);
+                schema = SchemaObject::newSchemaObject("value", desc, doc);
+                schema{keyword}[0].properties.a = last;
+            }
             Queue result();
             int tid = background sub () {
                 hash<auto> value = {"a": 1};
@@ -535,7 +580,8 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
                     result.push(ex.err);
                 }
             }();
-            assertEq(0, last.started.waitForZero(5m), "the check has started");
+            assertEq(0, last.started.waitForZero(5m),
+                sprintf("the check of %y has started (if not, its class overrides no method that is called)", keyword));
             cancel_thread(tid);
             last.cancelled.dec();
             assertEq("THREAD-CANCELLED", result.get(), keyword);
@@ -549,8 +595,11 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
                 hash<auto> desc = object;
                 desc{keyword} = keyword == "not" ? object : (object,);
                 SchemaObject schema = SchemaObject::newSchemaObject("value", desc, doc);
-                SchemaObject part = keyword == "not" ? schema.notSchema : schema{keyword}[0];
-                part.properties.a = new EndedSchema(doc, err);
+                if (keyword == "not") {
+                    schema = new EndedNotSchema(doc, err);
+                } else {
+                    schema{keyword}[0].properties.a = new EndedSchema(doc, err);
+                }
                 auto value = {"a": 1};
                 result{keyword + ", object"} = getError(sub () {
                     schema.check(True, True, "/", "POST", "value", \value);

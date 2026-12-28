@@ -189,6 +189,14 @@ public class PublishedSchemaImmutableTest inherits QUnit::Test {
                     object so = PublishedSchemaImmutableTest::schemaObject(s, "Kind");
                     so.setEnumDisplayNames({"lt": "Less Than"});
                 },
+                "schema object setNotSchemas()": sub (AbstractRestSchemaValidator s) {
+                    object so = PublishedSchemaImmutableTest::schemaObject(s, "Kind");
+                    so.setNotSchemas({});
+                },
+                "addNotSchemas()": sub (AbstractRestSchemaValidator s) {
+                    OpenApi3Schema doc = s;
+                    doc.addNotSchemas(PublishedSchemaImmutableTest::schemaObject(s, "Kind"), {});
+                },
                 "cacheSchemaObject()": sub (AbstractRestSchemaValidator s) {
                     OpenApi3Schema doc = s;
                     doc.cacheSchemaObject("Injected", "x", PublishedSchemaImmutableTest::schemaObject(s, "Thing"));
