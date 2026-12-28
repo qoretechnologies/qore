@@ -206,8 +206,13 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @param stream_id the HTTP/2 stream ID
         @param listener an object with a notifyIo() method (e.g., WebSocketConnection); an exception that it raises in
         the call made by this method is raised to the caller, and the listener stays registered
+
+        @throw PERMISSION-DENIED \a listener is an object of a class of code that may not control threads, as its
+        \c notifyIo() method is called on other threads (see @ref sandbox_thread_callables); it is not registered
     */
     registerStreamListener(int stream_id, object listener) {
+        # notifyIo() is called on a controller worker
+        check_thread_callable(listener, "Http2PollOperation::registerStreamListener()");
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
         # a listener that is replaced is released after the lock, as its destructor can run any code
