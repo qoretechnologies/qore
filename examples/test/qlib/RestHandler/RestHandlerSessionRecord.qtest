@@ -823,7 +823,7 @@ class RestHandlerSessionRecordTest inherits QUnit::Test {
     }
 
     private hash<Answer> stream(Socket s, string name) {
-        request(s, "tx?action=stream;stream=" + name, {"Content-Type": "application/x-yaml"}, "POST", "{a: 1}\n");
+        request(s, "tx?action=" + name, {"Content-Type": "application/x-yaml"}, "POST", "{a: 1}\n");
         return read(s);
     }
 
