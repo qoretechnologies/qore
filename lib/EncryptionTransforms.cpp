@@ -614,7 +614,7 @@ static int md_cmp(const EVP_MD* const* a, const EVP_MD* const* b) {
 
 static void collect_digests(EVP_MD* digest, void* stack) {
     STACK_OF(EVP_MD)* digest_stack = (STACK_OF(EVP_MD)*)stack;
-    if (is_digest_fetchable(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
+    if (is_digest_fetchable(digest) && q_digest_has_length(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
         EVP_MD_up_ref(digest);
     }
 }
@@ -701,6 +701,12 @@ QoreHashNode* q_get_cipher_hash(const EVP_CIPHER* c) {
     return rv.release();
 }
 
+// returns true for the values of the constants CRYPTO_DIGEST_MD5, CRYPTO_DIGEST_SHA1 and CRYPTO_DIGEST_RIPEMD160: their
+// digests have OpenSSL names that sort after them ("SSL3-MD5", "SSL3-SHA1" and "RMD160")
+static bool is_digest_constant(const QoreString& name) {
+    return name == "md5" || name == "sha1" || name == "ripemd160";
+}
+
 QoreHashNode* init_digest_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
@@ -716,15 +722,14 @@ QoreHashNode* init_digest_map_hash() {
             STACK_OF(OPENSSL_CSTRING)* names = sk_OPENSSL_CSTRING_new(name_cmp);
             if (names && EVP_MD_names_do_all(m, collect_names, names)) {
                 sk_OPENSSL_CSTRING_sort(names);
-                // add only the last name in the list
+                // add the last name in the list, and the name of a constant
                 int len = sk_OPENSSL_CSTRING_num(names);
-                if (len) {
-                    const char* name = sk_OPENSSL_CSTRING_value(names, len - 1);
-                    assert(name);
-                    assert(!priv->existsKey(name));
-                    QoreString str(name);
+                for (int j = 0; j < len; ++j) {
+                    QoreString str(sk_OPENSSL_CSTRING_value(names, j));
                     str.tolwr();
-                    priv->setKeyValueIntern(str.c_str(), true);
+                    if (j == len - 1 || is_digest_constant(str)) {
+                        priv->setKeyValueIntern(str.c_str(), true);
+                    }
                 }
             }
             sk_OPENSSL_CSTRING_free(names);

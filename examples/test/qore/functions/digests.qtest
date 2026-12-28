@@ -15,6 +15,8 @@ public class DigestTest inherits QUnit::Test {
 
     constructor() : Test("DigestTest", "1.0") {
         addTestCase("digest", \digestTest());
+        addTestCase("table of digests", \digestTableTest());
+        addTestCase("digests without a fixed length", \noLengthTest());
         addTestCase("Test MD2 Digest", \md2Test());
         addTestCase("Test MD4 Digest", \md4Test());
         addTestCase("Test MD5 Digest", \md5Test());
@@ -38,6 +40,60 @@ public class DigestTest inherits QUnit::Test {
 
         list<string> l = get_digests();
         assertGt(0, l.size());
+    }
+
+    #! Each digest in the table can be calculated, and an HMAC with each but those for KMAC
+    digestTableTest() {
+        assertEq(sort(keys DigestMap), sort(get_digests()));
+        foreach string name in (keys DigestMap) {
+            assertTrue(DigestMap{name}, name);
+            assertTrue(has_digest(name), name);
+            binary value = digest(name, str);
+            Digest d(name);
+            d.update(str);
+            assertEq(value, d.getDigest(), name + " in parts");
+            assertEq(d.getSize(), value.size(), name + " size");
+            if (name == "null") {
+                assertEq(binary(), value, name);
+            } else {
+                assertGt(15, value.size(), name);
+            }
+            if (name =~ /kmac/) {
+                assertThrows("DIGEST-ERROR", "'" + name + "' has a variable length and cannot be used for an HMAC",
+                    \hmac(), (name, str, "key"), name);
+            } else {
+                assertEq(value.size(), hmac(name, str, "key").size(), name + " HMAC");
+            }
+        }
+
+        # the values of the constants are in the table if the digest is available
+        foreach string name in (CRYPTO_DIGEST_MD2, CRYPTO_DIGEST_MD4, CRYPTO_DIGEST_MD5, CRYPTO_DIGEST_SHA,
+            CRYPTO_DIGEST_SHA1, CRYPTO_DIGEST_SHA224, CRYPTO_DIGEST_SHA256, CRYPTO_DIGEST_SHA384,
+            CRYPTO_DIGEST_SHA512, CRYPTO_DIGEST_DSS, CRYPTO_DIGEST_DSS1, CRYPTO_DIGEST_MDC2,
+            CRYPTO_DIGEST_RIPEMD160) {
+            assertEq(has_digest(name), DigestMap.hasKey(name), name + " in the table");
+        }
+        # each of these digests has two entries
+        foreach hash<auto> i in ({"md5": "ssl3-md5", "sha1": "ssl3-sha1", "ripemd160": "rmd160"}.pairIterator()) {
+            assertEq(DigestMap.hasKey(i.value), DigestMap.hasKey(i.key), i.key);
+            if (DigestMap.hasKey(i.key)) {
+                assertEq(digest(i.value, str), digest(i.key, str), i.key);
+            }
+        }
+        assertTrue(DigestMap.hasKey("sha1"));
+        assertTrue(DigestMap.hasKey("ssl3-sha1"));
+    }
+
+    noLengthTest() {
+        foreach string name in ("shake128", "shake256", "SHAKE-128") {
+            assertFalse(DigestMap.hasKey(name.lwr()), name);
+            assertFalse(has_digest(name), name);
+            string desc = "'" + name + "' has no fixed length";
+            assertThrows("DIGEST-ERROR", desc, \digest(), (name, str), name);
+            assertThrows("DIGEST-ERROR", desc, \hmac(), (name, str, "key"), name + " HMAC");
+            assertThrows("DIGEST-ERROR", desc, sub () { Digest d(name); }, NOTHING, name + " object");
+        }
+        assertThrows("DIGEST-ERROR", "unknown digest 'no-digest'", \hmac(), ("no-digest", str, "key"));
     }
 
     md2Test() {

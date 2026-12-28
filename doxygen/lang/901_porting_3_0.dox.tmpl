@@ -620,6 +620,12 @@
     which they described before, has the entries \c "aes-128-cbc", \c "aes-192-cbc" and \c "aes-256-cbc", and the other
     short names are listed as well (see @ref cipher_names).
 
+    @par The Digests shake128 and shake256 Are Not Listed as Supported
+    These digests have no fixed length, and @ref Qore::digest() "digest()" and @ref Qore::hmac() "hmac()" raise an
+    exception for them, as before; @ref Qore::DigestMap "DigestMap" and @ref Qore::get_digests() "get_digests()" do not
+    list them now, @ref Qore::has_digest() "has_digest()" returns @ref False, and the error of digest() is
+    \c DIGEST-ERROR instead of \c DIGEST-CALCULATION-ERROR.
+
     @par Compression Functions Return a Valid Empty Stream for Empty Input
     @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
     data, as @ref Qore::bzip2() "bzip2()" does, instead of an empty binary. Decompressing an empty binary that an
