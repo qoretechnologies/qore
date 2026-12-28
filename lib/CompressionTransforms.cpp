@@ -472,14 +472,18 @@ public:
     }
 
     std::pair<int64, int64> apply(const void *src, int64 srcLen, void *dst, int64 dstLen, ExceptionSink *xsink) override {
-        if (!state) {
+        if (!state || failed) {
             xsink->raiseException("BROTLI-ERROR", "invalid Brotli decoder state");
             return std::make_pair(0, 0);
         }
+        // only the returns without an exception reset this
+        failed = true;
 
         if (finished) {
             if (src && srcLen) {
                 xsink->raiseException("BROTLI-ERROR", "Unexpected extra bytes at the end of compressed data stream");
+            } else {
+                failed = false;
             }
             return std::make_pair(0, 0);
         }
@@ -513,6 +517,7 @@ public:
             return std::make_pair(0, 0);
         }
 
+        failed = false;
         return std::make_pair(srcLen - avail_in, dstLen - avail_out);
     }
 
@@ -520,6 +525,8 @@ private:
     QoreDecoderMemory mem;
     BrotliDecoderState* state;
     bool finished;
+    // set after an exception: the stream cannot go on
+    bool failed = false;
 };
 
 class ZstdCompressTransform : public Transform {
@@ -631,14 +638,18 @@ public:
     }
 
     std::pair<int64, int64> apply(const void *src, int64 srcLen, void *dst, int64 dstLen, ExceptionSink *xsink) override {
-        if (!dstream) {
+        if (!dstream || failed) {
             xsink->raiseException("ZSTD-ERROR", "invalid Zstd decompression stream state");
             return std::make_pair(0, 0);
         }
+        // only the returns without an exception reset this
+        failed = true;
 
         if (finished) {
             if (src && srcLen) {
                 xsink->raiseException("ZSTD-ERROR", "Unexpected extra bytes at the end of compressed data stream");
+            } else {
+                failed = false;
             }
             return std::make_pair(0, 0);
         }
@@ -652,6 +663,7 @@ public:
             if (src) {
                 pending = collectHeader(input);
                 if (!started) {
+                    failed = false;
                     return std::make_pair(input.pos, 0);
                 }
             } else {
@@ -699,6 +711,7 @@ public:
             return std::make_pair(0, 0);
         }
 
+        failed = false;
         return std::make_pair(input.pos, output.pos);
     }
 
@@ -711,6 +724,9 @@ private:
     QoreZstdDecoderMemory::Format format = QoreZstdDecoderMemory::Format::Current;
     // set when the header is complete, or when the data does not start as a frame of the present format
     bool started = false;
+    // set after an exception: when the decoder has refused a header, it looks for an old format at the start of each
+    // later input, and a header that was collected cannot be given again, so the stream cannot go on
+    bool failed = false;
 
     // Collects the header of the frame, as the window has to be limited just before the decoder gets the whole header
     /* The decoder allocates the window when the header is complete, but takes its limit only before the first byte.

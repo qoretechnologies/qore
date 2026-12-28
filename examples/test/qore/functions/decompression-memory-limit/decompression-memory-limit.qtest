@@ -36,6 +36,25 @@ class GzipHandler inherits HttpServer::AbstractHttpRequestHandler {
 }
 
 #! Gives its data one byte at a time, and calls code before a given byte
+#! Returns each part of the data with a call of its own
+class PartStream inherits InputStream {
+    private {
+        list<binary> parts;
+    }
+
+    constructor(list<binary> parts) {
+        self.parts = parts;
+    }
+
+    *binary read(int limit) {
+        return shift parts;
+    }
+
+    int peek() {
+        return parts ? parts[0][0] : -1;
+    }
+}
+
 class SingleByteStream inherits InputStream {
     private {
         binary data;
@@ -131,6 +150,8 @@ class DecompressionMemoryLimitTest inherits QUnit::Test {
         addTestCase("damaged data gives its memory back", \damagedTest());
         addTestCase("a size that the data only claims is not allocated", \claimTest());
         addTestCase("Zstd frames in old formats", \oldZstdTest());
+        addTestCase("Zstd streams after an error", \failedZstdTest());
+        addTestCase("streams after an error", \failedStreamTest());
         addTestCase("the header of a Zstd frame arrives in pieces", \zstdHeaderTest());
         addTestCase("the buffers of an LZ4 stream", \lz4StreamTest());
         addTestCase("several threads share the limit", \threadTest());
@@ -348,6 +369,108 @@ class DecompressionMemoryLimitTest inherits QUnit::Test {
         return rv;
     }
 
+    #! Makes two calls and returns the errors of both
+    static hash<auto> twice(code first, code second) {
+        hash<auto> rv = {};
+        try {
+            first();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.first = ex.err;
+        }
+        try {
+            second();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.second = ex.err;
+            rv.desc = ex.desc;
+        }
+        return rv;
+    }
+
+    #! Checks that a stream that has failed refuses the next call
+    checkFailed(int limit, string label, code c, string err = "ZSTD-ERROR") {
+        label += sprintf(" with limit %d", limit);
+        *hash<auto> rv = call(limit, c);
+        assertEq(err, rv.first, label);
+        assertEq("ZSTD-ERROR", rv.second, label);
+        assertRegex("invalid Zstd decompression stream state", rv.desc ?? "", label);
+        # the texts were made in the sandbox
+        remove rv;
+        assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+    }
+
+    #! A stream does not go on after an error, whatever the error was
+    failedZstdTest() {
+        binary good = zstd("good");
+        int limit = 1024 * 1024;
+        foreach hash<auto> i in ({
+            # a window of 2 MB
+            "refused window": {"data": <28b52ffd005809000058>, "err": "SANDBOX-MEMORY-LIMIT", "limits": (limit,)},
+            "unknown format": {"data": <00010203040506>, "err": "ZSTD-ERROR", "limits": (limit, 0)},
+            "damaged header": {"data": <28b52ffd0800>, "err": "ZSTD-ERROR", "limits": (limit, 0)},
+            "extra data": {"data": good + <00>, "err": "ZSTD-ERROR", "limits": (limit, 0)},
+        }.pairIterator()) {
+            foreach int l in (i.value.limits) {
+                checkFailed(l, i.key, hash<auto> sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                    return twice(sub () { s.write(i.value.data); }, sub () { s.write(good); });
+                }, i.value.err);
+            }
+        }
+        foreach int l in (limit, 0) {
+            # data after the end, in a call of its own
+            checkFailed(l, "data after the end", hash<auto> sub () {
+                TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                s.write(good);
+                return twice(sub () { s.write(good); }, sub () { s.close(); });
+            });
+            # data that ends in the header
+            checkFailed(l, "end in the header", hash<auto> sub () {
+                TransformInputStream s(new BinaryInputStream(good.substr(0, 5)),
+                    get_decompressor(COMPRESSION_ALG_ZSTD));
+                return twice(sub () { s.read(100); }, sub () { s.read(100); });
+            });
+        }
+    }
+
+    #! The streams of all formats stay failed after an error
+    failedStreamTest() {
+        foreach hash<auto> i in ({
+            COMPRESSION_ALG_ZLIB: compress("good"),
+            COMPRESSION_ALG_GZIP: gzip("good"),
+            COMPRESSION_ALG_BZIP2: bzip2("good"),
+            COMPRESSION_ALG_BROTLI: brotli("good"),
+            COMPRESSION_ALG_ZSTD: zstd("good"),
+            COMPRESSION_ALG_LZ4: transformed("good", COMPRESSION_ALG_LZ4),
+        }.pairIterator()) {
+            foreach hash<auto> data in ({
+                "extra data": i.value + <00>,
+                "no data of this format": binary(strmul("\xff", 40)),
+            }.pairIterator()) {
+                hash<auto> rv = twice(sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(i.key));
+                    s.write(i.value);
+                    s.close();
+                }, sub () {});
+                assertNothing(rv.first, i.key + " can be read");
+                TransformOutputStream s(new BinaryOutputStream(), get_decompressor(i.key));
+                rv = twice(sub () { s.write(data.value); }, sub () { s.close(); });
+                string label = i.key + ": " + data.key;
+                assertRegex("-ERROR$", rv.first ?? "", label);
+                assertEq(rv.first, rv.second, label);
+                assertRegex("^invalid .* state$", rv.desc ?? "", label);
+            }
+        }
+    }
+
+    #! Compresses text with a stream
+    static binary transformed(string text, string alg) {
+        BinaryOutputStream os();
+        TransformOutputStream s(os, get_compressor(alg));
+        s.write(binary(text));
+        s.close();
+        return os.getData();
+    }
+
     oldZstdTest() {
         # each frame declares a window of 8 MB and has a raw block with "hello"
         binary block = <400005> + binary("hello") + <c00000>;
@@ -424,6 +547,21 @@ class DecompressionMemoryLimitTest inherits QUnit::Test {
                 assertEq(0, sm.getMemoryUsage(), i.key + ": the memory is given back");
             }
 
+            # after an error in a header of the present format, which the program catches
+            foreach int l in (limit, 0) {
+                checkFailed(l, i.key + " in an output stream", hash<auto> sub () {
+                    TransformOutputStream s(new BinaryOutputStream(), get_decompressor(COMPRESSION_ALG_ZSTD));
+                    return twice(sub () { s.write(<28b52ffd0800>); }, sub () { s.write(b); });
+                });
+                # the first byte of the old frame completes the damaged header; the input of a call that fails stays in
+                # the buffer of the stream, so the next call gets the whole old frame
+                checkFailed(l, i.key + " in an input stream", hash<auto> sub () {
+                    TransformInputStream s(new PartStream((<28b52ffd08>, b)),
+                        get_decompressor(COMPRESSION_ALG_ZSTD));
+                    return twice(sub () { s.read(100); }, sub () { s.read(100); });
+                });
+            }
+
             # without a limit nothing changes: the library reads the frame if it was built with support for it
             sm.setMemoryLimit(0);
             try {
@@ -439,6 +577,13 @@ class DecompressionMemoryLimitTest inherits QUnit::Test {
             assertEq(binary("hello"), call(0, binary sub () {
                 return unzstdStream(new BinaryInputStream(b));
             }), i.key + " in a stream");
+            # the library recognizes an old frame only if it gets at least 5 bytes at first
+            assertThrows("ZSTD-ERROR", "Unknown frame descriptor", \p.callFunction(), ("call", binary sub () {
+                return unzstdStream(new SingleByteStream(b));
+            }), i.key + " in single bytes");
+            assertEq(binary("hello"), call(0, binary sub () {
+                return unzstdStream(new PartStream((b.substr(0, 5), b.substr(5))));
+            }), i.key + " in two parts");
 
             # a stream that was started without a limit is refused when there is one
             BinaryOutputStream os();

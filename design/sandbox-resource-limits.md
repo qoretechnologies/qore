@@ -409,6 +409,8 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
     frames are refused with `ZSTD-ERROR` while a memory limit applies. The decoder of LZ4 frames, which only streams
     use, has buffers of a size that follows from the header of the frame (up to 8 MB); the transform reads it, and
     checks and charges the size before the decoder gets the header.
+    A stream transform that has raised an exception refuses every later call, also without a limit: a decoder that
+    goes on after an error can take later input for the start of a frame, which has not been checked.
   - The transforms of streams have output buffers of a fixed size, which are not charged.
   - The `avro` module decompresses blocks itself, into an `AvroBuffer` on `q_sb_realloc()`. Its zlib
     decoder allocates a small fixed amount (about 40 KB) for the time of the call, which is not charged.
