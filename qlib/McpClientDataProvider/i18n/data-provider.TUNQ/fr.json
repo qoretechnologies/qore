@@ -27,6 +27,30 @@
           "source": "Execute an MCP tool with the provided arguments and return the result",
           "message": "Exécuter un outil MCP avec les arguments fournis et renvoyer le résultat"
         },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.display_name": {
+          "source": "Tool name",
+          "message": "Nom de l'outil"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.short_desc": {
+          "source": "Name of the tool to call",
+          "message": "Nom de l'outil à appeler"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.bmFtZQ.desc": {
+          "source": "The name of the MCP tool to execute",
+          "message": "Le nom de l'outil MCP à exécuter"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "Arguments"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.short_desc": {
+          "source": "Tool arguments",
+          "message": "Arguments de l'outil"
+        },
+        "app.TUNQ.action.Y2FsbC10b29s.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the tool (structure depends on the tool's `inputSchema`)",
+          "message": "Arguments à transmettre à l'outil (la structure dépend du `inputSchema` de l'outil)"
+        },
         "app.TUNQ.action.bGlzdC10b29scw.display_name": {
           "source": "List tools",
           "message": "Lister les outils"
@@ -50,6 +74,18 @@
         "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.desc": {
           "source": "Read content from an MCP resource by URI",
           "message": "Lire le contenu d'une ressource MCP par URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.display_name": {
+          "source": "URI",
+          "message": "URI"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.short_desc": {
+          "source": "Resource URI",
+          "message": "URI de la ressource"
+        },
+        "app.TUNQ.action.cmVhZC1yZXNvdXJjZQ.option.dXJp.desc": {
+          "source": "The URI of the resource to read",
+          "message": "L'URI de la ressource à lire"
         },
         "app.TUNQ.action.bGlzdC1yZXNvdXJjZXM.display_name": {
           "source": "List resources",
@@ -75,6 +111,30 @@
           "source": "Get a prompt template from the MCP server with arguments",
           "message": "Obtenir un modèle d'invite depuis le serveur MCP avec des arguments"
         },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.display_name": {
+          "source": "Prompt name",
+          "message": "Nom de l'invite"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.short_desc": {
+          "source": "Name of the prompt",
+          "message": "Nom de l'invite"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.bmFtZQ.desc": {
+          "source": "The name of the prompt to retrieve",
+          "message": "Le nom de l'invite à obtenir"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.display_name": {
+          "source": "Arguments",
+          "message": "Arguments"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.short_desc": {
+          "source": "Prompt arguments",
+          "message": "Arguments de l'invite"
+        },
+        "app.TUNQ.action.Z2V0LXByb21wdA.option.YXJndW1lbnRz.desc": {
+          "source": "Arguments to pass to the prompt template",
+          "message": "Arguments à transmettre au modèle d'invite"
+        },
         "app.TUNQ.action.bGlzdC1wcm9tcHRz.display_name": {
           "source": "List prompts",
           "message": "Lister les invites"
@@ -99,6 +159,78 @@
           "source": "Get autocompletion suggestions for prompts or resources",
           "message": "Obtenir des suggestions d'autocomplétion pour des invites ou des ressources"
         },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.display_name": {
+          "source": "Reference type",
+          "message": "Type de référence"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.short_desc": {
+          "source": "Type of completion reference",
+          "message": "Type de référence de complétion"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.desc": {
+          "source": "The type of completion reference: `ref/prompt` or `ref/resource`",
+          "message": "Le type de référence de complétion : `ref/prompt` ou `ref/resource`"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.display_name": {
+          "source": "Prompt",
+          "message": "Invite"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.short_desc": {
+          "source": "Prompt reference",
+          "message": "Référence à une invite"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9wcm9tcHQ.desc": {
+          "source": "Use a prompt name as the reference",
+          "message": "Utiliser le nom d'une invite comme référence"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.display_name": {
+          "source": "Resource",
+          "message": "Ressource"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.short_desc": {
+          "source": "Resource reference",
+          "message": "Référence à une ressource"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX3R5cGU.allowed-value.c3RyaW5nOnJlZi9yZXNvdXJjZQ.desc": {
+          "source": "Use a resource URI as the reference",
+          "message": "Utiliser l'URI d'une ressource comme référence"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.display_name": {
+          "source": "Reference name",
+          "message": "Nom de la référence"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.short_desc": {
+          "source": "Name or URI of the reference",
+          "message": "Nom ou URI de la référence"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.cmVmX25hbWU.desc": {
+          "source": "The name (for prompts) or URI (for resources) to complete",
+          "message": "Le nom (pour les invites) ou l'URI (pour les ressources) à compléter"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.display_name": {
+          "source": "Argument name",
+          "message": "Nom de l'argument"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.short_desc": {
+          "source": "Argument to complete",
+          "message": "Argument à compléter"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfbmFtZQ.desc": {
+          "source": "The name of the argument to get completions for",
+          "message": "Le nom de l'argument pour lequel obtenir des suggestions"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.display_name": {
+          "source": "Argument value",
+          "message": "Valeur de l'argument"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.short_desc": {
+          "source": "Partial value",
+          "message": "Valeur partielle"
+        },
+        "app.TUNQ.action.Y29tcGxldGU.option.YXJndW1lbnRfdmFsdWU.desc": {
+          "source": "The partial value to complete",
+          "message": "La valeur partielle à compléter"
+        },
         "app.TUNQ.action.cGluZw.display_name": {
           "source": "Ping server",
           "message": "Pinger le serveur"
@@ -108,8 +240,8 @@
           "message": "Vérifier la connectivité du serveur"
         },
         "app.TUNQ.action.cGluZw.desc": {
-          "source": "Ping the MCP server to verify connectivity",
-          "message": "Pinger le serveur MCP pour vérifier la connectivité"
+          "source": "Ping the MCP server to verify connectivity.\n\nThis works only with servers that use a protocol version before `2026-07-28`; newer versions have no ping",
+          "message": "Pinger le serveur MCP pour vérifier la connectivité.\n\nCela fonctionne uniquement avec les serveurs qui utilisent une version du protocole antérieure à `2026-07-28` ; les versions plus récentes n'ont pas de ping"
         }
       }
     }

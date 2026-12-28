@@ -567,6 +567,25 @@ class McpClientDataProviderTest inherits QUnit::Test {
         hash<DataProviderActionInfo> call_tool = (select actions, $1.action == "call-tool")[0];
         assertNothing(call_tool.mutates_state);
         assertTrue(DataProviderActionCatalog::actionMutatesState(call_tool));
+
+        # each action whose request has fields has them in its form, with the required ones
+        hash<auto> forms = {
+            "call-tool": {"name": True, "arguments": False},
+            "complete": {"ref_type": True, "ref_name": True, "argument_name": True, "argument_value": True},
+            "get-prompt": {"name": True, "arguments": False},
+            "read-resource": {"uri": True},
+        };
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            *hash<auto> form = map {$1.key: $1.value.required ?? False}, action.options.pairIterator();
+            assertEq(forms{action.action} ?? {}, form ?? {}, action.action + ": the form");
+            *AbstractDataProviderType type = provider.getChildProviderPath(action.path).getRequestType();
+            if (forms{action.action}) {
+                assertEq(forms{action.action}, map {$1.key: $1.value.isMandatory()}, type.getFields().pairIterator(),
+                    action.action + ": the request");
+            } else {
+                assertNothing(type, action.action);
+            }
+        }
     }
 }
 

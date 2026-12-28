@@ -2427,14 +2427,14 @@
     "MCP": {
       "order": ["call-tool","list-tools","read-resource","list-resources","get-prompt","list-prompts","complete","ping"],
       "actions": {
-        "call-tool": {"action_code":2,"display_name":"Call tool","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tools/call","path_vars":[],"sha256":"5b75292b859daf4df8160722425141d6ee136559bcf195b5887ebfb3d08ee2f5"},
-        "complete": {"action_code":2,"display_name":"Get completion","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/completion","path_vars":[],"sha256":"7a8718a5802a8175fb7ad54689dbfcf9a107430db09ef3b9ab143bd43f558fab"},
-        "get-prompt": {"action_code":2,"display_name":"Get prompt","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/prompts/get","path_vars":[],"sha256":"0a603a294fb5a13db0f5ad79672b98df026ac63059ac8a8206e4fe44673d2db3"},
+        "call-tool": {"action_code":2,"display_name":"Call tool","groups":[],"mutates_state":false,"options":{"arguments":"*hash<auto>:c51e690365d6e2c8","name":"string:34523e462518bbf6"},"output_type":"<none>","path":"/tools/call","path_vars":[],"sha256":"b02d917c1054d0453a2697f87a66385822dbe7cdc8c94a8f7cff411593547a98"},
+        "complete": {"action_code":2,"display_name":"Get completion","groups":[],"mutates_state":false,"options":{"argument_name":"string:82525c5f8030376e","argument_value":"string:bfdb5ffa9018577e","ref_name":"string:caf629a67d1b87ab","ref_type":"string:846812248e5e5451"},"output_type":"<none>","path":"/completion","path_vars":[],"sha256":"afdcb5998692ecbe3b2460f8b7892522fb8d4cc2ebc4a1edcd62310281733c29"},
+        "get-prompt": {"action_code":2,"display_name":"Get prompt","groups":[],"mutates_state":false,"options":{"arguments":"*hash<auto>:3aa93a6235593d7c","name":"string:54a2dd28a57b0fca"},"output_type":"<none>","path":"/prompts/get","path_vars":[],"sha256":"7ec11bf333c7d960fbbc0b9e2f7abacde6971f5c98cfdf6638f8d24887762abd"},
         "list-prompts": {"action_code":2,"display_name":"List prompts","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/prompts/list","path_vars":[],"sha256":"a7fc26f0ef82542c24fbd8f238bf6fa1d016e500e4c2f4f395e0a49fe55c2548"},
         "list-resources": {"action_code":2,"display_name":"List resources","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/resources/list","path_vars":[],"sha256":"6f6f91cc995590bc915300da84c5258326d090ffb782eeeb804afb3eba63b791"},
         "list-tools": {"action_code":2,"display_name":"List tools","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tools/list","path_vars":[],"sha256":"8ee9ac33e361d4b6bb7cbc1212744f84b138453323ce1e4020fbd0b1d8059127"},
-        "ping": {"action_code":2,"display_name":"Ping server","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/ping","path_vars":[],"sha256":"3b30a7d79882c4bb2f26122cdb77756dcb5b826baf307269b89914e490c4426d"},
-        "read-resource": {"action_code":2,"display_name":"Read resource","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/resources/read","path_vars":[],"sha256":"dc3b65b5ab6c0584d19612f3c433c5861f01b833f072302eec39ba194ab8f75a"}
+        "ping": {"action_code":2,"display_name":"Ping server","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/ping","path_vars":[],"sha256":"ced05d4db842495b1dc892319e6d7589184a3feae324ac0a9afd2c7901aa8cca"},
+        "read-resource": {"action_code":2,"display_name":"Read resource","groups":[],"mutates_state":false,"options":{"uri":"uri:681687494c0aceb2"},"output_type":"<none>","path":"/resources/read","path_vars":[],"sha256":"f480229385983fbda84dd4460a205ea89caad60b6604de93fbe567fda8dfaa34"}
       }
     }
   },
