@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires JotformRestClient
+%requires JotformDataProvider
+%requires Logger
+%requires ShipStationRestClient
+%requires ShipStationDataProvider
+%requires json
+
+%exec-class WebhookUnsignedTest
+
+#! The API of a service, which accepts everything
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the bodies of the POST requests
+        list<string> posted = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "POST") {
+            posted += body.toString();
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"id": 1, "content": {}}),
+        };
+    }
+}
+
+#! Keeps the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! The triggers whose deliveries have no signature that can be checked
+class WebhookUnsignedTest inherits QUnit::Test {
+    private {
+        const RandomPart = "7f3a9crandompart";
+
+        #! the number of triggers of each app
+        const Apps = {
+            "CustomerIo": 21,
+            "JotForm": 2,
+            "ShipStation": 4,
+        };
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        string url;
+        *hash<auto> config;
+    }
+
+    constructor() : Test("WebhookUnsigned test", "1.0") {
+        server.setDefaultHandler("api", api);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            config = asked;
+            return {"url": "https://hooks.example.invalid/" + RandomPart};
+        }, sub (hash<auto> info) {
+            remove config;
+        });
+        foreach hash<auto> i in (Apps.pairIterator()) {
+            addTestCase(i.key + ": the descriptions of the triggers", \descriptionTest(), (i.key, i.value));
+            addTestCase(i.key + ": the address of the webhook is not logged", \logTest(), (i.key,));
+        }
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    descriptionTest(string app, int count) {
+        list<hash<DataProviderActionInfo>> triggers = select DataProviderActionCatalog::getActionsEx(app),
+            $1.action_code == DPAT_EVENT;
+        assertEq(count, triggers.size());
+        foreach hash<DataProviderActionInfo> action in (triggers) {
+            assertRegex("random and new at each start\\.$", action.desc, action.action);
+            assertRegex(app == "CustomerIo" ? "the signature is not checked" : "does not sign its deliveries",
+                action.desc, action.action);
+        }
+    }
+
+    logTest(string app) {
+        api.posted = ();
+        MemoryAppender log();
+        DelayedObservable provider = getProvider(app, log);
+        provider.registerObserver(new EventCounter());
+        provider.observersReady();
+        on_exit provider.stopEvents();
+        assertEq(1, api.posted.size());
+        assertRegex(RandomPart, api.posted[0]);
+        assertRegex("registered webhook", log.text);
+        assertEq(-1, log.text.find(RandomPart));
+    }
+
+    private DelayedObservable getProvider(string app, MemoryAppender appender) {
+        AbstractDataProvider provider;
+        switch (app) {
+            case "CustomerIo":
+                provider = new CustomerIoEmailSentEventDataProvider(new CustomerIoRestClientIo({
+                    "app_api_key": "invented-key",
+                    "url": url,
+                }));
+                break;
+            case "JotForm":
+                provider = new JotformSubmissionEventDataProvider(new JotformRestClientIo({
+                    "apikey": "invented-key",
+                    "url": url,
+                }), {"formID": "251234567890123"});
+                break;
+            default:
+                provider = new ShipStationOrderNotifyEventDataProvider(new ShipStationRestClientIo({
+                    "api_key": "invented-key",
+                    "api_secret": "invented-secret",
+                    "url": url,
+                }));
+        }
+        Logger logger("webhooks", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        provider.setLogger(logger);
+        return cast<DelayedObservable>(provider);
+    }
+}

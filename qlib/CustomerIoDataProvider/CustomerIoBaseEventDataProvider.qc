@@ -239,8 +239,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         # Verify metric matches
         string received_metric = payload.metric ?? "";
         if (received_metric && received_metric != getMetricName()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring metric %s (expecting %s)",
-                received_metric, getMetricName());
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another metric (expecting %s)", getMetricName());
             return;
         }
 
