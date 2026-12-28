@@ -436,9 +436,39 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                     ? platform_tls
                     : RestClient::rest_tls_options_for_url(platform_tls, partition_url, platform_url);
             }
-            platform_rest = new UnstructuredRestClient::UnstructuredPlatformRestClientIo(opts);
+            UnstructuredRestClient::UnstructuredPlatformRestClientIo p =
+                new UnstructuredRestClient::UnstructuredPlatformRestClientIo(opts);
+            platform_rest = p;
+            # give the lazily-built client the provider's logger (or the partition client's logger), re-checking so
+            # a concurrent setLogger() is not missed or overwritten by an older read (qore#10282)
+            *LoggerInterface l = logger ?? (rest ? rest.getLogger() : NOTHING);
+            if (l) {
+                Logger::LoggerWrapper::setLoggerOf(p, l, self);
+            }
+            while (True) {
+                *LoggerInterface l2 = logger ?? (rest ? rest.getLogger() : NOTHING);
+                if (l2 === l) {
+                    break;
+                }
+                l = l2;
+                Logger::LoggerWrapper::setLoggerOf(p, l, self);
+            }
+            return p;
         }
         return platform_rest;
+    }
+
+    #! Sets the logger of the data provider and of its REST clients
+    /** Each REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, platform_rest,));
     }
 
     #! Resolves a local document and the common timing options for both Transform actions
