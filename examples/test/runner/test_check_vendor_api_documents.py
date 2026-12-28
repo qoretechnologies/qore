@@ -701,13 +701,11 @@ class JobTest(unittest.TestCase):
 
     def test_pipeline_name(self):
         workflow = re.search(r"(?m)^workflow:\n((?: .*\n)+)", CI.read_text()).group(1)
-        self.assertEqual("""  name: $QORE_CI_PIPELINE_NAME
-  rules:
-    - if: $QORE_CI_NIGHTLY == "vendor-api"
+        self.assertTrue(workflow.startswith("  name: $QORE_CI_PIPELINE_NAME\n"))
+        self.assertIn('''    - if: $QORE_CI_NIGHTLY == "vendor-api"
       variables:
         QORE_CI_PIPELINE_NAME: "vendor API documents"
-    - when: always
-""", workflow)
+''', workflow)
 
 
 if __name__ == "__main__":

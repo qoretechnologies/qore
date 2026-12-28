@@ -1,7 +1,12 @@
-# The pipelines of the nightly check of the vendors' API documents have a name of their own; the others have none
+# The mirror receives every branch. Only batches, develop, release lines and tags run CI on push.
+# Keep manual and scheduled runs available on any ref. Only the vendor API check names its pipeline.
 workflow:
   name: $QORE_CI_PIPELINE_NAME
   rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(develop|master|batch\/.+|release\/.+|[0-9]+(\.[0-9]+)*\.(x|[0-9]+))$/
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: never
     - if: $QORE_CI_NIGHTLY == "vendor-api"
       variables:
         QORE_CI_PIPELINE_NAME: "vendor API documents"
