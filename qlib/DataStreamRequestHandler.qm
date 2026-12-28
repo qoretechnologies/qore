@@ -29,6 +29,7 @@
 %requires RestHandler
 %requires HttpServerUtil
 %requires yaml
+%requires json
 %requires Mime
 
 %modern
@@ -148,9 +149,11 @@ private nothing recvDataImpl(auto data) {
     "AbstractHttpRequestHandler::getMaxDecodedBodySize()") unless the class reimplements
     @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getMaxRecordSize() "getMaxRecordSize()".  It
     applies while a message is decompressed and while it arrives in parts.  A request with a larger message is answered
-    with HTTP 413 (\c DATASTREAM-RECORD-SIZE-ERROR).  With the Connect protocol, a message can also not be larger than
+    with \c DATASTREAM-RECORD-SIZE-ERROR (HTTP 413 for DataStream v1). A Connect message also cannot exceed
     @ref DataStreamUtil::CONNECT_DEFAULT_MAX_MESSAGE_SIZE "CONNECT_DEFAULT_MAX_MESSAGE_SIZE" as it is transferred
-    (\c CONNECT-MESSAGE-SIZE-ERROR, also with HTTP 413).
+    (\c CONNECT-MESSAGE-SIZE-ERROR). A Connect error is sent with HTTP 200 in the end-of-stream record.
+    Its \c qore-error-bin metadata holds a base64-encoded YAML document with the exception's \c err, \c desc
+    and optional \c arg. Both DataStream clients raise that exception.
 
     A body that the REST handler has deserialized itself (for example JSON or YAML without a DataStream content type) is
     one message with the same limit.
@@ -167,14 +170,14 @@ private nothing recvDataImpl(auto data) {
       "getResponseHeaderMessage()" emit an empty \c EndStreamResponse frame after the data frame
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
     - a request whose data cannot be read, for example as a record cannot be decompressed or deserialized or has too many
-      nesting levels, is answered with HTTP 400 instead of 500 (Connect protocol) or 409 (DataStream v1); errors of the
-      handler's own methods still give 500 or 409, whatever the exception (see
+      nesting levels, is answered with HTTP 400 instead of 409 in DataStream v1. Errors of the
+      handler's own methods still give 409 in DataStream v1 (see
       @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getErrorResponse() "getErrorResponse()")
 
     @subsection datastreamrequesthandler_v1_5 DataStreamRequestHandler v1.5
     - a record of a request has a maximum size, whether it is compressed or not: that of a decompressed request body,
       which is 128 MiB unless it is set for the listener or the handler; a request with a larger record is refused with
-      HTTP 413; reimplement
+      HTTP 413 in DataStream v1 or an error end record in Connect. Reimplement
       @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getMaxRecordSize() "getMaxRecordSize()" for
       another maximum (see @ref datastreamrequesthandlermsgsize)
     - added @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::checkRecord() "checkRecord()", which a
@@ -354,7 +357,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     #! Returns the maximum size of a record in bytes, after any decompression; 0 or a negative value means no limit
     /** The limit applies to each record of a request, whether it is compressed or not, while it is decompressed and
         while it arrives in parts, and to a body that the REST handler has deserialized as a whole (see
-        @ref checkRecord()).  A request with a larger record is refused with HTTP 413
+        @ref checkRecord()).  A larger record gives HTTP 413 in DataStream v1 or an error end record in Connect
         (\c DATASTREAM-RECORD-SIZE-ERROR).
 
         The method is called once, in the constructor of this class, before the constructor of a subclass has run.
@@ -552,7 +555,8 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     #! if an error occurred, then return a hash giving an error response, otherwise return @ref nothing
     /** this method is meant to be called by getResponseHeaderMessageImpl()
 
-        The status is:
+        A Connect response has status 200 and carries the error in its end-of-stream record.
+        For DataStream v1 the status is:
         - \c 413: a record is too large
         - \c 406: the client does not accept a DataStream response (DataStream v1 only)
         - \c 400: the sender reported an error, or the received data cannot be read, for example as a record cannot be
@@ -563,33 +567,47 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         @since DataStreamRequestHandler 1.6 the status \c 400 for data that cannot be read
     */
     *hash<auto> getErrorResponse() {
+        if (connect_mode && (ex || send_error)) {
+            # The standard error is readable by any Connect peer. Keep the DataStream exception
+            # in binary trailing metadata so a Qore client can also recover its name and argument.
+            bool large = ex && (ex.err == "DATASTREAM-RECORD-SIZE-ERROR" || ex.err == "CONNECT-MESSAGE-SIZE-ERROR");
+            # A later exception from recvDataDoneImpl() must not replace the error of the sender.
+            bool sender_failed = send_error.val() && !large;
+            string code = large ? "resource_exhausted"
+                : (data_error || sender_failed ? "invalid_argument" : "internal");
+            hash<auto> info = !sender_failed ? ex{"err", "desc", "arg"}
+                : {"err": "DATASTREAM-ERROR", "desc": "sender reported an error"};
+            binary detail;
+            try {
+                detail = binary(make_yaml(info));
+            } catch (hash<ExceptionInfo> failure) {
+                if (failure.err == "THREAD-CANCELLED" || failure.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                detail = binary(make_yaml(info - "arg"));
+            }
+            string json = make_json({
+                "error": {"code": code, "message": sprintf("%s: %s", info.err, info.desc)},
+                "metadata": {"qore-error-bin": (detail.toBase64(),)},
+            });
+            return {
+                "code": 200,
+                "body": connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM),
+                "hdr": {"Content-Type": ConnectStreamMimeTypeYaml},
+                "raw_response": True,
+                "close": True,
+            };
+        }
         if (ex && (ex.err == "DATASTREAM-RECORD-SIZE-ERROR" || ex.err == "CONNECT-MESSAGE-SIZE-ERROR")) {
             hash<auto> info = {"err": ex.err, "desc": ex.desc};
             return {
                 "code": (err = 413),
-                # a Connect response is serialized and framed by getResponseHeaderMessage()
-                "body": connect_mode ? info : make_yaml(info),
-                "hdr": connect_mode ? NOTHING : {"Content-Type": DataStreamMimeTypeYaml},
+                "body": make_yaml(info),
+                "hdr": {"Content-Type": DataStreamMimeTypeYaml},
                 "close": True,
             };
         }
-        if (connect_mode) {
-            # Connect mode: errors use YAML-serialized hashes with "err" and "desc" keys
-            # to match DataStreamClient's error detection logic
-            if (send_error) {
-                return {
-                    "code": (err = 400),
-                    "body": {"err": "DATASTREAM-ERROR", "desc": "sender reported an error"},
-                };
-            }
-            if (ex) {
-                return {
-                    "code": (err = data_error ? 400 : 500),
-                    "body": {"err": ex.err, "desc": ex.desc},
-                    "close": True,
-                };
-            }
-        } else {
+        if (!connect_mode) {
             # DataStream v1 mode
             # any YAML media type is accepted; peers before Qore 3.0 send "text/x-yaml"
             # split each field line on its own so an unterminated quoted string in one line cannot swallow a valid

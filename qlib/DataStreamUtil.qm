@@ -1736,13 +1736,15 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
     #! Returns the error in the end-of-stream record of a Connect stream, or @ref nothing if it has none
     /** @param record the data of the record: a JSON object, or nothing at all
+        @param raise_remote raise a DataStream server exception carried in the response's binary metadata
 
         @return the code and the message of the error; \c "unknown" is given for a missing code.  A record that cannot be
         read can have an error, so it gives one as well, which starts with @ref ConnectEndRecordError
 
         @since DataStreamUtil 1.6
     */
-    public *string sub connect_get_end_error(binary record) {
+    public *string sub connect_get_end_error(binary record, bool raise_remote = False) {
+        *hash<auto> remote;
         try {
             string json_str = record.toString("utf-8");
             if (!json_str.val()) {
@@ -1757,11 +1759,67 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             if (!exists obj.error) {
                 return;
             }
-            string code = obj.error.code ?* "unknown";
-            return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;
+            auto detail = obj.metadata."qore-error-bin";
+            if (raise_remote && detail.typeCode() == NT_LIST && detail[0].typeCode() == NT_STRING) {
+                string yaml = parse_base64_string_to_string(detail[0], "utf-8");
+                remote = parse_yaml(yaml, yaml_peer_parse_options(yaml.size()));
+            }
+            if (!remote || remote.err.typeCode() != NT_STRING || remote.desc.typeCode() != NT_STRING
+                    || remote.err == "THREAD-CANCELLED" || remote.err == "PROGRAM-INTERRUPTED") {
+                string code = obj.error.code ?* "unknown";
+                return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;
+            }
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
             return sprintf("%s: %s: %s", ConnectEndRecordError, ex.err, ex.desc);
         }
+        throw remote.err, remote.desc, remote.arg;
+    }
+
+    #! Raise the error of a refused Connect request, keeping an unrecognized body out of the description
+    /** @param status the HTTP status
+        @param body the response bytes, empty if the configured message limit was exceeded
+        @param note_error the client's callback for the argument of a remote exception
+        @param complete whether the whole response was received
+    */
+    public nothing sub connect_raise_http_error(int status, binary body, code note_error, bool complete = True) {
+        auto text;
+        auto parsed;
+        try {
+            text = body.toString("utf-8");
+            if (complete && text.val()) {
+                try {
+                    parsed = parse_json(text, json_peer_parse_options());
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    parsed = parse_yaml(text, yaml_peer_parse_options(text.size()));
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            # Malformed or incomplete diagnostic data cannot replace the HTTP status.
+        }
+        if (parsed.typeCode() == NT_HASH) {
+            if (parsed.code.typeCode() == NT_STRING && parsed.code.val()
+                    && (!exists parsed.message || parsed.message.typeCode() == NT_STRING)) {
+                throw "CONNECT-ERROR", parsed.message ?? parsed.code, parsed;
+            }
+            if (parsed.err.typeCode() == NT_STRING && parsed.err.val() && parsed.desc.typeCode() == NT_STRING
+                    && parsed.err != "THREAD-CANCELLED" && parsed.err != "PROGRAM-INTERRUPTED") {
+                note_error(parsed.arg);
+                throw parsed.err, parsed.file
+                    ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)
+                    : sprintf("server-side error: %s", parsed.desc), parsed.arg;
+            }
+        }
+        throw "CONNECT-HTTP-ERROR", sprintf("HTTP status code %d received for Connect request", status),
+            {"status_code": status, "body": text ?? body};
     }
 
     #! Returns a receive callback for Connect-framed chunked data
@@ -1898,7 +1956,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
                     # Check for EndStreamResponse
                     if (flags & CONNECT_FLAG_END_STREAM) {
-                        eod_cb(connect_get_end_error(payload));
+                        eod_cb(connect_get_end_error(payload, require_end_record));
                         # not after an exception: the end of the body then lets the callback finalize its work
                         done = True;
                         return;

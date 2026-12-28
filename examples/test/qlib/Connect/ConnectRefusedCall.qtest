@@ -172,6 +172,7 @@ class ConnectRefusedCallTest inherits QUnit::Test {
     unaryStatusTest() {
         ConnectClient client = getClient("h1");
         on_exit client.shutdown();
+        assertEq("unavailable", client.serverStream("s503", "Invalid", {}).finish().error.code);
         foreach list row in ((204, "M", "unknown"), (304, "M", "unknown"), (202, "M", "unknown"),
                 (203, "Explicit", "permission_denied"), (503, "Explicit", "permission_denied"),
                 (503, "Invalid", "unavailable")) {

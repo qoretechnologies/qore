@@ -1867,8 +1867,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         bool end_record_received = False;
         bool missing_content_type = False;
         *int response_status;
-        *string response_status_message;
         *binary error_body;
+        int error_limit = max_msg_size > 0 ? max_msg_size : CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
 
         code deliver_headers = sub (*hash<auto> maybe_hdr) {
             if (headers_delivered) {
@@ -1896,16 +1896,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 return;
             }
             headers_delivered = True;
-            response_status_message = hdr.status_message;
             *string content_type = hdr."content-type";
             answer.status_code = response_status;
             answer.connect = content_type =~ /^application\/connect\+/i;
             if (response_status != 200) {
-                # Never consume a non-200 response as a sequence of successful frames.
-                if (answer.connect) {
-                    throwConnectHttpErrorResponse(response_status, response_status_message, binary());
+                error_body = buf;
+                buf = binary();
+                if (error_body.size() > error_limit) {
+                    connect_raise_http_error(response_status, binary(), \RestDiagnostics::noteRemoteError());
                 }
-                error_body = binary();
                 return;
             }
             if (!content_type.val()) {
@@ -1929,7 +1928,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         while (True) {
             # Parse the complete frames in the buffer; the rest of the buffer is not copied for each frame
             int pos = 0;
-            while (True) {
+            # Hold early bytes until the HTTP status distinguishes frames from an error body.
+            while (headers_delivered) {
                 int available = buf.size() - pos - 5;
                 if (available < 0) {
                     break;
@@ -1950,7 +1950,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 # Check for EndStreamResponse
                 if (flags & CONNECT_FLAG_END_STREAM) {
                     end_record_received = True;
-                    *string err_msg = connect_get_end_error(payload);
+                    *string err_msg = connect_get_end_error(payload, True);
                     if (incomplete && !err_msg.val()) {
                         return False;
                     }
@@ -1973,19 +1973,27 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
             # Read more data
             int wait_start = send_ex ? 0 : clock_get_monotonic_us();
-            auto rd = send_ex ? DataStreamClientIo::readArrived(stream) : stream.readData(timeout_ms);
+            auto rd;
+            try {
+                rd = send_ex ? DataStreamClientIo::readArrived(stream) : stream.readData(timeout_ms);
+            } catch (hash<ExceptionInfo> ex) {
+                if (exists error_body && ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
+                    connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError(), False);
+                }
+                rethrow;
+            }
             if (!exists rd) {
                 if (send_ex) {
                     # an HTTP error status tells more than the error of the send, whatever its content type, also
                     # without the whole body
                     if (exists error_body) {
-                        throwConnectHttpErrorResponse(response_status, response_status_message, error_body);
+                        connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError(), False);
                     }
                     throw send_ex.err, send_ex.desc, send_ex.arg;
                 }
                 # Inactivity timeout: on_error at top of readConnectStream() cancels the stream
                 if (exists error_body) {
-                    throwConnectHttpErrorResponse(response_status, response_status_message, error_body);
+                    connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError(), False);
                 }
                 throwReadTimeout(stream, wait_start, timeout_ms);
             }
@@ -1995,8 +2003,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     deliver_headers();
                     # The error body, if any, is complete.
                     if (exists error_body) {
-                        throwConnectHttpErrorResponse(response_status,
-                            response_status_message, error_body);
+                        connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError());
                     }
                     if (!incomplete && !end_record_received) {
                         eod_callback(buf ? ConnectTruncatedError : ConnectMissingEndRecordError);
@@ -2017,8 +2024,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 }
                 if (rd.error) {
                     if (exists error_body) {
-                        throwConnectHttpErrorResponse(response_status,
-                            response_status_message, error_body);
+                        connect_raise_http_error(response_status, error_body, \RestDiagnostics::noteRemoteError(), False);
                     }
                     throw "CONNECT-STREAM-ERROR", sprintf("stream error: %y", rd.error);
                 }
@@ -2035,16 +2041,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                         response_status),
                     {"status_code": response_status};
             }
-            buf += chunk;
             if (exists error_body) {
-                # the body of an error response can arrive in several parts
-                error_body += buf;
-                buf = binary();
-                # a body that is larger than a message can be is not kept: the error has only the status then.  The
-                # start of it is not given, as a value that is masked in the error could be cut
-                if (max_msg_size > 0 && error_body.size() > max_msg_size) {
-                    throwConnectHttpErrorResponse(response_status, response_status_message, binary());
+                if (chunk.size() > error_limit - error_body.size()) {
+                    connect_raise_http_error(response_status, binary(), \RestDiagnostics::noteRemoteError());
                 }
+                error_body += chunk;
+            } else {
+                buf += chunk;
             }
         }
     }
@@ -2067,32 +2070,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             rethrow;
         }
         return rd.typeCode() == NT_HASH && rd.error ? NOTHING : rd;
-    }
-
-    #! Throws a typed exception from a non-Connect HTTP error response
-    private throwConnectHttpErrorResponse(int status_code, *string status_message,
-            binary body) {
-        string body_str = body.toString("utf-8");
-        auto parsed;
-        try {
-            parsed = parse_yaml(body_str, yaml_peer_parse_options(body_str.size()));
-        } catch () {
-            try {
-                parsed = parse_json(body_str, json_peer_parse_options());
-            } catch () {
-            }
-        }
-        if (parsed.typeCode() == NT_HASH && parsed.err && parsed.desc) {
-            RestClient::RestDiagnostics::noteRemoteError(parsed.arg);
-            # the server gives the location of the exception only with debugging enabled (qore#6780)
-            throw parsed.err, parsed.file
-                ? sprintf("server-side error: %s: %s", get_ex_pos(parsed), parsed.desc)
-                : sprintf("server-side error: %s", parsed.desc), parsed.arg;
-        }
-        throw "CONNECT-HTTP-ERROR",
-            sprintf("HTTP status code %d received for Connect request: message: %y",
-                status_code, status_message),
-            {"status_code": status_code, "body": body_str};
     }
 
     #! Internal: read DS v1 streaming data from a stream handle

@@ -255,6 +255,8 @@ public class ConnectClientStream {
                 return NOTHING;
             }
 
+            # Our HTTP handles publish the status before a complete frame can be read. A partial
+            # frame may arrive first, so check again on each item until the status is known.
             if (!m_status_checked) {
                 # the response hash of the stream has the status, whichever item it was returned with
                 *hash<auto> response = m_stream.getResponse();
@@ -528,7 +530,8 @@ public class ConnectClientStream {
             return NOTHING;
         }
         try {
-            return ConnectError::parseError(body.toString("utf-8"));
+            hash<ConnectErrorInfo> err = ConnectError::parseError(body.toString("utf-8"));
+            return ConnectErrorToHttpStatus.hasKey(err.code) ? err : NOTHING;
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;

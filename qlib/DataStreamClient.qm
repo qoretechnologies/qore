@@ -623,6 +623,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
         try {
             sendWithRecvCallback(use_connect ? getConnectObserver(recv_cb, \answer) : recv_cb, body, method,
                 path, hdr, timeout_ms, False, \info);
+            checkConnectStatus(\answer);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "CONNECT-PROTOCOL-ERROR") {
                 try {
@@ -647,6 +648,7 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 sendWithRecvCallback(recv_cb, body, method, path, hdr, timeout_ms, False, \info);
                 return;
             }
+            checkConnectStatus(\answer, ex);
             rethrow;
         }
 
@@ -865,6 +867,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         try {
             sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_callback, \answer)
                 : recv_callback, method, path, hdr, timeout_ms, False, \info);
+            checkConnectStatus(\answer);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "CONNECT-PROTOCOL-ERROR") {
                 try {
@@ -909,6 +912,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 send_cb = ds_get_send(scb, seh.func);
                 sendWithCallbacks(send_cb, recv_callback, method, path, hdr, timeout_ms, False, \info);
             } else {
+                checkConnectStatus(\answer, ex);
                 rethrow;
             }
         }
@@ -1123,6 +1127,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
         try {
             sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_cb, \answer) : recv_cb, method,
                 path, hdr, timeout_ms, False, \info);
+            checkConnectStatus(\answer);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "CONNECT-PROTOCOL-ERROR") {
                 try {
@@ -1150,6 +1155,7 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 sendWithCallbacks(send_cb, recv_cb, method, path, hdr, timeout_ms, False, \info);
                 return;
             }
+            checkConnectStatus(\answer, ex);
             rethrow;
         }
 
@@ -1410,12 +1416,21 @@ rest.setContentEncoding("gzip");
         return DataStreamProtocol::DataStream;
     }
 
+    #! Even a short or unreadable error body must not hide an HTTP refusal
+    private:internal static checkConnectStatus(reference<hash<auto>> answer, *hash<ExceptionInfo> ex) {
+        if (exists answer.error_body && ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
+            binary body = remove answer.error_body;
+            connect_raise_http_error(answer.status_code, body, \RestDiagnostics::noteRemoteError(), !ex);
+        }
+    }
+
     #! Returns a receive callback that notes if the response is in the Connect protocol and calls the given one
     /** @param recv_cb the receive callback to call
         @param connect_response set to @ref True if the server answers in the Connect protocol, and otherwise to
         @ref False
     */
-    private:internal static code getConnectObserver(code recv_cb, reference<hash<auto>> answer) {
+    private:internal code getConnectObserver(code recv_cb, reference<hash<auto>> answer) {
+        int limit = m_max_message_size > 0 ? m_max_message_size : CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
         bool first_hdr_seen = False;
         bool missing_content_type = False;
         return sub (hash<auto> h) {
@@ -1438,6 +1453,21 @@ rest.setContentEncoding("gzip");
                     }
                     missing_content_type = True;
                 }
+            }
+            if (answer.status_code && answer.status_code != 200) {
+                if (!exists answer.error_body) {
+                    answer.error_body = binary();
+                }
+                if (h.data.typeCode() == NT_BINARY || h.data.typeCode() == NT_STRING) {
+                    binary part = h.data.typeCode() == NT_BINARY ? h.data : binary(h.data);
+                    if (part.size() > limit - answer.error_body.size()) {
+                        # Never expose a truncated value which might have been masked as a whole.
+                        answer.error_body = binary();
+                        checkConnectStatus(\answer);
+                    }
+                    answer.error_body += part;
+                }
+                return;
             }
             if (missing_content_type && exists h."data"
                     && (h."data".typeCode() == NT_BINARY || h."data".typeCode() == NT_STRING)

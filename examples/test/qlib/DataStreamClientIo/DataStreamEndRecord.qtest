@@ -91,12 +91,31 @@ class FixedH1Server {
 class SingleBodyWriteHandler inherits DataStreamRequestHandler::AbstractDataStreamRequestHandler {
     private {
         list<auto> received = ();
+        bool corrupt;
     }
 
+
     constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+        corrupt = exists ah.bad;
+    }
+
+    private int getMaxRecordSize() {
+        return 512;
+    }
+
+    nothing recvImpl(hash v) {
+        if (corrupt && exists v.data) {
+            # Inject an invalid YAML document at the framing boundary, before the real decoder.
+            v.data = connect_frame_message(binary("["));
+            corrupt = False;
+        }
+        AbstractDataStreamRequestHandler::recvImpl(v);
     }
 
     private nothing recvDataImpl(auto data) {
+        if (data.refuse) {
+            throw "ORDER-ERROR", "order 17 is refused", {"order": 17};
+        }
         push received, data;
     }
 
@@ -249,6 +268,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     constructor() : Test("DataStreamEndRecordTest", "1.0", \ARGV) {
         addTestCase("missing Connect end record rejected in both clients", \missingEndRecordTest());
+        addTestCase("Connect errors from the request handler", \handlerErrorTest());
         addTestCase("Connect requires HTTP 200 in both clients", \httpStatusTest());
         addTestCase("HTTP error status without end record gives the error of the response in both clients",
             \httpErrorStatusTest());
@@ -342,18 +362,24 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     httpStatusTest() {
         checkStatus(204, binary());
+        checkStatus(502, binary(strmul("x", 9000)), "text/html");
+        checkStatus(502, binary("<html>refused</html>"), "text/html");
+        checkStatus(502, binary('{"code":"permission_denied","message":"denied"}'), "application/json",
+            "CONNECT-ERROR");
+        checkStatus(502, binary("err: SERVICE-ERROR\ndesc: refused\narg: 17"), "text/x-yaml", "SERVICE-ERROR");
         # Neither the data frame nor a successful end record can turn this response into a success.
         checkStatus(203, connect_frame_message(binary("value")) + connect_frame_message(binary("{}"),
             CONNECT_FLAG_END_STREAM));
     }
 
-    private checkStatus(int status, binary body) {
+    private checkStatus(int status, binary body, string type = ConnectStreamMimeTypeYaml,
+            string expected = "CONNECT-HTTP-ERROR") {
         binary resp = binary(sprintf("HTTP/1.1 %d Refused\r\nContent-Type: %s\r\n%sConnection: close\r\n\r\n",
-            status, ConnectStreamMimeTypeYaml, status == 204 ? "" : sprintf("Content-Length: %d\r\n", body.size())))
+            status, type, status == 204 ? "" : sprintf("Content-Length: %d\r\n", body.size())))
             + body;
         FixedH1Server srv(resp);
         on_exit srv.stop();
-        hash<auto> opts = {"url": "http://127.0.0.1:" + srv.port, "protocol": "connect"};
+        hash<auto> opts = {"url": "http://127.0.0.1:" + srv.port, "protocol": "connect", "max_message_size": 8192};
         DataStreamClientIo cio(opts + {"http_version": "1.1"});
         DataStreamClient csync(opts, True);
         foreach object client in (cio, csync) {
@@ -365,9 +391,64 @@ l50Xb2GWQesIt9k5jF5IOw==
             } catch (hash<ExceptionInfo> ex) {
                 caught = ex;
             }
-            assertEq("CONNECT-HTTP-ERROR", caught.err, string(status));
-            assertEq(status, caught.arg.status_code);
+            assertEq(expected, caught.err, sprintf("%d %s async %y", status, type, client == cio));
+            if (expected == "CONNECT-ERROR") {
+                assertEq("permission_denied", caught.arg.code);
+            } else if (expected == "SERVICE-ERROR") {
+                assertEq(17, caught.arg);
+            } else {
+                assertEq(status, caught.arg.status_code);
+                if (status == 502) {
+                    assertEq(body.size() > 8192 ? "" : body.toString("utf-8"), caught.arg.body);
+                    assertFalse(caught.desc =~ /xxxx|html/);
+                }
+            }
             assertFalse(delivered);
+        }
+    }
+
+    handlerErrorTest() {
+        Logger logger("ds-single-body-test", LoggerLevel::getLevelError());
+        HttpServer::HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setDefaultHandler("rest", new EndRecordRestHandler());
+        int port = server.addListener(<HttpServer::HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        foreach string ver in ("1.1", "2.0") {
+            hash<auto> opts = {"url": "https://127.0.0.1:" + port, "http_version": ver,
+                "protocol": "connect", "ssl_verify_mode": SSL_VERIFY_NONE};
+            foreach bool async_client in (False, True) {
+                foreach list row in (({"refuse": True}, "/write", "ORDER-ERROR"),
+                        ({"data": strmul("x", 600)}, "/write", "DATASTREAM-RECORD-SIZE-ERROR"),
+                        ({"id": 1}, "/write?bad=1", "YAML-PARSER-ERROR")) {
+                    string label = sprintf("HTTP %s, async %y, %s", ver, async_client, row[2]);
+                    object client = async_client ? new DataStreamClientIo(opts) : new DataStreamClient(opts + {"ssl_verify_cert": False}, True);
+                    int n = 0;
+                    *hash<ExceptionInfo> caught;
+                    try {
+                        client.sendDataStream(auto sub () {
+                            return n++ ? NOTHING : row[0];
+                        }, "POST", row[1], Guard);
+                    } catch (hash<ExceptionInfo> ex) {
+                        caught = ex;
+                    }
+                    assertEq(row[2], caught.err, label);
+                    if (row[2] == "ORDER-ERROR") {
+                        assertEq("order 17 is refused", caught.desc, label);
+                        assertEq({"order": 17}, caught.arg, label);
+                    }
+                }
+            }
         }
     }
 

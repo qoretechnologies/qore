@@ -176,7 +176,7 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         # a message that is said to be compressed but is not
         *list<hash<auto>> compressed = encoding ? ({"name": "the last message cannot be decompressed",
             "parts": (a, b, connect_frame_message(message(3), CONNECT_FLAG_COMPRESSED)), "calls": two + RecvError,
-            "code": 400},) : NOTHING;
+            "code": 200},) : NOTHING;
         return (
             {"name": "whole messages and the end", "parts": (a, b, c, endFrame()), "calls": three + NoError,
                 "code": 200},
@@ -186,25 +186,25 @@ class DataStreamRequestEndTest inherits QUnit::Test {
             {"name": "only the end", "parts": (endFrame(),), "calls": (NoError,), "code": 200},
             {"name": "empty body", "parts": (), "calls": (NoError,), "code": 200},
             {"name": "1 byte of the length", "parts": (a, b, c.substr(0, 1)), "calls": two + TruncatedError,
-                "code": 400},
+                "code": 200},
             {"name": "4 bytes of the length", "parts": (a, b + c.substr(0, 4)), "calls": two + TruncatedError,
-                "code": 400},
+                "code": 200},
             {"name": "only the length", "parts": (a, b, c.substr(0, 5)), "calls": two + TruncatedError,
-                "code": 400},
+                "code": 200},
             {"name": "one byte missing", "parts": (a, b, c.substr(0, c.size() - 1)), "calls": two + TruncatedError,
-                "code": 400},
+                "code": 200},
             {"name": "an incomplete first message", "parts": (a.substr(0, 8),), "calls": (TruncatedError,),
-                "code": 400},
+                "code": 200},
             {"name": "an incomplete end message", "parts": (a, b, endFrame().substr(0, 6)),
-                "calls": two + TruncatedError, "code": 400},
+                "calls": two + TruncatedError, "code": 200},
             {"name": "an error of the sender", "parts": (a, b, endFrame("aborted")), "calls": two + SenderError,
-                "code": 400},
+                "code": 200},
             {"name": "the last message is not readable", "parts": (a, b, frame(unreadable(), encoding)),
-                "calls": two + RecvError, "code": 400},
+                "calls": two + RecvError, "code": 200},
             {"name": "the last message is refused", "parts": (a, b, frame(message(RefusedValue), encoding)),
-                "calls": two + "data 99" + RecvError, "code": 500},
+                "calls": two + "data 99" + RecvError, "code": 200},
             {"name": "not readable, then an incomplete message", "parts": (a, frame(unreadable(), encoding)
-                + c.substr(0, 7)), "calls": ("data 1", RecvError), "code": 400},
+                + c.substr(0, 7)), "calls": ("data 1", RecvError), "code": 200},
         ) + (compressed ?? ());
     }
 
@@ -339,25 +339,43 @@ class DataStreamRequestEndTest inherits QUnit::Test {
     }
 
     # the status is that of the first error, whatever comes after it
+    private string remoteError(TestStream stream) {
+        binary body = stream.getErrorResponse().body;
+        assertEq(CONNECT_FLAG_END_STREAM, body[0]);
+        try {
+            connect_get_end_error(body.substr(5), True);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        fail("missing remote error");
+        return "";
+    }
+
     firstErrorTest() {
         foreach hash<auto> i in ((
             {"hdr": ConnectHeader, "refused": frame(message(RefusedValue)), "unreadable": frame(unreadable()),
-                "code": 500},
+                "code": 200},
             {"hdr": V1Header + {"transfer-encoding": "chunked"}, "refused": message(RefusedValue),
                 "unreadable": unreadable(), "code": 409},
         )) {
-            string desc = i.code == 500 ? "Connect" : "v1";
+            string desc = i.code == 200 ? "Connect" : "v1";
             TestStream stream = getStream(i.hdr);
             stream.recv({"data": i.refused});
             stream.recv({"data": i.unreadable});
             stream.recv({"hdr": NOTHING});
-            assertEq(i.code, stream.getResponseHeaderMessage().code, desc + ": refused, then not readable");
+            assertEq(i.code, stream.getResponseHeaderMessage().code, desc);
+            if (desc == "Connect") {
+                assertEq("TEST-ERROR", remoteError(stream), desc + ": refused, then not readable");
+            }
 
             stream = getStream(i.hdr);
             stream.recv({"data": i.unreadable});
             stream.recv({"data": i.refused});
             stream.recv({"hdr": NOTHING});
-            assertEq(400, stream.getResponseHeaderMessage().code, desc + ": not readable, then refused");
+            assertEq(desc == "Connect" ? 200 : 400, stream.getResponseHeaderMessage().code, desc);
+            if (desc == "Connect") {
+                assertEq("YAML-PARSER-ERROR", remoteError(stream), desc + ": not readable, then refused");
+            }
         }
     }
 
@@ -366,13 +384,13 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         binary a = frame(message(1));
         TestStream stream = getStream(ConnectHeader, NOTHING, True);
         give(stream, (a, a.substr(0, 7)));
-        check({"calls": ("data 1", TruncatedError), "code": 400}, stream, "Connect, incomplete");
-        assertEq("DATASTREAM-ERROR", stream.getErrorResponse().body.err, "Connect, incomplete: error");
+        check({"calls": ("data 1", TruncatedError), "code": 200}, stream, "Connect, incomplete");
+        assertEq("DATASTREAM-ERROR", remoteError(stream), "Connect, incomplete: error");
 
         stream = getStream(ConnectHeader, NOTHING, True);
         give(stream, (a, frame(message(RefusedValue))));
-        check({"calls": ("data 1", "data 99", RecvError), "code": 500}, stream, "Connect, refused");
-        assertEq("TEST-ERROR", stream.getErrorResponse().body.err, "Connect, refused: error");
+        check({"calls": ("data 1", "data 99", RecvError), "code": 200}, stream, "Connect, refused");
+        assertEq("TEST-ERROR", remoteError(stream), "Connect, refused: error");
 
         stream = getStream(V1Header, NOTHING, True);
         give(stream, (message(1), message(RefusedValue)));
@@ -385,8 +403,8 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         check({"calls": ("data 1", NoError), "code": 409}, stream, "v1, complete");
         stream = getStream(ConnectHeader, NOTHING, True);
         give(stream, (a, endFrame()));
-        check({"calls": ("data 1", NoError, RecvError), "code": 500}, stream, "Connect, complete");
-        assertEq("END-ERROR", stream.getErrorResponse().body.err, "Connect, complete: error");
+        check({"calls": ("data 1", NoError, RecvError), "code": 200}, stream, "Connect, complete");
+        assertEq("END-ERROR", remoteError(stream), "Connect, complete: error");
     }
 
     interactiveTest() {
