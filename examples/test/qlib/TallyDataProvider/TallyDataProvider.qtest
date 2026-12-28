@@ -78,6 +78,148 @@ class FakeTallyRestClientIo inherits RestClientIo::RestClientIo {
     }
 }
 
+#! Stand-in for Tally's list of the submissions of a form, as its public API reference describes it
+/** The reference does not state the order of the list, so the tests run with both.
+*/
+class FakeTallySubmissions inherits RestClientIo::RestClientIo {
+    public {
+        #! The submissions in the order in which they arrived
+        list<hash<auto>> submissions = ();
+
+        #! If the newest submission is listed first
+        bool newest_first = False;
+
+        #! The paths of the requests
+        list<string> paths = ();
+
+        #! Called before each request with the page number
+        *code before_request;
+    }
+
+    constructor() : RestClientIo({"url": "https://api.tally.so", "apikey": "x", "data": "json"}) {
+    }
+
+    #! Adds a submission
+    add(string id, date time, bool completed = True) {
+        push submissions, {
+            "id": id,
+            "formId": "form1",
+            "isCompleted": completed,
+            "submittedAt": FakeTallySubmissions::format(time),
+            "responses": (),
+        };
+    }
+
+    #! Completes the partial submission with the given ID, which can get a new time
+    complete(string id, *date time) {
+        foreach hash<auto> submission in (\submissions) {
+            if (submission.id == id) {
+                submission.isCompleted = True;
+                if (time) {
+                    submission.submittedAt = FakeTallySubmissions::format(time);
+                }
+            }
+        }
+    }
+
+    static string format(date time) {
+        return gmtime(time).format("YYYY-MM-DDTHH:mm:SS.msZ");
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        push paths, path;
+        hash<auto> args = parse_uri_query("/" + path).params ?? {};
+        int page = (args.page ?? 1).toInt();
+        if (before_request) {
+            before_request(page);
+        }
+        int limit = (args.limit ?? 50).toInt();
+        list<hash<auto>> found = ();
+        foreach hash<auto> submission in (submissions) {
+            if (args.startDate && submission.submittedAt && date(submission.submittedAt) < date(args.startDate)) {
+                continue;
+            }
+            if ((args.filter == "completed" && !submission.isCompleted)
+                || (args.filter == "partial" && submission.isCompleted)) {
+                continue;
+            }
+            push found, submission;
+        }
+        if (newest_first) {
+            found = reverse(found);
+        }
+        return <RestClient::RestResponseInfo>{
+            "body": {
+                "page": page,
+                "limit": limit,
+                "hasMore": found.size() > page * limit,
+                "questions": (),
+                "submissions": found[(page - 1) * limit .. page * limit - 1] ?? (),
+            },
+        };
+    }
+}
+
+#! Collects the IDs of the submissions that a trigger reports; "~" marks a partial one
+class SubmissionObserver inherits DataProvider::Observer {
+    public {
+        list<string> ids = ();
+
+        #! The last event
+        *hash<auto> event;
+
+        #! Reporting this submission fails once
+        *string fail_id;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id != TallyDataProvider::EVENT_FORM_SUBMISSION) {
+            throw "UNEXPECTED-EVENT", event_id;
+        }
+        if (data_.id == fail_id) {
+            remove fail_id;
+            throw "OBSERVER-ERROR", "the consumer failed";
+        }
+        event = data_;
+        push ids, data_.id + (data_.isCompleted ? "" : "~");
+    }
+
+    #! Returns the reported submissions since the last call
+    string take() {
+        on_exit ids = ();
+        return ids.join(" ");
+    }
+}
+
+#! The trigger with single polls instead of its thread
+class SubmissionWatch inherits TallyDataProvider::TallyWatchFormSubmissionDataProvider {
+    public {
+        SubmissionObserver observer();
+
+        #! The last stored checkpoint
+        *hash<auto> stored;
+
+        #! How often a checkpoint was stored
+        int stores = 0;
+    }
+
+    constructor(RestClientIo::RestClientIo rest, *hash<auto> checkpoint, *hash<auto> options)
+            : TallyWatchFormSubmissionDataProvider(rest, {"form_id": "form1"} + options) {
+        registerObserver(observer);
+        setCheckpointPersistence(checkpoint, sub (hash<auto> checkpoint) {
+            # a host stores the serialized form
+            stored = Serializable::deserialize(Serializable::serialize(checkpoint));
+            ++stores;
+        });
+    }
+
+    #! Polls once and returns the submissions that were reported
+    string poll() {
+        pollOnce();
+        return observer.take();
+    }
+}
+
 public class TallyDataProviderTest inherits QUnit::Test {
     public {
         Logger logger;
@@ -113,6 +255,15 @@ public class TallyDataProviderTest inherits QUnit::Test {
         addTestCase("search workspaces", \searchWorkspacesTest());
         addTestCase("get current user", \getCurrentUserTest());
         addTestCase("example event data", \exampleEventDataTest());
+        addTestCase("trigger: new submissions", \newSubmissionsTest());
+        addTestCase("trigger: submissions from before the start", \oldSubmissionsTest());
+        addTestCase("trigger: submissions while it was off", \restartTest());
+        addTestCase("trigger: partial submissions", \partialSubmissionsTest());
+        addTestCase("trigger: options", \watchOptionsTest());
+        addTestCase("trigger: errors", \watchErrorsTest());
+        addTestCase("trigger: remembered submissions", \rememberedSubmissionsTest());
+        addTestCase("trigger: checkpoint", \checkpointTest());
+        addTestCase("trigger: polling thread", \pollingThreadTest());
         addTestCase("live connection ping", \liveConnectionPingTest());
         addTestCase("live get current user", \liveGetCurrentUserTest());
         addTestCase("live search forms", \liveSearchFormsTest());
@@ -940,6 +1091,374 @@ public class TallyDataProviderTest inherits QUnit::Test {
         assertTrue(example.responses[0].hasKey("questionId"), "response has questionId");
         assertTrue(example.responses[0].hasKey("answer"), "response has answer");
         assertTrue(example.responses[0].hasKey("formattedAnswer"), "response has formattedAnswer");
+    }
+
+    newSubmissionsTest() {
+        foreach bool newest_first in (False, True) {
+            FakeTallySubmissions rest();
+            rest.newest_first = newest_first;
+            SubmissionWatch watch(rest);
+            string order = newest_first ? "newest first" : "oldest first";
+            assertEq("", watch.poll(), "first poll, " + order);
+
+            date now = now_us();
+            rest.add("a", now);
+            assertEq("a", watch.poll(), "one submission, " + order);
+            assertEq("", watch.poll(), "nothing new, " + order);
+            rest.add("b", now + 1s);
+            rest.add("c", now + 2s);
+            assertEq("b c", watch.poll(), "the oldest one is reported first, " + order);
+            # Tally can list a submission later than newer ones
+            rest.add("d", now - 10m);
+            assertEq("d", watch.poll(), "a submission that is listed late, " + order);
+            assertEq("", watch.poll(), "nothing new again, " + order);
+        }
+
+        # the request
+        FakeTallySubmissions rest();
+        SubmissionWatch watch(rest);
+        date before = now_us();
+        watch.poll();
+        assertEq(1, rest.paths.size());
+        assertRegex("^forms/form1/submissions\\?filter=all&limit=500&startDate=[^&]+&page=1$", rest.paths[0]);
+        string start_date = parse_uri_query("/" + rest.paths[0]).params.startDate;
+        # in UTC with "Z": not every service takes an offset
+        assertRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$", start_date);
+        date start = date(start_date);
+        assertTrue(start > before - 7D - 1s && start < before - 7D + 1m, sprintf("start %y", start));
+
+        # the event has the submission as Tally gives it, with dates as its type has them
+        date now = now_us();
+        string time = FakeTallySubmissions::format(now);
+        hash<auto> response = {"id": "r1", "questionId": "q1", "answer": ("one", "two")};
+        hash<auto> submission = {
+            "id": "e",
+            "formId": "form1",
+            "isCompleted": True,
+            "submittedAt": time,
+            "responses": (response + {"createdAt": time, "updatedAt": time}, response),
+            "locale": "pt-BR",
+            "previewUrl": "https://tally.example/preview",
+            "pdfUrl": "https://tally.example/pdf",
+            "other": time,
+        };
+        push rest.submissions, submission;
+        assertEq("e", watch.poll());
+        hash<auto> event = submission + {
+            "submittedAt": date(time),
+            "responses": (response + {"createdAt": date(time), "updatedAt": date(time)}, response),
+        };
+        assertEq(event, watch.observer.event);
+        assertEq(event - ("other", "responses"), TallyDataProvider::TallySubmissionDataType.acceptsValue(
+            watch.observer.event - ("other", "responses")));
+
+        # so has the example data
+        FakeTallyRestClientIo example();
+        example.response_body = {"submissions": (submission,)};
+        Class cls = Class::forName("TallyDataProvider::TallyWatchFormSubmissionDataProvider");
+        assertEq(event, cls.newObject(example, {"form_id": "form1"}).getExampleEventData(
+            TallyDataProvider::EVENT_FORM_SUBMISSION));
+    }
+
+    oldSubmissionsTest() {
+        date now = now_us();
+        foreach bool newest_first in (False, True) {
+            FakeTallySubmissions rest();
+            rest.newest_first = newest_first;
+            string order = newest_first ? "newest first" : "oldest first";
+            # more than one page, from long ago and from just before the start
+            map rest.add("old-" + $1, now - 60D + minutes($1)), xrange(1, 620);
+            map rest.add("new-" + $1, now - 620m + minutes($1)), xrange(1, 620);
+            SubmissionWatch watch(rest);
+            map assertEq("", watch.poll(), sprintf("poll %d, %s", $1, order)), xrange(1, 4);
+            assertEq("form1", watch.getWatchStreamIdentity().form_id);
+            rest.add("a", now + 1s);
+            assertEq("a", watch.poll(), "a new one, " + order);
+            assertEq("", watch.poll(), "nothing new, " + order);
+        }
+
+        # a submission that arrives between two pages moves another one to the second page
+        FakeTallySubmissions rest();
+        rest.newest_first = True;
+        map rest.add("old-" + $1, now - 620m + minutes($1)), xrange(1, 620);
+        rest.before_request = sub (int page) {
+            if (page == 2) {
+                rest.add("between", now + 1s);
+                remove rest.before_request;
+            }
+        };
+        SubmissionWatch watch(rest);
+        assertEq("", watch.poll());
+        assertEq("between", watch.poll());
+        assertEq("", watch.poll());
+    }
+
+    restartTest() {
+        date now = now_us();
+        foreach bool newest_first in (False, True) {
+            FakeTallySubmissions rest();
+            rest.newest_first = newest_first;
+            string order = newest_first ? "newest first" : "oldest first";
+            rest.add("old", now - 1h);
+            SubmissionWatch watch(rest);
+            watch.poll();
+            rest.add("a", now);
+            assertEq("a", watch.poll(), order);
+
+            list<string> ids = map "off-" + $1, xrange(1, 1200);
+            map rest.add($1, now + seconds($# + 1)), ids;
+            SubmissionWatch restarted(rest, watch.stored);
+            assertEq(ids.join(" "), restarted.poll(), "all while it was off, " + order);
+            assertEq("", restarted.poll(), "nothing new, " + order);
+            assertEq("", new SubmissionWatch(rest, restarted.stored).poll(), "nothing new after a restart, " + order);
+        }
+    }
+
+    partialSubmissionsTest() {
+        date now = now_us();
+        # what the completed submission has: the ID and the time of the partial one, a new time, or both new
+        foreach string kind in ("same", "new time", "new ID") {
+            foreach bool include_partial in (False, True) {
+                string text = sprintf("%s, include_partial: %y", kind, include_partial);
+                FakeTallySubmissions rest();
+                code complete = sub (string id, date time) {
+                    switch (kind) {
+                        case "same": rest.complete(id); break;
+                        case "new time": rest.complete(id, time); break;
+                        default: rest.add(id + "2", time); break;
+                    }
+                };
+                string suffix = kind == "new ID" ? "2" : "";
+                rest.add("before", now - 2D, False);
+                SubmissionWatch watch(rest, NOTHING, {"include_partial": include_partial});
+                assertEq("", watch.poll(), "first poll: " + text);
+
+                rest.add("p", now, False);
+                assertEq(include_partial ? "p~" : "", watch.poll(), "partial: " + text);
+                assertEq("", watch.poll(), "partial again: " + text);
+                # newer submissions, also after a restart, do not hide the partial one
+                rest.add("a", now + 5h);
+                assertEq("a", watch.poll(), "another: " + text);
+                watch = new SubmissionWatch(rest, watch.stored, {"include_partial": include_partial});
+                assertEq("", watch.poll(), "restart: " + text);
+                complete("p", now + 6h);
+                assertEq("p" + suffix, watch.poll(), "completed: " + text);
+                complete("before", now + 7h);
+                assertEq("before" + suffix, watch.poll(), "completed after the start: " + text);
+                assertEq("", watch.poll(), "nothing new: " + text);
+            }
+        }
+    }
+
+    watchOptionsTest() {
+        FakeTallySubmissions rest();
+        Class cls = Class::forName("TallyDataProvider::TallyWatchFormSubmissionDataProvider");
+        code interval = int sub (*hash<auto> options) {
+            return cls.newObject(rest, options).getPollIntervalSeconds();
+        };
+        assertEq(60, interval(), "default");
+        assertEq(45, interval({"poll_interval": 45}), "option");
+        assertEq(45, interval({"poll_interval": "45"}), "option as a string");
+        assertEq(30, interval({"poll_interval": 1}), "minimum");
+        {
+            # the options of the action, as an automation sets them
+            DataProviderDataContextHelper ctx({
+                "form_id": "form2",
+                "poll_interval": 30,
+                "include_partial": True,
+            });
+            assertEq(30, interval(), "option of the action");
+            assertEq(50, interval({"poll_interval": 50}), "an option of the provider is used first");
+            TallyDataProvider::TallyDataProvider prov(rest);
+            object watch = prov.getChildProvider("events").getChildProvider("form-submission");
+            assertEq(30, watch.getPollIntervalSeconds(), "from the parent");
+            assertEq({"form_id": "form2"}, watch.getWatchStreamIdentity());
+
+            SubmissionWatch partial(rest);
+            partial.poll();
+            rest.add("p", now_us(), False);
+            assertEq("p~", partial.poll(), "partial submissions");
+        }
+
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Tally", "form-submission");
+        assertEq(("form_id", "include_partial", "poll_interval"), sort(keys action.options));
+    }
+
+    watchErrorsTest() {
+        date now = now_us();
+        FakeTallySubmissions rest();
+        SubmissionWatch watch(rest);
+        code fail = sub (int page) {
+            throw "REST-RESPONSE-ERROR", "401 Unauthorized";
+        };
+
+        # the first polls fail: the first one that succeeds reports what arrived since the start, and nothing older
+        foreach bool include_partial in (False, True) {
+            FakeTallySubmissions late();
+            late.add("old", now - 1h);
+            late.add("old partial", now - 2D, False);
+            SubmissionWatch late_watch(late, NOTHING, {"include_partial": include_partial});
+            late.before_request = fail;
+            assertThrows("REST-RESPONSE-ERROR", \late_watch.poll());
+            assertNothing(late_watch.stored);
+            late.add("a", now_us() + 1s);
+            late.add("p", now_us() + 2s, False);
+            assertThrows("REST-RESPONSE-ERROR", \late_watch.poll());
+            assertNothing(late_watch.stored);
+            late.add("b", now_us() + 3s);
+            remove late.before_request;
+            string text = sprintf("include_partial: %y", include_partial);
+            assertEq(include_partial ? "a p~ b" : "a b", late_watch.poll(), "since the start, " + text);
+            assertEq("", late_watch.poll(), "nothing new, " + text);
+            late.complete("old partial", now_us() + 4s);
+            late.complete("p");
+            assertEq("p old partial", late_watch.poll(), "completed, " + text);
+        }
+
+        # without failures, the first poll reports nothing from before the start
+        rest.add("old", now);
+        assertEq("", watch.poll());
+
+        # a failed request, also of a later page, loses nothing
+        list<string> ids = map "id-" + $1, xrange(501);
+        map rest.add($1, now + seconds($# + 1)), ids;
+        rest.before_request = sub (int page) {
+            if (page == 2) {
+                fail(page);
+            }
+        };
+        hash<auto> stored = watch.stored;
+        assertThrows("REST-RESPONSE-ERROR", \watch.poll());
+        assertEq("", watch.observer.take());
+        assertEq(stored, watch.stored);
+        remove rest.before_request;
+        assertEq(ids.join(" "), watch.poll());
+
+        # a submission whose event failed is reported again, and the ones before it are not, also after a restart
+        map rest.add($1, now + 1h + seconds($#)), ("a", "b", "c");
+        watch.observer.fail_id = "b";
+        assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.poll());
+        assertEq("a", watch.observer.take());
+        assertEq("b c", new SubmissionWatch(rest, watch.stored).poll());
+        assertEq("b c", watch.poll());
+        assertEq("", watch.poll());
+
+        # without a form, nothing is requested
+        int requests = rest.paths.size();
+        assertEq("", new SubmissionWatch(rest, NOTHING, {"form_id": ""}).poll());
+        assertEq(requests, rest.paths.size());
+    }
+
+    rememberedSubmissionsTest() {
+        date now = now_us();
+        FakeTallySubmissions rest();
+        SubmissionWatch watch(rest);
+        watch.poll();
+        assertEq(1, watch.stores);
+        watch.poll();
+        assertEq(1, watch.stores, "nothing to store");
+
+        # completed submissions are remembered for the overlap of the polls only
+        rest.add("a", now);
+        rest.add("b", now + 30m);
+        assertEq("a b", watch.poll());
+        assertEq(("a", "b"), sort(keys watch.stored.completed));
+        rest.add("p", now + 40m, False);
+        assertEq("", watch.poll());
+        assertEq(("p",), keys watch.stored.partial);
+        rest.complete("p");
+        assertEq("p", watch.poll());
+        assertEq({}, watch.stored.partial);
+
+        # a submission without a time or an ID cannot be compared, and one with a wrong time in the future does not
+        # hide others
+        push rest.submissions, {"id": "no-time", "isCompleted": True};
+        push rest.submissions, {"submittedAt": FakeTallySubmissions::format(now + 1m), "isCompleted": True};
+        push rest.submissions, {"id": "typed", "submittedAt": now + 41m, "isCompleted": True};
+        rest.add("future", now + 3650D);
+        rest.add("c", now + 1m);
+        assertEq("c typed future", watch.poll());
+        rest.add("d", now + 2m);
+        assertEq("d", watch.poll());
+        assertEq("", watch.poll());
+
+        # a partial submission is not followed forever
+        rest = new FakeTallySubmissions();
+        rest.add("p", now - 7D + 2s, False);
+        watch = new SubmissionWatch(rest);
+        watch.poll();
+        assertEq(("p",), keys watch.stored.partial);
+        rest.add("a", now);
+        sleep(2500ms);
+        assertEq("a", watch.poll());
+        assertEq({}, watch.stored.partial);
+        assertTrue(watch.stored.since > now - 2h);
+
+        # the most that is remembered: older ones are not reported again
+        rest = new FakeTallySubmissions();
+        hash<string, date> completed = map {"id-" + $1: now + milliseconds($1)}, xrange(1, 9996);
+        map rest.add("id-" + $1, now + milliseconds($1)), xrange(1, 10011);
+        watch = new SubmissionWatch(rest, {"version": 2, "since": now - 1h, "completed": completed, "partial": {}});
+        assertEq((map "id-" + $1, xrange(9996, 10011)).join(" "), watch.poll());
+        assertEq(10000, watch.stored.completed.size());
+        assertNothing(watch.stored.completed."id-10");
+        assertTrue(exists watch.stored.completed."id-11");
+        assertEq("", watch.poll());
+        rest.add("last", now + 1h);
+        assertEq("last", watch.poll());
+    }
+
+    checkpointTest() {
+        FakeTallySubmissions rest();
+        date now = now_us();
+        hash<auto> valid = {"version": 2, "since": now - 1h, "completed": {"a": now}, "partial": {}};
+        rest.add("a", now);
+        rest.add("b", now);
+        rest.add("c", now - 2h);
+        assertEq("b", new SubmissionWatch(rest, valid).poll(), "valid");
+        assertEq("a b", new SubmissionWatch(rest, valid - ("completed", "partial")).poll(), "without submissions");
+        list<hash<auto>> invalid = (
+            {"version": "2"} + valid{"since",},
+            valid - "since",
+            valid + {"since": "2026-01-01"},
+            valid + {"since": 1h},
+            valid + {"completed": ("a",)},
+            valid + {"completed": {"a": True}},
+            valid + {"partial": {"a": 1h}},
+            valid + {"version": 3},
+            valid - "version",
+        );
+        foreach hash<auto> checkpoint in (invalid) {
+            assertThrows("WATCH-CHECKPOINT-ERROR", sub () { new SubmissionWatch(rest, checkpoint); });
+        }
+
+        # the checkpoint of version 1 has no times: the first poll only notes which submissions there are
+        SubmissionWatch watch(rest, {"version": 1, "last_submission_id": "a", "seen_ids": ("a",)});
+        assertEq("", watch.poll(), "version 1");
+        assertEq(2, watch.stored.version);
+        rest.add("d", now_us());
+        assertEq("d", watch.poll());
+    }
+
+    pollingThreadTest() {
+        FakeTallySubmissions rest();
+        TallyDataProvider::TallyWatchFormSubmissionDataProvider watch(rest, {"form_id": "form1"});
+        SubmissionObserver observer();
+        watch.registerObserver(observer);
+        Queue stored();
+        watch.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+            stored.push(checkpoint);
+        });
+        rest.add("old", now_us());
+        watch.observersReady();
+        on_exit watch.stopEvents();
+        assertEq(("old",), keys stored.get(30s).completed);
+        assertTrue(watch.isActive());
+        date start = now_us();
+        watch.stopEvents();
+        assertTrue(now_us() - start < 10s, "it stops at once");
+        assertFalse(watch.isActive());
+        assertEq("", observer.take());
     }
 
     liveConnectionPingTest() {

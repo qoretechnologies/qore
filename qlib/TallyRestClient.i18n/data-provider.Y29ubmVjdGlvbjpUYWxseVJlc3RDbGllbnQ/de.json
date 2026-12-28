@@ -12,8 +12,8 @@
           "message": "Tally REST-Verbindung"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
-          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: API access requires a Tally Pro or Business plan",
-          "message": "Um eine Verbindung zu Tally herzustellen, benötigen Sie einen API-Schlüssel:\n\n1. Melden Sie sich bei Ihrem [Tally-Konto](https://tally.so/) an\n2. Gehen Sie zu **Einstellungen** → **API**\n3. Klicken Sie auf **API-Schlüssel erstellen**\n4. Kopieren Sie den Schlüssel und fügen Sie ihn in das Feld `apikey` oben ein\n\n**Hinweis**: API-Zugriff erfordert einen Tally Pro- oder Business-Plan"
+          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: The API is available on all Tally plans",
+          "message": "Um eine Verbindung zu Tally herzustellen, benötigen Sie einen API-Schlüssel:\n\n1. Melden Sie sich bei Ihrem [Tally-Konto](https://tally.so/) an\n2. Gehen Sie zu **Einstellungen** → **API**\n3. Klicken Sie auf **API-Schlüssel erstellen**\n4. Kopieren Sie den Schlüssel und fügen Sie ihn in das Feld `apikey` oben ein\n\n**Hinweis**: Die API ist in allen Tally-Plänen verfügbar"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.title": {
           "source": "How to Get Your Tally API Key",

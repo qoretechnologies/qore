@@ -12,8 +12,8 @@
           "message": "Tally REST 연결"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
-          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: API access requires a Tally Pro or Business plan",
-          "message": "Tally에 연결하려면 API 키가 필요합니다:\n\n1. [Tally 계정](https://tally.so/)에 로그인합니다\n2. **설정** → **API**로 이동합니다\n3. **API 키 생성**을 클릭합니다\n4. 키를 복사하여 위의 `apikey` 필드에 붙여넣습니다\n\n**참고**: API 접근은 Tally Pro 또는 비즈니스 플랜이 필요합니다"
+          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: The API is available on all Tally plans",
+          "message": "Tally에 연결하려면 API 키가 필요합니다:\n\n1. [Tally 계정](https://tally.so/)에 로그인합니다\n2. **설정** → **API**로 이동합니다\n3. **API 키 생성**을 클릭합니다\n4. 키를 복사하여 위의 `apikey` 필드에 붙여넣습니다\n\n**참고**: API는 모든 Tally 플랜에서 사용할 수 있습니다"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.title": {
           "source": "How to Get Your Tally API Key",

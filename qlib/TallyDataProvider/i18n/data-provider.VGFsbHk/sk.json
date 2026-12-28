@@ -2560,8 +2560,8 @@
           "message": "Spustiť pri prijatí nového odoslania formulára"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "Spustí sa pri prijatí nového odoslania formulára pre zadaný formulár"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "Spustí sa pri prijatí nového odoslania formulára pre zadaný formulár. Odoslania spred prvého spustenia spúšťača sa nehlásia; odoslania, ktoré prídu, keď je zastavený, sa nahlásia po jeho opätovnom spustení. Čiastočné odoslanie sa nahlási, keď je dokončené."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "ID formulára, v ktorom sa majú sledovať nové odoslania"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "Zahrnúť čiastočné odoslania"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "Spustiť aj pre odoslania, ktoré nie sú dokončené"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "Ak je `True`, spúšťač sa spustí aj pri prvom zistení čiastočného odoslania a znova po jeho dokončení. Tally ukladá čiastočné odoslania iba pri formulároch, kde je to zapnuté."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

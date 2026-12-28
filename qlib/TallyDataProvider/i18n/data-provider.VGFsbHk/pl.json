@@ -2560,8 +2560,8 @@
           "message": "Uruchom wyzwalacz po odebraniu nowego przesłania formularza"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "Uruchamia się po odebraniu nowego przesłania dla określonego formularza"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "Uruchamia się po odebraniu nowego przesłania dla określonego formularza. Przesłania sprzed pierwszego uruchomienia wyzwalacza nie są zgłaszane; te, które nadejdą, gdy jest zatrzymany, są zgłaszane po jego ponownym uruchomieniu. Częściowe przesłanie jest zgłaszane po jego ukończeniu."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "Identyfikator ID formularza do monitorowania nowych przesłań"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "Uwzględnij częściowe przesłania"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "Uruchamiaj także dla nieukończonych przesłań"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "Jeśli `True`, wyzwalacz uruchamia się także, gdy częściowe przesłanie pojawi się po raz pierwszy, i ponownie po jego ukończeniu. Tally zapisuje częściowe przesłania tylko w formularzach, w których jest to włączone."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
