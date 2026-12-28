@@ -73,10 +73,9 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         # Register reporting webhook with Customer.io
         try {
             hash<auto> body = {
+                "name": sprintf("Qore %s", getEventType()),
                 "endpoint": webhook_info.url,
-                "events": {
-                    getMetricName(): True,
-                },
+                "events": (getMetricName(),),
             };
 
             hash<auto> response = doPost("/reporting_webhooks", body);
@@ -206,7 +205,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         if (metric =~ /^sms_/) return "sms";
         if (metric =~ /^push_/) return "push";
         if (metric =~ /^slack_/) return "slack";
-        return "email";
+        return "customer";
     }
 
     #! Stops the webhook and cleans up
@@ -232,18 +231,35 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
     }
 
     #! Handle incoming webhook events from Customer.io
+    /** A delivery has the type of the object and the metric in separate fields, and the data of the event in \c data:
+        @code{.json}
+{"event_id": "...", "object_type": "email", "metric": "sent", "timestamp": 1700000000, "data": {"subject": "..."}}
+        @endcode
+        The event has all fields on one level, and \c metric is the name of the event, ex: \c "email_sent".
+    */
     private handleWebhookEvent(hash<auto> payload) {
         string event_type = getEventType();
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify metric matches
-        string received_metric = payload.metric ?? "";
-        if (received_metric && received_metric != getMetricName()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another metric (expecting %s)", getMetricName());
+        if (payload.object_type.typeCode() != NT_STRING || payload.metric.typeCode() != NT_STRING
+            || payload.object_type + "_" + payload.metric != getMetricName()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another event (expecting %s)", getMetricName());
             return;
         }
 
-        notifyObservers(event_type, payload);
+        *hash<auto> data_ = payload.data.typeCode() == NT_HASH ? payload.data : NOTHING;
+        hash<auto!> event = {};
+        event += data_ + (payload - "data");
+        event.metric = getMetricName();
+        # the names that Customer.io uses for the link and for the reason
+        foreach hash<auto> i in ({"link_url": "href", "reason": "failure_message"}.pairIterator()) {
+            if (!exists event{i.key} && exists event{i.value}) {
+                event{i.key} = event{i.value};
+            }
+        }
+
+        notifyObservers(event_type, event);
     }
 }
 

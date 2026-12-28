@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires Logger
+%requires json
+
+%exec-class CustomerIoWebhooksTest
+
+#! The API for reporting webhooks: it refuses what the documentation of the API does not have
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the bodies of the registrations
+        list<hash<auto>> registered = ();
+        #! the paths of the requests that delete a webhook
+        list<string> deleted = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "DELETE") {
+            deleted += hdr.path;
+            return makeReply(200, {});
+        }
+        auto h = parse_json(body.toString());
+        if (h.name.typeCode() != NT_STRING || h.endpoint.typeCode() != NT_STRING || h.events.typeCode() != NT_LIST
+            || !h.events) {
+            return makeReply(400, {"errors": ({"detail": "name, endpoint, and events are required"},)});
+        }
+        registered += h;
+        return makeReply(200, h + {"id": 7});
+    }
+
+    private hash<HttpResponseInfo> makeReply(int code, hash<auto> body) {
+        return <HttpResponseInfo>{"code": code, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(body)};
+    }
+}
+
+#! Keeps the events of a trigger
+class EventCounter inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+        *string id;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        id = event_id;
+        events += data_;
+    }
+}
+
+#! Keeps all that is logged
+class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("memory", new LoggerLayoutPattern("%m\n")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            text += params.toString();
+        }
+    }
+}
+
+#! All triggers, with registrations and deliveries in the form of the documentation of Customer.io
+class CustomerIoWebhooksTest inherits QUnit::Test {
+    private {
+        #! the object type and the metric of the deliveries for each trigger
+        const Triggers = {
+            "email-sent": ("email", "sent"),
+            "email-delivered": ("email", "delivered"),
+            "email-opened": ("email", "opened"),
+            "email-clicked": ("email", "clicked"),
+            "email-bounced": ("email", "bounced"),
+            "email-dropped": ("email", "dropped"),
+            "email-spammed": ("email", "spammed"),
+            "email-unsubscribed": ("email", "unsubscribed"),
+            "sms-sent": ("sms", "sent"),
+            "sms-delivered": ("sms", "delivered"),
+            "sms-failed": ("sms", "failed"),
+            "sms-clicked": ("sms", "clicked"),
+            "push-sent": ("push", "sent"),
+            "push-delivered": ("push", "delivered"),
+            "push-opened": ("push", "opened"),
+            "push-failed": ("push", "failed"),
+            "slack-sent": ("slack", "sent"),
+            "slack-clicked": ("slack", "clicked"),
+            "slack-failed": ("slack", "failed"),
+            "subscribed": ("customer", "subscribed"),
+            "unsubscribed": ("customer", "unsubscribed"),
+        };
+
+        const Address = "https://hooks.example.invalid/7f3a9crandompart";
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        ApiHandler api();
+        CustomerIoRestClientIo client;
+        *hash<auto> config;
+    }
+
+    constructor() : Test("CustomerIoWebhooks test", "1.0") {
+        server.setDefaultHandler("api", api);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        client = new CustomerIoRestClientIo({
+            "app_api_key": "invented-key",
+            "url": sprintf("http://127.0.0.1:%d", port),
+        });
+        DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            config = asked;
+            return {"url": Address};
+        }, sub (hash<auto> info) {
+            remove config;
+        });
+        addTestCase("the triggers of the app", \actionTest());
+        foreach string name in (keys Triggers) {
+            addTestCase(name, \triggerTest(), (name,));
+        }
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    actionTest() {
+        list<string> actions = map $1.action, DataProviderActionCatalog::getActionsEx("CustomerIo"),
+            $1.action_code == DPAT_EVENT;
+        assertEq(sort(map "watch-" + $1, keys Triggers), sort(actions));
+    }
+
+    triggerTest(string name) {
+        string object_type = Triggers{name}[0];
+        string metric = Triggers{name}[1];
+        AbstractDataProvider provider = (new CustomerIoDataProvider(client)).getChildProviderEx("events")
+            .getChildProviderEx(name);
+        MemoryAppender log();
+        Logger logger("webhooks", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        provider.setLogger(logger);
+        DelayedObservable trigger = cast<DelayedObservable>(provider);
+        EventCounter observer();
+        trigger.registerObserver(observer);
+        api.registered = ();
+        api.deleted = ();
+        trigger.observersReady();
+        on_error trigger.stopEvents();
+
+        assertEq(1, api.registered.size());
+        assertEq((object_type + "_" + metric,), api.registered[0].events);
+        assertEq(Address, api.registered[0].endpoint);
+        assertGt(0, api.registered[0].name.size());
+
+        hash<auto> fields = {
+            "customer_id": "c-1",
+            "identifiers": {"id": "c-1", "email": "ada@example.invalid", "cio_id": "d-1"},
+            "delivery_id": "dl-1",
+            "campaign_id": 23,
+            "action_id": 36,
+            "href": "https://example.invalid/link",
+            "failure_message": "no such mailbox",
+            "subject": "hello",
+            "link_id": 5,
+            "recipients": ({"device_id": "x"},),
+        };
+        hash<auto> delivery = {
+            "event_id": "e-1",
+            "object_type": object_type,
+            "metric": metric,
+            "timestamp": 1700000000,
+            "data": fields,
+        };
+        config.callback(delivery);
+        assertEq(1, observer.events.size());
+        assertEq(name, observer.id);
+        hash<auto> expected = fields + {
+            "event_id": "e-1",
+            "object_type": object_type,
+            "metric": object_type + "_" + metric,
+            "timestamp": 1700000000,
+            "link_url": "https://example.invalid/link",
+            "reason": "no such mailbox",
+        };
+        assertEq(expected, observer.events[0]);
+        # the event fits its type
+        assertEq("no such mailbox", provider.getEventTypes(){name}.type.acceptsValue(expected).reason);
+        # the example has the form of an event
+        assertEq(object_type + "_" + metric, provider.getExampleEventData(name).metric);
+
+        # a field of the data cannot replace what identifies the event; an event has no empty fields
+        config.callback(delivery + {"data": {"metric": "forged", "event_id": "forged", "customer_id": "c-2"}});
+        assertEq({"metric": object_type + "_" + metric, "event_id": "e-1", "customer_id": "c-2", "object_type":
+            object_type, "timestamp": 1700000000}, observer.events[1]);
+
+        # deliveries that are not for the trigger
+        observer.events = ();
+        list<auto> others = (
+            {"metric": "forged"},
+            {"object_type": "forged"},
+            {"metric": object_type + "_" + metric},
+            {"metric": NOTHING},
+            {"object_type": NOTHING},
+            {"metric": ("forged",)},
+            {"object_type": {"forged": 1}},
+        );
+        foreach hash<auto> other in (others) {
+            config.callback(delivery + other);
+            assertEq(0, observer.events.size(), sprintf("%y", other));
+        }
+        assertEq(-1, log.text.find("forged"));
+        assertEq(-1, log.text.find("7f3a9crandompart"));
+
+        trigger.stopEvents();
+        assertEq(1, api.deleted.size());
+        assertRegex("/reporting_webhooks/7$", api.deleted[0]);
+        assertNothing(config);
+    }
+}

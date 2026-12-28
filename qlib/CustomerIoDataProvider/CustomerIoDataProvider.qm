@@ -1408,6 +1408,8 @@ cio.getChildProvider("track-event").doRequest({
     - the descriptions of the triggers say that the signature of a delivery is not checked, because Customer.io shows
       the key for it only on its own pages
     - the values that a request sends, which can have the address of a webhook, are not logged
+    - fixed the triggers: the webhook is registered as the API expects it, and the deliveries of Customer.io are
+      recognized; an event has all fields on one level, as its type declares
 
     @subsection customeriodataproviderv1_4 CustomerIoDataProvider v1.4
     - calling \c setLogger() on a data provider now updates its primary and lazily-created REST clients
