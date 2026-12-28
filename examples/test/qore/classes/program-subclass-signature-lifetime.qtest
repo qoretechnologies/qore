@@ -307,9 +307,16 @@ class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
                     Program c = p.callFunction("makeChild", ChildMake);
                     pid = p.getProgramId();
                     cid = c.getProgramId();
+                    o = c.callFunction("make", cls);
                     # the parent is deleted first: the child keeps the shared classes, which form a group
                     delete p;
-                    o = c.callFunction("make", cls);
+                    if (cls == "Entry") {
+                        # the call of the base class's constructor names the deleted Program
+                        assertThrows("PROGRAM-ERROR", \c.callFunction(), ("make", cls), label + ": no new object");
+                    } else {
+                        # nothing is called for a class without a constructor or a base class
+                        assertEq(cls, get_class_name(c.callFunction("make", cls)), label + ": a new object");
+                    }
                 }
                 assertEq(cls, get_class_name(o), label + ": the object's class");
                 delete o;
@@ -337,9 +344,11 @@ class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
                 Program p1 = p0.callFunction("makeChild", body1);
                 Program p2 = p1.callFunction("makeChild", "%modern\nauto sub make() { return new Mid(); }\n");
                 ids = (p0.getProgramId(), p1.getProgramId(), p2.getProgramId());
+                o = p2.callFunction("make");
                 delete p0;
                 delete p1;
-                o = p2.callFunction("make");
+                # the call of the base class's constructor names a deleted Program
+                assertThrows("PROGRAM-ERROR", \p2.callFunction(), "make", label + ": no new object");
             }
             assertEq("Mid", get_class_name(o), label + ": the object's class");
             delete o;
