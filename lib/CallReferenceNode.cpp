@@ -1739,12 +1739,11 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
     if (checkObject(xsink)) {
         return QoreValue();
     }
-    // a user method runs in the Program that defines its class; the object's Program is used only when that
-    // Program has released the class (it raises PROGRAM-ERROR once the object's Program has been deleted).  A
-    // builtin method runs as a direct call in the Program that created the reference: called there, it is not given
-    // a Program, so it runs as a direct call there does, with the runtime parse options in effect; called from
-    // another Program, it runs in the creating Program with its parse options, as a static method call reference
-    // does (StaticMethodCallReferenceNode)
+    // a user method runs in the Program that defines its class, also when that Program has released the class: the
+    // call raises PROGRAM-ERROR once that Program has been deleted.  A builtin method runs as a direct call in the
+    // Program that created the reference: called there, it is not given a Program, so it runs as a direct call there
+    // does, with the runtime parse options in effect; called from another Program, it runs in the creating Program
+    // with its parse options, as a static method call reference does (StaticMethodCallReferenceNode)
     // the flags are tested in the value loaded for the Program, which is masked in place: a reference without them
     // pays nothing more
     uintptr_t pgm_val = pgm_ref;
@@ -1843,12 +1842,11 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
     if (checkObject(xsink)) {
         return QoreValue();
     }
-    // a user method runs in the Program that defines its class; the object's Program is used only when that
-    // Program has released the class (it raises PROGRAM-ERROR once the object's Program has been deleted).  A
-    // builtin method runs as a direct call in the Program that created the reference: called there, it is not given
-    // a Program, so it runs as a direct call there does, with the runtime parse options in effect; called from
-    // another Program, it runs in the creating Program with its parse options, as a static method call reference
-    // does (StaticMethodCallReferenceNode)
+    // a user method runs in the Program that defines its class, also when that Program has released the class: the
+    // call raises PROGRAM-ERROR once that Program has been deleted.  A builtin method runs as a direct call in the
+    // Program that created the reference: called there, it is not given a Program, so it runs as a direct call there
+    // does, with the runtime parse options in effect; called from another Program, it runs in the creating Program
+    // with its parse options, as a static method call reference does (StaticMethodCallReferenceNode)
     // the flags are tested in the value loaded for the Program, which is masked in place: a reference without them
     // pays nothing more
     uintptr_t pgm_val = pgm_ref;
