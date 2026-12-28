@@ -50,7 +50,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -317,6 +317,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_15 RestClientDataProvider v2.15
+    - the headers in the request types of the actions declare which of them are sensitive (see
+      @ref dataprovider_sensitive_entries)
 
     @subsection restclientdataprovider_v2_14 RestClientDataProvider v2.14
     - the \c headers option declares which of its entries are sensitive (see @ref dataprovider_sensitive_entries), and

@@ -80,6 +80,7 @@ public class RestClientCallRequestDataType inherits HashDataType {
                 "display_name": "Headers",
                 "type": AutoHashOrNothingType,
                 "desc": "Any headers to include in the request",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
         } + (
             map {

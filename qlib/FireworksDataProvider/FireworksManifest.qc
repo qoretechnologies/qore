@@ -7463,6 +7463,10 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    # the signature in the URL gives access to the file
+                    "metricsFileSignedUrl": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
                         "allowed_values": (
                             <AllowedValueInfo>{
@@ -7743,6 +7747,10 @@ public class FireworksManifest {
                 ),
                 "flatten_body": True,
                 "fields": {
+                    # the signature in the URL gives access to the file
+                    "metricsFileSignedUrl": <RestSchemaFieldOverlayInfo>{
+                        "sensitive": True,
+                    },
                     "thinkingTraceHistoryMode": <RestSchemaFieldOverlayInfo>{
                         "allowed_values": (
                             <AllowedValueInfo>{

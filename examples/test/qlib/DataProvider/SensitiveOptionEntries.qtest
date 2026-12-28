@@ -11,6 +11,41 @@
 
 %exec-class SensitiveOptionEntriesTest
 
+#! A hashdecl with itself as the type of a member
+hashdecl EntriesNode {
+    string name;
+    *list<hash<EntriesNode>> children;
+    *hash<EntriesNode> next;
+}
+
+#! A type that makes new types for its fields each time that they are read
+class EndlessDataType inherits HashDataType {
+    constructor() : HashDataType(AutoHashOrNothingType) {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        return {"next": getField("next")};
+    }
+
+    *AbstractDataField getField(string name) {
+        return name == "next"
+            ? new QoreDataField({"name": "next", "type": new EndlessDataType(), "desc": "next"})
+            : NOTHING;
+    }
+}
+
+#! Types with the same hash that are not the same
+class SameHashDataType inherits HashDataType {
+    constructor(bool sensitive) : HashDataType(AutoHashType) {
+        addField(new QoreDataField({"name": "code", "type": AbstractDataProviderTypeMap."string", "desc": "code",
+            "attr": {"sensitive": sensitive}}));
+    }
+
+    string uniqueHash() {
+        return "same";
+    }
+}
+
 #! A data provider that checks options
 class EntriesProvider inherits AbstractDataProvider {
     public {
@@ -127,6 +162,13 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         addTestCase("names with digits", \digitNamesTest());
         addTestCase("header names as HTTPClient judges them", \headerJudgementTest());
         addTestCase("the declaration in stored information", \storedInfoTest());
+        addTestCase("sensitive fields of the type of an option", \typeFieldsTest());
+        addTestCase("sensitive fields in lists and in unions", \typeListsTest());
+        addTestCase("a text for an option that takes a list or a hash", \typeTextTest());
+        addTestCase("values in another form than their types", \typeShapeTest());
+        addTestCase("sensitive fields of a type with itself as a field", \recursiveTypeTest());
+        addTestCase("types that look the same, and types that are sensitive", \identityTest());
+        addTestCase("the types of schemas in the audit", \auditTypesTest());
 
         set_return_value(main());
     }
@@ -882,6 +924,228 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         assertEq(SensitiveOptionEntries::HttpHeaderEntries, top.getAttributes().sensitive_entries);
         assertEq(SensitiveOptionEntries::HttpHeaderEntries,
             DataProviderActionCatalog::getActionOptionFromFields({"headers": top}).headers.sensitive_entries);
+    }
+
+    #! Returns a hash type with a sensitive field, headers and a hash with a sensitive field
+    private static HashDataType getRequestType() {
+        HashDataType login(AutoHashOrNothingType);
+        login.addField(new QoreDataField({"name": "user", "type": AbstractDataProviderTypeMap."*string",
+            "desc": "user"}));
+        login.addField(new QoreDataField({"name": "pin", "type": AbstractDataProviderTypeMap."*string",
+            "desc": "pin", "attr": {"sensitive": True}}));
+        HashDataType rv(AutoHashType);
+        rv.addField(new QoreDataField({"name": "url", "type": AbstractDataProviderTypeMap."*string", "desc": "url"}));
+        rv.addField(new QoreDataField({"name": "code", "type": AbstractDataProviderTypeMap."*string",
+            "desc": "code", "attr": {"sensitive": True}}));
+        rv.addField(new QoreDataField({"name": "headers", "type": AutoHashOrNothingType, "desc": "headers",
+            "attr": {"sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries}}));
+        rv.addField(new QoreDataField({"name": "login", "type": login, "desc": "login"}));
+        return rv;
+    }
+
+    #! Returns what is sensitive in a value of an option with the given type
+    private static *hash<SensitiveValueInfo> judge(AbstractDataProviderType type, auto value, bool for_display) {
+        return SensitiveOptionEntries::get({"o": {"type": type, "desc": "o"}}, {"o": value}, for_display).o;
+    }
+
+    typeFieldsTest() {
+        HashDataType type = SensitiveOptionEntriesTest::getRequestType();
+        foreach bool display in ((True, False)) {
+            string desc = display ? "display" : "strict";
+            assertNothing(judge(type, {"url": Ok, "other": {"pin": "1"}, "login": {"user": "u"}}, display), desc);
+            assertNothing(judge(type, {"code": NOTHING, "headers": {}, "login": {}}, display), desc + ": no values");
+            *hash<SensitiveValueInfo> info = judge(type, {"url": Ok, "code": "1"}, display);
+            assertEq((False, ("code",)), (info.whole, info.names), desc);
+
+            hash<auto!> value = {
+                "url": Ok,
+                "headers": {"Authorization": Ok, "Accept": "a/b"},
+                "login": {"user": "u", "pin": "1"},
+            };
+            info = judge(type, value, display);
+            assertEq((False, ("headers", "login")), (info.whole, info.names), desc);
+            assertEq({"headers": ("Authorization",)}, info.nested, desc);
+            assertEq({
+                "url": Ok,
+                "headers": {"Authorization": "<redacted>", "Accept": "a/b"},
+                "login": "<redacted>",
+            }, SensitiveOptionEntries::maskValue(value, info), desc);
+        }
+        # only a caller that shows the values can treat the entries of a text apart
+        string text = "{url=x,code=abc}";
+        assertEq(("code",), judge(type, text, True).names);
+        assertTrue(judge(type, text, False).whole);
+        assertNothing(judge(type, "{url=x}", False));
+        assertTrue(judge(type, "{url=x", True).whole, "a text that cannot be read");
+        # the option's own declaration comes first
+        assertTrue(SensitiveOptionEntries::get({"o": {"type": type, "desc": "o", "sensitive": True}},
+            {"o": {"url": Ok}}, True).o.whole);
+        # an option with a type of plain values is judged by its text only
+        assertNothing(judge(AbstractDataProviderTypeMap."string", "{code=abc}", True));
+    }
+
+    typeListsTest() {
+        HashDataType type = SensitiveOptionEntriesTest::getRequestType();
+        ListDataType ltype(type, True);
+        foreach bool display in ((True, False)) {
+            assertNothing(judge(ltype, ({"url": Ok}, {"login": {"user": "u"}}), display));
+            assertTrue(judge(ltype, ({"url": Ok}, {"code": "1"}), display).whole);
+            assertTrue(judge(ltype, ({"headers": {"Cookie": Ok}},), display).whole);
+            # one value for a list
+            assertEq(("code",), judge(ltype, {"code": "1"}, display).names);
+
+            HashDataType other(AutoHashType);
+            other.addField(new QoreDataField({"name": "url", "type": AbstractDataProviderTypeMap."string",
+                "desc": "url", "attr": {"sensitive": True}}));
+            other.addField(new QoreDataField({"name": "code", "type": AbstractDataProviderTypeMap."string",
+                "desc": "code"}));
+            QoreUnionDataType either((other, type));
+            # what is sensitive in one of the types is sensitive
+            assertEq(("url", "code"), judge(either, {"url": Ok, "code": "1"}, display).names);
+            assertTrue(judge(new ListDataType(either), ({"url": Ok},), display).whole);
+
+            HashDataType outer(AutoHashType);
+            outer.addField(new QoreDataField({"name": "items", "type": ltype, "desc": "items"}));
+            assertEq(("items",), judge(outer, {"items": ({"code": "1"},), "x": 1}, display).names);
+            assertNothing(judge(outer, {"items": ({"url": Ok},), "x": 1}, display));
+        }
+    }
+
+    #! An option can take a text beside a list or a hash, such as the prompt of a model: a text is shown as it is
+    typeTextTest() {
+        HashDataType type = SensitiveOptionEntriesTest::getRequestType();
+        HashDataType harmless(AutoHashType);
+        harmless.addField(new QoreDataField({"name": "url", "type": AbstractDataProviderTypeMap."string",
+            "desc": "url"}));
+        foreach bool display in ((True, False)) {
+            foreach AbstractDataProviderType item in ((harmless, type)) {
+                list<AbstractDataProviderType> types = (AbstractDataProviderTypeMap."string", new ListDataType(item));
+                QoreUnionDataType prompt(types);
+                foreach string text in (("What's new?", "say \"hi\" now", "1 + 1", "a, b", "x=y", " ")) {
+                    assertNothing(judge(prompt, text, display), text);
+                    # a text at a lower level
+                    HashDataType outer(AutoHashType);
+                    outer.addField(new QoreDataField({"name": "input", "type": prompt, "desc": "input"}));
+                    assertNothing(judge(outer, {"input": text}, display), text);
+                }
+                foreach string text in (("(see below) what's new", "[1] and 'x")) {
+                    # it could be a value with a mistake
+                    assertEq(item == type, exists judge(prompt, text, display), text);
+                    HashDataType outer(AutoHashType);
+                    outer.addField(new QoreDataField({"name": "input", "type": prompt, "desc": "input"}));
+                    assertEq(item == type, exists judge(outer, {"input": text}, display), text);
+                }
+            }
+            # no text is right for this type
+            assertTrue(judge(type, "What's new?", display).whole);
+            assertTrue(judge(type, "123456", display).whole, "a number");
+            assertNothing(judge(harmless, "What's new?", display));
+
+            # a text with a value, or one that is a mistake, in the place of a list with sensitive fields
+            HashDataType outer(AutoHashType);
+            outer.addField(new QoreDataField({"name": "tools", "type": new ListDataType(type), "desc": "tools"}));
+            assertEq(("tools",), judge(outer, {"tools": "({code=abc},)"}, display).names);
+            assertEq(("tools",), judge(outer, {"tools": "({code=abc"}, display).names);
+            assertNothing(judge(outer, {"tools": "({url=abc},)"}, display));
+            assertNothing(judge(outer, {"tools": ""}, display));
+        }
+    }
+
+    #! Values in a form that the type does not have, and members without a field of their own
+    typeShapeTest() {
+        HashDataType type = SensitiveOptionEntriesTest::getRequestType();
+        foreach bool display in ((True, False)) {
+            # a list for a single value
+            assertTrue(judge(type, ({"code": "1"},), display).whole);
+            assertNothing(judge(type, ({"url": Ok},), display));
+            # one value for a list of lists
+            ListDataType lists(new ListDataType(type));
+            assertEq(("code",), judge(lists, {"code": "1"}, display).names);
+            assertTrue(judge(lists, (({"code": "1"},),), display).whole);
+            assertNothing(judge(lists, (({"url": Ok},),), display));
+
+            # the type of all members that are not declared
+            HashDataType servers(AutoHashType);
+            servers.setDefaultOtherFieldType(type);
+            assertEq(("a",), judge(servers, {"a": {"code": "1"}, "b": {"url": Ok}}, display).names);
+            assertNothing(judge(servers, {"b": {"url": Ok}}, display));
+            HashDataType outer(AutoHashType);
+            outer.addField(new QoreDataField({"name": "servers", "type": servers, "desc": "servers"}));
+            assertEq(("servers",), judge(outer, {"servers": {"a": {"code": "1"}}}, display).names);
+        }
+    }
+
+    recursiveTypeTest() {
+        HashDataType type(AutoHashOrNothingType);
+        type.addField(new QoreDataField({"name": "next", "type": type, "desc": "next"}));
+        type.addField(new QoreDataField({"name": "code", "type": AbstractDataProviderTypeMap."*string",
+            "desc": "code", "attr": {"sensitive": True}}));
+        hash<auto!> plain = {"x": 1};
+        hash<auto!> secret = {"code": "1"};
+        for (int i = 0; i < 5; ++i) {
+            plain = {"next": plain};
+            secret = {"next": secret};
+        }
+        assertNothing(judge(type, plain, True));
+        assertEq(("next",), judge(type, secret, True).names);
+        # a value with more levels than are looked into is sensitive as a whole
+        for (int i = 0; i < 20; ++i) {
+            plain = {"next": plain};
+        }
+        assertTrue(judge(type, plain, True).whole);
+
+        # a hashdecl makes the types of its members each time that they are read
+        AbstractDataProviderType node = AbstractDataProviderType::get(Type::getType("hash<EntriesNode>"));
+        hash<auto> value = {"name": "a", "children": ({"name": "b"},), "next": {"name": "c"}};
+        foreach bool display in ((True, False)) {
+            assertNothing(judge(node, value, display));
+            assertNothing(judge(new ListDataType(node), (value,), display));
+            # beside a sensitive field
+            HashDataType outer(AutoHashType);
+            outer.addField(new QoreDataField({"name": "node", "type": node, "desc": "node"}));
+            outer.addField(new QoreDataField({"name": "code", "type": AbstractDataProviderTypeMap."*string",
+                "desc": "code", "attr": {"sensitive": True}}));
+            assertEq(("code",), judge(outer, {"node": value, "code": "1"}, display).names);
+        }
+
+        # a type without an end: the value decides
+        assertNothing(judge(new EndlessDataType(), {"next": {"next": {"x": 1}}}, True));
+    }
+
+    #! Types are told apart as objects, and a type can be declared sensitive itself
+    identityTest() {
+        HashDataType outer(AutoHashType);
+        outer.addField(new QoreDataField({"name": "a", "type": new SameHashDataType(False), "desc": "a"}));
+        outer.addField(new QoreDataField({"name": "b", "type": new SameHashDataType(True), "desc": "b"}));
+        assertEq(("b",), judge(outer, {"a": {"code": "1"}, "b": {"code": "1"}}, True).names);
+
+        HashDataType tagged(AutoHashType, "Tagged", NOTHING, {"sensitive": True});
+        AbstractDataProviderType text = AbstractDataProviderTypeMap."string";
+        QoreUnionDataType either((text, tagged));
+        foreach bool display in ((True, False)) {
+            assertTrue(judge(tagged, {"x": 1}, display).whole);
+            assertTrue(judge(either, "x", display).whole);
+            assertNothing(judge(tagged, NOTHING, display));
+            assertNothing(judge(tagged, NULL, display));
+        }
+    }
+
+    auditTypesTest() {
+        HashDataType token(AutoHashOrNothingType, "CreateTokenRequest");
+        assertFalse(SensitiveOptionAudit::isCredentialOption("request", {"type": token}), "the name of a schema");
+        assertTrue(SensitiveOptionAudit::isCredentialOption("password", {"type": token}));
+        assertTrue(SensitiveOptionAudit::isHeaderOption("headers", {"type": token}), "a hash with a name");
+        AbstractDataProviderType flag = AbstractDataProviderTypeMap."softbool";
+        assertFalse(SensitiveOptionAudit::isCredentialOption("is_private", {"type": flag}));
+        list<AbstractDataProviderType> types = (flag,);
+        push types, AbstractDataProviderTypeMap."int";
+        assertFalse(SensitiveOptionAudit::isCredentialOption("is_private", {"type": new QoreUnionDataType(types)}));
+        push types, AbstractDataProviderTypeMap."string";
+        assertTrue(SensitiveOptionAudit::isCredentialOption("password", {"type": new QoreUnionDataType(types)}));
+        assertFalse(SensitiveOptionAudit::isHeaderOption("headers", {"type": new QoreUnionDataType(types)}));
+        push types, AbstractDataProviderType::get(AutoHashType);
+        assertTrue(SensitiveOptionAudit::isHeaderOption("headers", {"type": new QoreUnionDataType(types)}));
+        assertTrue(SensitiveOptionAudit::isCredentialOption("x", {"type": "*Qore::SSLPrivateKey"}));
     }
 
     #! The module can't use the network class (it loads without network access): its own form must give the same result

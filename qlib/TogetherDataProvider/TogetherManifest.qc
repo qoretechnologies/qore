@@ -380,6 +380,9 @@ public class TogetherManifest {
                         "display_name": "Environment variables",
                         "short_desc": "Environment Variables",
                         "fields": {
+                            "value": <RestSchemaFieldOverlayInfo>{
+                                "sensitive": True,
+                            },
                             "value_from_secret": <RestSchemaFieldOverlayInfo>{
                                 "ref_data": "project-secrets",
                                 "supports_custom_values": True,
@@ -568,6 +571,9 @@ public class TogetherManifest {
                         "display_name": "Environment variables",
                         "short_desc": "Environment Variables",
                         "fields": {
+                            "value": <RestSchemaFieldOverlayInfo>{
+                                "sensitive": True,
+                            },
                             "value_from_secret": <RestSchemaFieldOverlayInfo>{
                                 "ref_data": "project-secrets",
                                 "supports_custom_values": True,

@@ -4080,7 +4080,7 @@ if (provider.supportsRequestObservation()) {
                 continue;
             }
             AbstractDataProvider::addSensitiveFieldValues(\nested, value{key},
-                AbstractDataProvider::getMemberType(type, key), 0);
+                SensitiveOptionEntries::getMemberType(type, key), 0);
         }
         hash<auto!> values = value{keys options};
         if (nested) {
@@ -4098,17 +4098,6 @@ if (provider.supportsRequestObservation()) {
     #! Returns True if a field or its type is sensitive as a whole
     private:internal static bool isSensitiveField(AbstractDataField field) {
         return field.getAttributes().sensitive || field.getType().getTag("sensitive") ? True : False;
-    }
-
-    #! Returns the type of a member of a hash
-    private:internal static *AbstractDataProviderType getMemberType(AbstractDataProviderType type, string key) {
-        *AbstractDataField field = type.getField(key);
-        if (field) {
-            return field.getType();
-        }
-        return type instanceof HashDataType
-            ? cast<HashDataType>(type).getDefaultOtherFieldType()
-            : (type.getFieldType(key) ?? type.getElementType());
     }
 
     #! Adds the values of the sensitive fields in a value to a list
@@ -4134,7 +4123,7 @@ if (provider.supportsRequestObservation()) {
                         push values, i.value;
                     } else {
                         AbstractDataProvider::addSensitiveFieldValues(\values, i.value,
-                            AbstractDataProvider::getMemberType(type, i.key), depth + 1);
+                            SensitiveOptionEntries::getMemberType(type, i.key), depth + 1);
                     }
                 }
                 break;
@@ -4166,7 +4155,7 @@ if (provider.supportsRequestObservation()) {
                 continue;
             }
             *AbstractDataField field = type.getField(i.key);
-            *AbstractDataProviderType member_type = AbstractDataProvider::getMemberType(type, i.key);
+            *AbstractDataProviderType member_type = SensitiveOptionEntries::getMemberType(type, i.key);
             if (i.value.typeCode() != NT_HASH || (field && AbstractDataProvider::isSensitiveField(field))
                     || (member_type && (member_type.getTag("sensitive")
                         # the alternatives of a union can describe the entries
@@ -4178,7 +4167,7 @@ if (provider.supportsRequestObservation()) {
             # describe stay as they are
             hash<auto> described = {};
             foreach hash<auto> h in (i.value.pairIterator()) {
-                if (member_type && AbstractDataProvider::getMemberType(member_type, h.key)
+                if (member_type && SensitiveOptionEntries::getMemberType(member_type, h.key)
                         && !inlist(h.key, info.nested{i.key} ?? ())) {
                     described{h.key} = h.value;
                 }
@@ -4252,7 +4241,7 @@ if (provider.supportsRequestObservation()) {
                             continue;
                         }
                     }
-                    snapshot{key} = snapshotRequestValue(value{key}, AbstractDataProvider::getMemberType(type, key),
+                    snapshot{key} = snapshotRequestValue(value{key}, SensitiveOptionEntries::getMemberType(type, key),
                         \intact, depth + 1);
                 }
                 if (intact) {

@@ -708,6 +708,11 @@ public class MistralDataProviderTest inherits QUnit::Test {
         # identifiers are not secrets
         assertFalse(boolean(fieldAt(actions.getOperationEx("admin-list-api-keys").getResponseType(),
             ("keys", "key_id")).getAttributes().sensitive));
+        # a filter has the same schema as the value of a secret header, and is none
+        AbstractDataProviderType search = actions.getOperationEx("search-evaluation-run-records").getRequestType();
+        *AbstractDataField filter = fieldAt(search, ("input_filters", "filters", "value"));
+        assertTrue(exists filter, "filter value");
+        assertFalse(boolean(filter.getAttributes().sensitive), "filter value");
     }
 
     private *AbstractDataField findField(AbstractDataProviderType type, string name) {

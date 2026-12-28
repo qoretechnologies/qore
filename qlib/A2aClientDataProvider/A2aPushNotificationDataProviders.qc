@@ -90,6 +90,7 @@ public class A2aPushNotificationSetRequestDataType inherits HashDataType {
                 "display_name": "Token",
                 "short_desc": "Verification token",
                 "desc": "Optional verification token for the webhook",
+                "sensitive": True,
             },
         };
     }

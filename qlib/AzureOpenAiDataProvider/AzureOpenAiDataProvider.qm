@@ -30,7 +30,7 @@
 %requires(reexport) AzureAuth
 %requires RestClientIo
 %requires RestSchemaActions
-%requires OpenApi3
+%requires OpenApi3 >= 1.16
 
 module AzureOpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
