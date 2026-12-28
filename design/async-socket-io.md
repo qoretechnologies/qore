@@ -150,8 +150,9 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
 
 - **Delivery threads of an application** (`AsyncSocketIo::ApplicationDelivery`,
   `qlib/AsyncSocketIo/ApplicationDelivery.qc`)
-  - Code of an application that is called for an event (a message callback or observer of a `WebSocketClient`)
-    can take any time, so it does not run on the callback workers: they serve every client and server of the process.
+  - Code of an application that is called for an event (a message callback or observer of a `WebSocketClient`, an
+    observer of an `SseObservable`) can take any time, so it does not run on the callback workers: they serve every
+    client and server of the process.
   - One `ThreadPool` for each application: the isolation domain of the sandbox, one for all sandboxes without a domain,
     one for each Program of other code.  The two limits are constants of the class; there is no limit for all
     applications together.
@@ -177,6 +178,10 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
     other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  The data of the
     modules is destroyed after it, and a destructor can still connect a client: its deliveries get new threads.
   - The callback of a raw frame stays on the callback workers: it decides on the frame for the operation.
+  - `SseObservable` has one delivery task at a time (`delivery_active`).  Its poll operation only asks for one
+    (`scheduleDrain()`), and never calls an observer; the task reads the queue of the stream (`drainEvents()`) and ends
+    the stream (`finishNotifier()`), also if the poll operation ended first (`pollEnded()`).  `stopEvents()` takes a
+    task back that has not begun and does its work, so that it needs no thread of the application.
 
 ### Logging is the one Qore call made on the I/O thread
 

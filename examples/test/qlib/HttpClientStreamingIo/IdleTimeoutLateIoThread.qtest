@@ -109,13 +109,13 @@ class CheckedObservable inherits HttpClientStreamingIo::SseObservable {
             != call_function("dbg_async_io_route_thread", stream.getConnectionView().getSocket());
     }
 
-    private bool drainNotifierEvents(int id) {
+    private bool drainEvents(int id, int start_us) {
         int start = clock_get_monotonic_us();
         if (!checking) {
             # as if an event had just arrived
             last_event_us = start;
         }
-        bool rv = SseObservable::drainNotifierEvents(id);
+        bool rv = SseObservable::drainEvents(id, start_us);
         checks.push(start);
         return rv;
     }
