@@ -197,6 +197,21 @@ class MaskDiagnosticUrlTest inherits QUnit::Test {
             mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%40b"));
         assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b",
             mask_diagnostic_url("https://example.com/r/https%3A%2F%2FTOKEN%40b"));
+        # an encoded "/" in the password; without a login the path stays
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b/x",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%2FSECRET%40b/x"));
+        assertEq("https://example.com/r/https%3a%2f%2f<masked>%40b%2Fx",
+            mask_diagnostic_url("https://example.com/r/https%3a%2f%2fa%3aV%2fSECRET%2f%40b%2Fx"));
+        assertEq("https://example.com/r/https%3A%2F%2Fb%2Fx%2Fy",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fb%2Fx%2Fy"));
+        # more than one encoded "@"
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b/%40c",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%40SECRET%40b/%40c"));
+        # a long text of encoded URLs without a login is handled in linear time
+        string many = "https://example.com/r/" + strmul("a%3A%2F%2F", 16000) + "/x%40";
+        assertEq(many, mask_diagnostic_url(many));
+        many = "https://example.com/r/" + strmul("ab.", 16000) + "%3Fx%40";
+        assertEq(many, mask_diagnostic_url(many));
 
         # Malformed URL / host that can hold credentials / NUL / invalid UTF-8 -> "<masked>"
         assertEq("<masked>", mask_diagnostic_url("http://user:password:3128/path?k=SECRET"));
