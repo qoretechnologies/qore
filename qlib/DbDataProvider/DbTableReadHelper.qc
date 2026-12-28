@@ -708,12 +708,20 @@ class DbTableReadHelper {
 
     #! Returns expression info annotated with native pushdown capability
     static hash<string, hash<DataProviderExpressionInfo>> getTableExpressionInfo(AbstractTable table) {
-        return cast<hash<string, hash<DataProviderExpressionInfo>>>(
+        hash<string, hash<DataProviderExpressionInfo>> rv = cast<hash<string, hash<DataProviderExpressionInfo>>>(
             map {
                 $1.key: cast<hash<DataProviderExpressionInfo>>(
                     $1.value.exp + {"supports_pushdown": exists $1.value.code})
             }, table.getExpressionMap().pairIterator()
         );
+        # Validation and completion need the generic operations too. Keep driver definitions and use only
+        # the original SQL map when splitting a condition or rendering a write.
+        foreach auto i in (DataProvider::dp_get_all_expression_info().pairIterator()) {
+            if (!rv.hasKey(i.key) && !rv{OperatorAliasMap{i.key}}) {
+                rv{i.key} = cast<hash<DataProviderExpressionInfo>>(i.value + {"supports_pushdown": False});
+            }
+        }
+        return rv;
     }
 }
 }

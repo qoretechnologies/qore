@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite driver and client-side filtering of SQLite result rows
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DbDataProvider
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+%try-module sqlite3
+%define NoSqlite
+%endtry
+%try-module pgsql
+%define NoPgsql
+%endtry
+%exec-class GenericTableExpressions
+
+class GenericTableExpressions inherits QUnit::Test {
+    private {
+        const Client = {"allow_client_side_filter": True, "orderby": "id"};
+        const Match = 'containsAny(@name, "Media", "x")';
+    }
+
+    constructor() : Test("GenericTableExpressions", "1.0", \ARGV) {
+        addTestCase("SQLite tables and views", \sqliteTest());
+        addTestCase("PostgreSQL tables and views", \pgsqlTest());
+        set_return_value(main());
+    }
+
+    sqliteTest() {
+%ifdef NoSqlite
+        testSkip("sqlite3 is unavailable");
+%endif
+        Datasource ds("sqlite3:@:memory:");
+        checkDatabase(ds);
+    }
+
+    pgsqlTest() {
+%ifdef NoPgsql
+        testSkip("pgsql is unavailable");
+%endif
+        *string dsn = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!dsn) {
+            testSkip("set QORE_DB_CONNSTR_PGSQL for PostgreSQL");
+        }
+        PgsqlRunSchema::setup(dsn, "GenericTableExpressions");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(dsn);
+        checkDatabase(ds);
+    }
+
+    private list<int> ids(AbstractDataProviderRecordIterator iter) {
+        list<int> rv = ();
+        while (iter.next()) {
+            rv += iter.getValue().id;
+        }
+        return rv;
+    }
+
+    private checkDatabase(Datasource ds) {
+        ds.open();
+        on_exit ds.close();
+        ds.execRaw("create table items (id integer primary key, name text not null)");
+        ds.execRaw("insert into items values (1, 'Media'), (2, 'other'), (3, 'fox'), (4, 'Media2')");
+        ds.execRaw("create view item_view as select id, name from items");
+        ds.commit();
+        AbstractTable table = ds.getDriverName() == "sqlite3" ? new Sqlite3Table(ds, "items")
+            : new PgsqlTable(ds, "items");
+        DbTableDataProvider provider(table);
+        DbViewDataProvider view({"datasource": ds, "view": "item_view"});
+        foreach AbstractDataProvider reader in ((provider, view)) {
+            assertThrows("CLIENT-SIDE-FILTER-DISABLED", "allow_client_side_filter", sub () {
+                reader.searchRecords(DataProvider::parseDpqlExpression(Match));
+            });
+            assertEq((2,), ids(reader.searchRecords('@id == 2')));
+            assertEq((1, 3, 4), ids(reader.searchRecords(Match, Client)));
+            assertEq((3,), ids(reader.searchRecords('@id > 1 && ' + Match, Client + {"limit": 1})));
+            assertEq((1, 2, 3, 4), ids(reader.searchRecords('@id == 2 || ' + Match, Client)));
+            assertEq((2,), ids(reader.searchRecords('!(@id == 1 || ' + Match + ')', Client)));
+            assertEq((3,), ids(reader.searchRecords(Match, Client + {"offset": 1, "limit": 1, "columns": ("id",)})));
+            auto expressions = reader.getExpressionsWithOptions();
+            assertEq(expressions, reader.getInfo().expressions);
+            hash<auto> native = table.getExpressionMap();
+            foreach auto pair in (DataProvider::dp_get_all_expression_info().pairIterator()) {
+                string op = pair.key;
+                # A driver can already implement an alias such as regex through its canonical name.
+                if (!native.hasKey(op) && native{OperatorAliasMap{op}}) {
+                    assertFalse(expressions.hasKey(op), op);
+                    continue;
+                }
+                assertTrue(expressions.hasKey(op), op);
+                assertEq(exists native{op}.code, expressions{op}.supports_pushdown, op);
+                if (!native.hasKey(op)) {
+                    assertEq(pair.value + {"supports_pushdown": False}, expressions{op}, op);
+                }
+            }
+        }
+        checkFunctions(provider);
+        checkTypedFunctions(provider);
+        foreach string text in ((Match, '@id > 1 && ' + Match, '@id == 2 || ' + Match, '!' + Match)) {
+            auto cond = DataProvider::parseDpqlExpression(text);
+            assertThrows("UPDATE-RECORDS-ERROR", sub () { provider.updateRecords({"name": "bad"}, cond, Client); });
+            assertThrows("UPDATE-RECORDS-ERROR", sub () {
+                provider.updateSingleRecord({"name": "bad"}, cond, Client);
+            });
+            assertThrows("DELETE-RECORDS-ERROR", sub () { provider.deleteRecords(cond, Client); });
+        }
+        assertEq(("Media", "other", "fox", "Media2"), map $1.name, table.selectRows({"orderby": "id"}));
+        ds.rollback();
+    }
+
+    private checkFunctions(DbTableDataProvider provider) {
+        foreach string text in ((
+            'size(split(@name, "e")) > 0', 'join(split(@name, "e"), "e") == @name',
+            'format("%s", @name) == @name', 'is_type(@name, "string")', '!is_blank(@name)',
+            'greatest(@id, 1) == @id', 'least(@id, 4) == @id', 'inRange(@id, 0, 5)',
+            'parse_int(format("%d", @id)) == @id', 'parse_number(format_number(@id), 2) == @id',
+            'is_type(parse_date("2024-01-02", ("YYYY-MM-DD",)), "date")',
+            'exists @name', 'listContains(("Media", "other", "fox", "Media2"), @name)',
+            'listContainsAny(split(@name, ","), ("Media", "other", "fox", "Media2"))',
+            'findIn(@name, ("Media", "other", "fox", "Media2")) == @name',
+            'unaccent(@name) == @name', 'width(@name) > 0', '!is_blank(encoding(@name))',
+            'join(split_regex(@name, ","), ",") == @name', 'join(split_quoted(@name, ","), ",") == @name',
+            'toHex(parse_hex("6162")) == "6162"', 'toBase64(parse_base64("YWI=")) == "YWI="',
+            'toBase64Url(parse_base64_url("YWI")) == "YWI"',
+            'parse_base64_to_string(toBase64(@name)) == @name',
+            'parse_base64_url_to_string(toBase64Url(@name)) == @name',
+            'decode_url(encode_url(@name)) == @name', 'parse_bool("true")',
+            'size(sort(split(@name, ","))) == 1', 'median((1, 2, 3)) == 2', 'percentile((1, 2, 3), 50) == 2',
+            'size(flatten(((1, 2), (3, 4)))) == 4', 'count_if((1, 2), @value > 1) == 1',
+            '(first split(@name, ",")) == @name', 'size((map @value, (1, 2))) == 2',
+            'size((select split(@name, ","), true)) == 1', '(any @value > 1, (1, 2))', '(all @value > 0, (1, 2))',
+            'size((take 1, (1, 2))) == 1', 'size((drop 1, (1, 2))) == 1',
+            'size((takewhile @value < 2, (1, 2))) == 1', 'size((takeuntil @value > 1, (1, 2))) == 1',
+            'index(split(@name, ","), 0) == @name', 'size(slice(split(@name, ","), 0, 1)) == 1',
+            'size((hash_map @value, @value, split(@name, ","))) == 1',
+            'size(group_by(split(@name, ","), "")) == 1',
+            'min_by(split(@name, ","), "") == @name', 'max_by(split(@name, ","), "") == @name',
+            'key((hash_map @value, @value, split(@name, ",")), @name) == @name',
+            '@name === @name', '@name !== "absent"'
+        )) {
+            assertThrows("CLIENT-SIDE-FILTER-DISABLED", "allow_client_side_filter", sub () {
+                provider.searchRecords(text);
+            });
+            assertEq((1, 2, 3, 4), ids(provider.searchRecords(text, Client)), text);
+        }
+    }
+
+    private static hash<DataProviderExpression> expr(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    # Supply typed literals directly, including a relative date and binary values.
+    private checkTypedFunctions(DbTableDataProvider provider) {
+        auto name = <DataProviderFieldReference>{"field": "name"};
+        binary k = get_random_bytes(32);
+        binary iv = get_random_bytes(12);
+        auto encrypted = expr("encrypt", (name, "aes-256-gcm", k, iv));
+        auto decrypted = expr("decrypt", (expr("parse_hex", (encrypted,)), "aes-256-gcm", k, iv));
+        auto items = expr("list_wildcard", ((1, 2), expr("wildcard_item", ())));
+        auto values = expr("hash_wildcard", ({"a": 1}, <DataProviderFieldReference>{"field": "value"}));
+        list<hash<DataProviderExpression>> conditions = (
+            expr("==", (expr("duration_ms", (PT1S,)), 1000)),
+            expr("==", (expr("size", (items,)), 2)),
+            expr("==", (expr("size", (values,)), 1)),
+            expr("==", (expr("size", (expr("hmac", (name, "sha256", k)),)), 64)),
+            expr("==", (expr("to-hex", (decrypted,)), expr("to-hex", (name,)))),
+        );
+        auto info = provider.getExpressionsWithOptions();
+        foreach string kind in (("yaml", "json", "xml")) {
+            if (info.hasKey("make_" + kind) && info.hasKey("parse_" + kind)) {
+                auto encoded = expr("make_" + kind, ({"item": "Media"},));
+                auto decoded = expr("parse_" + kind, (encoded,));
+                conditions += expr("==", (expr("key", (decoded, "item")), "Media"));
+            }
+        }
+        assertTrue(AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string value, *hash<auto> tc) {
+            return True;
+        }));
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        conditions += DataProvider::parseDpqlExpression('$static:enabled');
+        # Select one row in SQL so the encryption test uses its random key and nonce only once.
+        foreach auto predicate in (conditions) {
+            auto cond = expr(DP_OP_AND, (DataProvider::parseDpqlExpression('@id == 1'), predicate));
+            assertThrows("CLIENT-SIDE-FILTER-DISABLED", "allow_client_side_filter", sub () {
+                provider.searchRecords(cond);
+            });
+            assertEq((1,), ids(provider.searchRecords(cond, Client)));
+        }
+    }
+}
