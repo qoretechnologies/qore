@@ -102,7 +102,7 @@ public class AbstractSimulationRecorder {
 
     @see @ref dataprovider_sensitive_entries
 
-    @since %DataProvider 3.64
+    @since %DataProvider 3.67
 */
 public hashdecl SensitiveEntriesInfo {
     #! How the entries are judged: one of @ref SensitiveOptionEntries::Rules
@@ -129,7 +129,7 @@ public hashdecl BaseOptionInfo inherits DisplayDescInfo {
 
         @see @ref dataprovider_sensitive_entries
 
-        @since %DataProvider 3.64
+        @since %DataProvider 3.67
     */
     *hash<SensitiveEntriesInfo> sensitive_entries;
 
@@ -8781,7 +8781,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @see @ref dataprovider_sensitive_entries
 
-        @since %DataProvider 3.64
+        @since %DataProvider 3.67
     */
     static *hash<string, hash<SensitiveValueInfo>> getSensitiveEntries(
             *hash<string, hash<DataProviderOptionInfo>> options, *hash<auto> values, *bool for_display,

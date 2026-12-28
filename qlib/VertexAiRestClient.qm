@@ -39,7 +39,7 @@
 %requires json
 
 module VertexAiRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -216,13 +216,7 @@ provider.deleteCachedContent(cache.name);
 
     @section vertexairestclientrelnotes Release Notes
 
-    @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
-    - a \c vertex-ai connection uses HTTPS
-    - a \c vertex-ai connection returns the data provider for Vertex AI with the project, the region, the model
-      locations, the quota project, and the credential location of the connection, unless it has an API description
-    - the location of the key file (\c gcp_sa_json_path) of a \c vertex-ai connection is not shown
-    - a \c vertex-ai connection, \c VertexAiLlmProvider, and \c VertexAiEmbedder take the text of the key file with the
-      new option \c gcp_sa_json
+    @subsection vertexairestclient_v1_6 VertexAiRestClient v1.6
     - the default chat model is \c "gemini-3.5-flash-lite", also of the \c chat-model connection option; Google has shut
       down the former default, \c "gemini-2.0-flash", and names this one as the replacement:
       - Google serves it only in the locations \c global, \c us, and \c eu.  The default region is still
@@ -236,6 +230,14 @@ provider.deleteCachedContent(cache.name);
         connection is used as before, and so is a model that a request names
       - the new default model thinks at the level \c MINIMAL unless the request says otherwise.  A reasoning token
         budget of zero selects the level \c LOW for it, and the LLM provider sends no temperature to it
+
+    @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
+    - a \c vertex-ai connection uses HTTPS
+    - a \c vertex-ai connection returns the data provider for Vertex AI with the project, the region, the model
+      locations, the quota project, and the credential location of the connection, unless it has an API description
+    - the location of the key file (\c gcp_sa_json_path) of a \c vertex-ai connection is not shown
+    - a \c vertex-ai connection, \c VertexAiLlmProvider, and \c VertexAiEmbedder take the text of the key file with the
+      new option \c gcp_sa_json
 
     @subsection vertexairestclient_v1_4 VertexAiRestClient v1.4
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()", and
@@ -626,7 +628,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
 
         @return the options to use, which are also the ones to save
 
-        @since VertexAiRestClient 1.5
+        @since VertexAiRestClient 1.6
     */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
         hash<auto> rv = RestConnection::validateOptions(options, check_required);
@@ -764,7 +766,7 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         #! Chat models that a saved connection can name and that Google has ended, with their replacements
         /** From https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions, read on 2026-12-28
 
-            @since VertexAiRestClient 1.5
+            @since VertexAiRestClient 1.6
         */
         const EndedChatModels = {
             "gemini-2.0-flash": DefaultModel,

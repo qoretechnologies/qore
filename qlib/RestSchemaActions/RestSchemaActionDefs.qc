@@ -372,7 +372,7 @@ public hashdecl RestSchemaFieldOverlayInfo {
     #! Which entries of the field's hash value are sensitive, if the field is not sensitive as a whole
     /** @see @ref dataprovider_sensitive_entries
 
-        @since RestSchemaActions 1.12
+        @since RestSchemaActions 1.13
     */
     *hash<SensitiveEntriesInfo> sensitive_entries;
 

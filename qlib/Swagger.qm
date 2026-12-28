@@ -4265,7 +4265,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
         @return the content type or @ref nothing if the message body cannot be sent as it is
 
-        @since Swagger 2.23
+        @since Swagger 2.25
     */
     static *string getRawContentType(auto body, list<string> content_types) {
         int code = body.typeCode();

@@ -33,7 +33,7 @@ public namespace DataProvider {
     @ref connectionproviderintro "ConnectionProvider" module, which redacts the header options of connections with it;
     it only computes from its arguments
 
-    @since %DataProvider 3.64
+    @since %DataProvider 3.67
 */
 public class SensitiveValueForms {
     public {

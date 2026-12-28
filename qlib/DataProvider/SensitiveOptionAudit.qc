@@ -190,7 +190,7 @@ public class SensitiveOptionAudit {
         };
 
         #! The words of the names of hash options whose entries can be credentials
-        /** @since %DataProvider 3.65
+        /** @since %DataProvider 3.67
         */
         const HeaderWords = {
             "cookie": True,
@@ -340,7 +340,7 @@ public class SensitiveOptionAudit {
         @return @ref True if one of the option's types takes a hash (a hash type, \c any or \c auto) and its name has
         one of @ref HeaderWords as a word
 
-        @since %DataProvider 3.65
+        @since %DataProvider 3.67
     */
     static bool isHeaderOption(string name, *hash<auto> info) {
         list<string> types = SensitiveOptionAudit::getTypeNames(info.type);

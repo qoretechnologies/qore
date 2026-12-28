@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.66";
+    version = "3.67";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2543,6 +2543,31 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_67 DataProvider v3.67
+    - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
+      providers declare which of their entries are sensitive, and the \c proxy options are sensitive (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" reports an option with \c header or \c cookie in
+      its name that takes a hash and does not declare its sensitive entries with the rule for headers (see
+      @ref DataProvider::SensitiveOptionAudit::isHeaderOption() "isHeaderOption()")
+    - an option can declare which entries of its hash value are sensitive, such as the headers with credentials, with
+      @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries"; a program that shows, stores or logs
+      option values finds the sensitive options and entries with
+      @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()" (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" also takes a name with digits at its end for that
+      of a credential, such as \c password2
+    - added @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+      "DataProviderActionCatalog::getEventActionOptions()", which gives an event action the options that the data
+      provider of the event declares, and @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()", which creates that provider with the values set on the action;
+      see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - after a failed or aborted @ref DataProvider::DataProviderPipeline "pipeline" run, the built-in processors
+      discard pending groups and windows and restore running statistics and record limits to their last completed
+      flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
+
     @section dataprovider_v3_66 DataProvider v3.66
     - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also
       match a line end, text with a line end after the end of the pattern does not fit it, and \c "*" is an ordinary character
@@ -2568,19 +2593,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
     - a change of the options of a shared type that is refused also restores which values the type takes
       (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
-    - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
-      providers declare which of their entries are sensitive, and the \c proxy options are sensitive (see
-      @ref dataprovider_sensitive_entries)
-    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" reports an option with \c header or \c cookie in
-      its name that takes a hash and does not declare its sensitive entries with the rule for headers (see
-      @ref DataProvider::SensitiveOptionAudit::isHeaderOption() "isHeaderOption()")
-    - an option can declare which entries of its hash value are sensitive, such as the headers with credentials, with
-      @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries"; a program that shows, stores or logs
-      option values finds the sensitive options and entries with
-      @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()" (see
-      @ref dataprovider_sensitive_entries)
-    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" also takes a name with digits at its end for that
-      of a credential, such as \c password2
     - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
       @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
       @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
@@ -2589,16 +2601,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       order and each group is upserted with only its own fields (columnar blocks stay as given; see
       @ref dataprovider_bulk_empty_records)
       (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
-    - added @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
-      "DataProviderActionCatalog::getEventActionOptions()", which gives an event action the options that the data
-      provider of the event declares, and @ref DataProvider::DataProviderActionCatalog::createEventProvider()
-      "DataProviderActionCatalog::createEventProvider()", which creates that provider with the values set on the action;
-      see @ref dataprovider_event_action_options
-      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
-    - after a failed or aborted @ref DataProvider::DataProviderPipeline "pipeline" run, the built-in processors
-      discard pending groups and windows and restore running statistics and record limits to their last completed
-      flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"
-      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"

@@ -29,7 +29,7 @@ public namespace DataProvider {
 
     @see @ref SensitiveOptionEntries::get()
 
-    @since %DataProvider 3.64
+    @since %DataProvider 3.67
 */
 public hashdecl SensitiveValueInfo {
     #! @ref True if the whole value is sensitive
@@ -55,7 +55,7 @@ public hashdecl SensitiveValueInfo {
     - @ref dataprovider_sensitive_entries
     - @ref SensitiveOptionAudit finds options that should be declared and are not
 
-    @since %DataProvider 3.64
+    @since %DataProvider 3.67
 */
 public class SensitiveOptionEntries {
     public {

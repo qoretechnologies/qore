@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.66
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) RestSchemaActions >= 1.12
 %requires GitLabRestClient
 %requires RestClientIo
@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -169,15 +169,17 @@ module GitLabDataProvider {
 /** @page gitlabdataproviderrelnotes Release Notes
 
 
-    @section gitlabdataproviderv1_5 GitLabDataProvider v1.5
-    - an update or a delete in a record table compares each record found with the whole condition before anything is
-      written, and refuses \c limit, and an \c offset other than 0 (see @ref restschemaactionsv1_12
-      "RestSchemaActions v1.12"; <a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    @section gitlabdataproviderv1_6 GitLabDataProvider v1.6
     - the four event actions declare the options of their events, such as the project to watch, the branch and the poll
       interval, and the values that are set on an action reach its event
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>).  The project is required, and
       for comments on a commit the commit, too: an event without them could not be started before either, but the action
       did not say so
+
+    @section gitlabdataproviderv1_5 GitLabDataProvider v1.5
+    - an update or a delete in a record table compares each record found with the whole condition before anything is
+      written, and refuses \c limit, and an \c offset other than 0 (see @ref restschemaactionsv1_12
+      "RestSchemaActions v1.12"; <a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
 
     @section gitlabdataproviderv1_4 GitLabDataProvider v1.4
     - the @ref gitlabdataprovider_pinned "GitLab 19.8 schema" updates the action options and output types,

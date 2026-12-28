@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.66
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) RestSchemaActions >= 1.12
 %requires IntercomRestClient
 %requires RestClientIo
