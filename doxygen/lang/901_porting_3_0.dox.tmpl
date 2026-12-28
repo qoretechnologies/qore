@@ -1677,6 +1677,12 @@
     @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment "Aligning timestamp columns with different time-zone semantics"
     (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>, <a href="https://github.com/qoretechnologies/qore/issues/8729">8729</a>, <a href="https://github.com/qoretechnologies/qore/issues/8739">8739</a>).
 
+    @par SqlUtil Stores Dates in datetimeoffset Columns of SQL Server as Instants
+    With version 1.6 of the \c freetds module, @ref sqlutilintro "SqlUtil" gives dates to \c datetimeoffset columns with
+    their offset, no longer as the connection's local time taken as UTC.  Rows stored before keep their values; see
+    @ref freetdssqlutil_datetimeoffset "Dates and datetimeoffset Columns" before correcting them
+    (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>).
+
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
     @ref oracle_timestamp_migration "Migrating populated timestamp columns" for the privileges, restrictions and

@@ -33,13 +33,13 @@
 %modern
 
 # use SqlUtil
-%requires(reexport) SqlUtil >= 3.12
+%requires(reexport) SqlUtil >= 3.35
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
 
 module BulkSqlUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module performing bulk DML operations with SqlUtil";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -121,6 +121,11 @@ module BulkSqlUtil {
     measures suitable for comparison with a declaration's growth bound, but they are not guaranteed to be identical.
 
     @section bulksqlutil_relnotes Release Notes
+
+    @subsection bulksqlutil_v1_10 BulkSqlUtil v1.10
+    - bulk inserts bind values as the table of the driver gives them
+      (@ref SqlUtil::AbstractTable::getRowBindArgs() "AbstractTable::getRowBindArgs()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
 
     @subsection bulksqlutil_v1_9 BulkSqlUtil v1.9
     - @ref BulkSqlUtil::BulkUpsertOperation "BulkUpsertOperation" now groups neighbouring records with the same field
