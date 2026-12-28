@@ -88,9 +88,14 @@ Program q(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
 q.setExecMode(EM_JIT);
 q.parse(\"our int r = 1 + 1;\", \"q\");
 Counter ran(1);
+*hash<ExceptionInfo> failure;
 background sub () {
-    q.run();
-    ran.dec();
+    on_exit ran.dec();
+    try {
+        q.run();
+    } catch (hash<ExceptionInfo> ex) {
+        failure = ex;
+    }
 }();
 bool sync_waiting = call_function(\"dbg_wait_sync_compile_waiting\", T);
 call_function(\"dbg_hold_bg_compile\", \"lowering\", \"f2\");
@@ -101,6 +106,10 @@ bool held_f2 = call_function(\"dbg_wait_bg_compile_held\", \"lowering\", T);
 bool continued_f2 = call_function(\"dbg_continue_bg_compile\", T);
 ran.waitForZero();
 call_function(\"dbg_wait_bg_compile_idle\");
+# Propagate a failed run only after both compiler holds have been released.
+if (failure) {
+    throw failure.err, failure.desc, failure.arg;
+}
 printf(\"sum=%d held_f1=%y sync_waiting=%y continued_f1=%y sync_first=%y held_f2=%y continued_f2=%y r=%y\\n\",
     sum, held_f1, sync_waiting, continued_f1, sync_first, held_f2, continued_f2, q.getGlobalVariable(\"r\"));
 ", mode);
