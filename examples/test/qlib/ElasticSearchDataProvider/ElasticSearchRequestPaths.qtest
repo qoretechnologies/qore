@@ -73,6 +73,7 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
         addTestCase("pipelines", \pipelinesTest());
         addTestCase("table", \tableTest());
         addTestCase("names that are no path segment", \refusedTest());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
         set_return_value(main());
     }
 
@@ -228,6 +229,27 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
         assertEq(answer, search.getResponseType().acceptsValue(answer));
         assertEq(search.getResponseType().getName(),
             DataProviderActionCatalog::getAppActionEx("ElasticSearch", "search-index").output_type.getName());
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            ElasticSearchRestConnection conn({
+                "name": "test", "desc": "test", "url": "esrest://127.0.0.1:1",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file)},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
+        }
+        # Qorus offers a connection only where its data provider can support what a user looks for
+        hash<auto> info = new ElasticSearchRestConnection({
+            "name": "test", "desc": "test", "url": "esrest://127.0.0.1:1",
+        }).getInfo();
+        assertTrue(info.children_can_support_apis);
+        assertTrue(info.children_can_support_records);
     }
 
     #! Every operation but a delete has a line after its action, or the API takes the next action for it

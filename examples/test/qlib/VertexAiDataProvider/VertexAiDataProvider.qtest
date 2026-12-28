@@ -115,6 +115,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         addTestCase("a connection without a project", \connectionWithoutProjectTest());
         addTestCase("the locations and the quota project of a connection", \connectionLocationsTest());
         addTestCase("the address of a request with a token", \tokenAddressTest());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
 
         try { setupServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -502,6 +503,21 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
                 "contents": ({"role": "user", "parts": ({"text": "ping"},)},),
             },
         };
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    private connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            VertexAiRestClient::VertexAiRestConnection conn({
+                "name": "test", "desc": "test", "url": "https://127.0.0.1:1",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file), "gcp_project_id": "p"},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
+        }
     }
 
     #! The key itself can be given instead of the location of its file

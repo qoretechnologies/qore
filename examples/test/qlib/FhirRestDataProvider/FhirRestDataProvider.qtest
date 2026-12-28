@@ -333,6 +333,7 @@ class FhirRestDataProviderTest inherits QUnit::Test {
         addTestCase("operation outcome error test", \operationOutcomeErrorTest());
         addTestCase("authentication header test", \authenticationHeaderTest());
         addTestCase("the data provider of a connection", \connectionTest());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
 
         set_return_value(main());
     }
@@ -448,6 +449,21 @@ class FhirRestDataProviderTest inherits QUnit::Test {
         }
         foreach string name in (mutating) {
             assertTrue(DataProviderActionCatalog::actionMutatesState(by_name{name}), name);
+        }
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            FhirRestClient::FhirRestConnection conn({
+                "name": "test", "desc": "test", "url": "fhir://127.0.0.1:1/fhir",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file)},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
         }
     }
 

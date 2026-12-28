@@ -572,6 +572,10 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
         \c openapi3, or \c validator) returns the data provider for this description instead
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
+            # the data provider for the API description of the connection
+            return RestConnection::getDataProvider(constructor_options);
+        }
         # for restricted code that was lent the connection: its creator's file path options, and no data provider
         # options that name files (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);

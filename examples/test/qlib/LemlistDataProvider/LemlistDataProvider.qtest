@@ -140,6 +140,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("corner case tests", \cornerCaseTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
         addTestCase("action catalog tests", \actionCatalogTests());
         addTestCase("local server tests", \localServerTests());
 
@@ -490,6 +491,21 @@ public class LemlistDataProviderTest inherits QUnit::Test {
             assertEq(name, prov.getChildProviderEx(name).getName());
         }
         assertNothing(prov.getChildProvider("other"));
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            LemlistRestClient::LemlistRestConnection conn({
+                "name": "test", "desc": "test", "url": "lemlist://127.0.0.1:1",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file), "apikey": "x"},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
+        }
     }
 
     #! Requests against a local server

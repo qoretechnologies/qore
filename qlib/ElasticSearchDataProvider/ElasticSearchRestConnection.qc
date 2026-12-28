@@ -92,9 +92,15 @@ public class ElasticSearchRestConnection inherits RestClient::RestConnection {
     #! returns a data provider object for this connection
     /** @param constructor_options any additional constructor options for the data provider
 
-        @return a data provider object for this connection; the data provider is @ref ElasticSearchDataProvider
+        @return a data provider object for this connection; the data provider is @ref ElasticSearchDataProvider; a
+        connection with an API description (options \c swagger, \c openapi3, or \c validator) returns the data provider
+        for this description instead
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        if (opts.validator || opts.swagger || opts.openapi3) {
+            # the data provider for the API description of the connection
+            return RestConnection::getDataProvider(constructor_options);
+        }
         return new ElasticSearchDataProvider({"restclient": getAsync()});
     }
 

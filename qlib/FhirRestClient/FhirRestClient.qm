@@ -89,7 +89,7 @@ module FhirRestClient {
 
 
     @section fhirrestclientv1_5 FhirRestClient v1.5
-    - a \c fhir connection returns the FHIR data provider
+    - a \c fhir connection returns the FHIR data provider, unless it has an API description
 
     @section fhirrestclientv1_4 FhirRestClient v1.4
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
