@@ -3488,19 +3488,26 @@ public class LlmAsyncOperation {
 
     #! Records the thread that runs the completion callback
     private:internal setCompleting(bool completing) {
-        AutoLock al(m);
-        completing_tid = completing ? gettid() : 0;
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            completing_tid = completing ? gettid() : 0;
+        });
     }
 
     #! Marks the operation done and wakes the waiting threads
     private:internal markDone() {
-        {
+        bool already_done = False;
+        defer_thread_cancel(sub () {
             AutoLock al(m);
             if (done) {
+                already_done = True;
                 return;
             }
             done = True;
             cond.broadcast();
+        });
+        if (already_done) {
+            return;
         }
         # no task runs after the call is done
         starter.close();
@@ -4075,12 +4082,14 @@ class LlmThreadPoolState {
     }
 
     private:internal setWorker(bool active) {
-        AutoLock al(m);
-        if (active) {
-            worker_tids{gettid()} = True;
-        } else {
-            remove worker_tids{gettid()};
-        }
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (active) {
+                worker_tids{gettid()} = True;
+            } else {
+                remove worker_tids{gettid()};
+            }
+        });
     }
 
     static runWorker(LlmThreadPoolState state) {
@@ -4190,15 +4199,20 @@ class LlmAsyncDrainStarter {
     close() {
         *EventNotifier n;
         *object op;
-        {
+        bool already_closed = False;
+        defer_thread_cancel(sub () {
             AutoLock al(m);
             if (closed) {
+                already_closed = True;
                 return;
             }
             closed = True;
             n = remove notifier;
             # released outside the lock: the operation may be destroyed with it
             op = remove held;
+        });
+        if (already_closed) {
+            return;
         }
         if (n) {
             n.notify();

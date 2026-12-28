@@ -22072,10 +22072,12 @@ class StopReservation {
             }
             return;
         }
-        AutoLock al(lck_pin);
-        if (reservation.getCount() > 0) {
-            reservation.dec();
-        }
+        defer_thread_cancel(sub () {
+            AutoLock al(lck_pin);
+            if (reservation.getCount() > 0) {
+                reservation.dec();
+            }
+        });
     }
 }
 
@@ -22425,13 +22427,13 @@ class DedicatedConnectionHolder {
     release() {
         *RequestHelper r;
         bool counted;
-        {
+        defer_thread_cancel(sub () {
             # pinned for the scope: see @ref httpserver_lock_pin
             Mutex m_pin = m;
             AutoLock al(m_pin);
             r = remove rh;
             counted = r && accepted;
-        }
+        });
         # the connection is no longer counted, also if the destruction of the helper raises an exception
         on_exit if (counted) {
             keeper.connectionEnded();
@@ -22484,14 +22486,16 @@ class ExternalConnectionKeeper {
 
     #! Ends the count of a connection that has ended
     connectionEnded() {
-        # pinned for the scope: see @ref httpserver_lock_pin
-        Mutex m_pin = m;
-        Condition cond_pin = cond;
-        AutoLock al(m_pin);
-        @assert(count > 0, "ExternalConnectionKeeper::connectionEnded() without connectionOpened()");
-        if (!--count) {
-            cond_pin.broadcast();
-        }
+        defer_thread_cancel(sub () {
+            # pinned for the scope: see @ref httpserver_lock_pin
+            Mutex m_pin = m;
+            Condition cond_pin = cond;
+            AutoLock al(m_pin);
+            @assert(count > 0, "ExternalConnectionKeeper::connectionEnded() without connectionOpened()");
+            if (!--count) {
+                cond_pin.broadcast();
+            }
+        });
     }
 
     #! The waiting thread: returns when no connection is open

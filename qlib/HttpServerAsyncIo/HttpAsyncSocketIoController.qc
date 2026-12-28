@@ -1609,10 +1609,12 @@ public class HttpAsyncSocketIoController {
     private markH3OperationEnded(string owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        AutoWriteLock al(m_pin);
-        if (*HttpListenerDrainState lds = listener_states{owner}) {
-            lds.h3_op_ended = True;
-        }
+        defer_thread_cancel(sub () {
+            AutoWriteLock al(m_pin);
+            if (*HttpListenerDrainState lds = listener_states{owner}) {
+                lds.h3_op_ended = True;
+            }
+        });
     }
 
     #! Ends the drain of an HTTP/3 listener whose operation completed while draining
@@ -1630,7 +1632,7 @@ public class HttpAsyncSocketIoController {
         *HttpDrainToken token;
         *HttpDrainToken listener_token;
         bool rv = False;
-        {
+        defer_thread_cancel(sub () {
             AutoWriteLock al(m_pin);
             token = remove h3_drain_tokens{owner};
             *HttpListenerDrainState lds = listener_states{owner};
@@ -1647,7 +1649,7 @@ public class HttpAsyncSocketIoController {
             if (rv && lds) {
                 lds.h3_op_ended = True;
             }
-        }
+        });
         # the tokens are released here, outside the lock: their destructors decrement the drains' Counters
         delete token;
         delete listener_token;
@@ -3769,14 +3771,16 @@ public class HttpAsyncSocketIoController {
     deregisterPersistentQueue(string key, *Queue expected_queue) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(pqm_pin);
-        if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
-            return;
-        }
-        if (persistent_queues{key}) {
-            remove persistent_session_tokens{getSessionToken(key)};
-        }
-        remove persistent_queues{key};
+        defer_thread_cancel(sub () {
+            AutoLock pqm_al(pqm_pin);
+            if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
+                return;
+            }
+            if (persistent_queues{key}) {
+                remove persistent_session_tokens{getSessionToken(key)};
+            }
+            remove persistent_queues{key};
+        });
     }
 
     #! Routes a request to a persistent queue if one is still registered
