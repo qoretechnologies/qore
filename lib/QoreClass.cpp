@@ -3349,6 +3349,15 @@ void qore_class_private::forEachTypeOwnerType(F&& f) const {
                 for (unsigned p = 0; p < sig->numParams(); ++p) {
                     f(sig->getParamTypeInfo(p));
                 }
+                // the type of a type parameter of a generic method does not lead to its default type and its bound,
+                // which the inference of type arguments reads; only user code declares type parameters
+                if (const UserVariantBase* uvb = fi.getVariant()->getUserVariantBase()) {
+                    const UserSignature* usig = uvb->getUserSignature();
+                    for (size_t p = 0, e = usig->getTypeParameterCount(); p < e; ++p) {
+                        f(usig->getTypeParameterDefaultTypeInfo(p));
+                        f(usig->getTypeParameterBoundTypeInfo(p));
+                    }
+                }
             }
         }
     }

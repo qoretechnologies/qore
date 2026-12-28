@@ -827,7 +827,8 @@ A mortal type has a count of the holders that outlive their Program, in shards, 
   no hold.  If the Program was deleted before the type was made, the type is `code`, and the callable is not accepted
   for a `code<...>` type.  No hold is taken if no type of the signature is built on a mortal declaration
   (`AbstractFunctionSignature::namesMortalDecls()`, decided when the types are set), or for a method, whose class
-  keeps the declarations that it names.
+  keeps the declarations that it names, with those of the default types and bounds of the method's type parameters
+  (`qore_class_private::forEachTypeOwnerType()`).
   - The hold covers only the lookup, as the comparison of two types can initialize classes.  The comparison uses the
     typed callable type.  Where the types of the signature itself are needed (the inference of type arguments, the
     choice between overloaded variants, a signature without a typed callable type), the declarations are referenced

@@ -1362,7 +1362,10 @@ sub foo(code c) {
     \c RUNTIME-TYPE-ERROR exception.  A call reference to a function or method with several variants is accepted if
     one of its variants is compatible.  The plain \c code type accepts every closure and call reference.  Two
     typed callable types are the same type only if their signatures are the same, so variants of a function or
-    method may differ in the signature of a typed callable parameter alone.
+    method may differ in the signature of a typed callable parameter alone.  When the @ref Qore::Program "Program"
+    that defines a function or a closure has been deleted and the signature names a class, hashdecl or enum of that
+    Program, whether a typed callable type accepts the function or closure can depend on whether its type was asked
+    for before the deletion, for example by an earlier assignment to a typed callable type.
 
     @par Examples
     @code{.py}

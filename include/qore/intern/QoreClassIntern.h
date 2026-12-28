@@ -10109,7 +10109,8 @@ protected:
     //! type parameters of a binary module's class and of its module base classes (qore#7533)
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const;
 
-    //! Calls \a f with each type of the members, static variables, method signatures and type parameters
+    //! Calls \a f with each type of the members, static variables, method signatures and type parameters, with the
+    //! default types and bounds of the type parameters of the methods; \a f can be called with nullptr
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
 
