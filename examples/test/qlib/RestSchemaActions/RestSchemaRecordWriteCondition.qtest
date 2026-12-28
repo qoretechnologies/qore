@@ -488,9 +488,9 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         check("a", parse('@name == "a" && @name != "all"'), "another field");
         check("", parse('@milestone.title == "None"'), "the title itself");
         check("abc", parse('@status != "allowed" && @status != null'), "another word");
-        # a search is evaluated as before
+        # a search takes the word as any other text; "d" has no status and is not found
         StoreClient client(Records);
-        assertEq(("a", "b", "c", "d"), (map $1.id, table(client).searchRecords(parse('@status != "all"'))));
+        assertEq(("a", "b", "c"), (map $1.id, table(client).searchRecords(parse('@status != "all"'))));
     }
 
     private static hash<DataProviderTemplateReference> ref(string name) {

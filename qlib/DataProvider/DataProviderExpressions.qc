@@ -906,7 +906,7 @@ const DpArithmeticOps = {DP_OP_PLUS: True, DP_OP_MINUS: True, DP_OP_MULT: True, 
 const DpValueArgPositions = {
     DP_OP_TO_DATE: (0,), DP_OP_TO_INT: (0,), DP_OP_TO_FLOAT: (0,), DP_OP_TO_NUMBER: (0,), DP_OP_TO_STRING: (0,),
     DP_OP_TO_BOOL: (0,), DP_OP_LENGTH: (0,), DP_OP_SIZE: (0,), DP_OP_FIND_IN: (0, 2), DP_FUNC_FORMAT_NUMBER: (0,),
-    DP_FUNC_MAKE_JSON: (0,), DP_FUNC_MAKE_XML: (0,), DP_FUNC_MAKE_YAML: (0,),
+    DP_FUNC_MAKE_JSON: (0,), DP_FUNC_MAKE_XML: (0,), DP_FUNC_MAKE_YAML: (0,), DP_FUNC_SUBSTR: (0, 1, 2),
 };
 
 #! The types of the arguments that must have a value; a missing condition is not true, and other types take no value

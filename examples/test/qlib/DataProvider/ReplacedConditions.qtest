@@ -319,7 +319,7 @@ class ReplacedConditionsTest inherits QUnit::Test {
                 (DP_OP_TERNARY, (NULL, "raise", NOTHING), "U", "ac"),
                 (DP_OP_TERNARY, (0, "raise", True), "T", "ac"),
                 (DP_FUNC_SUBSTR, ("abc", 1, 2), "T", "abc"),
-                (DP_FUNC_SUBSTR, ("abc", 1, NULL), "T", "abc"),
+                (DP_FUNC_SUBSTR, ("abc", 1, NULL), "U", "abc"),
                 (DP_FUNC_SUBSTR, (NULL, "raise", "raise"), "U", "a"),
             )) {
                 log = ();
@@ -612,7 +612,7 @@ class ReplacedConditionsTest inherits QUnit::Test {
     private hash<string, hash<auto>> strictTable() {
         string secret = "secret_key12345!";
         return {
-            DP_FUNC_SUBSTR: {"args": ("abc", 1, 1), "result": "TUUT"},
+            DP_FUNC_SUBSTR: {"args": ("abc", 1, 1), "result": "TUUU"},
             DP_OP_TO_UPPER: {"args": ("abc",), "result": "TU"},
             DP_OP_TO_LOWER: {"args": ("abc",), "result": "TU"},
             "unaccent": {"args": ("abc",), "result": "TU"},
