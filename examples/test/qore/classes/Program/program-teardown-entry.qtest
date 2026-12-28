@@ -72,6 +72,21 @@ public namespace ClosureModule {
     public int sub inc(int a) {
         return a + 1;
     }
+
+    public class Held {
+        public {
+            int i = 5;
+        }
+    }
+
+    #! waits in the module, then uses a closure whose signature names a class of the module
+    public int sub call_typed_closure(Queue entered, Queue closed, int timeout) {
+        entered.push(True);
+        closed.get(timeout);
+        auto c = Held sub () { return new Held(); };
+        code<Held()> typed = c;
+        return typed().i;
+    }
 }
 ";
 
@@ -109,6 +124,8 @@ public namespace ClosureModule {
             addTestCase(sprintf("%s: existing tidmap hold allows reference access after close while fresh call "
                 "is refused (qore#8252)", mode), \callModuleClosureExistingHoldVsFreshEntry(),
                 ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: a thread in a module gives a closure of the module for a typed callable type "
+                "after the close", mode), \typeModuleClosureAfterClose(), ("--exec-mode=" + mode,));
             addTestCase(sprintf("%s: a call of a function of a module through a reference from another Program "
                 "while the module cleanup runs", mode), \callModuleClosureDuringCleanup(),
                 ("--exec-mode=" + mode, "\\ClosureModule::inc()"));
@@ -762,6 +779,48 @@ printf(\"stopped=%y worker_in=%y closed_now=%y waited=%y before_close=%y ref_val
             "fresh_err=\"PROGRAM-ERROR\" closed_desc=True calls_same=True", r.output,
             sprintf("existing tidmap hold allowed module-owned reference access while fresh call was refused: %s",
                 r.output));
+    }
+
+    #! a thread that is in a module's Program gives a closure of the module for a typed callable type after the module
+    #! Programs were closed to it
+    typeModuleClosureAfterClose(string opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("closing the module Programs requires a debug build");
+        }
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+%prepend-module-path \"${SCRIPT_DIR}\"
+%requires ClosureModule
+
+code c = ClosureModule::get_scalar();
+# stop uncounted entries so the worker enters ClosureModule with a counted entry
+call_function(\"dbg_stop_module_uncounted_entries_async\");
+bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
+Queue entered();
+Queue closed();
+*int rv;
+*string err;
+Counter done(1);
+background sub () {
+    on_exit done.dec();
+    try {
+        rv = ClosureModule::call_typed_closure(entered, closed, " + StepTimeout + ");
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+}();
+bool worker_in = entered.get(" + StepTimeout + ");
+bool closed_now = call_function(\"dbg_close_module_programs_and_wait\", c, False);
+closed.push(True);
+# returns once the worker has left the module
+bool waited = call_function(\"dbg_close_module_programs_and_wait\", c, True);
+done.waitForZero();
+printf(\"stopped=%y worker_in=%y closed_now=%y waited=%y rv=%y err=%y\\n\", stopped, worker_in, closed_now, waited, rv,
+    err);
+", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("stopped=True worker_in=True closed_now=True waited=True rv=5 err=null", r.output,
+            sprintf("the closure was accepted and called: %s", r.output));
     }
 
     #! a Program is found by the background compiler only with its own ID
