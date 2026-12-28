@@ -4144,7 +4144,12 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             sending then waits until messages are processed: on HTTP/1.1 about one message of this size and 256 KiB
             more (each waiting message counts 1280 bytes more than its data); on HTTP/2 and HTTP/3 the stream's
             flow-control window (1 MiB and 256 KiB), of which at most window/1280 messages wait, and one message
-            larger than the window can still be received whole
+            larger than the window can still be received whole.  If the client resets the stream or closes the whole
+            connection while messages wait, HTTP/2 and HTTP/3 drop the frames that wait, also a close frame, and
+            @ref WebSocketConnection::getCloseCode() "getCloseCode()" returns 0 in
+            @ref WebSocketConnection::connectionClosed() "connectionClosed()"; HTTP/1.1 processes what it has
+            received.  A client that sends many messages should therefore wait for the server's close frame before
+            it closes its connection
 
             @since WebSocketHandler 2.5
         */

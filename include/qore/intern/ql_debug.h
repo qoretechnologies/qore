@@ -591,6 +591,11 @@ DLLLOCAL void qore_dbg_ws_frame_state_waiting(int64_t n);
 DLLLOCAL void qore_dbg_ws_frame_state_buffered(int64_t n);
 //! a WebSocket stream frame state of a server stopped decoding, as the most messages that may wait are in its queue
 DLLLOCAL void qore_dbg_ws_frame_state_paused();
+//! counts an end of a server WebSocket stream that its frame state reported (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_ended();
+//! counts an end of a server WebSocket stream that its frame state noted while decoding waited
+//! (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_end_noted();
 //! the message in progress of a WebSocket stream of a server waits for the advance budget of its connection
 DLLLOCAL void qore_dbg_ws_advance_budget_waited();
 //! adds to the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())

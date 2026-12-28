@@ -588,7 +588,8 @@ public:
     */
     DLLLOCAL void setStreamCreditOnConsume(int32_t stream_id);
 
-    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state reports it
+    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state
+    //! reports it
     /** The frame state's hook (HttpStreamConsumeHook) grants the credit as the handler takes the messages made from the
         data, and in advance for a message in progress, within the connection's budget
         (getWebSocketAdvanceBudget()); data taken from the stream (takeStreamData()) is not credited then.
