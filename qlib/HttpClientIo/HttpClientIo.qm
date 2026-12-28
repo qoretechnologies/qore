@@ -246,13 +246,13 @@ manager.closeAll();
 %requires HttpClientIo
 
 # Force HTTP/1.1
-auto mgr_h1 = new HttpClientConnectionManager({"protocol": "h1"});
+auto mgr_h1 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
 
 # Force HTTP/2 only
-auto mgr_h2 = new HttpClientConnectionManager({"protocol": "h2"});
+auto mgr_h2 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
 
 # Force HTTP/3 only (HTTPS required)
-auto mgr_h3 = new HttpClientConnectionManager({"protocol": "h3"});
+auto mgr_h3 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
     @endcode
 
     @par UNIX Domain Sockets
@@ -275,7 +275,7 @@ manager.closeAll();
     @code{.py}
 %requires HttpClientIo
 
-HttpClientConnectionManager manager({"protocol": "h3"});
+HttpClientConnectionManager manager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
 manager.request("https://example.com", "GET", "/api/resource");
 # ... the network changes
 int migrated = manager.migrateAll();

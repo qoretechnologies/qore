@@ -967,10 +967,10 @@ printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
     @par Forced Protocol Selection
     @code{.py}
 # Force HTTP/2 only
-auto mgr_h2 = new HttpClientConnectionManager({"protocol": "h2"});
+auto mgr_h2 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
 
 # Force HTTP/3 only (HTTPS required)
-auto mgr_h3 = new HttpClientConnectionManager({"protocol": "h3"});
+auto mgr_h3 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
     @endcode
 
     @par Sandboxing
