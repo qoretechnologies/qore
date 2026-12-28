@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.9";
+    version = "1.10";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_10 McpClient v1.10
+    - connections return the MCP data provider, so that the actions of the MCP application can be used with them
+    - a client of a connection that is initialized later also reports the client name and version of the connection
 
     @subsection McpClient_1_9 McpClient v1.9
     - sandboxed code registers callbacks only with a client that its sandbox created
