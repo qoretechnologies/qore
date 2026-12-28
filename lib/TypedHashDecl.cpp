@@ -1746,7 +1746,7 @@ int typed_hash_decl_private::enterSourceProgramForInitSlow(QoreDeclaringProgramH
             // the hash is created with no sink when Qore fills it itself (see initHashIntern()): the exception is
             // reported as unhandled when the local sink is destroyed
             ExceptionSink local_xsink;
-            QoreDeclaringProgramHelper::raiseDeleted(&local_xsink);
+            QoreDeclaringProgramHelper::raiseDeleted(src_pgm_id, &local_xsink);
             local_xsink.appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
         }
         return -1;

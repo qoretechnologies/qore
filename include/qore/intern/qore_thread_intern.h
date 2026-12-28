@@ -9257,7 +9257,12 @@ public:
     }
 
     //! Raises the \c PROGRAM-ERROR exception for a declaring Program that has been deleted, if \a xsink is not null
-    DLLLOCAL static int raiseDeleted(ExceptionSink* xsink);
+    /** @param id the ID of the Program; see qore_refuse_deleted_module_program()
+        @param xsink for the exception; may be nullptr
+
+        @return -1
+    */
+    DLLLOCAL static int raiseDeleted(qore_program_id_t id, ExceptionSink* xsink);
 
 private:
     //! the Program entered and referenced, if any
