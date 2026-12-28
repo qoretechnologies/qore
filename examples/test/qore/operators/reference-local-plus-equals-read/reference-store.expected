@@ -1,0 +1,237 @@
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+any_str int: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'float' instead
+any_str float: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'bool' instead
+any_str bool: "t" 3 2.5 False
+any_str string: "x" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got no value instead
+any_str no value: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+any_str expression: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'bool' instead
+any_str comparison: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+any_str variable: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+any_str value used: "t" 3 2.5 False
+any_str +=: "t4" 3 2.5 False
+any_str += variable: "t4" 3 2.5 False
+any_str += string: "ty" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+any_str call 0: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'float' instead
+any_str call 1: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'bool' instead
+any_str call 2: "t" 3 2.5 False
+any_str call 3: "x" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got no value instead
+any_str call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'date' instead
+any_str call 5: "t" 3 2.5 False
+any_int int: "t" 7 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'float' instead
+any_int float: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'bool' instead
+any_int bool: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead
+any_int string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got no value instead
+any_int no value: "t" 3 2.5 False
+any_int expression: "t" 5 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'bool' instead
+any_int comparison: "t" 3 2.5 False
+any_int variable: "t" 4 2.5 False
+any_int value used: "t" 9 2.5 False
+any_int +=: "t" 7 2.5 False
+any_int += variable: "t" 7 2.5 False
+any_int += string: "t" 3 2.5 False
+any_int call 0: "t" 7 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'float' instead
+any_int call 1: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'bool' instead
+any_int call 2: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead
+any_int call 3: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got no value instead
+any_int call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'date' instead
+any_int call 5: "t" 3 2.5 False
+any_float int: "t" 3 7.0 False
+any_float float: "t" 3 1.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'bool' instead
+any_float bool: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'string' instead
+any_float string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got no value instead
+any_float no value: "t" 3 2.5 False
+any_float expression: "t" 3 5.0 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'bool' instead
+any_float comparison: "t" 3 2.5 False
+any_float variable: "t" 3 4.0 False
+any_float value used: "t" 3 9.0 False
+any_float +=: "t" 3 6.5 False
+any_float += variable: "t" 3 6.5 False
+any_float += string: "t" 3 2.5 False
+any_float call 0: "t" 3 7.0 False
+any_float call 1: "t" 3 1.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'bool' instead
+any_float call 2: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'string' instead
+any_float call 3: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got no value instead
+any_float call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'date' instead
+any_float call 5: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+any_bool int: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'float' instead
+any_bool float: "t" 3 2.5 False
+any_bool bool: "t" 3 2.5 True
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'string' instead
+any_bool string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got no value instead
+any_bool no value: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+any_bool expression: "t" 3 2.5 False
+any_bool comparison: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+any_bool variable: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+any_bool value used: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <+= operator> expects type 'bool', but got type 'integer' instead
+any_bool +=: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <+= operator> expects type 'bool', but got type 'integer' instead
+any_bool += variable: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <+= operator> expects type 'bool', but got type 'integer' instead
+any_bool += string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+any_bool call 0: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'float' instead
+any_bool call 1: "t" 3 2.5 False
+any_bool call 2: "t" 3 2.5 True
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'string' instead
+any_bool call 3: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got no value instead
+any_bool call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'date' instead
+any_bool call 5: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+auto_str int: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'float' instead
+auto_str float: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'bool' instead
+auto_str bool: "t" 3 2.5 False
+auto_str string: "x" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got no value instead
+auto_str no value: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+auto_str expression: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'bool' instead
+auto_str comparison: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+auto_str variable: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+auto_str value used: "t" 3 2.5 False
+auto_str +=: "t4" 3 2.5 False
+auto_str += variable: "t4" 3 2.5 False
+auto_str += string: "ty" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'integer' instead
+auto_str call 0: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'float' instead
+auto_str call 1: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'bool' instead
+auto_str call 2: "t" 3 2.5 False
+auto_str call 3: "x" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got no value instead
+auto_str call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'string', but got type 'date' instead
+auto_str call 5: "t" 3 2.5 False
+auto_int int: "t" 7 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'float' instead
+auto_int float: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'bool' instead
+auto_int bool: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead
+auto_int string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got no value instead
+auto_int no value: "t" 3 2.5 False
+auto_int expression: "t" 5 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'bool' instead
+auto_int comparison: "t" 3 2.5 False
+auto_int variable: "t" 4 2.5 False
+auto_int value used: "t" 9 2.5 False
+auto_int +=: "t" 7 2.5 False
+auto_int += variable: "t" 7 2.5 False
+auto_int += string: "t" 3 2.5 False
+auto_int call 0: "t" 7 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'float' instead
+auto_int call 1: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'bool' instead
+auto_int call 2: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead
+auto_int call 3: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got no value instead
+auto_int call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'date' instead
+auto_int call 5: "t" 3 2.5 False
+auto_float int: "t" 3 7.0 False
+auto_float float: "t" 3 1.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'bool' instead
+auto_float bool: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'string' instead
+auto_float string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got no value instead
+auto_float no value: "t" 3 2.5 False
+auto_float expression: "t" 3 5.0 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'bool' instead
+auto_float comparison: "t" 3 2.5 False
+auto_float variable: "t" 3 4.0 False
+auto_float value used: "t" 3 9.0 False
+auto_float +=: "t" 3 6.5 False
+auto_float += variable: "t" 3 6.5 False
+auto_float += string: "t" 3 2.5 False
+auto_float call 0: "t" 3 7.0 False
+auto_float call 1: "t" 3 1.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'bool' instead
+auto_float call 2: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'string' instead
+auto_float call 3: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got no value instead
+auto_float call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'float', but got type 'date' instead
+auto_float call 5: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+auto_bool int: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'float' instead
+auto_bool float: "t" 3 2.5 False
+auto_bool bool: "t" 3 2.5 True
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'string' instead
+auto_bool string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got no value instead
+auto_bool no value: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+auto_bool expression: "t" 3 2.5 False
+auto_bool comparison: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+auto_bool variable: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+auto_bool value used: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <+= operator> expects type 'bool', but got type 'integer' instead
+auto_bool +=: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <+= operator> expects type 'bool', but got type 'integer' instead
+auto_bool += variable: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <+= operator> expects type 'bool', but got type 'integer' instead
+auto_bool += string: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'integer' instead
+auto_bool call 0: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'float' instead
+auto_bool call 1: "t" 3 2.5 False
+auto_bool call 2: "t" 3 2.5 True
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'string' instead
+auto_bool call 3: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got no value instead
+auto_bool call 4: "t" 3 2.5 False
+RUNTIME-TYPE-ERROR: <lvalue> expects type 'bool', but got type 'date' instead
+auto_bool call 5: "t" 3 2.5 False
+typed: "t" 9 2.5 False

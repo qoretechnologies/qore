@@ -1,0 +1,54 @@
+auto += list variable: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto += list variable in try: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto += hash variable: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto += hash variable in try: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto += list temporary: [9, "a"] [9, "a"] [1, "a"]
+auto += hash temporary: {a: 9, z: "x"} {a: 9, z: "x"} {a: 1, z: "x"}
+auto = NULL += list variable: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto = NULL += list variable in try: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto = NULL += hash variable: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto = NULL += hash variable in try: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto = NULL += list temporary: [9, "a"] [9, "a"] [1, "a"]
+auto = NULL += hash temporary: {a: 9, z: "x"} {a: 9, z: "x"} {a: 1, z: "x"}
+any += list variable: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+any += list variable in try: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+any += hash variable: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+any += hash variable in try: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+any += list temporary: [] [9, "a"] [1, "a"]
+any += hash temporary: {} {a: 9, z: "x"} {a: 1, z: "x"}
+any = NULL += list variable: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+any = NULL += list variable in try: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+any = NULL += hash variable: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+any = NULL += hash variable in try: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+any = NULL += list temporary: [] [9, "a"] [1, "a"]
+any = NULL += hash temporary: {} {a: 9, z: "x"} {a: 1, z: "x"}
+auto! += list variable: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto! += list variable in try: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto! += hash variable: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto! += hash variable in try: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto! += list temporary: [] [9, "a"] [1, "a"]
+auto! += hash temporary: {} {a: 9, z: "x"} {a: 1, z: "x"}
+auto! = NULL += list variable: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto! = NULL += list variable in try: [1, "a", 2] [1, "a", 2] [1, "a"] [[1, "a"], [1, "a", 2]]
+auto! = NULL += hash variable: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto! = NULL += hash variable in try: {a: 1, z: "x", b: 5} {a: 1, z: "x", b: 5} {a: 1, z: "x"} [{a: 1, z: "x"}, {a: 1, z: "x", b: 5}]
+auto! = NULL += list temporary: [] [9, "a"] [1, "a"]
+auto! = NULL += hash temporary: {} {a: 9, z: "x"} {a: 1, z: "x"}
+auto holds (1, 'a'), += 2: [9, "a", 2] [9, "a", 2] [1, "a", 2]
+auto holds (1, 'a'), += 'b': [9, "a", "b"] [9, "a", "b"] [1, "a", "b"]
+auto holds {'a': 1, 'z': 'x'}, += {'b': 5}: {a: 9, z: "x", b: 5} {a: 9, z: "x", b: 5} {a: 1, z: "x", b: 5}
+auto holds 'ab', += 'c': "ab" "abcd" "abc"
+auto holds NULL, += 2: <NULL> 3 2
+auto holds NOTHING, += 'b': null "bc" "b"
+any holds (1, 'a'), += 2: [9, "a", 2] [9, "a", 2] [1, "a", 2]
+any holds (1, 'a'), += 'b': [9, "a", "b"] [9, "a", "b"] [1, "a", "b"]
+any holds {'a': 1, 'z': 'x'}, += {'b': 5}: {a: 9, z: "x", b: 5} {a: 9, z: "x", b: 5} {a: 1, z: "x", b: 5}
+any holds 'ab', += 'c': "ab" "abcd" "abc"
+any holds NULL, += 2: <NULL> 3 2
+any holds NOTHING, += 'b': null "bc" "b"
+auto! holds (1, 'a'), += 2: [9, "a", 2] [9, "a", 2] [1, "a", 2]
+auto! holds (1, 'a'), += 'b': [9, "a", "b"] [9, "a", "b"] [1, "a", "b"]
+auto! holds {'a': 1, 'z': 'x'}, += {'b': 5}: {a: 9, z: "x", b: 5} {a: 9, z: "x", b: 5} {a: 1, z: "x", b: 5}
+auto! holds 'ab', += 'c': "ab" "abcd" "abc"
+auto! holds NULL, += 2: <NULL> 3 2
+auto! holds NOTHING, += 'b': null "bc" "b"

@@ -8136,7 +8136,10 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     // holder holds it (one that nothing else holds is moved), to any other lvalue always; a weak assignment designates
     // it, and an opaque one keeps the reference
     if constexpr (!WeakOrOpaque) {
-        if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))) [[unlikely]] {
+        if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))
+                // the value of a += of the local, which is what the local takes (keepWeakContainer()), unless the local
+                // holds a reference now: no copy is made only if the first flag is set and the second is not
+                && (cold_flags & (KeepWeakContainer | LocalHoldsReference)) != KeepWeakContainer) [[unlikely]] {
             // qore_weak_share_copy() takes ownership of n and releases it if copying throws std::bad_alloc;
             // roll back any vivified container entries and report via vl.xsink so compiled code never aborts
             // across extern "C" frames and AST does not keep a vivified list extension (qore#9538, qore#9557)
@@ -10771,6 +10774,7 @@ int LocalVarValue::getLValue(LValueHelper& lvh, bool for_remove, const QoreTypeI
         // the helper's entry into the reference's Program is kept until the lvalue has been used: the helper leaves
         // it when it is destroyed, before the caller assigns the lvalue
         lvh.adoptReferenceProgram(helper.takeProgramEntry());
+        lvh.noteLocalReference();
         // the declared type of a typed reference (reference<list<int>>) decides delete and remove of an element of the
         // list it names as well (qore#6435)
         if (for_remove && QoreTypeInfo::hasType(refTypeInfo)) {

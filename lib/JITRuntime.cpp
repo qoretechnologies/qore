@@ -86,9 +86,9 @@ static __attribute__((noinline, cold)) void qore_rt_raise_allocation_failure(Exc
     and the like) catch the std::bad_alloc of memory that cannot be allocated, raise MEMORY-ALLOCATION-ERROR and
     return \a rv, as on any exception that they raise: the calling code checks the sink after the call, so that its
     own error path releases its values, runs its handlers and branches to a try block of the same function.  The
-    helpers on the paths of most operations (list push and append, string append, +=) do not have this handler,
-    which costs a saved register and changes their code: they grow lists and strings with the sink, which raises
-    the exception without a std::bad_alloc (qore_list_private::pushRaising(), pushCanonicalRaising(), pushHeld(),
+    helpers on the paths of most operations (list push and append, string append, += on numbers) do not have this
+    handler, which costs a saved register and changes their code: they grow lists and strings with the sink, which
+    raises the exception without a std::bad_alloc (qore_list_private::pushRaising(), pushCanonicalRaising(), pushHeld(),
     qore_string_private::concatRaising()).  A std::bad_alloc that leaves a helper ends the process at the boundary
     of the native code (qore_native_allocation_failure()).
 */
@@ -336,6 +336,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_weak_share_copy_store", reinterpret_cast<void*>(&qore_rt_weak_share_copy_store) },
     { "qore_rt_take_store_value", reinterpret_cast<void*>(&qore_rt_take_store_value) },
     { "qore_rt_add_assign_release_operand", reinterpret_cast<void*>(&qore_rt_add_assign_release_operand) },
+    { "qore_rt_add_assign_stored_value", reinterpret_cast<void*>(&qore_rt_add_assign_stored_value) },
+    { "qore_rt_store_keeps_container", reinterpret_cast<void*>(&qore_rt_store_keeps_container) },
     { "qore_rt_weak_share_param", reinterpret_cast<void*>(&qore_rt_weak_share_param) },
     { "qore_rt_own_store_value", reinterpret_cast<void*>(&qore_rt_own_store_value) },
     { "qore_rt_weak_share_borrowed_param", reinterpret_cast<void*>(&qore_rt_weak_share_borrowed_param) },
@@ -1107,9 +1109,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_any(uint64_t left, uint64_t rig
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // Only the duplicate references to this string, list, hash or binary can be dropped: the deferred tracker can keep
-// a previous value live for another SSA use, including an object with an observable destructor.  The local, or the
-// lvalue that a reference that it holds designates (the slots of a read through the reference), holds a reference of
-// its own, so the node stays alive, and a node that it then holds alone is changed in place by
+// a previous value live for another SSA use, including an object with an observable destructor.  The local holds a
+// reference of its own, so the node stays alive, and a node that it then holds alone is changed in place by
 // qore_rt_add_assign_local_any() (qore#6279, qore#7421, qore#5578)
 extern "C" DLLEXPORT void qore_rt_drop_local_string_cache(uint64_t left, uint64_t* entry,
         uint64_t* current, uint64_t* previous) {
@@ -1129,7 +1130,10 @@ extern "C" DLLEXPORT void qore_rt_drop_local_string_cache(uint64_t left, uint64_
     }
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64_t right, ExceptionSink* xsink) {
+//! the change of a local by qore_rt_add_assign_local_any() that can need memory: MEMORY-ALLOCATION-ERROR is raised in
+//! the statement, also for the copy of a list, hash or string that another variable holds, too (qore#7466, qore#9670)
+static __attribute__((noinline)) uint64_t qore_rt_add_assign_local_value(uint64_t left, uint64_t right,
+        ExceptionSink* xsink) try {
     QoreValue value = fromBits(left);
     QoreValue rhs = fromBits(right);
     // a local that holds a reference gives the reference itself (qore_rt_auto_local_add_operand()): the operation is
@@ -1144,10 +1148,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64
             && (!rhs.hasNode() || rhs.isScalar() || rhs.getType() == NT_INT
                 || rhs.getType() == NT_DATE || rhs.getType() == NT_BINARY)) {
         return qore_rt_string_append_cow(left, right, xsink);
-    }
-    if (value.isInt() && rhs.isInt()) {
-        // Both operands fit in 48 bits. Their sum fits in int64, and QoreValue boxes it if necessary.
-        return toBits(QoreValue(value.getInt() + rhs.getInt()));
     }
     // a list, a hash or a binary that the local holds alone is changed in place, as the AST interpreter changes it:
     // the load borrows the local's value, and the extra reference of qore_compound_assign_value() would make the
@@ -1165,6 +1165,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64
         }
     }
     return qore_rt_result_or_nothing(qore_compound_assign_value(LVCompoundOp::AddAssign, value, rhs, xsink), xsink);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
+
+extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64_t right, ExceptionSink* xsink) {
+    QoreValue value = fromBits(left);
+    QoreValue rhs = fromBits(right);
+    if (value.isInt() && rhs.isInt()) {
+        // Both operands fit in 48 bits. Their sum fits in int64, and QoreValue boxes it if necessary.
+        return toBits(QoreValue(value.getInt() + rhs.getInt()));
+    }
+    return qore_rt_add_assign_local_value(left, right, xsink);
 }
 
 //! the left operand of the += of an "auto" local paired with its store (qore_rt_add_assign_local_any()): the reference
@@ -3204,10 +3214,16 @@ static AssignmentMode qore_rt_store_mode(int32_t mode) {
     return m;
 }
 
-//! set by qore_rt_take_store_value() when the store to a local on the runtime stack that follows it takes the reference
-//! of the value that it is given (qore#7342); consumed by qore_rt_assign_local_impl(), which every store helper that the
-//! compiled code calls right after qore_rt_take_store_value() calls
-static thread_local bool qore_rt_store_takes_value = false;
+//! the store takes the reference of the value that it is given (qore_rt_take_store_value(), qore#7342)
+static constexpr uint8_t QORE_RT_STORE_TAKES_VALUE = 1;
+//! the store takes a container that a weak reference designates as it is (qore_rt_store_keeps_container(), qore#9670)
+static constexpr uint8_t QORE_RT_STORE_KEEPS_CONTAINER = 2;
+
+//! how the store to a local on the runtime stack that follows takes its value: the flags above
+/** Consumed by qore_rt_assign_local_impl(), which every store helper that the compiled code calls right after the
+    functions that set the flags calls
+*/
+static thread_local uint8_t qore_rt_store_flags = 0;
 
 //! returns \a value; if \a slot_a or \a slot_b (each optional), a cleanup slot of the statement, holds it, the reference
 //! of the slot is given to the store to a local that the compiled code calls next, and the slot is cleared (qore#7342)
@@ -3216,7 +3232,7 @@ static thread_local bool qore_rt_store_takes_value = false;
     interpreter and the IR interpreter give the reference of a temporary to the store
 */
 extern "C" DLLEXPORT uint64_t qore_rt_take_store_value(uint64_t value, uint64_t* slot_a, uint64_t* slot_b) {
-    assert(!qore_rt_store_takes_value);
+    assert(!(qore_rt_store_flags & QORE_RT_STORE_TAKES_VALUE));
     // only a list or hash that a weak reference designates, which a share copies and a move does not: any other value
     // keeps the reference of its slot, as a store can convert it (a big integer stored natively, a container whose
     // type a typed local strips) and release the node that the local cache of the compiled code keeps the bits of
@@ -3233,8 +3249,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_take_store_value(uint64_t value, uint64_t*
             continue;
         }
         *slot = nothing;
-        if (!qore_rt_store_takes_value) {
-            qore_rt_store_takes_value = true;
+        if (!(qore_rt_store_flags & QORE_RT_STORE_TAKES_VALUE)) {
+            qore_rt_store_flags |= QORE_RT_STORE_TAKES_VALUE;
         } else {
             fromBits(value).discard(&xsink);
             assert(!xsink);
@@ -3262,6 +3278,68 @@ extern "C" DLLEXPORT void qore_rt_add_assign_release_operand(uint64_t value, uin
     ExceptionSink xsink;
     v.discard(&xsink);
     assert(!xsink);
+}
+
+//! returns the value that an untyped local holds after the store of \a value, the result of a generic += of it
+/** Called by the interpreter and by compiled code for a += that has the mark QoreIRAddAssignValue (qore#9670), after
+    the reference of the operand's temporary has been released (qore_rt_add_assign_release_operand()), so that a
+    container that nothing else holds is moved to the local, as the store moves it.
+
+    @param value the result of the operation; its reference is taken over
+    @param left the value that the local held before the operation: a list or hash is changed in place, or as a copy if
+    another holder holds it, and keeps its type, as in the AST interpreter, which converts only the operand that
+    becomes the value of the local (doPlusEqualsOnLValueImpl())
+    @param strip true if the local has the type any or auto!, which takes a container without its complex type
+    @param xsink any exception is raised here
+
+    @return the value, owned by the caller; no value if an exception was raised
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_add_assign_stored_value(uint64_t value, uint64_t left, int32_t strip,
+        ExceptionSink* xsink) {
+    QoreValue v = fromBits(value);
+    if (!v.isPlainPointer()) {
+        return value;
+    }
+    qore_type_t type = v.getPtr()->getType();
+    if (type != NT_LIST && type != NT_HASH) {
+        return value;
+    }
+    if (strip) {
+        const QoreValue held = fromBits(left);
+        const qore_type_t held_type = held.isPlainPointer() ? held.getPtr()->getType() : NT_NOTHING;
+        if (held_type != NT_LIST && held_type != NT_HASH) {
+            try {
+                q_apply_no_narrow_container_type(anyTypeInfo, v, xsink);
+            } catch (const std::bad_alloc&) {
+                // the value is still held here
+                qore_raise_allocation_failure(xsink, "the conversion of a value for an assignment");
+            }
+        }
+    }
+    if (!*xsink && toBits(v) != left && qore_weak_shared_local(v)) [[unlikely]] {
+        // the value is released by qore_weak_share_copy() if the copy fails, too
+        const QoreValue shared = v;
+        v = QoreValue();
+        try {
+            v = qore_weak_share_copy(shared, xsink);
+        } catch (const std::bad_alloc&) {
+            qore_raise_allocation_failure(xsink, "the copy of a container for an assignment");
+        }
+    }
+    if (*xsink) [[unlikely]] {
+        v.discard(xsink);
+        return toBits(QoreValue());
+    }
+    return toBits(v);
+}
+
+//! the store to a local on the runtime stack that compiled code makes next takes a weakly designated container as it is
+/** For the store of the result of a += (QoreIRAddAssignValue): qore_rt_add_assign_stored_value() copied the container if
+    the local takes a copy of it, and a use of the value holds a reference, so the store cannot tell that nothing else
+    holds it (qore#9670)
+*/
+extern "C" DLLEXPORT void qore_rt_store_keeps_container() {
+    qore_rt_store_flags |= QORE_RT_STORE_KEEPS_CONTAINER;
 }
 
 //! returns \a value with a reference that a store to a local of native code that keeps it in its cache owns (qore#7342)
@@ -3366,9 +3444,13 @@ static void qore_rt_assign_local_impl(LocalVar* var, uint64_t value, ExceptionSi
     // the reference of the value that the store takes from a cleanup slot of the statement (see
     // qore_rt_take_store_value()), released here if the store does not take it
     ValueHolder taken(xsink);
-    if (qore_rt_store_takes_value) {
-        qore_rt_store_takes_value = false;
-        taken = fromBits(value);
+    bool keeps_container = false;
+    if (qore_rt_store_flags) {
+        if (qore_rt_store_flags & QORE_RT_STORE_TAKES_VALUE) {
+            taken = fromBits(value);
+        }
+        keeps_container = (qore_rt_store_flags & QORE_RT_STORE_KEEPS_CONTAINER) != 0;
+        qore_rt_store_flags = 0;
     }
     if (!var || *xsink) {
         return;
@@ -3389,6 +3471,13 @@ static void qore_rt_assign_local_impl(LocalVar* var, uint64_t value, ExceptionSi
     // or to a global or closure-bound variable) is made again out of line after they have been bound with no lvalue
     // lock held; the first round resolves the local once (qore#7391)
     helper.enableBindRetry();
+    if (keeps_container) [[unlikely]] {
+        helper.keepWeakContainer();
+    }
+    // the value has the type of the local, not that of the lvalue that a reference held by the local designates
+    if (!check_types && normalize_weak_refs && helper.localHoldsReference()) [[unlikely]] {
+        check_types = true;
+    }
     // assign() takes ownership of the reference: the one taken from the cleanup slot if the value is still the one
     // given (a weak reference normalized to its target is not), or a new one
     QoreValue stored;
@@ -3988,7 +4077,7 @@ extern "C" DLLEXPORT QORE_INTERN_NOINLINE uint64_t qore_rt_coerce_int_list_value
     qore_rt_take_store_value()), and the store is given no reference to take (qore#5578)
 */
 static QORE_INTERN_ALWAYS_INLINE bool qore_rt_local_holds_int_list(const LocalVar* var, QoreValue val) {
-    if (!var || qore_rt_store_takes_value || var->closureUse()) {
+    if (!var || qore_rt_store_flags || var->closureUse()) {
         return false;
     }
     // the declared type: list<int> is never a no-narrow type, which getTypeInfoForLValue() would give; that function
@@ -24381,7 +24470,8 @@ QoreValue qore_compound_assign_value(LVCompoundOp op, const QoreValue& left, con
         // QoreTypeInfo::acceptAssignment()): "auto v; v += <HD>{}" must give the "hash<HD>" that the AST interpreter
         // gives.  The variables of other untyped declared types, "any" and "auto!", reach this function too; the
         // store that follows applies the variable's declared type, which strips the complex type for them as their
-        // assignment does in the AST interpreter, and the result of += and -= is read from the variable afterwards
+        // assignment does in the AST interpreter.  For += of an untyped local, the operation makes these changes itself
+        // afterwards (qore_rt_add_assign_stored_value()), and the value of -= is read from the variable after the store
         // (QoreIRLowering::compoundAssignmentResult())
         lvh.setValue(*value, autoTypeInfo);
         ValueHolder res(qore_rt_apply_lvalue_compound(lvh, op, rhs_holder, xsink), xsink);

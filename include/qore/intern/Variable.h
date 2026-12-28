@@ -1711,6 +1711,9 @@ private:
         ColdLentPath = 4096,
         //! the new container has several alternatives, to be resolved by the next step or store
         ColdUnionChoice = 8192,
+        //! the value to assign to a local variable is stored without the share copy (keepWeakContainer()); no work of
+        //! the destructor (qore#9670)
+        KeepWeakContainer = 16384,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakWriteLocked,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
@@ -1720,6 +1723,9 @@ private:
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
         BindRetryGiven = 8,
+        //! the local variable that the helper was made for holds a reference (noteLocalReference()); no work of the
+        //! destructor (qore#9670)
+        LocalHoldsReference = 32768,
         //! bind_retry is valid
         BindRetrySet = ColdBindRetryAllocated | BindRetryGiven,
     };
@@ -2392,6 +2398,28 @@ public:
     */
     DLLLOCAL void enableBindRetry() {
         cold_flags |= BindRetryEnabled;
+    }
+
+    //! a container that a weak reference designates is assigned to the local variable as it is, not as a copy
+    /** For the store of the value of a += of the local (QoreIRAddAssignValue): the operation has already copied it if
+        the local takes a copy (qore_rt_add_assign_stored_value()), and a use of the value holds a reference to it,
+        which would make it look shared (qore#9670)
+    */
+    DLLLOCAL void keepWeakContainer() {
+        cold_flags |= KeepWeakContainer;
+    }
+
+    //! the local variable that the helper was made for holds a reference: the helper designates another lvalue
+    DLLLOCAL void noteLocalReference() {
+        cold_flags |= LocalHoldsReference;
+    }
+
+    //! returns true if the local variable that the helper was made for holds a reference
+    /** A value converted for the type of the variable itself has not been checked for the lvalue assigned then: a
+        destructor that the operation ran can have assigned the reference after the conversion (qore#9670)
+    */
+    DLLLOCAL bool localHoldsReference() const {
+        return cold_flags & LocalHoldsReference;
     }
 
     //! returns true if the store failed because its check recorded references to bind (see enableBindRetry())
