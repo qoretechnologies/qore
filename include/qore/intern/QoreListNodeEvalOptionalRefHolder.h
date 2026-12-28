@@ -138,9 +138,20 @@ public:
         list that this holder is borrowing via `value=true` evalList).  Editing in
         that case destructively consumes the owner's args; subsequent re-evaluations
         of the same expression see NOTHING entries.  Require `needs_deref` to confirm
-        the holder owns its own reference before allowing destructive edits. */
+        the holder owns its own reference before allowing destructive edits.
+
+        A reference of its own is not sufficient either: the list can be shared with
+        another holder, such as the caller of a sandbox capability, whose converted
+        arguments are the caller's list if no argument had to be converted (see
+        QoreCallArgumentRecord); taking its values would empty the caller's list
+        (qore#10376).
+
+        The answer true stays true until the holder gives the list away, as no other
+        code has a reference to take another one from.  The answer false can become
+        true at any time, if another thread releases the list: the values are then
+        referenced, or the list copied, without need. */
     DLLLOCAL bool canEdit() const {
-        return !val || needs_deref || tmp_source;
+        return !val || tmp_source || (needs_deref && val->is_unique());
     }
 
     //! returns a pointer to the QoreListNode object being managed
@@ -200,8 +211,16 @@ private:
             // the temporary list given to the holder is edited in place
             return;
         } else if (!needs_deref || !val->is_unique()) {
+            // the copy is made first: if it fails (std::bad_alloc), the holder still has the list and its reference
+            QoreListNode* old = needs_deref ? val : nullptr;
             val = val->copy();
             needs_deref = true;
+            // the holder's reference to the shared list is released when the holder has the copy, as the last
+            // reference can be released here if another thread released the others meanwhile, which can run
+            // destructors (qore#10376)
+            if (old) {
+                old->deref(xsink);
+            }
         }
     }
 
