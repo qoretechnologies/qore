@@ -7148,8 +7148,8 @@ if (provider.supportsRequestObservation()) {
         code is not called if a missing value is involved or if the value of a range is less than its lower bound.
         See registerExpressionImplementation() for the code of such an operator.
 
-        @throw INVALID-OPERATION an operator is not known, or \a cond is a hash that is not one of the types above, such
-        as a where hash
+        @throw INVALID-OPERATION an operator is not known, or \a cond or a part of it is a hash that is not one of the
+        types above, such as a where hash, or a list with elements
 
         @note The result must be compared with @ref True or tested with \c exists before it is negated: @ref nothing is
         false for the operators of %Qore, so <tt>!evalGenericCondition(...)</tt> takes unknown for false.
@@ -7176,15 +7176,22 @@ if (provider.supportsRequestObservation()) {
                 "cannot be evaluated as a condition; use AbstractDataProviderRecordIterator::matchGeneric() for a "
                 "where hash";
         }
+        # a list that is written here would be true for every record, whatever its elements are; a field with a list as
+        # its value is a field reference and is not refused
+        if (cond.typeCode() == NT_LIST && cond) {
+            throw "INVALID-OPERATION", "a list cannot be evaluated as a condition; combine its elements with \"&&\" or "
+                "\"||\"";
+        }
         tc = dp_condition_context(tc);
         if (cond instanceof hash<DataProviderExpression>) {
             hash<auto> expinfo = AbstractDataProvider::getExpressionImplementation(cond);
             if (expinfo.condition) {
                 return expinfo.custom ? dp_cond_replaced(expinfo, rec, cond, tc) : expinfo.condition(rec, cond, tc);
             }
-            # a condition that is given as a value stays a condition
+            # a condition that is given as a value stays a condition; what is not one is refused there as well, unless
+            # the code that an application has registered for "value" takes it
             if (cond.exp == DP_EXPR_VALUE && cond.args.size() == 1
-                && cond.args[0] instanceof hash<DataProviderExpression>) {
+                && (!expinfo.custom || cond.args[0] instanceof hash<DataProviderExpression>)) {
                 return AbstractDataProvider::evalConditionPart(rec, cond.args[0], tc);
             }
         }

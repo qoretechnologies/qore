@@ -777,6 +777,49 @@ public class MissingValuesTest inherits QUnit::Test {
             (Rec, {"five": 5}));
         assertThrows("INVALID-OPERATION", \AbstractDataProvider::evalGenericCondition(),
             (Rec, op("no such operator", (1,))));
+
+        # arguments of "and", "or" and "not" that are no conditions: they would be true for every record
+        hash<DataProviderExpression> is_five = op(DP_SEARCH_OP_EQ, (<DataProviderFieldReference>{"field": "five"}, 5));
+        hash<string, string> texts = {
+            "list": "a list cannot be evaluated as a condition",
+            "hash": "a hash that is not an expression",
+        };
+        list<auto> no_conditions = ((is_five,), (1, 2), {"five": 5}, {"exp": "==", "args": (1, 1)},
+            {"exp": "and", "args": ()});
+        foreach string name in (DP_OP_AND, DP_OP_OR, DP_SEARCH_OP_NOT) {
+            foreach auto arg in (no_conditions) {
+                assertThrows("INVALID-OPERATION", texts{arg.type()}, \AbstractDataProvider::evalGenericCondition(),
+                    (Rec, op(name, (arg,))), sprintf("%s with argument %d", name, $#));
+                assertThrows("INVALID-OPERATION", texts{arg.type()},
+                    \AbstractDataProviderRecordIterator::matchGeneric(), (Rec, op(name, (arg,))),
+                    sprintf("%s with argument %d: match", name, $#));
+            }
+        }
+        # the same as a value, which is also what a bare value in DPQL is
+        foreach auto arg in (no_conditions) {
+            hash<DataProviderExpression> as_value = op(DP_EXPR_VALUE, (arg,));
+            foreach hash<DataProviderExpression> exp in ((as_value, op(DP_EXPR_VALUE, (as_value,)),
+                op(DP_OP_AND, (is_five, as_value)), op(DP_OP_AND, (is_five, op(DP_EXPR_VALUE, (as_value,)))))) {
+                assertThrows("INVALID-OPERATION", texts{arg.type()}, \AbstractDataProvider::evalGenericCondition(),
+                    (Rec, exp), sprintf("value with argument %d", $#));
+                assertThrows("INVALID-OPERATION", texts{arg.type()},
+                    \AbstractDataProviderRecordIterator::matchGeneric(), (Rec, exp),
+                    sprintf("value with argument %d: match", $#));
+            }
+        }
+        assertThrows("INVALID-OPERATION", texts.list, \AbstractDataProvider::evalGenericCondition(),
+            (Rec, DataProvider::parseDpqlExpression("[1, 2]")));
+        # a list as a value outside of a condition stays as it is
+        assertEq((1, 2), AbstractDataProvider::evalGenericExpression(Rec, op(DP_EXPR_VALUE, ((1, 2),))));
+
+        # other values, and a field with a list as its value, are conditions as before
+        hash<DataProviderFieldReference> items = <DataProviderFieldReference>{"field": "items"};
+        hash<auto> list_rec = Rec + {"items": (0,)};
+        check("T", list_rec, op(DP_OP_AND, (items, is_five)), "field with a list");
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(list_rec, op(DP_EXPR_VALUE, (items,)))));
+        assertEq("T", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_EXPR_VALUE, (5,)))));
+        assertEq("F", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_EXPR_VALUE, (0,)))));
+        assertEq("U", tri(AbstractDataProvider::evalGenericCondition(Rec, op(DP_EXPR_VALUE, (NOTHING,)))));
     }
 
     #! Checks a condition on a record that does not have a field; its value is asked for directly in \a value
