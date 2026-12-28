@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.34";
+    version = "3.35";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -813,6 +813,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_35 SqlUtil v3.35
+    - added @ref SqlUtil::AbstractTable::getRowBindArgs() "AbstractTable::getRowBindArgs()", which gives the values of a
+      row as they are bound; a driver that has to be told the type of a value for some columns overrides it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10364">issue 10364</a>)
 
     @section sqlutilv3_34 SqlUtil v3.34
     - divided @ref SqlUtil::AbstractTable::getAlignSqlUnlocked() "AbstractTable::getAlignSqlUnlocked()" into smaller

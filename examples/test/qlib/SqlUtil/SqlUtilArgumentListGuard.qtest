@@ -71,7 +71,9 @@ class SqlUtilArgumentListGuardTest inherits QUnit::Test {
                     "sqlutil_list_argument(info, NOTHING, arg, role == ER_Search ? \"WHERE-ERROR\" : "
                     "\"EXPRESSION-ERROR\") : arg;": 1,
                 "AbstractTable.qc doWhereExpressionIntern: push info.args, we;": 1,
-                "AbstractTable.qc getUpdateSql: push qinfo.args, value;": 1,
+                "AbstractTable.qc getUpdateSql: push qinfo.args, getRowBindArgs({key: sqlutil_list_argument(qinfo, "
+                    "key, value, \"UPDATE-ERROR\")})[0];": 1,
+                "AbstractTable.qc getUpdateSql: push qinfo.args, bind_values[pos];": 1,
             },
             "an array, or a collection of the values of \"in\", as one argument": {
                 "OracleSqlUtilBase.qm getInSql: info.args += bindOracleCollection(type, chunk);": 1,
@@ -105,8 +107,8 @@ class SqlUtilArgumentListGuardTest inherits QUnit::Test {
                 "PgsqlSqlUtilBase.qm transformBulkBindArgs: push scalar_binds, i.value;": 1,
                 "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: push scalar_binds, arg;": 1,
                 "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: push scalar_binds, i.value;": 1,
-                "AbstractTable.qc selectDeleteOthersKeys: push args, v;": 1,
-                "AbstractTable.qc getUpsertSelectFirst: args = row{compare_sql.keys()}.values() + args;": 1,
+                "AbstractTable.qc selectDeleteOthersKeys: args += getRowBindArgs(bound);": 1,
+                "AbstractTable.qc getUpsertSelectFirst: args = getRowBindArgs(row{compare_sql.keys()}) + args;": 1,
             },
             "a string or a type and no value": {
                 "PgsqlSqlUtilBase.qm readObjects: args += key{$1}, cols;": 1,
