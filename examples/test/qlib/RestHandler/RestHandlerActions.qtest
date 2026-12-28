@@ -8,11 +8,15 @@
 %requires QUnit
 %requires Util
 %requires reflection
+%requires FsUtil
 %requires HttpServer
 %requires RestHandler
 %requires ../../TestInterpreter.qm
 %try-module python
 %define NoPython
+%endtry
+%try-module jni
+%define NoJni
 %endtry
 
 %exec-class RestHandlerActionsTest
@@ -228,6 +232,107 @@ class VariantsRestClass inherits AbstractRestClass {
     }
 }
 
+#! every kind of parameters
+class ParamsRestClass inherits AbstractRestClass {
+    string name() {
+        return "params";
+    }
+
+    # can be called with the arguments of a request
+    hash<HttpHandlerResponseInfo> getAny(auto cx, auto ah) {
+        return ran("getAny");
+    }
+    hash<HttpHandlerResponseInfo> getAll(...) {
+        return ran("getAll");
+    }
+    hash<HttpHandlerResponseInfo> getRest(hash<auto> cx, ...) {
+        return ran("getRest");
+    }
+    hash<HttpHandlerResponseInfo> getStrings(hash<auto> cx, *hash<string, string> ah) {
+        return ran("getStrings");
+    }
+    hash<HttpHandlerResponseInfo> getSoftArgs(hash<auto> cx, softlist<auto> ah) {
+        return ran("getSoftArgs");
+    }
+    hash<HttpHandlerResponseInfo> getThirdAny(hash<auto> cx, *hash<auto> ah, auto x) {
+        return ran("getThirdAny");
+    }
+    hash<HttpHandlerResponseInfo> getThirdOptional(hash<auto> cx, *hash<auto> ah, *string x) {
+        return ran("getThirdOptional");
+    }
+    hash<HttpHandlerResponseInfo> getThirdDefault(hash<auto> cx, *hash<auto> ah, string x = get_default()) {
+        return ran("getThirdDefault");
+    }
+
+    # can be called only with some requests
+    hash<HttpHandlerResponseInfo> getContext(hash<auto> cx) {
+        return ran("getContext");
+    }
+    hash<HttpHandlerResponseInfo> getUnionContext(union<int, hash<auto>> cx) {
+        return ran("getUnionContext");
+    }
+    hash<HttpHandlerResponseInfo> getSecondOptional(hash<auto> cx, *string x) {
+        return ran("getSecondOptional");
+    }
+    hash<HttpHandlerResponseInfo> getSecondDefault(hash<auto> cx, string x = get_default()) {
+        return ran("getSecondDefault");
+    }
+    hash<HttpHandlerResponseInfo> getArguments(hash<auto> cx, hash<auto> ah) {
+        return ran("getArguments");
+    }
+
+    # can never be called with a request
+    hash<HttpHandlerResponseInfo> getNumber(int i) {
+        return ran("getNumber");
+    }
+    hash<HttpHandlerResponseInfo> getNumberDefault(int i = 1) {
+        return ran("getNumberDefault");
+    }
+    hash<HttpHandlerResponseInfo> getSoftNumber(softint i) {
+        return ran("getSoftNumber");
+    }
+    hash<HttpHandlerResponseInfo> getObject(object o) {
+        return ran("getObject");
+    }
+    hash<HttpHandlerResponseInfo> getOneType(hash<string, string> cx) {
+        return ran("getOneType");
+    }
+    hash<HttpHandlerResponseInfo> getItem(hash<ItemInfo> cx) {
+        return ran("getItem");
+    }
+    hash<HttpHandlerResponseInfo> getSecondString(hash<auto> cx, string x) {
+        return ran("getSecondString");
+    }
+    hash<HttpHandlerResponseInfo> getThirdString(hash<auto> cx, *hash<auto> ah, string x) {
+        return ran("getThirdString");
+    }
+    hash<HttpHandlerResponseInfo> getThirdHash(hash<auto> cx, *hash<auto> ah, hash<auto> x, ...) {
+        return ran("getThirdHash");
+    }
+}
+
+const ParamsActions = ("Any", "All", "Rest", "Strings", "SoftArgs", "ThirdAny", "ThirdOptional", "ThirdDefault");
+const ParamsNoArgsActions = ("Context", "UnionContext", "SecondOptional", "SecondDefault");
+const ParamsNoActions = ("Number", "NumberDefault", "SoftNumber", "Object", "OneType", "Item", "SecondString",
+    "ThirdString", "ThirdHash");
+
+#! the value of a default argument, which is only evaluated for a call
+string sub get_default() {
+    Runs::add("default");
+    return "default";
+}
+
+#! a REST class with a builtin class as second base class
+class ClientRestClass inherits AbstractRestClass, HTTPClient {
+    string name() {
+        return "client";
+    }
+
+    hash<HttpHandlerResponseInfo> getOwn(hash<auto> cx, *hash<auto> ah) {
+        return ran("getOwn");
+    }
+}
+
 #! a class that answers for names that no method has
 class GateRestClass inherits AbstractRestClass {
     string name() {
@@ -336,6 +441,8 @@ class ActionsRestHandler inherits RestHandler {
         addClass(new GateRestClass());
         addClass(new StreamRestClass());
         addClass(new NamesRestClass());
+        addClass(new ParamsRestClass());
+        addClass(new ClientRestClass());
     }
 
     # actions of the handler itself
@@ -381,6 +488,8 @@ class RestHandlerActionsTest inherits QUnit::Test {
         addTestCase("undeclared return type", \undeclaredTest());
         addTestCase("other HTTP methods", \otherMethodsTest());
         addTestCase("variants", \variantsTest());
+        addTestCase("parameters", \paramsTest());
+        addTestCase("builtin class as second base class", \builtinBaseTest());
         addTestCase("methodGate()", \gateTest());
         addTestCase("stream handlers", \streamTest());
         addTestCase("the handler's own actions", \handlerTest());
@@ -392,6 +501,7 @@ class RestHandlerActionsTest inherits QUnit::Test {
         addTestCase("concurrent first requests", \concurrentTest());
         addTestCase("old-style code", \oldStyleTest());
         addTestCase("class in Python", \pythonTest());
+        addTestCase("class in Java", \javaTest());
         set_return_value(main());
     }
 
@@ -539,7 +649,75 @@ class RestHandlerActionsTest inherits QUnit::Test {
     variantsTest() {
         checkAction("variants", "First");
         checkNoAction("variants", "Second");
+        # the reason names the return type of the variant for a request
+        handler.takeReasons();
+        call("GET", "variants/second");
+        assertEq(("the return type of method VariantsRestClass::getSecond() can never be a response: string",),
+            handler.takeReasons());
         checkNoAction("variants", "Third");
+    }
+
+    paramsTest() {
+        foreach string action in (ParamsActions) {
+            if (action == "ThirdDefault") {
+                continue;
+            }
+            checkAction("params", action);
+        }
+        # the default argument is evaluated once for each call and not to find out if the method is an action
+        take_runs();
+        assertEq(200, call("GET", "params/thirdDefault").code);
+        assertEq(("default", "getThirdDefault"), take_runs());
+
+        foreach string action in (ParamsNoArgsActions) {
+            hash<auto> h = call("GET", "params/" + action);
+            assertEq(200, h.code, action);
+            assertRegex("get" + action, h.body, action);
+            assertEq("get" + action, take_runs().last(), action);
+        }
+        # arguments that must be given
+        assertEq(200, call("GET", "params/arguments?a=1").code);
+        assertEq(("getArguments",), take_runs());
+
+        foreach string action in (ParamsNoActions) {
+            checkNoAction("params", action);
+        }
+        handler.takeReasons();
+        call("GET", "params/number");
+        call("GET", "params?action=thirdString");
+        assertEq(("method ParamsRestClass::getNumber() cannot take the arguments of a request: (int i)",
+            "method ParamsRestClass::getThirdString() cannot take the arguments of a request: "
+            "(hash<auto> cx, *hash<auto> ah, string x)"), handler.takeReasons());
+    }
+
+    #! methods of a builtin base class that cannot take the arguments of a request are answered like unknown names
+    builtinBaseTest() {
+        checkAction("client", "Own");
+        list<string> checked = ();
+        foreach Class c in (Class::forName("HTTPClient").getClassHierarchy()) {
+            foreach AbstractMethod m in (c.getMethods()) {
+                string name = m.getName();
+                if (name !~ /^get[A-Z]/ || inlist(name, checked)) {
+                    continue;
+                }
+                checked += name;
+                checkNoAction("client", name.substr(3));
+            }
+        }
+        foreach string name in ("getHttpConfig", "getPeerInfo", "getUsageInfo", "getDefaultHeaders",
+            "getHttp2StreamTrailers") {
+            assertTrue(inlist(name, checked), name);
+        }
+        # the answer has no signature
+        foreach string path in ("client/httpConfig", "client?action=httpConfig", "client/peerInfo?a=1") {
+            hash<auto> h = call("GET", path);
+            assertEq(-1, h.body.find("variant"), path);
+            assertEq(-1, h.body.find("hash<"), path);
+        }
+        handler.takeReasons();
+        call("GET", "client/peerInfo");
+        assertRegex("^method .*getPeerInfo\\(\\) cannot take the arguments of a request: \\(bool host_lookup",
+            handler.takeReasons()[0]);
     }
 
     gateTest() {
@@ -697,8 +875,8 @@ class RestHandlerActionsTest inherits QUnit::Test {
             fail("an unknown name is answered");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("REST-CLASS-ERROR", ex.err);
-            assertRegex("valid classes: \\[\"access\", \"gate\", \"names\", \"requestPath\", \"status\", \"stream\", "
-                "\"types\", \"variants\"\\]", ex.desc);
+            assertRegex("valid classes: \\[\"access\", \"client\", \"gate\", \"names\", \"params\", \"requestPath\", "
+                "\"status\", \"stream\", \"types\", \"variants\"\\]", ex.desc);
         }
     }
 
@@ -762,6 +940,8 @@ class PythonRestClass(AbstractRestClass):
         return RestHandler.makeResponse(200, 'plain')
     def getValue(self, cx, ah):
         return {'code': 200, 'body': 'value'}
+    def getAll(self, *args):
+        return {'code': 200, 'body': 'all'}
 def get_class():
     return PythonRestClass()
 ", "python-rest-class.py");
@@ -770,11 +950,74 @@ def get_class():
         assertEq("plain", request(h, "GET", "python"));
         assertEq("value", request(h, "GET", "python/value"));
         assertEq("value", request(h, "GET", "python?action=value"));
+        assertEq("all", request(h, "GET", "python/all?a=1"));
+        assertEq("all", request(h, "GET", "python?action=all"));
         assertEq(404, request(h, "GET", "python/unknown"));
 %endif
     }
 
-    #! a method without a declared return type can return a response in code without %modern
+    #! the methods of a REST class written in Java are actions if their types allow it
+    javaTest() {
+%ifdef NoJni
+        testSkip("the jni module is not available");
+%else
+        TmpDir tmp();
+        Program p(PO_MODERN);
+        p.issueModuleCmd("jni", "import org.qore.jni.compiler.QoreJavaCompiler");
+        p.parse("%requires RestHandler
+binary sub compile(string name, string source) {
+    CompilerOutput out = (new QoreJavaCompiler()).compile(name, source);
+    return out.file.openInputStream().readAllBytes();
+}
+", "compiler");
+        binary b = p.callFunction("compile", "JavaRestClass", "import org.qore.jni.Hash;
+import java.util.Map;
+import qoremod.RestHandler.AbstractRestClass;
+public class JavaRestClass extends AbstractRestClass {
+    public JavaRestClass() throws Throwable { super(); }
+    public String name() { return \"java\"; }
+    private static Hash response(String body) {
+        Hash h = new Hash();
+        h.put(\"code\", 200);
+        h.put(\"body\", body);
+        return h;
+    }
+    public Hash get(Hash cx, Hash ah) { return response(\"plain\"); }
+    public Hash getValue(Hash cx, Hash ah) { return response(\"value\"); }
+    public Map<String, Object> getMap(Hash cx, Hash ah) { return response(\"map\"); }
+    public Object getObject(Hash cx, Hash ah) { return response(\"object\"); }
+    public static Hash getStatic(Hash cx, Hash ah) { return response(\"static\"); }
+    public String getText(Hash cx, Hash ah) { return \"text\"; }
+    public Hash getNone() { return response(\"none\"); }
+    public Hash getNumber(int i) { return response(\"number\"); }
+}
+");
+        File f();
+        f.open2(tmp.path + "/JavaRestClass.class", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(b);
+        f.close();
+        Program jp(PO_MODERN);
+        jp.issueModuleCmd("jni", "add-classpath " + tmp.path);
+        jp.issueModuleCmd("jni", "import JavaRestClass");
+        jp.parse("%requires RestHandler\nobject sub get_class() { return new JavaRestClass(); }\n", "java");
+        RestHandler h();
+        h.addClass(jp.callFunction("get_class"));
+        assertEq("plain", request(h, "GET", "java"));
+        foreach string name in ("value", "map", "object", "static") {
+            assertEq(name, request(h, "GET", "java/" + name));
+            assertEq(name, request(h, "GET", "java/" + name + "?a=1"));
+            assertEq(name, request(h, "GET", "java?action=" + name));
+        }
+        # getClass() is a method of every Java object
+        foreach string name in ("text", "none", "number", "class", "unknown") {
+            assertEq(404, request(h, "GET", "java/" + name), name);
+            assertEq(501, request(h, "GET", "java?action=" + name), name);
+        }
+%endif
+    }
+
+    #! code without %modern: a method without a declared return type can return a response, and one with fewer
+    #! parameters than arguments is called
     oldStyleTest() {
         string module_dir = realpath(get_script_dir() + "/../../../../qlib");
         if (ENV.QORE_MODULE_DIR) {
@@ -787,6 +1030,12 @@ def get_class():
                 + "/RestHandlerActions/old-style.q")), \rc);
         assertEq(0, rc);
         assertEq("old: plain\nold/untyped: untyped\nold?action=untyped: untyped\nold/hash: hash\n"
-            "old/string: REST-ERROR 404\nold?action=string: REST-ERROR 501\n", out);
+            "old/string: REST-ERROR 404\nold?action=string: REST-ERROR 501\n"
+            "old/none: none\nold/none?a=1: none\nold?action=none: none\n"
+            "old/noneUntyped: none untyped\nold?action=noneUntyped: none untyped\n"
+            "old/staticNone: static none\nold?action=staticNone: static none\n"
+            "old/context: context\nold?action=context: context\n"
+            "old/untypedParams: untyped params\nold?action=untypedParams: untyped params\n"
+            "old?action=all: all 2\nold/number: REST-ERROR 404\nold?action=number: REST-ERROR 501\n", out);
     }
 }

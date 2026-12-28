@@ -272,6 +272,11 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
 
     Only methods that are meant as REST actions are called.  A method with a name of the form above is a REST action if:
     - it is public; a public static method is an action like any other public method
+    - it can be called with the arguments given above: its first parameter takes the context hash, its second one, if
+      any, the hash of the arguments or no value, and any others have a default value or can have no value.  A method
+      without parameters or with only the first one is called in code without strict argument checking; with
+      @ref strict-args "%strict-args" (also set by @ref modern "%modern"), the first is never called, and the second
+      only for a request without arguments
     - its declared return type can hold a response: \c hash<HttpHandlerResponseInfo>, \c hash<auto> or any other hash
       without a hashdecl, a hashdecl with a \c code member, such as
       @ref HttpServer::HttpResponseInfo "HttpResponseInfo", \c auto or \c any, or a union with one of these; for a
@@ -282,9 +287,14 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
       @ref RestHandler::RestHandler "RestHandler": a method of this name in your class reimplements the method of the
       base class.  This does not apply to the methods of the table above and their stream forms (\c streamGet() etc)
 
+    In a REST class written in Python, every public method with such a name is a REST action, as the types of its
+    parameters and its return value are not known.  A class of another module as the second base class of a REST class
+    brings its public methods with it, and those that match the rules above are REST actions, too.
+
     A request that names any other method is answered as one that names no method, and the method is not listed in the
-    answer.  If the method is private or its return type cannot hold a response, a debug message of the handler (see
-    @ref RestHandler::RestHandler::logDebug() "RestHandler::logDebug()") names the method and the reason, for example:
+    answer.  If the method is private, cannot take the arguments of a request or has a return type that cannot hold a
+    response, a debug message of the handler (see @ref RestHandler::RestHandler::logDebug() "RestHandler::logDebug()")
+    names the method and the reason, for example:
     @verbatim
 REST DBG: no REST action: the return type of method MyRestClass::putReset() can never be a response: nothing
     @endverbatim
@@ -549,8 +559,9 @@ Content-Length: 16
 
     @section rh_1_22 RestHandler v1.22
     - only methods that are meant as REST actions are called: not the methods of the library's base classes, private
-      methods or methods with a return type that can never be a response; requests that name one of these are answered
-      as requests for an unknown name, and a debug message gives the reason (see @ref resthandler_actions).
+      methods, methods that cannot take the arguments of a request or methods with a return type that can never be a
+      response; requests that name one of these are answered as requests for an unknown name, and a debug message gives
+      the reason (see @ref resthandler_actions).
       <b>Declare the return type of every action</b>, for example \c hash<HttpHandlerResponseInfo>: a method that is
       declared without a return type returns @ref nothing and is no action
 
@@ -916,9 +927,9 @@ class RestActions {
     }
 
     #! returns True if the class of the object has a REST action of the given name
-    /** If the name was requested, the handler is given, and a debug message of it gives the reason why a private method
-        or one with a return type that can never be a response is no action, so that the author of the class can find a
-        mistake in the declaration
+    /** If the name was requested, the handler is given, and a debug message of it gives the reason why a private
+        method, one that cannot take the arguments of a request or one with a return type that can never be a response
+        is no action, so that the author of the class can find a mistake in the declaration
     */
     static bool isAction(object obj, string name, *RestHandler rh) {
         hash<RestClassActionInfo> info = RestActions::getInfo(obj);
@@ -1002,11 +1013,17 @@ class RestActions {
                 # asked without the context of a class: False for a private method
                 if (!has_callable_method(obj, i.key)) {
                     info.reasons{i.key} = sprintf("method %s() is private", full_names{i.key});
-                } else if (RestActions::canRespond(i.value, i.key.equalPartial("stream"))) {
-                    action = True;
                 } else {
-                    info.reasons{i.key} = sprintf("the return type of method %s() can never be a response: %s",
-                        full_names{i.key}, (foldl $1 + ", " + $2, (map $1.getReturnTypeString(), i.value)));
+                    list<auto> vl = RestActions::getRequestVariants(i.value);
+                    if (!vl) {
+                        info.reasons{i.key} = sprintf("method %s() cannot take the arguments of a request: %s",
+                            full_names{i.key}, (foldl $1 + ", " + $2, (map "(" + $1.getParamString() + ")", i.value)));
+                    } else if (RestActions::canRespond(vl, i.key.equalPartial("stream"))) {
+                        action = True;
+                    } else {
+                        info.reasons{i.key} = sprintf("the return type of method %s() can never be a response: %s",
+                            full_names{i.key}, (foldl $1 + ", " + $2, (map $1.getReturnTypeString(), vl)));
+                    }
                 }
             }
             info.actions{i.key} = action;
@@ -1032,12 +1049,14 @@ class RestActions {
         return False;
     }
 
-    #! returns True if a variant that a request can call has a return type that can be the response
+    #! returns the variants that a request can call
+    private:internal static list<auto> getRequestVariants(list<auto> variants) {
+        return map $1, variants, $1.getAccessModifierString() == "public" && RestActions::takesRequest($1);
+    }
+
+    #! returns True if one of the variants has a return type that can be the response
     private:internal static bool canRespond(list<auto> variants, bool stream) {
-        list<auto> vl = map $1, variants, $1.getAccessModifierString() == "public";
-        # a call that matches no variant is refused by the call itself
-        vl = (map $1, vl, RestActions::takesRequest($1)) ?: vl;
-        foreach Reflection::AbstractVariant v in (vl) {
+        foreach Reflection::AbstractVariant v in (variants) {
             Reflection::Type t = v.getReturnType();
             if (stream ? RestActions::canBeStreamHandler(t) : RestActions::canBeResponse(t)) {
                 return True;
@@ -1046,15 +1065,25 @@ class RestActions {
         return False;
     }
 
-    #! returns True if the parameters can take the request context and the arguments of a request
+    #! returns True if the variant can be called with the request context and the arguments of a request, if any
     private:internal static bool takesRequest(Reflection::AbstractVariant v) {
-        foreach Reflection::Type t in (v.getParamTypes()) {
-            if ($# > 1) {
-                break;
-            }
-            hash<auto> arg = {};
-            # the arguments of a request can be missing
-            if (!t.isAssignableFrom(arg) && !($# == 1 && t.isOrNothingType())) {
+        list<auto> types = v.getParamTypes();
+        if (!types) {
+            # code without strict argument checking ignores the arguments that a method does not declare; a builtin
+            # method is always called with strict argument checking, but can take any arguments, such as one in Python
+            return !v.isBuiltin() || (v.getCodeFlags() & CF_USES_EXTRA_ARGS) != 0;
+        }
+        list<auto> defaults = v.getDefaultArgs();
+        # the context has values of different types
+        hash<auto> cx = {"method": "GET", "hdr": {}};
+        if (!types[0].isAssignableFrom(cx)) {
+            return False;
+        }
+        # the arguments can be missing, and there is never a value for any other parameter
+        for (int i = 1; i < types.size(); ++i) {
+            hash<auto> ah = {};
+            if (!types[i].isAssignableFrom(NOTHING) && !exists defaults[i]
+                && (i > 1 || !types[i].isAssignableFrom(ah))) {
                 return False;
             }
         }
