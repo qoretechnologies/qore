@@ -742,6 +742,7 @@ module LemlistDataProvider {
     @subsection lemlistdataproviderv1_5 LemlistDataProvider v1.5
     - the actions of the application can be used with \c lemlist connections
     - the paths of the generic data provider for REST connections, ex: \c "get", are still accepted
+    - the triggers use the campaign of their form: they get the events of this campaign only
 
     @subsection lemlistdataproviderv1_4 LemlistDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
