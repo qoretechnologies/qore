@@ -38,7 +38,7 @@
 module LemlistDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Lemlist sales outreach and email campaign services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -738,6 +738,9 @@ module LemlistDataProvider {
     All the public symbols in the module are defined in the LemlistDataProvider namespace.
 
     @section lemlistdataproviderrelnotes Release Notes
+
+    @subsection lemlistdataproviderv1_7 LemlistDataProvider v1.7
+    - each webhook that a trigger registers gets a new secret, and the trigger drops a delivery that does not have it
 
     @subsection lemlistdataproviderv1_5 LemlistDataProvider v1.5
     - the actions of the application can be used with \c lemlist connections

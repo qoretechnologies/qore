@@ -30,6 +30,9 @@ public namespace LemlistDataProvider {
 
     Lemlist webhooks deliver events via HTTP POST to a registered URL.
     The webhook payload contains the event type and lead/campaign metadata.
+
+    Lemlist does not sign its deliveries, but sends the secret that a webhook was registered with back in the body of
+    each one.  Each webhook gets a new secret; a delivery without it is dropped, and the event does not have it.
 */
 public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -50,6 +53,9 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
         #! Webhook info returned from DataProviderWebhook::createWebhook()
         *hash<auto> webhook_info;
+
+        #! The secret of the current webhook, which each delivery has
+        *string webhook_secret;
 
         #! Lemlist webhook ID (returned when subscribing)
         *string webhook_id;
@@ -101,9 +107,11 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
         # Register webhook with Lemlist
         try {
+            webhook_secret = DataProvider::WebhookDelivery::makeSecret();
             hash<auto> body = {
                 "targetUrl": webhook_info.url,
                 "type": getWebhookEventType(),
+                "secret": webhook_secret,
             };
 
             string path = "/hooks";
@@ -127,11 +135,12 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
+            remove webhook_secret;
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 remove webhook_info;
             }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex);
         }
     }
 
@@ -205,6 +214,7 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
             }
             remove webhook_id;
         }
+        remove webhook_secret;
 
         # Delete local webhook endpoint
         if (webhook_info) {
@@ -214,14 +224,20 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
     }
 
     #! Handle incoming webhook events from Lemlist
-    private handleWebhookEvent(hash<auto> payload) {
+    private final handleWebhookEvent(hash<auto> payload) {
         string event_type = getEventType();
+        if (!DataProvider::WebhookDelivery::isSecret(payload.secret, webhook_secret)) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: it does not have the secret of the current "
+                "webhook; if all deliveries are dropped, restart the trigger, which registers a new webhook with a new secret",
+                self.className(), event_type);
+            return;
+        }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify the event type matches
-        string received_type = payload.type ?? "";
-        if (!received_type || received_type != getWebhookEventType()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
+        auto received_type = payload.type;
+        if (received_type !== getWebhookEventType()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y (expecting %s)",
                 received_type, getWebhookEventType());
             return;
         }
