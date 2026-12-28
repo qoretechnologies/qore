@@ -664,11 +664,16 @@ class TokenSignerSettingsTest inherits QUnit::Test {
         hash<auto> attr = {"alt_token_signer": \sign(), "alt_token_signer_header": Header};
         RestConnection conn(config, attr);
         checkSigned(get(conn, io), poll, "no change");
+        # the clients of a connection share their login, so a new connection makes a new token request
+        conn = new RestConnection(config, attr);
         checkSigned(get(conn, io, {"timeout": 20s}), poll, "another option for one client");
         checkRefused(get(conn, io, {"proxy": other}), poll, '"proxy"', "a proxy for one client");
         checkRefused(get(conn, io, {"ssl_verify_cert": False}), poll, '"ssl_verify_cert"',
             "verification for one client");
+        conn = new RestConnection(config, attr);
+        checkRefused(get(conn, io, {"proxy": other}), poll, '"proxy"', "a proxy for the first client");
         checkSigned(get(conn, io), poll, "the next client");
+        conn = new RestConnection(config, attr);
         conn.real_opts.proxy = other;
         checkRefused(get(conn, io), poll, '"proxy"', "a changed option");
         conn.setAltTokenSigner(\sign(), Header);

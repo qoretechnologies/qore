@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.53
+%requires(reexport) RestClient >= 2.54
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.37";
+    version = "1.38";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -252,6 +252,21 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_38 Version 1.38
+    - clients that have the same OAuth2 login share its renewals, also with synchronous clients: a client and its copies
+      for the same origin, the clients of one connection, and a client that is made with the options of another one and
+      the \c url_path_mask_source option (see @ref restclient_shared_login;
+      <a href="https://github.com/qoretechnologies/qore/issues/9811">issue 9811</a>)
+    - a client that takes over a login that another client has renewed less than a minute ago does not renew it again
+      if the server refuses it; before, a copy of a client with an old token requested a token of its own
+    - a copy of a client for another origin has the access token but no refresh token: it cannot renew the login any
+      more
+    - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" without a refresh token and
+      @ref RestClientIo::RestClientIo::setOAuth2Options() "RestClientIo::setOAuth2Options()" remove the refresh token of
+      a client that shares its login, which the other clients go on with
+    - @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "RestClientIo::startOAuth2PollRefreshToken()"
+      returns only the \c "poll" key for a client that shares its login
 
     @subsection restclientio_v1_37 Version 1.37
     - a new login is not lost if the thread is stopped after the token server has answered: it is reported to the
@@ -679,6 +694,11 @@ thread_local *hash<string, list<string>> rest_io_logins;
 #! far (opts), the number of tokens given to the client when it started (given), and the kept answer (kept), if it is
 #! one
 thread_local *hash<string, hash<auto>> rest_io_login_answers;
+
+#! The clients that process an answer of the token server in the current thread: object hash -> number of calls
+/** Also with an answer that other code gives the client: it is one for the client's own login (qore#9811)
+*/
+thread_local *hash<string, int> rest_io_login_infos;
 
 #! The clients for which the current thread reports a login later -> number of holds (see holdLoginReport())
 thread_local *hash<string, int> rest_io_report_holds;
@@ -1361,7 +1381,8 @@ hash<RestResponseInfo> resp = f.get(30s);
           creator gives it to other clients; with a @ref RestClient::RestClient "RestClient" source, the new client
           masks with the masking method of the source, and so keeps a reference to the source while it or a copy of
           it exists (see @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()";
-          qoretechnologies/qore#8810); the option is not kept in the options that @ref getConstructorOptions()
+          qoretechnologies/qore#8810); a client made with the options of the source also shares its OAuth2 login (see
+          @ref restclient_shared_login); the option is not kept in the options that @ref getConstructorOptions()
           returns
         - \c username: username for HTTP authentication (Basic, and Digest after a Digest challenge; see
           @ref setUserPassword()) when no OAuth2 grant type is configured, and for the \c password grant type
@@ -1653,6 +1674,19 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The options to report to the \c update_options callback when the renewal has ended
             transient *hash<auto> login_report;
+            #! Options that were to be reported when other code gave the client a login; see dropLentUpdateOptions()
+            /** Each entry has the options in \c opts and the callback that they are for in \c callback
+            */
+            transient list<hash<auto>> owner_reports = ();
+
+            #! The \c update_options callback that was removed last because other code gave the client a login
+            /** The callback in \c callback, and the numbers of tokens and refresh tokens that other code had given to
+                the client before in \c given and \c given_refresh; see reportToOwner()
+            */
+            transient *hash<auto> dropped_callback;
+
+            #! How often the callback was removed because other code gave the client a login
+            transient int callback_drops = 0;
             #! The threads that added options to \c login_report: only these report them
             transient *hash<string, bool> login_report_tids;
             #! The number of tokens given to the client by other code than the processing of an answer
@@ -1803,6 +1837,29 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             const SupportsCbor =
                 exists_function("make_cbor") && exists_function("parse_cbor")
             ;
+
+            #! The methods that make a token request or process its answer; see getSharedLoginMethods() (qore#9811)
+            const SharedLoginMethods = (
+                "addOAuth2ClientAuthentication", "callSharedLoginCallback", "canRenewLogin", "canRenewToken",
+                "canRetryAuth",
+                "checkLogin", "checkOAuth2Options", "clearAltTokenSigner", "completeKeptLogin",
+                "customGetTokenIntern", "doOAuth2TokenRequest", "dropLentUpdateOptions", "dropSharedRefreshToken",
+                "ensureToken",
+                "getAnswerOptions", "getNewToken", "getNewTokenIntern", "getOAuth2LoginInfo",
+                "getOAuth2RefreshInfo", "getSealedOAuth2Credentials", "getSharedLoginCallback",
+                "getSharedLoginMethods", "getSharedLoginOptions", "getSharedLoginSettings", "getSharedLoginState",
+                "getToken", "getTokenSignerCreationOptions", "getTokenSignerFiles", "getTokenSignerSettings",
+                "getTokenType", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo", "hasOAuth2ClientAssertion",
+                "holdLoginReport", "isLoginReplaced", "loginIntern", "raisesRenewalError", "refreshTokenForRequest",
+                "releaseLoginReport", "requiresRefresh", "runTokenRequest", "setAltTokenSigner",
+                "setAltTokenSignerIntern", "setOAuth2LoginInfo", "setOAuth2Options", "setToken",
+                "startOAuth2PollRefreshToken", "startSharedLoginRequest", "takeNewSharedLogin", "takeSharedLogin",
+                "tokenRequiresRefresh", "updateOAuth2Token", "validateOAuth2ClientAssertionOptions",
+            );
+
+            #! The object for the methods for shared logins of the RestClient module (qore#9811)
+            static *object login_access;
+            static bool login_access_known = False;
 
             #! The members that public methods change after the client is created, which takeStateIntern() copies
             /** \c validator is given to the constructor of the copy, and copyWithUrlIntern() copies the members with an
@@ -2574,6 +2631,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             } else if (mask_source) {
                 inheritUrlPathMaskIntern(mask_source);
             }
+            if (*object access = getLoginAccess()) {
+                noteLoginOptions(access);
+            }
+            if (mask_source instanceof RestClient::AbstractRestClient) {
+                shareLoginOf(cast<RestClient::AbstractRestClient>(mask_source), SandboxManager::getImmediateCaller());
+            }
 
             # Acquire initial OAuth2 token if configured; skip_login defers to the first
             # request (for non-blocking ping operations that use the existing token as-is)
@@ -2778,18 +2841,20 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             sealed credentials already: they cannot be replaced
         */
         private:internal setSealedOAuth2Credentials(auto creds) {
+            AutoWriteLock al(config_lock);
+            checkSealedOAuth2Credentials(creds);
+            sealed_creds = creds;
+        }
+
+        #! Raises an exception if the client cannot have the given sealed credentials; changes nothing
+        private:internal checkSealedOAuth2Credentials(auto creds) {
             if (!(creds instanceof RestClient::SealedOAuth2Credentials)) {
                 throw "OAUTH2-SEALED-ERROR", sprintf("option \"oauth2_sealed_credentials\" must be a "
                     "SealedOAuth2Credentials object; got type %y", creds.fullType());
             }
-            AutoWriteLock al(config_lock);
-            if (sealed_creds) {
-                if (sealed_creds == creds) {
-                    return;
-                }
+            if (sealed_creds && sealed_creds != creds) {
                 throw "OAUTH2-SEALED-ERROR", "the sealed OAuth2 credentials of a client cannot be replaced";
             }
-            sealed_creds = creds;
         }
 
         #! Returns a new RestClientIo pointed at a different URL, sharing the connection manager
@@ -2808,7 +2873,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @note Initial OAuth2 login is skipped for the copy — it inherits the
             parent's access token via the captured options. If the parent's token
             is not valid for the new URL, the copy will refresh on the first
-            request via the normal 401 retry path.
+            request via the normal 401 retry path; a copy for the same origin shares the login of this client, while a
+            copy for another origin has no refresh token (see @ref restclient_shared_login).
 
             @note The copy has the logger that this client has when the copy is made (none if it was removed).  If the
             copy is made by sandboxed code that may not receive the logger itself, or by library code that such code
@@ -3069,6 +3135,14 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             # the token requests of the copy are signed as those of this client; the signer is no option (qore#9686)
             copyTokenSigner(copy);
             copy.token_tls_credentials = token_tls_credentials;
+            # the copy and this client have the same refresh token, which the server can accept only once (qore#9811)
+            if (*object access = getLoginAccess()) {
+                shareLogin(access, copy);
+            }
+            setCallbackOwnerOf(copy, update_options, owner_pgm_id);
+            if (!HttpRedirectFollower::isSameOrigin(url, copy.url)) {
+                stopLoginReportsOf(copy, update_options, owner_pgm_id, SandboxManager::getImmediateCaller());
+            }
             return copy;
         }
 
@@ -5496,31 +5570,44 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (why != "new" && completeKeptLogin()) {
                 return;
             }
-            # another thread can have done it while this one waited
-            if (why == "login") {
-                if (getToken().val()) {
-                    return;
+            # another client can have renewed the login that this one shares with it (qore#9811)
+            *object access = getLoginAccess();
+            if (access) {
+                syncSharedLogin(access);
+            }
+            # another thread or client can have done it while this one waited
+            code<bool ()> needed = bool sub () {
+                switch (why) {
+                    case "login": return !getToken().val();
+                    case "window": return requiresRefresh();
+                    case "refused": return !(isLoginReplaced(hdr) || (waited && !canRetryAuth()));
                 }
-            } else if (why == "window") {
-                if (!requiresRefresh()) {
-                    return;
-                }
-            } else if (why == "refused" && (isLoginReplaced(hdr) || (waited && !canRetryAuth()))) {
+                return True;
+            };
+            if (!needed()) {
                 return;
             }
             renewed = True;
             *string old_token = getToken();
             try {
-                if (why == "login") {
-                    acquireLogin();
-                    return;
-                }
-                return getNewTokenIntern();
+                code<*hash<auto> ()> renew = *hash<auto> sub () {
+                    if (why == "login") {
+                        acquireLogin();
+                        return;
+                    }
+                    return getNewTokenIntern();
+                };
+                return access
+                    ? renewSharedLogin(access, why == "new" ? NOTHING : needed, renew, \RestClientIo::getLoginRefusal(),
+                        getTimeout())
+                    : renew();
             } catch (hash<ExceptionInfo> ex) {
                 # only an answer of the token server that did not give the client a new token
                 if (getToken() === old_token && !RestClient::RestClient::LoginStopErrors{ex.err}
                         && (login_answer_tid == gettid()
-                        || (ex.err == "OAUTH2-SEALED-ERROR" && ex.arg.status_code))) {
+                        || (ex.err == "OAUTH2-SEALED-ERROR" && ex.arg.status_code)
+                        # the answer to the request of a client that shares the login
+                        || (ex.err == "REST-LOGIN-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.status_code))) {
                     error = {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
                 }
                 rethrow;
@@ -5551,18 +5638,39 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 AutoReadLock al(config_lock);
                 old_refresh_token = refresh_token;
             }
+            *code callback = getOwnLoginCallback(update_options);
+            # a shared login makes its reports itself
+            bool published = False;
+            int drops = callback_drops;
+            int given = tokens_given;
+            int given_refresh = refresh_tokens_given;
             bool started = startLoginAnswer();
             on_exit if (started) {
                 endLoginAnswer();
             }
+            on_exit if (answer && !published) {
+                defer_thread_cancel(sub () {
+                    reportToOwner(callback, drops, given, given_refresh, answer, renewed, old_refresh_token);
+                });
+            }
             on_error defer_thread_cancel(sub (string err) {
                 if (answer) {
                     keepLogin(answer, renewed, old_refresh_token, err);
+                    *object access = getLoginAccess();
+                    if (access && !kept_login) {
+                        # the others have the login, which this client takes over with its next request
+                        forgetPublishedLogin(access);
+                    }
                 }
             }, $1.err);
             # The deferral is as long as the token request, which its time limit bounds, and it holds no lock and waits
             # for no other thread that uses the client
-            code<nothing ()> run = sub () { answer = request(); };
+            code<nothing ()> run = sub () {
+                answer = request();
+                if (*object access = getLoginAccess()) {
+                    answer = publishSharedLogin(access, answer, \published);
+                }
+            };
             if (single_use && getTimeout() > 0) {
                 defer_thread_cancel(run);
             } else {
@@ -5596,6 +5704,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             bool stopped = RestClient::RestClient::LoginStopErrors{err} ?? False;
             bool replaced = False;
+            *object access = getLoginAccess();
+            # the others have the login already: this client takes it over from them, with nothing left to complete, as
+            # no class that shares a login has code of its own for it
+            bool published = access && isPublishedLogin(access, answer);
             *hash<auto> current = rest_io_login_answers{get_object_unique_hash(self)};
             {
                 AutoLock al(login_report_lock);
@@ -5603,7 +5715,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     # other code gave the client a token meanwhile, which replaces the one of the answer
                     replaced = True;
                     keepFoundOptions(current.opts);
-                } else if (!stopped) {
+                } else if (!stopped || published) {
                     remove kept_login;
                     keepFoundOptions(current.opts);
                 } else if (current.kept) {
@@ -5617,7 +5729,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 # the refresh token too
                 return;
             }
-            if (update_options && (*hash<auto> new_opts = getAnswerOptions(answer, stopped && renewed && !replaced,
+            if (getReportCallback() && (*hash<auto> new_opts = getAnswerOptions(answer,
+                    ((stopped && renewed) || published) && !replaced,
                     old_refresh_token))) {
                 addLoginReport(new_opts);
             }
@@ -5718,6 +5831,45 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
         }
 
+        #! Reports a login to the callback that the client had when the login was requested, if it was removed meanwhile
+        /** The server can have invalidated the refresh token that the owner of the callback has stored.  Called with
+            thread cancellation deferred
+
+            @param callback the callback that the client had before the token request
+            @param drops how often the callback of the client had been removed then
+            @param given the number of tokens that other code had given to the client then
+            @param given_refresh the number of refresh tokens that other code had given to the client then
+            @param answer the answer of the token server
+            @param renewed @ref True if the client had a token before the token request
+            @param old_refresh_token the refresh token that the client had before the token request
+        */
+        private:internal reportToOwner(*code callback, int drops, int given, int given_refresh, hash<auto> answer,
+                bool renewed, *string old_refresh_token) {
+            if (!callback || callback_drops == drops || dropped_callback.callback !== callback) {
+                return;
+            }
+            if (answer.OAuth.typeCode() == NT_HASH) {
+                answer = answer.OAuth;
+            }
+            *hash<auto> opts = getAnswerOptions(answer, renewed, old_refresh_token);
+            {
+                AutoLock al(login_report_lock);
+                # without what the owner's own code gave the client meanwhile
+                if (dropped_callback.given != given) {
+                    opts -= RestClient::RestClient::LoginTokenOptions;
+                }
+                if (dropped_callback.given_refresh != given_refresh) {
+                    opts -= RestClient::RestClient::LoginRefreshTokenOptions;
+                }
+                if (!opts) {
+                    return;
+                }
+                push owner_reports, {} + {"opts": opts, "callback": callback};
+                login_report_tids{gettid().toString()} = True;
+            }
+            reportLoginNow();
+        }
+
         #! Removes the login options from the report that waits for a callback, as other code gives the client a token
         /** Called with \c login_report_lock held
 
@@ -5740,6 +5892,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         /** Called with \c login_report_lock held
         */
         private:internal hash<auto> removeReplacedOptions(hash<auto> new_opts) {
+            *object access = getLoginAccess();
+            if (access && hasSharedLoginReport(access)) {
+                # the login is reported for all clients that share it
+                return new_opts - RestClient::RestClient::LoginTokenOptions
+                    - RestClient::RestClient::LoginRefreshTokenOptions;
+            }
             if (!isProcessingLogin()) {
                 return new_opts;
             }
@@ -5852,7 +6010,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             of another thread, and the callback never gets an older login after a newer one.
         */
         private:internal reportLogin() {
-            if (!login_report) {
+            # after the options of this client, which are then reported with it
+            on_exit if (*object access = getLoginAccess()) {
+                callSharedLoginReport(access);
+            }
+            if (!login_report && !owner_reports) {
                 return;
             }
             defer_thread_cancel(sub () {
@@ -5860,24 +6022,43 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 bool reporter = False;
                 while (True) {
                     *hash<auto> new_opts;
+                    *hash<auto> owner_report;
                     {
                         AutoLock al(login_report_lock);
-                        if (!login_report || login_reporting || !(reporter || login_report_tids{tid})) {
+                        if (login_reporting || (!login_report && !owner_reports)
+                                || !(reporter || login_report_tids{tid})) {
                             return;
                         }
                         reporter = True;
                         remove login_report_tids;
-                        new_opts = remove login_report;
+                        owner_report = shift owner_reports;
+                        if (!owner_report) {
+                            new_opts = remove login_report;
+                        }
                         login_reporting = True;
                     }
                     on_exit {
                         AutoLock al(login_report_lock);
                         login_reporting = False;
                     }
-                    try {
-                        update_options(new_opts);
-                    } catch (hash<ExceptionInfo> ex) {
-                        log(LoggerLevel::ERROR, "Error updating options: %s", log_get_masked_exception_summary(ex));
+                    code<nothing (*code, hash<auto>)> call = nothing sub (*code callback, hash<auto> opts) {
+                        if (!callback) {
+                            return;
+                        }
+                        try {
+                            callback(opts);
+                        } catch (hash<ExceptionInfo> ex) {
+                            log(LoggerLevel::ERROR, "Error updating options: %s",
+                                log_get_masked_exception_summary(ex));
+                        }
+                    };
+                    if (owner_report) {
+                        call(owner_report.callback, owner_report.opts);
+                    } else if (*object access = getLoginAccess()) {
+                        reportSharedLogin(access, new_opts, RestClient::RestClient::LoginTokenOptions
+                            + RestClient::RestClient::LoginRefreshTokenOptions, update_options, call);
+                    } else {
+                        call(update_options, new_opts);
                     }
                 }
             });
@@ -6760,7 +6941,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             request, which the credentials make themselves, as its request holds the secret; its output has the
             \c "code", \c "response-body" and \c "info" keys of the response (qoretechnologies/qore#7248); a client
             with a token signer (see @ref setAltTokenSigner()) also returns only the \c "poll" key for a request to the
-            \c oauth2_alt_token_url, as the request holds the signature (since %RestClientIo 1.12)
+            \c oauth2_alt_token_url, as the request holds the signature (since %RestClientIo 1.12); so does a client
+            that shares its login with other clients, such as one that a connection returned: the operation renews the
+            login for all of them, or waits for the renewal that another one started, and updateOAuth2Token() need
+            not be called (qoretechnologies/qore#9811, since %RestClientIo 1.38)
 
             @throw OAUTH2-SIGNER-SETTINGS-ERROR the token URL is on another server than when the token signer was set
 
@@ -6772,6 +6956,18 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @ref HttpClientIo::HttpClientConnectionManager::checkLimitedTarget() "checkLimitedTarget()"
         */
         hash<auto> startOAuth2PollRefreshToken() {
+            # the clients that share the login renew it together (qore#9811)
+            *object access = getLoginAccess();
+            *Qore::AbstractPollOperation op = access ? startSharedLoginPoll(access) : NOTHING;
+            return op ? {"poll": op} : startOAuth2PollIntern();
+        }
+
+        #! Starts a token request, or returns what the caller needs for it; see startOAuth2PollRefreshToken()
+        /** @param shared_refresh_token the refresh token of the shared login that the request is for, if any
+            @param used gets the settings that the request has got, with the keys of getSharedLoginSettings()
+        */
+        private:internal hash<auto> startOAuth2PollIntern(*string shared_refresh_token,
+                *reference<hash<auto>> used) {
             # Read OAuth2 config under lock — mirrors doOAuth2TokenRequest() setup
             string token_url_str;
             hash<auto> login;
@@ -6799,10 +6995,16 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 has_alt_token_url = oauth2_alt_token_url.val();
                 use_basic_auth = oauth2_token_use_basic_auth;
                 auth_secret_only = oauth2_token_auth_secret_only;
-                login = refresh_token.val()
+                login = (shared_refresh_token ?? refresh_token).val()
                     ? getOAuth2RefreshInfo()
                     : getOAuth2LoginInfo(oauth2_grant_type);
+                if (shared_refresh_token && !oauth2_token_args.hasKey("refresh_token")) {
+                    login.refresh_token = shared_refresh_token;
+                }
                 checkOwnTokenRequest(login);
+                used = {} + (sealed_creds
+                    ? {"oauth2_sealed_credentials": sealed_creds}
+                    : {"oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(url, token_url_str)});
             }
 
             # a request with sealed credentials is made by them: the request, which holds the secret, is not given
@@ -6948,6 +7150,321 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (exists signature) {
                 hdr{as.alt_token_signer_header} = signature;
             }
+        }
+
+        #! Returns the object for the methods for shared logins, or @ref nothing if it may not use them (qore#9811)
+        private:internal static *object getLoginAccess() {
+            if (!login_access_known) {
+                login_access = RestClient::AbstractRestClient::getSharedLoginAccess(
+                    Class::forName("RestClientIo::RestClientIo"));
+                login_access_known = True;
+            }
+            return login_access;
+        }
+
+        #! Returns the settings of the client that decide which login it gets, and from whom (qore#9811)
+        /** As the client has them now; see @ref RestClient::SharedLoginOptions
+        */
+        private *hash<auto> getSharedLoginSettings(object access) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            hash<auto> settings = {};
+            {
+                AutoReadLock al(config_lock);
+                *string token_url = oauth2_alt_token_url ?? oauth2_token_url;
+                if (!token_url.val() && !sealed_creds && !custom_token_auth) {
+                    # the client cannot renew its login
+                    return;
+                }
+                settings += {
+                    "oauth2_grant_type": oauth2_grant_type == "none" ? NOTHING : oauth2_grant_type,
+                    "oauth2_client_id": oauth2_client_id,
+                    "oauth2_client_secret": oauth2_client_secret,
+                    # with the values of the placeholders, and with the origin of the client for a path
+                    "oauth2_token_url": token_url.val()
+                        ? RestClient::RestClient::getTokenRequestUrl(url, token_url)
+                        : NOTHING,
+                    "oauth2_alt_token_url": oauth2_alt_token_url.val() ? True : NOTHING,
+                    "oauth2_scopes": oauth2_scopes,
+                    # a client without the option uses a space
+                    "oauth2_scope_separator_char": oauth2_scopes ? oauth2_scope_separator_char ?? " " : NOTHING,
+                    "oauth2_token_args": oauth2_token_args,
+                    "oauth2_token_use_basic_auth": oauth2_token_use_basic_auth ? True : NOTHING,
+                    # RestClient gives the secret another place in the credential
+                    "oauth2_token_auth_secret_only": oauth2_token_auth_secret_only ? "RestClientIo" : NOTHING,
+                    "oauth2_token_expiry_hint": oauth2_token_expiry_hint,
+                    "oauth2_sealed_credentials": sealed_creds,
+                    "oauth2_client_assertion": oauth2_client_assertion,
+                    "oauth2_client_assertion_provider": oauth2_client_assertion_provider,
+                    "oauth2_client_assertion_type": oauth2_client_assertion_type,
+                    "custom_token_auth": custom_token_auth,
+                    "custom_token_location": custom_token_location,
+                    "custom_token_method": custom_token_method,
+                    "custom_token_path": custom_token_path,
+                    "headers": AbstractRestClient::getSharedLoginHeaders(headers, DefaultHeaders,
+                        token_api_key_header_val),
+                    "origin": HttpRedirectFollower::getOriginKey(parse_url(url)),
+                };
+                settings += AbstractRestClient::getComparedUser(oauth2_grant_type, custom_token_auth, username,
+                    password, saved_opts);
+            }
+            settings += getSharedLoginSigner();
+            settings += getComparedLoginOptions(saved_opts);
+            settings.tls_credentials = AbstractRestClient::getComparedTlsCredentials(token_tls_credentials);
+            # a connection manager that other code made can have another proxy or other TLS settings than the options
+            if (!mgr_owner) {
+                settings.connection_manager = mgr;
+            }
+            return AbstractRestClient::makeSharedLoginSettings(settings);
+        }
+
+        #! Returns the login that the client has (qore#9811)
+        private hash<auto> getSharedLoginState(object access) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            AutoReadLock al(config_lock);
+            return {} + {
+                "token": token_val,
+                "token_type": token_type_val,
+                "refresh_token": refresh_token,
+                "expiry": oauth2_token_expiry,
+                "time": token_timestamp,
+            };
+        }
+
+        #! Returns the options that the client was created with (qore#9811)
+        private hash<auto> getSharedLoginOptions(object access) {
+            AbstractRestClient::getSharedLoginOptions(access);
+            return saved_opts;
+        }
+
+        #! Gives the client a login that another client got (qore#9811)
+        private bool takeSharedLogin(object access, hash<auto> login, *string token) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            auto timestamp;
+            {
+                AutoLock kept_lock(login_report_lock);
+                AutoReadLock al(config_lock);
+                if (token_val !== token) {
+                    return False;
+                }
+                timestamp = token_timestamp;
+                # an answer that waits to be processed is older
+                *hash<auto> kept = remove kept_login;
+                keepFoundOptions(kept.opts);
+            }
+            # the token does not count as one that other code has given to the client
+            if (!startLoginAnswer()) {
+                return False;
+            }
+            on_exit endLoginAnswer();
+            int given = tokens_given;
+            *date expiry = login.expiry;
+            if (!expiry && login.time && oauth2_token_expiry_hint) {
+                expiry = login.time + minutes(oauth2_token_expiry_hint);
+            }
+            setToken(login.token_type, login.token, login.refresh_token, expiry);
+            AutoWriteLock al(config_lock);
+            if (token_val === login.token) {
+                if (login.time) {
+                    token_timestamp = login.time;
+                } else if (login.token === token) {
+                    # only the refresh token is a new one
+                    token_timestamp = timestamp;
+                }
+            }
+            return tokens_given == given;
+        }
+
+        #! Starts the token request for the renewal of the shared login (qore#9811)
+        private hash<auto> startSharedLoginRequest(object access, *string refresh_token) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            hash<auto> used = {};
+            hash<auto> req = startOAuth2PollIntern(refresh_token, \used);
+            if (req.poll) {
+                return {} + {"poll": req.poll, "timeout": getTimeout(), "used": used};
+            }
+            RestClientIo sender = req.rcio;
+            return {} + {
+                # the answer is parsed by the client that uses it
+                "poll": sender.startPollRawRequestWithOptions("POST", req.path, req.body, req.headers,
+                    {"raw_response": True}),
+                "convert": RestClientIo::getPollOutput(sender),
+                "timeout": getTimeout(),
+                "used": used,
+            };
+        }
+
+        # static, as a closure that is created in a method does not keep its object
+        private:internal static code getPollOutput(RestClientIo sender) {
+            return auto sub (hash<auto> resp) {
+                # the client is needed until the request has ended
+                sender.getTimeout();
+                hash<auto> headers = {} + resp.headers;
+                auto body = resp.body;
+                # the client has deserialized the body already
+                if (exists body && body.typeCode() != NT_STRING && body.typeCode() != NT_BINARY) {
+                    body = make_json(body);
+                    headers."content-type" = MimeTypeJson;
+                }
+                return {} + {
+                    "code": resp.status_code,
+                    "response-body": body,
+                    "info": {"response-headers": headers},
+                };
+            };
+        }
+
+        #! Takes a newer shared login over, unless another thread renews the login of this client (qore#9811)
+        private takeNewSharedLogin(object access) {
+            {
+                AutoLock al(oauth2_mutex);
+                if (oauth2_refreshing) {
+                    return;
+                }
+                oauth2_refreshing = True;
+                login_renewal_tid = gettid();
+            }
+            on_exit defer_thread_cancel(sub () {
+                AutoLock al(oauth2_mutex);
+                oauth2_refreshing = False;
+                oauth2_cond.broadcast();
+            });
+            syncSharedLogin(access);
+        }
+
+        #! Calls the callback of the login's owner (qore#9811)
+        private callSharedLoginCallback(object access, *code callback, hash<auto> opts) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            if (!callback) {
+                return;
+            }
+            try {
+                callback(opts);
+            } catch (hash<ExceptionInfo> ex) {
+                log(LoggerLevel::ERROR, "Error updating options: %s", log_get_masked_exception_summary(ex));
+            }
+        }
+
+        #! Removes the refresh token of the client if it is the given one (qore#9811)
+        private dropSharedRefreshToken(object access, string old_refresh_token) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            AutoWriteLock al(config_lock);
+            if (refresh_token === old_refresh_token) {
+                remove refresh_token;
+            }
+            # the copies of the client get these options
+            saved_opts -= map $1, RestClient::RestClient::LoginRefreshTokenOptions,
+                saved_opts{$1} === old_refresh_token;
+        }
+
+        #! Removes the \c update_options callback if the calling code gives another login to a client that it was lent
+        /** The callback stores the login of the client's owner: a login that such code gives the client is not reported
+            to it (qore#9811).  Nothing is done while the thread processes the answer of the token server, also one that
+            such code gives the client: it is an answer for the client's own login.
+
+            A subclass that reimplements @ref setToken() calls this method in it, before the method of this class: code
+            of a library module that calls @ref setToken(), as a subclass does that logs in in a way of its own, counts
+            as the client's.
+
+            @param caller the code that called the public method; see
+            @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"
+
+            @since RestClientIo 1.38
+        */
+        private dropLentUpdateOptions(*hash<ImmediateCallerInfo> caller) {
+            if (!update_options || caller.library || isProcessingLogin()
+                    || (rest_io_login_infos && rest_io_login_infos{get_object_unique_hash(self)})
+                    || isUpdateOptionsOwner(update_options, owner_pgm_id)) {
+                return;
+            }
+            AutoLock al(login_report_lock);
+            *code callback = remove update_options;
+            # a login that is requested now is still one of the owner
+            ++callback_drops;
+            dropped_callback = {} + {
+                "callback": callback,
+                "given": tokens_given,
+                "given_refresh": refresh_tokens_given,
+            };
+            # what the login of the owner changed is still reported to it
+            if (callback && login_report) {
+                push owner_reports, {} + {"opts": remove login_report, "callback": callback};
+            }
+            # the copies of the client get these options
+            remove saved_opts.update_options;
+        }
+
+        #! Returns @ref True if the client has the options to renew a login (qore#9811)
+        private bool canRenewLogin() {
+            AutoReadLock al(config_lock);
+            return oauth2_token_url.val() || oauth2_alt_token_url.val() || sealed_creds || custom_token_auth.val();
+        }
+
+        #! Returns the methods that make the token requests of the client or process their answers (qore#9811)
+        private *list<string> getSharedLoginMethods() {
+            return SharedLoginMethods;
+        }
+
+        private noteCallbackOwner(RestClient::AbstractRestClient client) {
+            setCallbackOwnerOf(client, update_options, owner_pgm_id);
+        }
+
+        #! Returns the client's callback for changed options (qore#9811)
+        private *code getSharedLoginCallback(object access) {
+            AbstractRestClient::getSharedLoginSettings(access);
+            return update_options;
+        }
+
+        #! Returns the callback for the options that a login changes: that of the login's owner, if it is shared
+        private:internal *code getReportCallback() {
+            *object access = getLoginAccess();
+            return access ? getLoginCallback(access, update_options) : getOwnLoginCallback(update_options);
+        }
+
+        #! Shares the login of the client that this one was made from, as they can have the same refresh token
+        /** Code that was lent the client can make another one with its options: library code (a data provider, for
+            example) does it for the owner, but a client that restricted code makes itself has a login of its own,
+            without the refresh token, which can be used only once
+        */
+        private:internal shareLoginOf(RestClient::AbstractRestClient source, *hash<ImmediateCallerInfo> caller) {
+            # the options of the client have the callback of that one
+            noteCallbackOwnerFrom(source);
+            *object access = getLoginAccess();
+            if (!access) {
+                return;
+            }
+            if (caller.library || SandboxManager::isObjectOwnedByCaller(source)) {
+                shareLoginFrom(access, source);
+                return;
+            }
+            AutoWriteLock al(config_lock);
+            if (refresh_token.val()
+                    && RestClient::AbstractRestClient::isLoginOf(access, source, token_val, refresh_token)) {
+                remove refresh_token;
+            }
+        }
+
+        #! Ends the sharing of the login for this client
+        private:internal leaveLogin(bool own_refresh_token = False) {
+            if (*object access = getLoginAccess()) {
+                leaveSharedLogin(access, own_refresh_token);
+            }
+        }
+
+        #! Returns the refusal of the token server that an error of a token request stands for, if any
+        /** An error of another kind (the time limit of the thread, for example) is no answer for the other clients
+        */
+        private:internal static *hash<auto> getLoginRefusal(hash<ExceptionInfo> ex) {
+            if (RestClient::RestClient::LoginStopErrors{ex.err} || ex.arg.typeCode() != NT_HASH
+                    || ex.arg.status_code.typeCode() != NT_INT || ex.arg.status_code < 300) {
+                return;
+            }
+            auto body = ex.arg.body;
+            # only one of the short codes of RFC 6749 section 5.2: a server can return other text there
+            *string error = body.typeCode() == NT_HASH && body.error.typeCode() == NT_STRING ? body.error : NOTHING;
+            return {
+                "status_code": ex.arg.status_code,
+                "error": RestClient::RestClient::OAuth2ErrorCodes{error ?? ""} ? error : NOTHING,
+            };
         }
 
         #! Returns the settings for signed token requests, which a copy of this client can lack (qore#9741)
@@ -8816,6 +9333,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             login.  Its refresh token is used and reported, unless a refresh token was set here too, as the server can
             have invalidated the earlier one.
 
+            A client that shares its login with others (see @ref restclient_shared_login) does not share it any more,
+            and the others keep their login; without a refresh token given here, it then has none.
+
             @note a subclass that reimplements this method and sends the token in a form of its own takes it from
             @ref getToken() after the call of this method, and not from \a token, which the client may not use
 
@@ -8828,6 +9348,19 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (token_type == "bearer") {
                 token_type = "Bearer";
             }
+            # before the options that are to be reported are changed, as they are for the owner of the login
+            dropLentUpdateOptions(SandboxManager::getImmediateCaller());
+            if (setTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+                # the client has a login of its own now (qore#9811)
+                leaveLogin(new_refresh_token.val());
+            }
+        }
+
+        #! Sets the token and returns @ref True if other code than the processing of an answer has given it
+
+        private:internal bool setTokenIntern(string token_type, string token, *string new_refresh_token,
+                *date token_expiry) {
+            bool given = False;
             AutoLock kept_lock(login_report_lock);
             AutoWriteLock al(config_lock);
             bool use_token = True;
@@ -8847,12 +9380,13 @@ rest.addSensitiveHeaders("Qorus-Token");
                 *hash<auto> kept = remove kept_login;
                 keepFoundOptions(kept.opts);
                 removeReportedLogin(new_refresh_token.val());
+                given = True;
             }
             if (new_refresh_token) {
                 self.refresh_token = new_refresh_token;
             }
             if (!use_token) {
-                return;
+                return False;
             }
             token_type_val = token_type;
             token_val = token;
@@ -8873,6 +9407,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 remove oauth2_token_refresh_time;
             }
             token_timestamp = now_us();
+            return given;
         }
 
         #! Returns any token set for the connection
@@ -8893,6 +9428,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             nothing is changed if it is refused.  The other options are data, which a borrower may change (see
             @ref sandbox_lending_policy).
 
+            A client that shares its login with others (see @ref restclient_shared_login) does not share it any more,
+            and has no refresh token then; the others keep their login.
+
             @param new_opts a hash of OAuth2 options to set
 
             @throw OAUTH2-ERROR if the options are invalid
@@ -8909,9 +9447,14 @@ rest.addSensitiveHeaders("Qorus-Token");
                 SandboxManager::checkObjectOwnedByCaller(self, "change the client assertion provider of");
             }
             if (exists new_opts.oauth2_sealed_credentials) {
-                setSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
+                checkSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
             }
             bool grant_usable = checkOAuth2Options(new_opts);
+            leaveLogin();
+            dropLentUpdateOptions(SandboxManager::getImmediateCaller());
+            if (exists new_opts.oauth2_sealed_credentials) {
+                setSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
+            }
             {
                 AutoWriteLock al(config_lock);
                 if (!grant_usable) {
@@ -9041,14 +9584,22 @@ rest.addSensitiveHeaders("Qorus-Token");
             domain
         */
         setUpdateOptionsCode(*code update_options) {
-            *int caller = SandboxManager::getCallerProgramId();
-            if ((!exists caller || !exists owner_pgm_id || caller != owner_pgm_id)
-                && (!SandboxManager::callerMayReceiveHostSecrets()
-                    || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+            if (!mayReplaceUpdateOptions()) {
                 throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that "
                     "persists its stored options";
             }
             self.update_options = update_options;
+            if (*object access = getLoginAccess()) {
+                setSharedLoginCallback(access, update_options);
+            }
+        }
+
+        #! Returns @ref True if the calling code may replace the callback; see setUpdateOptionsCode()
+        private:internal bool mayReplaceUpdateOptions() {
+            *int caller = SandboxManager::getCallerProgramId();
+            return (exists caller && exists owner_pgm_id && caller == owner_pgm_id)
+                || (SandboxManager::callerMayReceiveHostSecrets()
+                    && !SandboxManager::isLentToRestricted(DOM_NETWORK));
         }
 
         #! Sets the alt token signer callback and header for proxy-based OAuth2 token requests
@@ -9227,10 +9778,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             # a client assertion replaces the client secret of the client credentials grant
             *hash<string, bool> satisfied;
             # sealed credentials replace the client secret and the token URL (qoretechnologies/qore#7248)
-            if (sealed_creds) {
+            if (*RestClient::SealedOAuth2Credentials creds = sealed_creds ?? opts.oauth2_sealed_credentials) {
                 satisfied = {"oauth2_client_secret": True, "oauth2_token_url": True};
                 if (!effective.oauth2_client_id.val()) {
-                    effective.oauth2_client_id = sealed_creds.getClientId();
+                    effective.oauth2_client_id = creds.getClientId();
                 }
             }
             if (grant_type == "client_credentials" && hasOAuth2ClientAssertion(effective)) {
@@ -9322,7 +9873,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 has_token = token_val.val();
                 has_custom_token = custom_token_auth.val();
             }
-            if ((kept_login && !isProcessingLogin())
+            *object access = getLoginAccess();
+            # a login that this client shares can have been renewed by another one (qore#9811)
+            if ((access && isSharedLoginNewer(access) && !isProcessingLogin()) || (kept_login && !isProcessingLogin())
                     || (!has_token && ((grant_type && grant_type != "none") || has_custom_token))) {
                 renewLogin("login");
             }
@@ -9458,6 +10011,22 @@ rest.addSensitiveHeaders("Qorus-Token");
                 remote_proxy);
         }
 
+        #! Checks the settings of a token request that is made for all clients that share the login (qore#9811)
+        /** Called when the request has been made up, and before it is sent
+
+            @param used the settings that the request has got, with the keys of getSharedLoginSettings()
+            @param login the arguments of the request
+
+            @throw REST-LOGIN-ERROR other code has changed the settings meanwhile: the request must not be sent
+        */
+        private:internal confirmLoginRequest(hash<auto> used, *hash<auto> login) {
+            if (*object access = getLoginAccess()) {
+                # not a refresh token of the token arguments
+                confirmSharedRenewal(access, used,
+                    oauth2_token_args.hasKey("refresh_token") ? NOTHING : login.refresh_token);
+            }
+        }
+
         #! Performs an OAuth2 token request
         /** @param login the login parameters (form-urlencoded body)
 
@@ -9469,6 +10038,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             # a request with sealed credentials is made by them, with a client of their own
             # (qoretechnologies/qore#7248)
             if (*RestClient::SealedOAuth2Credentials creds = sealed_creds) {
+                confirmLoginRequest({} + {"oauth2_sealed_credentials": creds}, login);
                 return creds.requestToken(login, saved_opts.proxy);
             }
             # Read token URL and auth config under config lock
@@ -9485,6 +10055,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 use_basic_auth = oauth2_token_use_basic_auth;
                 auth_secret_only = oauth2_token_auth_secret_only;
             }
+            confirmLoginRequest({} + {
+                "oauth2_token_url": RestClient::RestClient::getTokenRequestUrl(url, token_url),
+            }, login);
 
             # Determine base URL and request path
             string base_url;
@@ -9920,6 +10493,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             # a redirect is not followed, as it would send the user name and password again to its target (qore#9035)
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             req_opts.max_redirects = 0;
+            confirmLoginRequest({} + {"custom_token_method": c_method, "custom_token_location": c_location});
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True, req_opts);
             login_answer_tid = gettid();
             if (raw.status_code < 200 || raw.status_code >= 300) {
@@ -10040,20 +10614,35 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "(type %y) and access_token (type %y); keys in the response: %s", h.token_type.type(),
                     h.access_token.type(), describeTokenResponseKeys(h));
             }
+            # the answer of a poll operation that renewed the shared login (qore#9811)
+            if (!isProcessingLogin()) {
+                *object access = getLoginAccess();
+                if (access && isSharedLoginAnswer(access, h)) {
+                    return h;
+                }
+            }
             # the token server gave a token: a later error is not its answer (see renewLogin())
             if (login_answer_tid == gettid()) {
                 login_answer_tid = 0;
             }
             *hash<auto> new_opts;
-            if (update_options && (new_opts = getUpdateOptionsAfterLogin(h))) {
+            *code callback = getReportCallback();
+            if (callback && (new_opts = getUpdateOptionsAfterLogin(h))) {
                 # if the thread is stopped below, the changed options are reported when the login has been completed:
                 # they are not found again, as the client and its subclasses compare them with members that they change
                 new_opts = keepLoginOptions(new_opts);
             }
-            setOAuth2LoginInfo(h);
+            {
+                string id = get_object_unique_hash(self);
+                rest_io_login_infos{id} = (rest_io_login_infos{id} ?? 0) + 1;
+                on_exit if (!--rest_io_login_infos{id}) {
+                    remove rest_io_login_infos{id};
+                }
+                setOAuth2LoginInfo(h);
+            }
             # with those of an earlier attempt to process the answer
             new_opts = rest_io_login_answers{get_object_unique_hash(self)}.opts ?? new_opts;
-            if (update_options && new_opts) {
+            if (callback && new_opts) {
                 addLoginReport(new_opts, True);
             }
             return h;
@@ -13554,7 +14143,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     #! Parses the response of a token request made with sealed credentials and stores the new token
     private processOAuth2SealedResult() {
         *hash<auto> out = oauth2_sealed_poller.getOutput();
-        bool signed = oauth2_sealed_poller instanceof RestClient::OAuth2TokenPollOperation;
+        bool signed = RestClient::OAuth2TokenPollOperation::isSignedRequest(oauth2_sealed_poller);
         delete oauth2_sealed_poller;
         int status_code = out."code".toInt();
         if ((status_code / 100) != 2) {
