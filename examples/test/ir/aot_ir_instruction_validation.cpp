@@ -1132,12 +1132,12 @@ int main() {
     // and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976), and
     // the eight exception cleanup release cases of v55 (qore#7975), and the four cases of the reverse iterator of a
     // foldr in the IteratorCreate group (qore#8076), and the thirteen cases of the classes of the instructions
-    // (qore#8444)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 248
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 244
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 236
-        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 216
-        : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 195 : 185);
+    // (qore#8444), and the two cases of the number of operands of MapHashKeyValue
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 250
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 246
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 238
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 218
+        : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 197 : 187);
     if (count != expected_count) {
         fprintf(stderr, "ran %u of %u expected checks for AOT format %u\n", count, expected_count,
             static_cast<unsigned>(QORE_AOT_BINARY_VERSION));
