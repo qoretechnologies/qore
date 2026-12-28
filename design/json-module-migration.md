@@ -75,6 +75,19 @@ document converted from Qore data to the nesting depth that jsoncons' parser acc
 `make_json_schema()`, which takes them by value, as copying a document recurses for each level. Keep the hook calls
 when updating jsoncons.
 
+`pattern` and `patternProperties` are matched with `std::regex`. `QoreCheckedRegex`
+(`include/qore/intern/QoreCheckedRegex.h`), which the module defines as `JSONCONS_JSONSCHEMA_REGEX` (a local patch),
+searches with an iterator that makes the same checks whenever a position is compared or assigned, also where no
+character is read: at the end of the value, in empty groups and at anchors. The stack and the cancellation points are
+checked there without a change of the results. Two forms pass no such point, an alternative whose first side is empty
+and a lazy repeat; they are counted when the pattern is compiled, with counted repeats multiplied out, and the stack
+that they need must be free at each check, so in the thread that searches. A back reference to a group without a match
+gives up without a check, so a pattern with one and with more than 16 alternatives whose two sides are empty is refused.
+This follows from the matcher of libstdc++; libc++ (macOS) is not covered. The compiler of `std::regex` reads a copy of
+the pattern, so it gets a check of its own: `JSONCONS_JSONSCHEMA_CHECK_PATTERN(pattern)`, called before each compilation
+(also for the `regex` format), checks that the stack has room for the pattern (`qore_json_schema_check_pattern()`). The
+comparison of each two elements for `uniqueItems` calls the hook as well.
+
 The sets of the property names of a validated instance (the `evaluated_properties` of `evaluation_results` in
 `jsonschema/common/validator.hpp` and the `allowed_properties` sets of `jsonschema/common/keyword_validator.hpp`) have
 the type `jsoncons::jsonschema::property_name_set`, a local patch: `validator.hpp` defines it from

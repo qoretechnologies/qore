@@ -10,6 +10,8 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -39,7 +41,7 @@
 
 namespace jsoncons {
 namespace jsonschema {
-    
+
     template <typename Json>
     class schema_validator;
 
@@ -615,13 +617,13 @@ namespace jsonschema {
         using keyword_validator_ptr_type = std::unique_ptr<keyword_validator<Json>>;
 
         std::string pattern_string_;
-        std::regex regex_;
+        JSONCONS_JSONSCHEMA_REGEX regex_;
 
     public:
         pattern_validator(const Json& schema, const uri& schema_location, const std::string& custom_message,
-            const std::string& pattern_string, const std::regex& regex)
+            const std::string& pattern_string, JSONCONS_JSONSCHEMA_REGEX&& regex)
             : keyword_validator<Json>("pattern", schema, schema_location, custom_message), 
-              pattern_string_(pattern_string), regex_(regex)
+              pattern_string_(pattern_string), regex_(std::move(regex))
         {
         }
 
@@ -640,7 +642,7 @@ namespace jsonschema {
 
             eval_context<Json> this_context(context, this->keyword());
 
-            if (!std::regex_search(instance.as_cstring(), regex_))
+            if (!regex_.search(instance.as_cstring(), std::strlen(instance.as_cstring())))
             {
                 std::string message("String '");
                 message.append(instance.as_cstring());
@@ -1087,6 +1089,8 @@ namespace jsonschema {
             {
                 for (auto jt = it+1; jt != a.array_range().end(); ++jt) 
                 {
+                    // each comparison has a cancellation point
+                    JSONCONS_JSONSCHEMA_CHECK_RECURSION();
                     if (*it == *jt) 
                     {
                         return false; // contains duplicates 
@@ -2716,11 +2720,11 @@ namespace jsonschema {
         using keyword_validator_ptr_type = typename keyword_validator<Json>::keyword_validator_ptr_type;
         using schema_validator_ptr_type = typename schema_validator<Json>::schema_validator_ptr_type;
 
-        std::vector<std::pair<std::regex, schema_validator_ptr_type>> pattern_properties_;
+        std::vector<std::pair<JSONCONS_JSONSCHEMA_REGEX, schema_validator_ptr_type>> pattern_properties_;
 
     public:
         pattern_properties_validator(const Json& schema, const uri& schema_location, const std::string& custom_message,
-            std::vector<std::pair<std::regex, schema_validator_ptr_type>>&& pattern_properties)
+            std::vector<std::pair<JSONCONS_JSONSCHEMA_REGEX, schema_validator_ptr_type>>&& pattern_properties)
             : keyword_validator<Json>("patternProperties", schema, std::move(schema_location), custom_message),
               pattern_properties_(std::move(pattern_properties))
         {
@@ -2754,7 +2758,7 @@ namespace jsonschema {
                 // check all matching "patternProperties"
                 for (auto& schema_pp : pattern_properties_)
                 {
-                    if (std::regex_search(prop.key(), schema_pp.first)) 
+                    if (schema_pp.first.search(prop.key().data(), prop.key().size()))
                     {
                         allowed_properties.insert(std::string(prop.name()));
                         std::size_t errors = reporter.error_count();
@@ -2802,7 +2806,7 @@ namespace jsonschema {
                 // check all matching "patternProperties"
                 for (auto& schema_pp : pattern_properties_)
                 {
-                    if (std::regex_search(prop.key(), schema_pp.first)) 
+                    if (schema_pp.first.search(prop.key().data(), prop.key().size()))
                     {
                         allowed_properties.insert(std::string(prop.name()));
                         result = schema_pp.second->walk(prop_context, prop.value() , prop_location, reporter, patch);
