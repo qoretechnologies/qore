@@ -17539,10 +17539,9 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
         // on insertion (QoreParseHashNode::evalCommon). Keep this distinct from rebuilding an
         // already widened constant, including across AOT type serialization (#9140).
         parse_ti = hashTypeInfo;
-    } else if (hash->hasNarrowedType()) {
-        // the type of a value in the literal can be another one than the parser's
-        parse_ti = nullptr;
     }
+    // A type that depends on a narrowed type is kept, as in the AST interpreter: it is no fact about the values here,
+    // as each value is converted to the value type of the hash, or refused, when it is stored
 
     if (all_const_keys) {
         // Optimized path: only value operands, key names embedded in instruction
