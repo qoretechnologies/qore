@@ -114,6 +114,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         addTestCase("a connection with the text of the key file", \connectionKeyTest());
         addTestCase("a connection without a project", \connectionWithoutProjectTest());
         addTestCase("the locations and the quota project of a connection", \connectionLocationsTest());
+        addTestCase("the address of a request with a token", \tokenAddressTest());
 
         try { setupServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -452,6 +453,37 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
             assertThrows("VERTEX-AI-CONFIG-ERROR", "gcp_model_locations", \prov.getChildProviderEx(i.key).doRequest(),
                 (i.value,), i.key);
             assertEq((), handler.requests, i.key);
+        }
+    }
+
+    #! A request with a token goes only to an address with HTTPS, or to this computer
+    private tokenAddressTest() {
+        foreach string url in ("https://us-central1-aiplatform.googleapis.com", "http://localhost:1",
+                "http://127.0.0.1:1/", "http://[::1]:1") {
+            VertexAiRestClient::checkTokenUrl(url);
+        }
+        foreach string url in ("http://aiplatform.example.com", "http://user:pass@127.0.0.1.example.com",
+                "http://localhost.example.com:80/x") {
+            # the error does not have the address
+            string desc;
+            try {
+                VertexAiRestClient::checkTokenUrl(url);
+            } catch (hash<ExceptionInfo> ex) {
+                desc = ex.desc;
+                assertEq("VERTEX-AI-CONFIG-ERROR", ex.err, url);
+            }
+            assertRegex("use HTTPS", desc ?? "no error", url);
+            assertFalse((desc ?? "").find("example.com") >= 0, url);
+        }
+
+        # refused before a token is requested; no address is looked up
+        RestClientIo::RestClientIo rest({"url": "http://aiplatform.example.invalid"});
+        VertexAiDataProvider::VertexAiDataProvider prov({
+            "restclient": rest, "gcp_project_id": "p", "gcp_sa_json_path": sa_path,
+        });
+        foreach hash<auto> i in (getVertexRequests().pairIterator()) {
+            assertThrows("VERTEX-AI-CONFIG-ERROR", "use HTTPS", \prov.getChildProviderEx(i.key).doRequest(),
+                (i.value,), i.key);
         }
     }
 

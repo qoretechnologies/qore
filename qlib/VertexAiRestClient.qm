@@ -425,6 +425,22 @@ public hash<auto> sub vertexAuthHeaders(string token, *string quota_project_id) 
     return hdr;
 }
 
+#! Checks the address that requests with an access token go to
+/** @param url the address of the client that makes the requests
+
+    @throw VERTEX-AI-CONFIG-ERROR the address has another protocol than HTTPS and is not one of this computer; the
+    error does not include the address
+
+    @since VertexAiRestClient 1.5
+*/
+public sub checkTokenUrl(string url) {
+    hash<UrlInfo> info = parse_url(url);
+    if (info.protocol != "https" && info.host !~ /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/) {
+        throw "VERTEX-AI-CONFIG-ERROR", "requests to Vertex AI use HTTPS: the address of the connection must start "
+            "with \"vertex-ai://\" or \"https://\"";
+    }
+}
+
 #! Vertex AI REST connection (registered under the \c "vertex-ai" scheme)
 public class VertexAiRestConnection inherits RestClient::RestConnection {
     public {

@@ -205,8 +205,11 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         LoggerWrapper::setLogger(logger);
     }
 
-    #! Returns the Authorization header with a fresh GCP access token
+    #! Returns the Authorization header with a fresh GCP access token, and the header with the quota project, if any
+    /** @throw VERTEX-AI-CONFIG-ERROR the address of the client is not one with HTTPS
+    */
     private hash<auto> getAuthHeader() {
+        VertexAiRestClient::checkTokenUrl(rest.getUrl());
         # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
         # client, also of a client object given by the caller (qore#8724)
         string token = sa_json.val()
