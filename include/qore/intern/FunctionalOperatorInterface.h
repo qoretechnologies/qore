@@ -111,10 +111,28 @@ public:
     DLLLOCAL virtual ~FunctionalOperatorInterface() {
     }
 
+    //! Arms a per-element sandbox limit check on this iterator (IR interpreter, qore#10249)
+    /** @param op the operation label passed to qore_check_element_limits() (static lifetime)
+        @param initial_left number of elements until the first check (> 0; 100 for map/select, 99 for fold after
+        taking the first element, 100 + drop_limit for drop)
+    */
+    DLLLOCAL void setElementLimitCheck(const char* op, int64_t initial_left) {
+        element_limit_op = op;
+        element_limit_left = initial_left;
+    }
+
+    //! Returns true if a per-element sandbox limit check is armed on this iterator
+    DLLLOCAL bool hasElementLimitCheck() const {
+        return element_limit_op != nullptr;
+    }
+
     // returns the next value, if done iterating, then done is returned as true and the return value is NOTHING
     /* @return if true then done iterating, in which case the return value must be NOTHING
     */
     DLLLOCAL bool getNext(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+
+    //! Advances the iterator and runs the armed per-element sandbox limit check, if any (IR interpreter, qore#10249)
+    DLLLOCAL bool getNextForIR(ValueOptionalRefHolder& val, ExceptionSink* xsink);
 
     virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) = 0;
 
@@ -135,6 +153,10 @@ public:
     DLLLOCAL static FunctionalOperatorInterface* getFunctionalIteratorForValue(
             FunctionalOperator::FunctionalValueType& value_type, QoreValue value, bool fwd, const char* who,
             ExceptionSink* xsink);
+
+private:
+    const char* element_limit_op = nullptr;
+    int64_t element_limit_left = -1;
 };
 
 class QoreFunctionalListOperator : public FunctionalOperatorInterface, public ConstListIterator {

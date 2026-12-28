@@ -36,7 +36,8 @@ code report = sub (string s) { print(s + "; "); };
 # the elements that an operator takes when the interrupt comes at element 150, or at element 270 of two runs in one call;
 # with jit and tiered, the call before it compiles the function
 foreach string f in ("t_count", "t_count_fold", "t_count_foldr", "t_count_select", "t_count_hash", "t_count_chain",
-    "t_count_foreach", "t_count_again", "t_count_fold_again") {
+    "t_count_foreach", "t_count_again", "t_count_fold_again",
+    "t_count_nopos_iter", "t_count_nopos_fold", "t_count_nested") {
     p.callFunction(f, l[0..1], int sub (int i) { return i; });
     int n = 0;
     int at = f =~ /again/ ? 270 : 150;
@@ -116,4 +117,27 @@ foreach *SandboxManager m in ((NOTHING, sm)) {
     out("time limit, map select over a long range", auto sub () { return q.callFunction("t_range", 2000000000); });
     out("time limit, sums", auto sub () { return q.callFunction("t_sum", range(1, 1000000)); });
     out("time limit, cleanup of a trusted module", auto sub () { return q.callFunction("t_spin", l, report); });
+    out("time limit, no-call map over a long range", auto sub () { return q.callFunction("t_nocall_range_map", 2000000000); });
+    out("time limit, no-call fold over a long range", auto sub () { return q.callFunction("t_nocall_range_fold", 2000000000); });
+}
+# thread cancellation on loops over an iterator without a position, a nested loop, and a body with no calls (qore#10249)
+foreach hash<auto> row in ((
+    {"label": "thread cancel, iterator without a position", "fn": "t_cancel_nopos_iter"},
+    {"label": "thread cancel, nested loop", "fn": "t_cancel_nested"},
+    {"label": "thread cancel, body that never calls anything", "fn": "t_cancel_nocall"},
+)) {
+    Program q = mk(sm);
+    Counter waiting(1);
+    Queue done();
+    int tid = background (sub () {
+        try {
+            q.callFunction(row.fn, waiting);
+            done.push("not cancelled");
+        } catch (hash<ExceptionInfo> ex) {
+            done.push(ex.err);
+        }
+    })();
+    waiting.waitForZero();
+    cancel_thread(tid);
+    printf("%s: %s\n", row.label, done.get());
 }
